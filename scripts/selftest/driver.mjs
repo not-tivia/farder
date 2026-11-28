@@ -2772,6 +2772,99 @@ async function moderation() {
   await B.browser.close().catch(() => {});
 }
 
+// Temporary session (ubuntu-suite.sh session): A owns a Linux server and starts a session from the invite dialog;
+// B, a stranger, joins ONLY with the session link. B must see just the session's channel and be able to talk there;
+// when A ends it, B is told, the server leaves B's list, and the link no longer works.
+async function session() {
+  const addr = process.env.UBU_ADDR, token = process.env.UBU_TOKEN;
+  const firstLink = `farder://${addr}/setup:${token}`;
+  const name = process.env.UBU_NAME || "Ubuntu Server";
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
+  }
+  A.page.on("dialog", (d) => { void d.accept(); });
+  const joinWith = async (c, link) => {
+    await c.page.getByTitle("Add Server").click();
+    await c.page.getByText("Join a Server").click();
+    await c.page.getByPlaceholder("farder://server/invite-code").fill(link);
+    await c.page.getByRole("button", { name: "Join", exact: true }).click();
+    const confirm = c.page.getByText(/Join it\?/);
+    if (await confirm.waitFor({ timeout: 8000 }).then(() => true, () => false)) await c.page.getByRole("button", { name: "Join", exact: true }).last().click();
+  };
+  if (!(await check("A claims the Linux server (owner)", async () => {
+    await joinWith(A, firstLink);
+    await A.page.locator(`.server-icon[title="${name}"]`).click({ timeout: 90000 });
+    await A.page.locator(".channel-item", { hasText: "general" }).first().waitFor({ timeout: 30000 });
+    await skipTranslation(A);
+  }))) return;
+  const sname = `Game night ${stamp}`.slice(0, 40);
+  let link = null;
+  if (!(await check("A starts a session from the invite dialog (ends only when A ends it, friends can bring friends) and gets a link", async () => {
+    await A.page.getByTitle("Create Invite").click();
+    await A.page.getByText(/^Start a session/).click();
+    await A.page.locator('input[aria-label="Session name"]').fill(sname);
+    await A.page.getByText("only when I end it").click();
+    await A.page.getByRole("button", { name: "Start session" }).click();
+    const box = A.page.locator('input[aria-label="Session link"]');
+    await box.waitFor({ timeout: 20000 });
+    link = await box.inputValue();
+    for (let i = 0; i < 3 && (await A.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await A.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
+    await A.page.locator(".channel-item", { hasText: sname }).first().waitFor({ timeout: 20000 });
+    return link.slice(0, 48);
+  }))) return;
+  if (!(await check("B (a stranger) joins with the session link; B sees ONLY the session's channel, its chat opens by itself, with the banner", async () => {
+    await B.page.evaluate(() => { window.__toasts = []; window.addEventListener("farder:toast", (e) => window.__toasts.push(JSON.stringify(e.detail).slice(0, 220))); });
+    const errs = [];
+    B.page.on("console", (m) => { if (m.type() === "error") errs.push(m.text().slice(0, 200)); });
+    await joinWith(B, link);
+    await B.page.locator(`.server-icon[title="${name}"]`).click({ timeout: 90000 });
+    const ok = await B.page.locator(".session-banner").waitFor({ timeout: 30000 }).then(() => true, () => false);
+    if (!ok) {
+      const toasts = await B.page.evaluate(() => window.__toasts || []);
+      const ch = await B.page.locator(".channel-item").allInnerTexts();
+      throw new Error(`no session banner on B. channels: ${JSON.stringify(ch)}; toasts: ${JSON.stringify(toasts)}; errors: ${JSON.stringify(errs.slice(-4))}`);
+    }
+    const chans = await B.page.locator(".channel-item").allInnerTexts();
+    if (chans.some((c) => /general/.test(c))) throw new Error("B sees other channels: " + JSON.stringify(chans));
+    if (!chans.some((c) => c.includes(sname))) throw new Error("B does not see the session channel: " + JSON.stringify(chans));
+    if (await B.page.locator(".session-banner button", { hasText: "End session" }).count()) throw new Error("a temporary member was offered End session");
+    return (await B.page.locator(".session-banner").innerText()).replace(/\s+/g, " ").slice(0, 120);
+  }))) return;
+  await check("B writes in the session chat and A (who opens the session channel) sees it; and back", async () => {
+    await sendText(B, `${stamp} hi from the session`);
+    await A.page.locator(".channel-item", { hasText: sname }).first().click();
+    await seesText(A, `${stamp} hi from the session`, 30000);
+    await sendText(A, `${stamp} welcome to the session`);
+    await seesText(B, `${stamp} welcome to the session`, 30000);
+  });
+  await check("A ends the session (End session in the banner); B is told, and the server leaves B's list", async () => {
+    await A.page.locator(".session-banner button", { hasText: "End session" }).click();
+    await B.page.getByText(/The session in .* has ended/).waitFor({ timeout: 30000 });
+    await B.page.getByRole("button", { name: "OK", exact: true }).click();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 15000 && (await B.page.locator(`.server-icon[title="${name}"]`).count())) await new Promise((r) => setTimeout(r, 500));
+    if (await B.page.locator(`.server-icon[title="${name}"]`).count()) throw new Error("the server is still on B's list");
+    const t1 = Date.now();
+    while (Date.now() - t1 < 15000 && (await A.page.locator(".channel-item", { hasText: sname }).count())) await new Promise((r) => setTimeout(r, 500));
+    if (await A.page.locator(".channel-item", { hasText: sname }).count()) throw new Error("the session channel is still on A's list");
+  });
+  await check("B cannot come back with the same link, and is told so on screen", async () => {
+    await joinWith(B, link);
+    const msg = B.page.locator(".toast-message, .error-text").first();
+    const said = await msg.waitFor({ timeout: 30000 }).then(() => msg.innerText(), () => null);
+    for (let i = 0; i < 3 && (await B.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await B.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
+    if (await B.page.locator(`.server-icon[title="${name}"]`).count()) throw new Error("B got back in");
+    if (!said) throw new Error("refused, but nothing on screen says so");
+    return said.slice(0, 120);
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Reply (run after `ubuntu`): B answers A's message with right-click > Reply; the answer must be linked
 // to it (not posted as a plain message) on both screens and in the server's history.
 async function reply() {
@@ -3006,6 +3099,7 @@ try {
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
   else if (scenario === "moderation") await moderation();
+  else if (scenario === "session") await session();
   else if (scenario === "e2ee-diag") await e2eeDiag();
   else if (scenario === "voice") await voice();
   else if (scenario === "popup-size") await popupSize();
