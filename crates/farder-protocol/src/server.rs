@@ -880,6 +880,11 @@ pub enum ServerRequest {
     ListSessions,
     /// Make a temporary member an ordinary member (the session's creator or the owner).
     KeepSessionMember { member: PublicKey },
+    /// Give a `Timed` session ten more minutes: its end time becomes max(now, end) + 10 min, never more than
+    /// 24 h from now. Allowed for anyone in the session (a temporary member or its creator) and for the owner;
+    /// refused for other session kinds and for a session that is over. `SessionUpdated` goes to the session's
+    /// members and its creator. Answered with `Ok` or `Error`. Appended last.
+    ExtendSession { session_id: u64 },
 }
 
 impl ServerRequest {

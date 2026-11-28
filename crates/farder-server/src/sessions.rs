@@ -1,6 +1,6 @@
-//! Temporary sessions, step 1 (docs/modules/sessions.md, docs/specs/2026-11-28-temporary-sessions-design.md):
-//! the model, the gate, the scoping, and create / end / keep. The end modes' automatic parts
-//! (sweeper, `empty` and `timed` timing, extend) are a later step; the fields are stored now.
+//! Temporary sessions (docs/modules/sessions.md, docs/specs/2026-11-28-temporary-sessions-design.md):
+//! the model, the gate, the scoping, create / end / keep (step 1), and the automatic endings, `extend`
+//! and the sweeper (step 2).
 
 use anyhow::Result;
 use farder_crypto::identity::PublicKey;
@@ -8,6 +8,9 @@ use farder_protocol::server::{ServerRequest, SessionEndMode, SessionInfo};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db::now;
+use crate::events::{BroadcastEvent, EventTarget};
+use crate::state::ServerState;
+use farder_protocol::server::ServerEvent;
 
 /// What a refused session member (or a member of an ended session) is told.
 pub const ENDED: &str = "this session has ended";
@@ -21,6 +24,9 @@ pub const MAX_LIFETIME_SECS: u64 = 7 * 24 * 3600;
 /// How many people a link admits when sharing is off and the creator gave no number.
 pub const DEFAULT_MAX_USES: u32 = 5;
 const MAX_TIMED_SECS: u64 = 24 * 3600;
+/// What `+10 min` adds.
+pub const EXTEND_SECS: u64 = 600;
+
 const MIN_TIMED_SECS: u64 = 60;
 
 /// What a temporary member holds in the session channel, whatever roles say: view, read, send,
@@ -213,6 +219,154 @@ pub fn end(conn: &Connection, session_id: u64) -> Result<Option<Ended>> {
     Ok(Some(Ended { session, members, left_voice }))
 }
 
+/// Give a `Timed` session more time: end = max(now, end) + 10 min, never more than 24 h from `now`.
+/// `Ok(Err(reason))` for a session that is over or not timed.
+pub fn extend(conn: &Connection, session_id: u64, now: u64) -> Result<std::result::Result<Session, String>> {
+    let Some(session) = get(conn, session_id)? else { return Ok(Err("that session does not exist".into())) };
+    if !session.is_open() { return Ok(Err("that session has already ended".into())); }
+    let (SessionEndMode::Timed, Some(end)) = (session.end_mode, session.ends_at) else {
+        return Ok(Err("only a timed session can be extended".into()));
+    };
+    let new_end = (end.max(now) + EXTEND_SECS).min(now + MAX_TIMED_SECS);
+    conn.execute("UPDATE sessions SET ends_at = ?2 WHERE id = ?1", params![session_id as i64, new_end as i64])?;
+    Ok(Ok(get(conn, session_id)?.ok_or_else(|| anyhow::anyhow!("session vanished"))?))
+}
+
+// ---------------------------------------------------------------------------
+// The sweeper (automatic endings)
+// ---------------------------------------------------------------------------
+
+/// How the sweeper keeps time. The defaults are the real ones; tests pass short ones.
+#[derive(Clone, Copy, Debug)]
+pub struct SweepClock {
+    /// How often the sweeper looks.
+    pub every: std::time::Duration,
+    /// How long an `empty` session's voice channel may stay empty (after someone has been in it).
+    pub empty_after: std::time::Duration,
+}
+
+impl Default for SweepClock {
+    fn default() -> Self {
+        Self { every: std::time::Duration::from_secs(15), empty_after: std::time::Duration::from_secs(120) }
+    }
+}
+
+fn set_empty_since(conn: &Connection, id: u64, v: Option<u64>) -> Result<()> {
+    conn.execute("UPDATE sessions SET empty_since = ?2 WHERE id = ?1", params![id as i64, v.map(|v| v as i64)])?;
+    Ok(())
+}
+
+/// Restart grace: voice presence can be stale across a restart, so every `empty` session that had been
+/// occupied starts its empty-clock again from `now`.
+pub fn restart_grace(conn: &Connection, now: u64) -> Result<()> {
+    conn.execute(
+        "UPDATE sessions SET empty_since = ?1 WHERE ended_at IS NULL AND end_mode = 'empty' AND empty_since IS NOT NULL",
+        params![now as i64],
+    )?;
+    Ok(())
+}
+
+/// One look at every open session: end those that are due, through [`end`] (the path `EndSession` uses).
+///
+/// `empty_since` is: NULL = nobody has been in the voice channel yet (never ends by itself); 0 = someone is
+/// in it; a time = empty since then. Any session also ends at 7 days.
+pub fn sweep(conn: &Connection, now: u64, empty_after: u64) -> Result<Vec<Ended>> {
+    let mut out = Vec::new();
+    for s in list_open(conn)? {
+        let due = if now >= s.created_at + MAX_LIFETIME_SECS {
+            true
+        } else {
+            match s.end_mode {
+                SessionEndMode::Manual => false,
+                SessionEndMode::Timed => s.ends_at.is_some_and(|t| now >= t),
+                SessionEndMode::Empty => {
+                    let since: Option<i64> = conn.query_row("SELECT empty_since FROM sessions WHERE id = ?1", params![s.id as i64], |r| r.get(0))?;
+                    if !crate::channels::get_voice_participants(conn, s.channel_id)?.is_empty() {
+                        if since != Some(0) { set_empty_since(conn, s.id, Some(0))?; }
+                        false
+                    } else {
+                        match since {
+                            None => false,
+                            Some(0) => { set_empty_since(conn, s.id, Some(now))?; false }
+                            Some(t) => now.saturating_sub(t as u64) >= empty_after,
+                        }
+                    }
+                }
+            }
+        };
+        if due {
+            if let Some(e) = end(conn, s.id)? { out.push(e); }
+        }
+    }
+    Ok(out)
+}
+
+/// What to tell people when a session ends, and the teardown that is not in the database: its members
+/// and creator hear `SessionEnded`, the voice roster and media streams drop, the channel goes, and the
+/// members' connections are queued to be closed (`connection::close_queued_connections`, after the events).
+pub fn end_events(state: &ServerState, ended: &Ended) -> Vec<BroadcastEvent> {
+    let session_id = ended.session.id;
+    let mut events = vec![BroadcastEvent {
+        target: EventTarget::Members(ended.members.iter().cloned().chain(std::iter::once(ended.session.creator.clone())).collect()),
+        event: ServerEvent::SessionEnded { session_id },
+    }];
+    for (pk, chans) in &ended.left_voice {
+        for ch in chans {
+            events.push(BroadcastEvent {
+                target: EventTarget::All,
+                event: ServerEvent::MediaLeft { channel_id: *ch, public_key: pk.clone() },
+            });
+        }
+    }
+    {
+        let mut media = state.media.channels.write().unwrap();
+        if let Some(stream_state) = media.remove(&ended.session.channel_id) {
+            for sid in stream_state.sessions.keys() {
+                events.push(BroadcastEvent {
+                    target: EventTarget::All,
+                    event: ServerEvent::StreamLeft { channel_id: ended.session.channel_id, session_id: *sid },
+                });
+            }
+        }
+    }
+    events.push(BroadcastEvent { target: EventTarget::All, event: ServerEvent::ChannelDeleted { channel_id: ended.session.channel_id } });
+    // Rule 1: the server closes their connections itself (after the events above are sent).
+    let mut scope = state.session_scope.write().unwrap();
+    let mut closes = state.pending_closes.lock().unwrap();
+    for pk in &ended.members {
+        scope.remove(pk.as_bytes());
+        closes.push(*pk.as_bytes());
+    }
+    events
+}
+
+/// Run the sweeper in the background. Only a WRITABLE host runs it: `main.rs` starts it in its writable
+/// branch and `promotion::promoted_hook` on promotion; the loop also stands still if the server turns
+/// read-only. Starting it is a restart, so `empty` sessions get their grace period.
+pub fn spawn_sweeper(state: std::sync::Arc<ServerState>, clock: SweepClock) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        tracing::info!("session sweeper started");
+        if let Err(e) = restart_grace(&state.db.lock().unwrap(), now()) {
+            tracing::warn!("session sweeper: restart grace failed: {e}");
+        }
+        loop {
+            tokio::time::sleep(clock.every).await;
+            if state.is_read_only() { continue; }
+            let events = {
+                let conn = state.db.lock().unwrap();
+                match sweep(&conn, now(), clock.empty_after.as_secs()) {
+                    Ok(ended) => ended.iter().flat_map(|e| end_events(&state, e)).collect::<Vec<_>>(),
+                    Err(e) => { tracing::warn!("session sweeper: {e}"); Vec::new() }
+                }
+            }; // the database guard is gone before any .await
+            for ev in events {
+                crate::connection::broadcast_event(&state, ev.target, ev.event).await;
+            }
+            crate::connection::close_queued_connections(&state);
+        }
+    })
+}
+
 /// May this person end or keep members of this session? Its creator, or the owner.
 pub fn can_manage(session: &Session, who: &PublicKey, is_owner: bool) -> bool {
     is_owner || &session.creator == who
@@ -244,6 +398,10 @@ enum Scope {
     Person(PublicKey),
     /// Allowed, but the list is cut down to the session's channel.
     Subscribe,
+    /// Allowed only for this session (by id).
+    Session(u64),
+    /// Allowed only for the invite code of the caller's own session (to join the signed history with it).
+    Invite(String),
 }
 
 fn classify(req: &ServerRequest) -> Scope {
@@ -258,6 +416,8 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::LeaveStream | R::EnableTrack { .. } | R::DisableTrack { .. } | R::SetDeafen { .. } | R::SetMute { .. }
         | R::OfferStreamKey { .. } => Scope::Open,
         R::Subscribe { .. } => Scope::Subscribe,
+        R::ExtendSession { session_id } => Scope::Session(*session_id),
+        R::ResolveInvite { code } => Scope::Invite(code.clone()),
         R::GetMemberProfile { member_key } => Scope::Person(member_key.clone()),
         R::SendMessage { channel_id, .. } | R::FetchHistory { channel_id, .. } | R::FetchHistoryV2 { channel_id, .. }
         | R::Typing { channel_id } | R::JoinChannelMedia { channel_id } | R::LeaveChannelMedia { channel_id }
@@ -271,7 +431,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::DeleteCategory { .. } | R::CreateRole { .. } | R::UpdateRole { .. } | R::DeleteRole { .. }
         | R::AssignRole { .. } | R::RemoveRole { .. } | R::KickMember { .. } | R::BanMember { .. }
         | R::UnbanMember { .. } | R::TimeoutMember { .. } | R::RemoveTimeout { .. } | R::ListAuditEvents { .. }
-        | R::ListBanned | R::CreateInvite { .. } | R::ResolveInvite { .. } | R::UpdatePresence { .. }
+        | R::ListBanned | R::CreateInvite { .. } | R::UpdatePresence { .. }
         | R::SetChannelOverride { .. } | R::SetCategoryOverride { .. } | R::CreateThread { .. }
         | R::RequestDeletion | R::CancelDeletion | R::GetDeletionStatus | R::FetchUrl { .. } | R::OpenDm { .. }
         | R::ListDms | R::BlockUser { .. } | R::UnblockUser { .. } | R::GetPendingMembers | R::AddBot { .. }
@@ -315,6 +475,14 @@ pub fn gate_request(conn: &Connection, member: &PublicKey, req: &ServerRequest) 
         Scope::Open | Scope::Subscribe => Ok(Some(ch)),
         Scope::Channel(c) if c == ch => Ok(Some(ch)),
         Scope::Channel(_) => refuse(),
+        Scope::Session(id) if id == session.id => Ok(Some(ch)),
+        Scope::Session(_) => refuse(),
+        Scope::Invite(code) => {
+            let mine = conn
+                .query_row("SELECT 1 FROM invites WHERE code = ?1 AND session_id = ?2", params![code, session.id as i64], |_| Ok(()))
+                .optional();
+            if matches!(mine, Ok(Some(()))) { Ok(Some(ch)) } else { refuse() }
+        }
         Scope::Message(id) => match crate::messages::get_message(conn, id, member) {
             Ok(Some(m)) if m.channel_id == ch => Ok(Some(ch)),
             _ => refuse(),

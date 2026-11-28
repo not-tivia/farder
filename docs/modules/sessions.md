@@ -1,4 +1,4 @@
-# Temporary sessions (server side, step 1)
+# Temporary sessions (server side, steps 1-2)
 
 > **File(s):** `crates/farder-server/src/sessions.rs`, plus hooks in `handlers.rs`, `auth.rs`, `connection.rs`, `invites.rs`, `state.rs`, `db.rs`
 > **Layer:** Server crate (and protocol: `crates/farder-protocol/src/server.rs`)
@@ -10,9 +10,8 @@ A member with `CREATE_INVITES` starts a **session**: the server makes a voice ch
 with that invite are **temporary members**: they see only that channel, and when the session ends they are signed
 out and refused from then on. The whole design is `docs/specs/2026-11-28-temporary-sessions-design.md`.
 
-This is **step 1**: the model, the gate, the scoping, create / end / keep. NOT built yet (a later issue): the
-sweeper, the automatic `empty` and `timed` endings, and `ExtendSession`. The fields (`end_mode`, `ends_at`,
-`empty_since`) are stored now, but nothing ends a session except `EndSession`. There is **no app support** yet
+Step 1 is the model, the gate, the scoping, create / end / keep. **Step 2** (this doc also covers it) adds the automatic
+endings (the sweeper), `ExtendSession`, and joining a server that has a signed history. There is **no app support** yet
 (no Tauri command, no UI); a client can only drive this over the wire.
 
 ---
@@ -28,6 +27,9 @@ sweeper, the automatic `empty` and `timed` endings, and `ExtendSession`. The fie
 ## Public interface (`sessions.rs`)
 
 - `create(conn, creator, name, mode, duration_secs, allow_sharing, max_uses) -> Result<Result<(Session, code), reason>>` — makes the voice channel (`channels::create_channel`, not through the brake) and the invite (multi-use if `allow_sharing`, else `max_uses`, default 5; it expires in 7 days). Refuses an empty/long name, a `Timed` session without a length, and a 4th open session for the same creator.
+- `extend(conn, session_id, now)` — `timed` only: end = max(now, end) + 10 min, capped at 24 h from `now`.
+- `sweep(conn, now, empty_after_secs) -> Vec<Ended>` — one look at every open session; ends the due ones through `end`.
+- `restart_grace(conn, now)`, `end_events(state, &Ended)` (what to tell people: shared by `EndSession` and the sweeper), `spawn_sweeper(state, SweepClock)`, `SweepClock { every, empty_after }` (defaults 15 s and 2 min; tests pass short ones).
 - `end(conn, session_id) -> Result<Option<Ended>>` — marks it ended, takes the marked members and the channel's occupants out of voice (`leave_all_voice`), soft-deletes the channel, deletes the invite. `None` if already over.
 - `gate_request(conn, member, &ServerRequest) -> Result<Option<channel_id>, reason>` — **the gate and the scoping** (below).
 - `member_session`, `has_mark`, `set_member_session`, `marked_members`, `visible_people`, `can_manage` (creator or owner), `list_open`, `get`.
@@ -35,7 +37,16 @@ sweeper, the automatic `empty` and `timed` endings, and `ExtendSession`. The fie
 
 ### Requests and events (see `protocol.md`)
 
-`CreateSession` → `SessionCreated { session, code }`; `EndSession { session_id }` (creator or owner); `ListSessions`; `KeepSessionMember { member }` (creator or owner; clears the mark, also after the end). Events `SessionUpdated` (to the creator on create) and `SessionEnded` (to the temporary members and the creator); both v2-only, so a member must `NegotiateProtocol` to be told.
+`CreateSession` → `SessionCreated { session, code }`; `EndSession { session_id }` (creator or owner); `ExtendSession { session_id }` (anyone in the session, or the owner; `timed` only; `SessionUpdated` to the members and the creator); `ListSessions`; `KeepSessionMember { member }` (creator or owner; clears the mark, also after the end). Events `SessionUpdated` (to the creator on create) and `SessionEnded` (to the temporary members and the creator); both v2-only, so a member must `NegotiateProtocol` to be told.
+
+## The sweeper (automatic endings)
+
+About every 15 s `sessions::spawn_sweeper` calls `sweep`, which ends through `end` (the `EndSession` path, with the same `end_events`, so members are told, dropped from voice and their connections closed):
+- `timed`: once `ends_at` has passed (`ExtendSession` moves it);
+- `empty`: when the voice channel has had nobody for 2 minutes. `sessions.empty_since`: NULL = nobody has ever been in the channel (never ends by itself), 0 = someone is in it, a time = empty since then;
+- any session older than 7 days. `manual` is never ended by the sweeper otherwise.
+
+**Restart grace:** starting the sweeper (a restart or a promotion) sets `empty_since` to now for every open `empty` session that had been occupied, because voice presence can be stale across a restart. **Only a writable host runs it:** `main.rs` starts it in the writable branch, `promotion::promoted_hook` on promotion, and the loop stands still if the server turns read-only.
 
 ## The gate (rule 1)
 
@@ -55,6 +66,7 @@ When `EndSession` runs, a member who is still connected gets `SessionEnded`, dro
 - `EditMessage`, `DeleteMessage`, `AddReaction`, `RemoveReaction` — only for a message in the session channel (edit/delete: own messages only, as for anyone);
 - `LeaveStream`, `EnableTrack`, `DisableTrack`, `SetDeafen`, `SetMute`, `OfferStreamKey` (keys only to people in the session's voice channel);
 - `UpdateProfile` and `GetMemberProfile` (themselves, or someone in the session); `GetMembers` (only the people in the session plus its creator);
+- `ExtendSession` (only the caller's own session id); `ResolveInvite` (only the invite code of the caller's own session, to join the signed history);
 - `Subscribe` (cut down to the session channel); `SubmitEvent` (the signed-history guard allows only `DeviceAuthorized`, `MemberJoined` and a `MessagePosted` in the session channel).
 
 Everything else is refused with "not available in a temporary session". In the session channel they hold view, read, send, connect and speak (`SESSION_ALLOWED`, granted by `cap_session` in `handlers.rs` whatever roles say), nowhere else anything. Uploads and downloads are refused (no attachments in step 1).
@@ -67,14 +79,20 @@ Broadcasts: an event addressed to **everyone** (`EventTarget::All`, `PermissionH
 
 ## Tests
 
-`crates/farder-server/tests/sessions.rs`: create / limits / brake, scoping request by request, end (events, gate, teardown), keep, later normal invite, sharing; and one real-QUIC test that observes `SessionEnded` and the server closing the connection. Each gate test was checked to fail with its guard removed (gate, sign-in refusal, server-side close).
+`crates/farder-server/tests/sessions.rs`: create / limits / brake, scoping request by request, end (events, gate, teardown), keep, later normal invite, sharing; and one real-QUIC test that observes `SessionEnded` and the server closing the connection. Each gate test was checked to fail with its guard removed (gate, sign-in refusal, server-side close). Step 2 adds sweeper tests with short clocks (timed, empty, never-joined, manual, restart grace, read-only vs promoted), extend (member, creator, other session refused, cap) and the log-mode join; each was checked to fail with its piece removed.
 
-## Known gaps (step 1)
+## Joining a server with a signed history
 
-- No sweeper, no `empty`/`timed` ending, no `ExtendSession`; the sweeper must run only on the writable host.
-- Not exercised: joining through the signed history (`SubmitEvent` `MemberJoined` with an invite proof) on a server in log mode. The real-connection test uses a server without a signed history. A session invite is not recorded in the signed history by the server; whoever builds the app step must sign it as the owner does for ordinary invites.
+The app joins with `ResolveInvite` and a signed `DeviceAuthorized` + `MemberJoined` (`join_log_server`). A session member (marked at sign-in) may `ResolveInvite` only their own session's code; the `SubmitEvent` guard accepts their `DeviceAuthorized`, `MemberJoined` and a `MessagePosted` in the session channel, and refuses a post elsewhere. Tested end to end in-process (`on_a_server_with_a_signed_history_...`).
+
+**A `MemberJoined` must cite an `InviteCreated` event** (the fold refuses an unknown invite), so the session's invite must also exist in the signed history. As for ordinary invites the creator's app signs `InviteCreated` (`code_hash`, `max_uses`, `expires_at`); the server only checks it. The server does not record it. The app (step 3) must sign it.
+
+## Known gaps
+
 - A member who joins on a log-mode server can only be read from the signed history's member list afterwards (rule 1: the server cannot sign a `MemberRemoved` for the owner), so the gate is the only thing that holds them out.
 - Temporary members get no live `MemberJoined`/presence events; they re-ask `GetMembers`.
+- An `empty` session counts someone as "has been in" only if the sweeper saw them in voice (a join and leave between two looks, 15 s, is missed). The sweeper writes no audit entry for an automatic ending.
+- The sweeper and restart grace are tested with short clocks, not a real 15 s / 2 min run.
 
 ## App side (step 3, IN PROGRESS, not yet verified end to end)
 

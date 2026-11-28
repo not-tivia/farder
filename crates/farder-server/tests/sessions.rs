@@ -153,7 +153,8 @@ fn a_session_member_is_marked_can_post_in_the_session_channel_and_is_refused_eve
         ("search", g(ServerRequest::Search { query: "hi".into(), channel_id: None, limit: 10 })),
         ("search in the session channel", g(ServerRequest::Search { query: "hi".into(), channel_id: Some(s.channel_id), limit: 10 })),
         ("create invite", g(ServerRequest::CreateInvite { max_uses: None, expires_in_secs: None, target_channel: None })),
-        ("resolve invite", g(ServerRequest::ResolveInvite { code: code.clone() })),
+        // Step 2: their OWN session's invite resolves (to join the signed history); any other does not.
+        ("resolve another invite", g(ServerRequest::ResolveInvite { code: "not-this-sessions-code".into() })),
         ("create session", g(ServerRequest::CreateSession { name: "x".into(), end_mode: SessionEndMode::Manual, duration_secs: None, allow_sharing: true, max_uses: None })),
         ("end session", g(ServerRequest::EndSession { session_id: s.id })),
         ("settings: activity logging", g(ServerRequest::SetActivityLogging { enabled: true, retention_days: 30 })),
@@ -502,4 +503,257 @@ async fn over_real_connections_ending_a_session_tells_removes_and_closes_its_mem
     let mut back = wire::Client::connect(addr, &friend_key, Some(&normal)).await.expect("a normal invite lets them back in");
     assert!(matches!(back.ask(ServerRequest::FetchHistory { channel_id: general, before_id: None, limit: 10 }).await, ServerResponse::History { .. }), "an ordinary member again");
     let _ = back.connection_closed();
+}
+
+// ===========================================================================
+// Step 2: the sweeper, ExtendSession, joining a server that has a signed history.
+// ===========================================================================
+
+use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload, Genesis};
+use farder_server::sessions::SweepClock;
+use std::time::Duration;
+
+fn t() -> u64 { db::now() }
+fn fast(empty_after_secs: u64) -> SweepClock { SweepClock { every: Duration::from_millis(100), empty_after: Duration::from_secs(empty_after_secs) } }
+
+/// A server state whose own database is the one the sweeper looks at, with an owner and `general`.
+fn swept_state() -> (Arc<ServerState>, PublicKey) {
+    let st = state();
+    let conn = st.db.lock().unwrap();
+    members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+    let owner = add_member(&conn, "Owner");
+    channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
+    drop(conn);
+    (st, owner)
+}
+
+fn make(st: &Arc<ServerState>, owner: &PublicKey, mode: SessionEndMode) -> (SessionInfo, String) {
+    let conn = st.db.lock().unwrap();
+    match ask(&conn, st, owner, true, ServerRequest::CreateSession { name: "night".into(), end_mode: mode, duration_secs: Some(3600), allow_sharing: true, max_uses: None }) {
+        ServerResponse::SessionCreated { session, code } => (session, code),
+        o => panic!("create failed: {o:?}"),
+    }
+}
+
+fn join_with(st: &Arc<ServerState>, code: &str) -> PublicKey {
+    let pk = Keypair::generate().public_key();
+    let conn = st.db.lock().unwrap();
+    auth::authenticate_new_member(&conn, &pk, "Friend", Some(code), None, None).unwrap().expect("joins");
+    pk
+}
+
+fn is_open(st: &Arc<ServerState>, id: u64) -> bool { sessions::get(&st.db.lock().unwrap(), id).unwrap().unwrap().is_open() }
+fn ends_at(st: &Arc<ServerState>, id: u64) -> u64 { sessions::get(&st.db.lock().unwrap(), id).unwrap().unwrap().ends_at.unwrap() }
+fn set_ends_at(st: &Arc<ServerState>, id: u64, at: u64) {
+    st.db.lock().unwrap().execute("UPDATE sessions SET ends_at = ?2 WHERE id = ?1", rusqlite::params![id as i64, at as i64]).unwrap();
+}
+fn extend(st: &Arc<ServerState>, who: &PublicKey, owner: bool, id: u64) -> ServerResponse {
+    ask(&st.db.lock().unwrap(), st, who, owner, ServerRequest::ExtendSession { session_id: id })
+}
+
+#[tokio::test]
+async fn a_timed_session_ends_by_itself_and_extend_moves_the_end_for_members_and_the_creator_only() {
+    let (st, owner) = swept_state();
+    let (a, code_a) = make(&st, &owner, SessionEndMode::Timed);
+    let (b, code_b) = make(&st, &owner, SessionEndMode::Timed);
+    let (c, _) = make(&st, &owner, SessionEndMode::Timed);
+    let (friend_a, friend_b) = (join_with(&st, &code_a), join_with(&st, &code_b));
+    for s in [&a, &b, &c] { set_ends_at(&st, s.id, t() + 2); }
+
+    // A temporary member of A adds time: end = max(now, end) + 10 min.
+    let before = t();
+    assert!(matches!(extend(&st, &friend_a, false, a.id), ServerResponse::Ok));
+    assert!(ends_at(&st, a.id) >= before + 2 + 600 - 1 && ends_at(&st, a.id) <= t() + 2 + 600, "moved by ten minutes: {}", ends_at(&st, a.id) - before);
+    // The creator (here also the owner) can too.
+    assert!(matches!(extend(&st, &owner, true, b.id), ServerResponse::Ok));
+    assert!(ends_at(&st, b.id) >= before + 600);
+    // A temporary member of ANOTHER session is refused, and nothing moved.
+    let end_c = ends_at(&st, c.id);
+    let r = extend(&st, &friend_b, false, c.id);
+    assert_eq!(reason(&r), "not available in a temporary session");
+    assert_eq!(ends_at(&st, c.id), end_c);
+    let r = extend(&st, &friend_b, false, a.id);
+    assert_eq!(reason(&r), "not available in a temporary session");
+    // The cap: never more than 24 h from now.
+    set_ends_at(&st, b.id, t() + 23 * 3600 + 3400);
+    assert!(matches!(extend(&st, &owner, true, b.id), ServerResponse::Ok));
+    assert!(ends_at(&st, b.id) <= t() + 24 * 3600 && ends_at(&st, b.id) >= t() + 24 * 3600 - 2, "capped at 24 h from now");
+    // An end time already past counts from now.
+    set_ends_at(&st, b.id, t() - 5000);
+    assert!(matches!(extend(&st, &owner, true, b.id), ServerResponse::Ok));
+    assert!(ends_at(&st, b.id) >= t() + 599 && ends_at(&st, b.id) <= t() + 601);
+    // The members hear about it.
+    let ev = {
+        let conn = st.db.lock().unwrap();
+        handlers::handle_request(&conn, &friend_a, false, ServerRequest::ExtendSession { session_id: a.id }, "", &st).unwrap().events
+    };
+    assert!(ev.iter().any(|e| matches!(&e.event, ServerEvent::SessionUpdated { session } if session.id == a.id)
+        && matches!(&e.target, farder_server::events::EventTarget::Members(m) if m.contains(&friend_a) && m.contains(&owner))), "{ev:?}");
+
+    // The sweeper ends C (not extended) after its time, and leaves the extended A and B open.
+    let _sweeper = sessions::spawn_sweeper(Arc::clone(&st), fast(120));
+    tokio::time::sleep(Duration::from_millis(700)).await;
+    assert!(is_open(&st, c.id), "not before its time");
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(!is_open(&st, c.id), "ended by itself after its time");
+    assert!(is_open(&st, a.id) && is_open(&st, b.id), "extended sessions stay open");
+}
+
+#[test]
+fn the_seven_day_cap_ends_every_mode_and_manual_is_otherwise_never_swept() {
+    let (st, owner) = swept_state();
+    let (m, _) = make(&st, &owner, SessionEndMode::Manual);
+    let (e, _) = make(&st, &owner, SessionEndMode::Empty);
+    let conn = st.db.lock().unwrap();
+    assert!(sessions::sweep(&conn, t() + 6 * 24 * 3600, 120).unwrap().is_empty(), "nothing is due before 7 days");
+    let ended = sessions::sweep(&conn, t() + 7 * 24 * 3600 + 5, 120).unwrap();
+    assert_eq!(ended.len(), 2);
+    assert!(ended.iter().any(|x| x.session.id == m.id) && ended.iter().any(|x| x.session.id == e.id));
+}
+
+#[tokio::test]
+async fn an_empty_session_ends_two_minutes_after_the_last_person_left_not_before_and_never_if_nobody_came() {
+    let (st, owner) = swept_state();
+    let (used, code) = make(&st, &owner, SessionEndMode::Empty);
+    let (never, _) = make(&st, &owner, SessionEndMode::Empty);
+    let (manual, _) = make(&st, &owner, SessionEndMode::Manual);
+    assert!(is_err(&extend(&st, &owner, true, manual.id)), "only a timed session can be extended");
+    let friend = join_with(&st, &code);
+    let _sweeper = sessions::spawn_sweeper(Arc::clone(&st), fast(2));
+
+    // Nobody in the channel yet: the clock does not run.
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    assert!(is_open(&st, used.id) && is_open(&st, never.id), "an unused session does not end by itself");
+    // Someone joins and stays: still open well past the wait.
+    channels::join_voice(&st.db.lock().unwrap(), used.channel_id, &friend).unwrap();
+    tokio::time::sleep(Duration::from_millis(2600)).await;
+    assert!(is_open(&st, used.id), "occupied: open");
+    // They leave. Not before the wait...
+    channels::leave_voice(&st.db.lock().unwrap(), used.channel_id, &friend).unwrap();
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(is_open(&st, used.id), "not before the wait is over");
+    // ...and after it.
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(!is_open(&st, used.id), "ended after the wait");
+    assert!(is_open(&st, never.id), "a session nobody ever joined stays open");
+    assert!(is_open(&st, manual.id), "a manual session is never ended by the sweeper, even when its channel was used and left");
+}
+
+#[tokio::test]
+async fn after_a_restart_an_empty_session_gets_its_wait_again() {
+    let (st, owner) = swept_state();
+    let (s, code) = make(&st, &owner, SessionEndMode::Empty);
+    let friend = join_with(&st, &code);
+    // Someone was in, and it has been empty "for ages" by the stored clock.
+    {
+        let conn = st.db.lock().unwrap();
+        channels::join_voice(&conn, s.channel_id, &friend).unwrap();
+        assert!(sessions::sweep(&conn, t(), 2).unwrap().is_empty());
+        channels::leave_voice(&conn, s.channel_id, &friend).unwrap();
+        conn.execute("UPDATE sessions SET empty_since = ?2 WHERE id = ?1", rusqlite::params![s.id as i64, t() as i64 - 1000]).unwrap();
+    }
+    // The server "restarts": a sweeper starts. The old clock must not count.
+    let _sweeper = sessions::spawn_sweeper(Arc::clone(&st), fast(2));
+    tokio::time::sleep(Duration::from_millis(1000)).await;
+    assert!(is_open(&st, s.id), "the grace period: the clock started again at the restart");
+    tokio::time::sleep(Duration::from_millis(3500)).await;
+    assert!(!is_open(&st, s.id), "and it still ends once the wait after the restart has passed");
+}
+
+#[tokio::test]
+async fn a_read_only_server_never_sweeps_and_a_promoted_one_does() {
+    use std::sync::atomic::Ordering;
+    let owner_kp = Keypair::generate();
+    let genesis = Genesis { version: 1, name: "t".into(), owner: owner_kp.public_key(), created_at: 1, nonce: [0u8; 16] };
+    let host = [5u8; 32];
+    let (st, owner) = swept_state();
+    let (s, _) = make(&st, &owner, SessionEndMode::Timed);
+    set_ends_at(&st, s.id, t() + 1);
+    st.read_only.store(true, Ordering::SeqCst);
+    *st.host_identity.lock().unwrap() = Some(host);
+    *st.log_state.lock().unwrap() = Some(farder_crypto::event_log_state::LogState::from_genesis(&genesis));
+    *st.on_promoted.lock().unwrap() = Some(farder_server::promotion::promoted_hook(&st, 3600, None, fast(120)));
+
+    // Read-only: even a sweeper someone starts by mistake stands still, and nothing else runs it.
+    let stray = sessions::spawn_sweeper(Arc::clone(&st), fast(120));
+    tokio::time::sleep(Duration::from_millis(3000)).await;
+    assert!(is_open(&st, s.id), "a read-only copy never ends a session");
+    stray.abort();
+
+    // Promotion starts it (through the real `promote`).
+    let scratch = db::open_in_memory().unwrap();
+    let term = farder_crypto::host_term::HostTerm::sign(&owner_kp, genesis.server_id(), 1, host, vec![], farder_server::promotion::log_head(&scratch).unwrap(), 1);
+    farder_server::promotion::promote(&scratch, &st, term).unwrap();
+    tokio::time::sleep(Duration::from_millis(1500)).await;
+    assert!(!is_open(&st, s.id), "after promotion the sweeper ends it");
+}
+
+// --- Joining a server with a signed history -------------------------------------------------------
+
+#[test]
+fn on_a_server_with_a_signed_history_a_session_guest_joins_it_posts_in_the_session_channel_only_and_is_refused_after_the_end() {
+    let owner_kp = Keypair::generate();
+    let owner_dev = Keypair::generate();
+    let genesis = Genesis { version: 1, name: "t".into(), owner: owner_kp.public_key(), created_at: 1, nonce: [0u8; 16] };
+    let sid = genesis.server_id();
+    let st = state();
+    let conn = st.db.lock().unwrap();
+    members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+    let owner = owner_kp.public_key();
+    members::register_member(&conn, &owner, "Owner").unwrap();
+    let eid: u64 = conn.query_row("SELECT id FROM roles WHERE name='@everyone'", [], |r| Ok(r.get::<_, i64>(0)? as u64)).unwrap();
+    members::assign_role(&conn, &owner, eid).unwrap();
+    let general = channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
+    farder_server::event_ingest::save_genesis(&conn, &genesis).unwrap();
+    *st.log_state.lock().unwrap() = Some(farder_crypto::event_log_state::LogState::from_genesis(&genesis));
+    let now = t();
+    let submit = |who: &PublicKey, is_owner: bool, ev: &Event| ask(&conn, &st, who, is_owner, ServerRequest::SubmitEvent { event: ev.clone() });
+    let accepted = |r: &ServerResponse| matches!(r, ServerResponse::EventAccepted { .. });
+
+    // The owner authorizes a device and starts a session; the creator's app would sign the invite's record.
+    let da = Event::next(&owner_dev, owner.clone(), sid.clone(), None, 0, now, EventPayload::DeviceAuthorized { cert: DeviceCert::create(&owner_kp, &owner_dev.public_key(), now) });
+    assert!(accepted(&submit(&owner, true, &da)));
+    let ServerResponse::SessionCreated { session, code } = ask(&conn, &st, &owner, true, ServerRequest::CreateSession {
+        name: "friday".into(), end_mode: SessionEndMode::Manual, duration_secs: None, allow_sharing: true, max_uses: None,
+    }) else { panic!("create") };
+    let inv = Event::next(&owner_dev, owner.clone(), sid.clone(), Some(&da), da.core.lamport, now, EventPayload::InviteCreated { code_hash: invite_code_hash(&code), max_uses: 5, expires_at: now + 3600, requires_approval: false });
+    assert!(accepted(&submit(&owner, true, &inv)));
+    // An ordinary invite exists in the history too (the friend must not be able to use it).
+    let ServerResponse::InviteCreated { code: other_code } = ask(&conn, &st, &owner, true, ServerRequest::CreateInvite { max_uses: None, expires_in_secs: None, target_channel: None }) else { panic!() };
+    let other_inv = Event::next(&owner_dev, owner.clone(), sid.clone(), Some(&inv), inv.core.lamport, now, EventPayload::InviteCreated { code_hash: invite_code_hash(&other_code), max_uses: 5, expires_at: now + 3600, requires_approval: false });
+    assert!(accepted(&submit(&owner, true, &other_inv)));
+
+    // The friend signs in with the session invite (marked), then joins the signed history.
+    let (friend_kp, friend_dev) = (Keypair::generate(), Keypair::generate());
+    let friend = friend_kp.public_key();
+    auth::authenticate_new_member(&conn, &friend, "Friend", Some(&code), None, None).unwrap().expect("signs in");
+    let ServerResponse::InviteResolved { invite_event: Some(h) } = ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code: code.clone() }) else { panic!("the session invite resolves") };
+    assert_eq!(h, inv.hash());
+    // ...but not someone else's invite, or a made-up one.
+    assert_eq!(reason(&ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code: other_code.clone() })), "not available in a temporary session");
+    assert_eq!(reason(&ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code: "nonsense".into() })), "not available in a temporary session");
+    let fda = Event::next(&friend_dev, friend.clone(), sid.clone(), None, 0, now + 1, EventPayload::DeviceAuthorized { cert: DeviceCert::create(&friend_kp, &friend_dev.public_key(), now + 1) });
+    assert!(accepted(&submit(&friend, false, &fda)), "the guard accepts the session member's DeviceAuthorized");
+    let joined = Event::next(&friend_dev, friend.clone(), sid.clone(), Some(&fda), fda.core.lamport, now + 1, EventPayload::MemberJoined { member: friend.clone(), invite: h.clone() });
+    let r = submit(&friend, false, &joined);
+    assert!(accepted(&r), "the guard accepts the session member's MemberJoined: {r:?}");
+    assert!(st.log_state.lock().unwrap().as_ref().unwrap().is_member(&friend), "they are in the signed history");
+
+    // They post in the session channel, and are refused in another channel.
+    let post = |ch: u64, prev: &Event, n: &str| Event::next(&friend_dev, friend.clone(), sid.clone(), Some(prev), prev.core.lamport, now + 2, EventPayload::MessagePosted { channel_id: ch, content: n.into(), reply_to: None, attachments: vec![] });
+    let m1 = post(session.channel_id, &joined, "hello session");
+    let r = submit(&friend, false, &m1);
+    assert!(accepted(&r), "a post in the session channel is accepted: {r:?}");
+    let m2 = post(general, &m1, "hello general");
+    assert_eq!(reason(&submit(&friend, false, &m2)), "not available in a temporary session");
+    // Nor can they sign anything but joining and posting (here: another invite).
+    let sneaky = Event::next(&friend_dev, friend.clone(), sid.clone(), Some(&m1), m1.core.lamport, now + 2, EventPayload::InviteCreated { code_hash: invite_code_hash("x"), max_uses: 9, expires_at: now + 3600, requires_approval: false });
+    assert_eq!(reason(&submit(&friend, false, &sneaky)), "temporary members can only join and post messages");
+
+    // The session ends: refused from then on, though the signed history still lists them.
+    assert!(matches!(ask(&conn, &st, &owner, true, ServerRequest::EndSession { session_id: session.id }), ServerResponse::Ok));
+    assert!(st.log_state.lock().unwrap().as_ref().unwrap().is_member(&friend), "the history cannot remove them");
+    let m3 = post(session.channel_id, &m1, "after the end");
+    assert_eq!(reason(&submit(&friend, false, &m3)), ENDED);
+    assert_eq!(reason(&ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code })), ENDED);
 }
