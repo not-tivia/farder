@@ -88,14 +88,15 @@ impl BackupPlan {
 }
 
 /// The hook a read-only copy runs when it is promoted: it starts the jobs a writable host runs
-/// (retention, bots, widgets) and, if `--backup-dir` was given, the automatic backups.
-pub fn promoted_hook(state: &std::sync::Arc<ServerState>, retention_interval: u64, backup: Option<BackupPlan>) -> Box<dyn Fn() + Send + Sync> {
+/// (retention, bots, widgets, the session sweeper) and, if `--backup-dir` was given, the automatic backups.
+pub fn promoted_hook(state: &std::sync::Arc<ServerState>, retention_interval: u64, backup: Option<BackupPlan>, sessions: crate::sessions::SweepClock) -> Box<dyn Fn() + Send + Sync> {
     let weak = std::sync::Arc::downgrade(state);
     Box::new(move || {
         if let Some(st) = weak.upgrade() {
             let _ = crate::retention::spawn_retention_task(std::sync::Arc::clone(&st), retention_interval);
             let _ = crate::bots::spawn_bot_poll_task(std::sync::Arc::clone(&st));
-            let _ = crate::widgets::spawn_widget_sweeper(st);
+            let _ = crate::widgets::spawn_widget_sweeper(std::sync::Arc::clone(&st));
+            let _ = crate::sessions::spawn_sweeper(st, sessions);
             if let Some(plan) = &backup {
                 let _ = plan.start();
             }
@@ -327,7 +328,7 @@ mod tests {
         state.read_only.store(true, Ordering::SeqCst);
         *state.host_identity.lock().unwrap() = Some(host);
         *state.log_state.lock().unwrap() = Some(farder_crypto::event_log_state::LogState::from_genesis(&genesis));
-        *state.on_promoted.lock().unwrap() = Some(promoted_hook(&state, 3600, Some(plan)));
+        *state.on_promoted.lock().unwrap() = Some(promoted_hook(&state, 3600, Some(plan), crate::sessions::SweepClock::default()));
 
         // Read-only and never promoted: no backup.
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;

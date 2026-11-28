@@ -1004,7 +1004,7 @@ pub(crate) async fn main_loop(
 
 /// Close the connections of people a handler queued in `pending_closes`, AFTER their events have been
 /// broadcast (so `SessionEnded` is in their queue before they hear the connection close).
-fn close_queued_connections(state: &ServerState) {
+pub(crate) fn close_queued_connections(state: &ServerState) {
     let queued: Vec<[u8; 32]> = std::mem::take(&mut *state.pending_closes.lock().unwrap());
     let closers = state.closers.lock().unwrap();
     for pk in queued {

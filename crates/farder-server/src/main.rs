@@ -300,18 +300,20 @@ async fn main() -> Result<()> {
 
     // A read-only copy runs none of the background jobs that write (cleanup, bots, widgets), and SQLite
     // itself is told not to write, which is the guarantee: the copy cannot change.
-    let (_retention, _bot_poller, _widget_sweeper);
+    let (_retention, _bot_poller, _widget_sweeper, _session_sweeper);
     if read_only {
         state.db.lock().unwrap().pragma_update(None, "query_only", true)?;
         info!("READ-ONLY copy: history and members can be read; nothing can be sent or changed.");
         // If the owner promotes this copy (`PromoteToHost`), it starts the jobs a writable host runs.
-        *state.on_promoted.lock().unwrap() = Some(farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan));
+        *state.on_promoted.lock().unwrap() = Some(farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan, farder_server::sessions::SweepClock::default()));
         // The replica installs each pull by renaming a new file over this path: follow it without a restart.
         farder_server::copy_reload::spawn_copy_watcher(Arc::clone(&state), args.db.clone());
     } else {
         _retention = Some(retention::spawn_retention_task(Arc::clone(&state), args.retention_interval));
         _bot_poller = Some(farder_server::bots::spawn_bot_poll_task(Arc::clone(&state)));
         _widget_sweeper = Some(farder_server::widgets::spawn_widget_sweeper(Arc::clone(&state)));
+        // Only a writable host ends sessions (a read-only copy never does; promotion starts it).
+        _session_sweeper = Some(farder_server::sessions::spawn_sweeper(Arc::clone(&state), farder_server::sessions::SweepClock::default()));
     }
 
     // Promotion step 4: while this server is the host, ask the copies that announced themselves whether
