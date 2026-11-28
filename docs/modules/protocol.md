@@ -106,6 +106,10 @@ v1 and v2 surfaces are separate variants, never modes of one variant:
 | — | `AnnounceCopy { address }` → `Ok` / `Error` | the owner or an allowed replica (same permission as `SnapshotBegin`) tells the host where a read-only copy can be reached (`host:port`). Stored in `server_settings.known_copies`: newest first, de-duplicated, at most 8. It WRITES, so it is NOT in `ServerRequest::is_read_only()` (a read-only copy refuses it). A server that does not know it answers with an error: a replica logs that once and carries on. Appended last. |
 | — | `ClientFrame::GetHostTerm` / `ServerFrame::HostTerm { term }` | pre-auth (sent instead of `Authenticate`, like `GetInvitePreview`; the connection ends after the answer): the newest term the server holds, `None` = original host. A host asking its copies uses it, because it is not a member there. The term is owner-signed and relayable; the asker must verify it. Both appended last. |
 | — | `NotifyHostTerm { term }` → `Ok` / `Error` | any member tells a server a newer `HostTerm` exists, so a REPLACED host learns it and goes read-only. Accepted only if the term verifies against the current owner, names this server, is higher than the stored term (none = 0) and its `host_key` is NOT this server's own identity (that is a promotion: `PromoteToHost` only). Also answered by a read-only copy (listed in the read-only request set). Appended last. |
+| — | `CreateSession { name, end_mode: SessionEndMode, duration_secs, allow_sharing, max_uses }` → `SessionCreated { session, code }` | start a temporary session: makes a VOICE channel named after it (server-side, like `CreateChannel`, but outside the bulk-damage brake) and an invite (`allow_sharing` → no use limit, else `max_uses`, default 5). Needs `CREATE_INVITES`; at most 3 open sessions per creator; `Timed` needs `duration_secs` (60 s–24 h). Appended last. See `sessions.md`. |
+| — | `EndSession { session_id }` → `Ok` / `Error` | end a session now (its creator or the owner): members get `SessionEnded` and the server closes their connections, the channel is deleted, the invite revoked. |
+| — | `ListSessions` → `Sessions { sessions }` | the open sessions the caller can see (a temporary member sees only their own). |
+| — | `KeepSessionMember { member }` → `Ok` / `Error` | the session's creator or the owner clears a temporary member's mark: they are an ordinary member from then on, also after the session ends. |
 | — | `FetchMlsControl` / `MlsControl` | one channel's MLS control plane — the raw signed `Event` bytes for `MlsCommit`, `MlsWelcome`, `MlsLeafConfirmed` and `MlsGroupReset`, oldest-first. This is what a member uses to advance its group when *another* member commits: `FetchWelcomes` only serves Welcomes addressed to the caller, so without this surface a client can never obtain the incoming `MlsCommit` it must feed to `process_commit_checked`. Channel-scoped and gated on `READ_MESSAGES` (the same read gate as `FetchHistoryV2`). Same cursor contract as `Welcomes`: `next_accept_seq` + `more`. `MlsKeyPackagePublished` is deliberately absent — it has no channel and is already served by `FetchKeyPackages` |
 | — | `FetchDeviceCerts` / `DeviceCerts` | the device-lifecycle events for one identity — the raw signed `Event` bytes carrying `DeviceAuthorized` (one `DeviceCert` each) and, since sub-5, `DeviceRevoked` (one revoked `DeviceId` each), oldest-first and mixed. A client tells the two payloads apart by decoding each event's payload enum (no new wire shape). This is the production source of the receive-side leaf-binding gate's trust anchor (`verify_leaf_binding`), so a client must fetch the cert from HERE (the log) and **never** take one from the commit under validation. Public *within* the server by design (like `FetchKeyPackages`); membership gating still applies. Un-paginated like `FetchKeyPackages` — a cert-per-device set is tiny. A `DeviceRevoked` is matched through the identity's own device set (its `DeviceAuthorized` rows), so an owner-authored revocation is included too |
 
@@ -375,6 +379,8 @@ Every request receives exactly one response.
 | `Notice` | `text: String` | Invoker-only confirmation delivered on the request's own `request_id` — no broadcast, no message row. The `Ok`-but-say-something case (used by the `"reminder"` `RunCommand` kind, which deliberately posts nothing). |
 | `Event` | `event: EventInfo`, `my_rsvp: Option<String>` | Full event state in response to `GetEvent`. `my_rsvp` is requester-specific and never rides in the `EventUpdated` broadcast. |
 | `MyReminders` | `reminders: Vec<ReminderInfo>` | The caller's own pending reminders in response to `ListMyReminders`, soonest first. Owner-scoped in SQL — another member's reminder can never appear here. |
+| `SessionCreated` | `session: SessionInfo`, `code: String` | Answer to `CreateSession`: the session and the invite code that joins it. |
+| `Sessions` | `sessions: Vec<SessionInfo>` | Answer to `ListSessions`. |
 | `MlsControl` | `events: Vec<Vec<u8>>`, `next_accept_seq: u64`, `more: bool` | One channel's MLS control-plane events (raw signed `Event` bytes), oldest-first, in response to `FetchMlsControl`. `next_accept_seq` is the cursor for the next request's `since_accept_seq`; `more` says whether the server truncated the page. |
 | `DeviceCerts` | `events: Vec<Vec<u8>>` | One identity's device-lifecycle events — `DeviceAuthorized` and `DeviceRevoked` (raw signed `Event` bytes), oldest-first and mixed — in response to `FetchDeviceCerts`. Told apart by decoding each event's payload enum. |
 
@@ -461,6 +467,13 @@ These events fall into two categories in `bridge.rs`: some are re-emitted to the
 | `StreamCallIncoming` | `channel_id: u64`, `caller: PublicKey`, `caller_name: String` | A DM voice call is incoming. Currently a no-op in `bridge.rs` (no UI wired yet). |
 | `StreamCallEnded` | `channel_id: u64` | An incoming DM call ended or was declined. Currently a no-op in `bridge.rs`. |
 | `StreamKeyOffer` | `channel_id: u64`, `sender: PublicKey`, `session_id: [u8; 16]`, `kind: TrackKind`, `wrapped_key: Vec<u8>` | A peer is distributing their per-session E2EE media key, wrapped for this client. Routed to `VoiceController::on_stream_key_offer`. |
+
+### Session events (v2-only)
+
+| Variant | Fields | When the server sends it |
+|---|---|---|
+| `SessionUpdated` | `session: SessionInfo` | A session was made (sent to its creator). |
+| `SessionEnded` | `session_id: u64` | A session ended. Sent to its temporary members and its creator, just before the server closes the members' connections. |
 
 ### Widget events (polls, giveaways & events)
 
@@ -649,6 +662,11 @@ A channel record, used in create/update events and `ServerInfo`.
 | `permissions` | `u64` | Bitmask of granted permissions. |
 | `color` | `Option<String>` | Hex color string (e.g. `"#FF5500"`) or `None`. |
 | `position` | `u32` | Role hierarchy position; higher = more privileged. |
+
+### `SessionInfo` and `SessionEndMode`
+
+`SessionInfo { id, name, creator: PublicKey, channel_id, end_mode, ends_at: Option<u64>, allow_sharing, max_uses: Option<u32>, created_at }`.
+`SessionEndMode` is `Empty | Manual | Timed`. `ends_at` is set only for `Timed`. The invite code is NOT in it (only `SessionCreated` carries it).
 
 ### `MemberInfo`
 

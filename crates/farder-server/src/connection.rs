@@ -454,6 +454,14 @@ pub(crate) async fn handle_auxiliary_stream(
     if let Some(reason) = handlers::content_block_reason(state, member_key) {
         anyhow::bail!("auxiliary stream denied: {}", reason);
     }
+    // A temporary member has no uploads or downloads (default deny; docs/modules/sessions.md), and a
+    // member of an ended session has nothing at all.
+    if {
+        let conn = state.db.lock().unwrap();
+        crate::sessions::has_mark(&conn, member_key)
+    } {
+        anyhow::bail!("auxiliary stream denied: {}", crate::sessions::NOT_IN_SESSION);
+    }
     let data = read_frame(&mut recv).await?;
 
     // Try UploadRequest first
@@ -576,6 +584,10 @@ pub(crate) async fn authenticate(
         let conn_db = state.db.lock().unwrap();
         let existing = members::get_member(&conn_db, &public_key)?;
         if let Some(_member) = existing {
+            // A temporary member showing an invite: a normal one makes them ordinary again.
+            if let Some(code) = invite_code.as_deref() {
+                auth::apply_invite_to_temporary_member(&conn_db, &public_key, code)?;
+            }
             match auth::authenticate_existing_member(&conn_db, &public_key)? {
                 Ok(()) => Ok(()),
                 Err(reason) => Err(reason),
@@ -678,6 +690,17 @@ pub(crate) async fn authenticate(
     {
         let mut clients = state.clients.write().await;
         clients.insert(pk_bytes, event_tx);
+    }
+
+    // A temporary member's broadcasts are filtered to their session (`sessions::may_see_broadcast`).
+    {
+        let conn_db = state.db.lock().unwrap();
+        let scope = crate::sessions::member_session(&conn_db, &public_key).filter(|s| s.is_open()).map(|s| s.channel_id);
+        let mut map = state.session_scope.write().unwrap();
+        match scope {
+            Some(ch) => { map.insert(pk_bytes, ch); }
+            None => { map.remove(&pk_bytes); }
+        }
     }
 
     // Register the session token once, with the correct is_owner flag.
@@ -943,6 +966,9 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection)
     state.voice_connections.write().await.remove(&pk_bytes);
     cleanup_session(&state, &public_key, pk_bytes, &event_tx, &session_token).await;
 
+    // Close for real: the server ends a connection (an ended session's member) rather than leaving it to the app.
+    conn.close(0u32.into(), b"closed by the server");
+
     if let Err(e) = loop_result {
         warn!("client {} disconnected with error: {}", public_key, e);
     } else {
@@ -962,7 +988,40 @@ pub(crate) async fn main_loop(
     is_owner_at_connect: bool,
     send: &mut SendStream,
     recv: &mut RecvStream,
+    event_rx: mpsc::Receiver<ServerEvent>,
+) -> Result<()> {
+    // The server can close this connection (`close_connection`): register how, for as long as the loop runs.
+    let key = *member_key.as_bytes();
+    let (close_tx, close_rx) = mpsc::unbounded_channel::<()>();
+    state.closers.lock().unwrap().insert(key, close_tx.clone());
+    let result = request_loop(Arc::clone(&state), member_key, is_owner_at_connect, send, recv, event_rx, close_rx).await;
+    let mut closers = state.closers.lock().unwrap();
+    if closers.get(&key).is_some_and(|t| t.same_channel(&close_tx)) {
+        closers.remove(&key);
+    }
+    result
+}
+
+/// Close the connections of people a handler queued in `pending_closes`, AFTER their events have been
+/// broadcast (so `SessionEnded` is in their queue before they hear the connection close).
+fn close_queued_connections(state: &ServerState) {
+    let queued: Vec<[u8; 32]> = std::mem::take(&mut *state.pending_closes.lock().unwrap());
+    let closers = state.closers.lock().unwrap();
+    for pk in queued {
+        if let Some(tx) = closers.get(&pk) {
+            let _ = tx.send(());
+        }
+    }
+}
+
+async fn request_loop(
+    state: Arc<ServerState>,
+    member_key: PublicKey,
+    is_owner_at_connect: bool,
+    send: &mut SendStream,
+    recv: &mut RecvStream,
     mut event_rx: mpsc::Receiver<ServerEvent>,
+    mut close_rx: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let _ = is_owner_at_connect; // only the starting value: ownership is re-read for every request below
     loop {
@@ -982,8 +1041,31 @@ pub(crate) async fn main_loop(
 
                 match frame {
                     ClientFrame::Request { id, body } => {
+                        // The session gate (rules 1-3): an ended session's member is refused, a
+                        // temporary member keeps to the allowlist. Applies to the requests below that
+                        // never reach `handle_request` (Subscribe, FetchUrl, RunCommand) as well.
+                        let session_channel = {
+                            let conn = state.db.lock().unwrap();
+                            crate::sessions::gate_request(&conn, &member_key, &body)
+                        };
+                        let session_channel = match session_channel {
+                            Ok(c) => c,
+                            Err(reason) => {
+                                let response = ServerFrame::Response {
+                                    request_id: id,
+                                    body: ServerResponse::Error { reason },
+                                };
+                                send_server_frame(send, &response).await?;
+                                continue;
+                            }
+                        };
                         match body {
                             ServerRequest::Subscribe { channel_ids } => {
+                                // A temporary member may watch only their session's channel.
+                                let channel_ids: Vec<u64> = match session_channel {
+                                    Some(ch) => channel_ids.into_iter().filter(|c| *c == ch).collect(),
+                                    None => channel_ids,
+                                };
                                 if let Some(reason) = handlers::content_block_reason(&state, &member_key) {
                                     let response = ServerFrame::Response {
                                         request_id: id,
@@ -1580,6 +1662,8 @@ pub(crate) async fn main_loop(
                                         for broadcast in result.events {
                                             broadcast_event(&state, broadcast.target, broadcast.event).await;
                                         }
+                                        // Then close the connections the handler asked to close (a session ended).
+                                        close_queued_connections(&state);
 
                                         // Clean up orphaned files from disk
                                         for fid in &result.orphaned_file_ids {
@@ -1602,6 +1686,16 @@ pub(crate) async fn main_loop(
                         send_server_frame(send, &response).await?;
                     }
                 }
+            }
+
+            // The server closes this connection: hand over what is already queued (the
+            // `SessionEnded` event), let it arrive, and stop.
+            _ = close_rx.recv() => {
+                while let Ok(ev) = event_rx.try_recv() {
+                    send_server_frame(send, &ServerFrame::Event(ev)).await?;
+                }
+                flush_refusal(send).await;
+                return Ok(());
             }
 
             // Event branch
@@ -1648,6 +1742,14 @@ pub(crate) fn may_receive(state: &ServerState, pk: &[u8; 32], event: &ServerEven
         >= farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE
 }
 
+/// A temporary member is handed an event meant for everyone only when it is about their own session.
+fn session_allows(state: &ServerState, pk: &[u8; 32], event: &ServerEvent) -> bool {
+    match state.session_scope.read().unwrap().get(pk) {
+        Some(channel) => crate::sessions::may_see_broadcast(event, *channel),
+        None => true,
+    }
+}
+
 pub async fn broadcast_event(state: &ServerState, target: EventTarget, event: ServerEvent) {
     // Subscription revocation choke point. Filtering at Subscribe time only
     // covers admission; a member who subscribed legitimately and LATER lost
@@ -1665,7 +1767,7 @@ pub async fn broadcast_event(state: &ServerState, target: EventTarget, event: Se
         EventTarget::All => {
             let clients = state.clients.read().await;
             for (pk_bytes, sender) in clients.iter() {
-                if !may_receive(state, pk_bytes, &event) {
+                if !may_receive(state, pk_bytes, &event) || !session_allows(state, pk_bytes, &event) {
                     continue;
                 }
                 let _ = sender.try_send(event.clone());
@@ -1711,6 +1813,7 @@ pub async fn broadcast_event(state: &ServerState, target: EventTarget, event: Se
                 {
                     if crate::permissions::has(perms, perm_bit)
                         && may_receive(state, pk_bytes, &event)
+                        && session_allows(state, pk_bytes, &event)
                     {
                         let _ = sender.try_send(event.clone());
                     }

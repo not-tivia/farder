@@ -79,6 +79,10 @@ pub fn authenticate_new_member(
                     return Ok(Err("guest links are turned off on this server".to_string()));
                 }
                 crate::members::register_member(conn, public_key, display_name)?;
+                if let Some(sid) = info.session_id {
+                    // A session invite admits a temporary member (the mark is what the gate looks at).
+                    crate::sessions::set_member_session(conn, public_key, Some(sid))?;
+                }
                 if info.guest {
                     // The guest's session ends with the link (or in a day, whichever is first).
                     let end = info.expires_at.unwrap_or(crate::db::now() + crate::invites::GUEST_DEFAULT_SECS);
@@ -123,6 +127,20 @@ pub fn authenticate_new_member(
 // Existing-member authentication
 // ---------------------------------------------------------------------------
 
+/// A temporary member who presents an invite: a NORMAL invite makes them an ordinary member (the
+/// session mark is cleared), a session invite moves them to that session. Anyone without a mark is
+/// untouched (an ordinary member re-sending a code must not use it up). An invalid code changes
+/// nothing; the caller's next check then says why they are refused.
+pub fn apply_invite_to_temporary_member(conn: &Connection, public_key: &PublicKey, code: &str) -> Result<()> {
+    if !crate::sessions::has_mark(conn, public_key) {
+        return Ok(());
+    }
+    if let Ok(info) = crate::invites::use_invite(conn, code)? {
+        crate::sessions::set_member_session(conn, public_key, info.session_id)?;
+    }
+    Ok(())
+}
+
 /// Verify that an existing member is allowed to connect.
 ///
 /// Returns:
@@ -146,6 +164,12 @@ pub fn authenticate_existing_member(
                 if crate::db::now() >= end {
                     return Ok(Err("this guest link has expired".to_string()));
                 }
+            }
+            // A temporary member of a session that is over is refused, like an expired guest link.
+            if crate::sessions::has_mark(conn, public_key)
+                && !crate::sessions::member_session(conn, public_key).is_some_and(|s| s.is_open())
+            {
+                return Ok(Err(crate::sessions::ENDED.to_string()));
             }
             Ok(Ok(()))
         }

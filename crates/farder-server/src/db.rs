@@ -295,6 +295,31 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute("ALTER TABLE members ADD COLUMN guest_expires_at INTEGER NULL", [])?;
     }
 
+    // Temporary sessions (docs/modules/sessions.md): a session row, and a mark on the members and
+    // invites that belong to one (NULL = ordinary).
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS sessions (
+            id            INTEGER PRIMARY KEY AUTOINCREMENT,
+            name          TEXT    NOT NULL,
+            creator_pk    BLOB    NOT NULL,
+            channel_id    INTEGER NOT NULL,
+            end_mode      TEXT    NOT NULL,
+            ends_at       INTEGER NULL,
+            allow_sharing INTEGER NOT NULL DEFAULT 0,
+            max_uses      INTEGER NULL,
+            created_at    INTEGER NOT NULL,
+            ended_at      INTEGER NULL,
+            empty_since   INTEGER NULL
+        )",
+        [],
+    )?;
+    if !has_guest_col("invites", "session_id")? {
+        conn.execute("ALTER TABLE invites ADD COLUMN session_id INTEGER NULL", [])?;
+    }
+    if !has_guest_col("members", "session_id")? {
+        conn.execute("ALTER TABLE members ADD COLUMN session_id INTEGER NULL", [])?;
+    }
+
     // Members: add timeout_until + timeout_reason columns (Phase 2 moderation).
     let has_timeout_until: bool = {
         let mut stmt = conn.prepare("PRAGMA table_info(members)")?;

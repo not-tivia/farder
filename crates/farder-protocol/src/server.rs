@@ -295,6 +295,25 @@ pub struct RoleInfo {
     pub hoist: bool,
 }
 
+/// How a temporary session ends (docs/specs/2026-11-28-temporary-sessions-design.md).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub enum SessionEndMode { Empty, Manual, Timed }
+
+/// A temporary session: a voice channel plus an invite whose joiners are temporary members.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SessionInfo {
+    pub id: u64,
+    pub name: String,
+    pub creator: PublicKey,
+    pub channel_id: u64,
+    pub end_mode: SessionEndMode,
+    /// When a `Timed` session ends (unix seconds); `None` for the other modes.
+    pub ends_at: Option<u64>,
+    pub allow_sharing: bool,
+    pub max_uses: Option<u32>,
+    pub created_at: u64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 pub struct MemberInfo {
     pub public_key: PublicKey,
@@ -852,6 +871,15 @@ pub enum ServerRequest {
     /// this request answers with an error, which a replica must tolerate. Answered with `Ok` or
     /// `Error`. Appended last.
     AnnounceCopy { address: String },
+    /// Start a temporary session: a voice channel plus an invite. Needs CREATE_INVITES.
+    /// `duration_secs` is used by `Timed`; `max_uses` only when `allow_sharing` is off (default 5).
+    CreateSession { name: String, end_mode: SessionEndMode, duration_secs: Option<u64>, allow_sharing: bool, max_uses: Option<u32> },
+    /// End a session now (its creator or the owner).
+    EndSession { session_id: u64 },
+    /// The open sessions the caller can see.
+    ListSessions,
+    /// Make a temporary member an ordinary member (the session's creator or the owner).
+    KeepSessionMember { member: PublicKey },
 }
 
 impl ServerRequest {
@@ -1050,6 +1078,10 @@ pub enum ServerResponse {
     /// Answer to [`ServerRequest::GetPromotionInfo`]. `host_key` is hex of the server's 32-byte
     /// identity (`<data-dir>/server_id`); `head_event` is the newest event hash ("" for none).
     PromotionInfo { host_key: String, head_event: String, term: u64, read_only: bool },
+    /// Answer to [`ServerRequest::CreateSession`]: the session and the invite code that joins it.
+    SessionCreated { session: SessionInfo, code: String },
+    /// Answer to [`ServerRequest::ListSessions`].
+    Sessions { sessions: Vec<SessionInfo> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.
@@ -1224,6 +1256,10 @@ pub enum ServerEvent {
     /// A garble rule or consent changed. A bare pointer: clients re-ask
     /// `GetGarbleState` rather than trusting a server-shaped summary. v2-only.
     GarbleChanged { target: PublicKey },
+    /// A session was made or changed. v2-only.
+    SessionUpdated { session: SessionInfo },
+    /// A session ended: its members are signed out and refused from now on. v2-only.
+    SessionEnded { session_id: u64 },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1245,7 +1281,9 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         // they must be v2-only whatever they carry.
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
-        | ServerEvent::GarbleChanged { .. } => true,
+        | ServerEvent::GarbleChanged { .. }
+        | ServerEvent::SessionUpdated { .. }
+        | ServerEvent::SessionEnded { .. } => true,
 
         // Every shipped (v1) variant, listed rather than wildcarded. v1 clients
         // keep receiving exactly what they received before.

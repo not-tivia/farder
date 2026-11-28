@@ -142,6 +142,17 @@ pub struct ServerState {
     /// Run when a read-only copy becomes the host, to start the background jobs a copy does not run
     /// (set by `main`). `None` in tests.
     pub on_promoted: std::sync::Mutex<Option<Box<dyn Fn() + Send + Sync>>>,
+
+    /// Temporary members who are connected, with their session's channel: the broadcast filter reads
+    /// it so an event for "everyone" is not handed to them (see `sessions::may_see_broadcast`).
+    /// Filled when they sign in; cleared when their session ends or they are kept.
+    pub session_scope: StdRwLock<HashMap<[u8; 32], u64>>,
+    /// Connections the server closes (an ended session's members): one signal channel per live
+    /// connection, listened to by `connection::main_loop`.
+    pub closers: Mutex<HashMap<[u8; 32], mpsc::UnboundedSender<()>>>,
+    /// People whose connection must close once the events already queued for them are sent. A
+    /// handler (synchronous) adds them; `main_loop` signals them after it has broadcast.
+    pub pending_closes: Mutex<Vec<[u8; 32]>>,
 }
 
 /// Default waiting period for a recovery takeover: 72 hours.
@@ -182,6 +193,9 @@ impl ServerState {
             moved_to: std::sync::Mutex::new(None),
             host_identity: std::sync::Mutex::new(None),
             on_promoted: std::sync::Mutex::new(None),
+            session_scope: StdRwLock::new(HashMap::new()),
+            closers: Mutex::new(HashMap::new()),
+            pending_closes: Mutex::new(Vec::new()),
         }
     }
 
