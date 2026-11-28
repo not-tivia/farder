@@ -86,7 +86,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
   const [showTimeoutDialog, setShowTimeoutDialog] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
   const [showGarble, setShowGarble] = useState(false);
-  const { state: garbleState, loaded: garbleLoaded } = useGarbleState(serverId);
+  const { state: garbleState } = useGarbleState(serverId);
   const autoplay = useAutoplaySettings();
   const [error, setError] = useState<string | null>(null);
   const [isSubscribed, setIsSubscribed] = useState<boolean>(false);
@@ -343,10 +343,8 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
 
   return (
     <>
-      {/* The menu is hidden (not absent, so it keeps its measured place) until the garble state is in: the Garble
-          row is added ABOVE Timeout / Kick / Ban, and a click aimed at Kick used to land on Timeout as the rows moved. */}
       {!dialogOpen && (
-      <div ref={ref} style={{ ...menuStyle, ...menuPosStyle, visibility: garbleLoaded ? undefined : "hidden" }}>
+      <div ref={ref} style={{ ...menuStyle, ...menuPosStyle }}>
         {cleaned.map((row, i) => {
           if (row.kind === "separator") {
             return <div key={`sep-${i}`} style={separatorStyle} />;

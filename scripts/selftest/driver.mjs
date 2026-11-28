@@ -2637,6 +2637,21 @@ async function everyday() {
     await closeDialogs(A);
     await B.page.locator(".channel-item", { hasText: chName }).first().waitFor({ timeout: 20000 });
   });
+  await check("in the NEW channel, B posts a line and A sees it; A deletes a line of its own there and B sees it go", async () => {
+    await B.page.locator(".channel-item", { hasText: chName }).first().click();
+    await A.page.locator(".channel-item", { hasText: chName }).first().click();
+    await sendText(B, `${t} in the new channel`);
+    await seesText(A, `${t} in the new channel`, 30000);
+    await sendText(A, `${t} A deletes this`);
+    await seesText(B, `${t} A deletes this`, 30000);
+    await msgOf(A, `${t} A deletes this`).click({ button: "right" });
+    await A.page.getByText("Delete Message", { exact: true }).click();
+    const t0 = Date.now();
+    while (Date.now() - t0 < 20000 && (await B.page.getByText(`${t} A deletes this`).count()) > 0) await new Promise((r) => setTimeout(r, 500));
+    if (await B.page.getByText(`${t} A deletes this`).count()) throw new Error("the deleted line is still on B's screen");
+    if (process.env.KEEP_CHANNEL) fs.writeFileSync(process.env.KEEP_CHANNEL, chName);
+  });
+  if (process.env.KEEP_CHANNEL) { await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {}); return; }
   const renamed = chName + "-x";
   await check("A renames it (right-click > Edit Channel > Save Changes); B sees the new name", async () => {
     await A.page.locator(".channel-item", { hasText: chName }).first().click({ button: "right" });
@@ -2677,10 +2692,22 @@ async function moderation() {
   A.page.on("dialog", (d) => { void d.accept(); });
   const bobOnA = () => A.page.locator(".member-item", { hasText: "Bob" });
   const gone = async (loc, ms) => { const t0 = Date.now(); while (Date.now() - t0 < ms) { if ((await loc.count()) === 0) return true; await new Promise((r) => setTimeout(r, 500)); } return false; };
+  const trace = [];
+  A.page.on("dialog", (d) => trace.push(`dialog: ${d.message()}`));
   const memberMenu = async (label) => {
     await bobOnA().first().click({ button: "right" });
-    await new Promise((r) => setTimeout(r, 500)); // a person reads the menu before clicking
+    const t0 = Date.now();
+    const rows = () => A.page.evaluate(() => [...document.querySelectorAll("button")].filter((e) => /^(Timeout…|Kick|Ban|Garble…)$/.test(e.textContent.trim())).map((e) => { const b = e.getBoundingClientRect(); return `${e.textContent.trim()}@${Math.round(b.y)}${getComputedStyle(e).visibility === "hidden" ? "h" : ""}`; }).join(" ")).catch(() => "?");
+    let last = "";
+    const watch = (async () => { while (Date.now() - t0 < 2500) { const r = await rows(); if (r !== last) { trace.push(`${Date.now() - t0}ms ${r}`); last = r; } await new Promise((x) => setTimeout(x, 25)); } })();
+    // Wait until the menu has stopped changing (its Garble row arrives a moment after it opens; a person never
+    // sees the in-between frame, but the test robot would read a position from it and click a stale spot).
+    let prev = "", same = 0;
+    for (let i = 0; i < 80 && same < 3; i++) { const r = await rows(); same = r === prev && !r.includes("h") ? same + 1 : 0; prev = r; await new Promise((x) => setTimeout(x, 25)); }
     await A.page.getByText(label, { exact: true }).first().click();
+    trace.push(`${Date.now() - t0}ms clicked ${label}`);
+    await watch;
+    if (process.env.MENU_TRACE) console.log("MENU TRACE " + label + ": " + trace.splice(0).join(" | "));
   };
   const notice = async (verb) => {
     const h = B.page.getByText(new RegExp(`You were ${verb} from`));
