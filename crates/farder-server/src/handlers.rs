@@ -176,6 +176,25 @@ pub fn check_run_command_channel_auth(
     Ok(None)
 }
 
+/// A temporary member is told about their own channel only: no other channels, categories or roles,
+/// and a member count of the people they can see. Everyone else gets what they asked for.
+fn narrow_info_for_session(
+    conn: &Connection,
+    member: &PublicKey,
+    channels_list: Vec<ChannelInfo>,
+    categories: Vec<farder_protocol::server::CategoryInfo>,
+    roles: Vec<RoleInfo>,
+    member_count: u32,
+) -> Result<(Vec<ChannelInfo>, Vec<farder_protocol::server::CategoryInfo>, Vec<RoleInfo>, u32)> {
+    match crate::sessions::member_session(conn, member) {
+        Some(s) => {
+            let people = crate::sessions::visible_people(conn, &s)?.len() as u32;
+            Ok((channels_list.into_iter().filter(|c| c.id == s.channel_id).collect(), Vec::new(), Vec::new(), people))
+        }
+        None => Ok((channels_list, categories, roles, member_count)),
+    }
+}
+
 /// Server-level permissions only (no channel/category overrides).
 pub fn resolve_member_server_perms(
     conn: &Connection,
@@ -200,7 +219,20 @@ pub fn resolve_member_server_perms(
         channel_overrides: vec![],
         is_owner,
     };
-    Ok(cap_guest(conn, member, permissions::resolve(ctx)))
+    Ok(cap_session(conn, member, None, cap_guest(conn, member, permissions::resolve(ctx))))
+}
+
+/// A temporary session member holds `SESSION_ALLOWED` in their session's channel and NOTHING anywhere
+/// else (not even what @everyone gives), whatever roles or overrides say. A member of a session that
+/// is over holds nothing. Everyone else passes through untouched.
+fn cap_session(conn: &Connection, member: &PublicKey, channel_id: Option<u64>, perms: u64) -> u64 {
+    if !crate::sessions::has_mark(conn, member) {
+        return perms;
+    }
+    match crate::sessions::member_session(conn, member).filter(|s| s.is_open()) {
+        Some(s) if channel_id == Some(s.channel_id) => crate::sessions::SESSION_ALLOWED,
+        _ => 0,
+    }
 }
 
 /// A guest (browser-link joiner) never holds more than `GUEST_ALLOWED`, whatever roles or
@@ -270,7 +302,7 @@ fn resolve_member_perms(
         is_owner,
     };
 
-    Ok(cap_guest(conn, member, permissions::resolve(ctx)))
+    Ok(cap_session(conn, member, Some(channel_id), cap_guest(conn, member, permissions::resolve(ctx))))
 }
 
 fn resolve_base_perms(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<u64> {
@@ -289,7 +321,7 @@ fn resolve_base_perms(conn: &Connection, member: &PublicKey, is_owner: bool) -> 
     for rp in &role_perms {
         base |= rp;
     }
-    Ok(cap_guest(conn, member, base))
+    Ok(cap_session(conn, member, None, cap_guest(conn, member, base)))
 }
 
 fn require_base_perm(
@@ -697,6 +729,11 @@ fn handle_request_dispatch(
     storage_dir: &str,
     state: &Arc<ServerState>,
 ) -> Result<HandleResult> {
+    // The session gate (docs/modules/sessions.md, rules 1-3): a member of an ended session is refused
+    // ("this session has ended"), a temporary member keeps to the allowlist in `sessions::classify`.
+    if let Err(reason) = crate::sessions::gate_request(conn, member, &request) {
+        return err(&reason);
+    }
     // A read-only copy answers reads and refuses everything else, with a plain reason.
     if state.is_read_only() && !is_read_only_request(&request) {
         if let Some(moved) = state.moved_to.lock().unwrap().as_ref() {
@@ -1562,11 +1599,14 @@ fn handle_request_inner(
                 let guard = state.log_state.lock().unwrap();
                 guard.as_ref().map(|ls| ls.is_member(member)).unwrap_or(true) // legacy: full info
             };
-            let (mut channels_list, categories_list, roles_list) = if is_member {
+            let (channels_list, categories_list, roles_list) = if is_member {
                 (channels::list_channels(conn)?, channels::list_categories(conn)?, members::list_roles(conn)?)
             } else {
                 (Vec::new(), Vec::new(), Vec::new())
             };
+            let (channels_list, categories_list, roles_list, member_count) =
+                narrow_info_for_session(conn, member, channels_list, categories_list, roles_list, member_count)?;
+            let mut channels_list = channels_list;
             // The V1 surface omits every channel that is not DEFINITELY plaintext,
             // for EVERY caller — not just un-negotiated ones (spec M2). `ChannelInfo`
             // has no class field, so a client that received a sealed channel here
@@ -1624,6 +1664,8 @@ fn handle_request_inner(
             } else {
                 (Vec::new(), Vec::new(), Vec::new())
             };
+            let (channels_list, categories_list, roles_list, member_count) =
+                narrow_info_for_session(conn, member, channels_list, categories_list, roles_list, member_count)?;
             // The class comes from the same resolver every write gate consults,
             // so what a client is told matches what the server will enforce.
             // `Unresolvable` reports `E2ee`: the fail-closed direction, since a
@@ -1753,6 +1795,11 @@ fn handle_request_inner(
                 if let Some(ls) = guard.as_ref() {
                     all_members.retain(|m| m.is_bot || ls.is_member(&m.public_key));
                 }
+            }
+            // A temporary member sees only the people in their session.
+            if let Some(session) = crate::sessions::member_session(conn, member) {
+                let visible = crate::sessions::visible_people(conn, &session)?;
+                all_members.retain(|m| visible.contains(&m.public_key));
             }
             let now_ms = current_unix_ms();
             let presences = state.presences.read().unwrap();
@@ -2579,6 +2626,13 @@ fn handle_request_inner(
                 Some(x) => x,
                 None => return err("must call JoinStream before OfferStreamKey"),
             };
+            // A temporary member may hand keys only to the people in their session's voice channel.
+            if crate::sessions::has_mark(conn, member) {
+                let in_voice = channels::get_voice_participants(conn, channel_id)?;
+                if wrapped_keys.iter().any(|(pk, _)| !in_voice.iter().any(|(v, _)| v == pk)) {
+                    return err(crate::sessions::NOT_IN_SESSION);
+                }
+            }
 
             let events: Vec<BroadcastEvent> = wrapped_keys.into_iter()
                 .map(|(peer_pk, wrapped_key)| BroadcastEvent {
@@ -2755,6 +2809,118 @@ fn handle_request_inner(
                 Err(reason) => err(&reason),
             }
         }
+        // ----------------------------------------------------------------
+        // Temporary sessions (docs/modules/sessions.md)
+        // ----------------------------------------------------------------
+        ServerRequest::CreateSession { name, end_mode, duration_secs, allow_sharing, max_uses } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::CREATE_INVITES, "CREATE_INVITES")? {
+                return Ok(denied);
+            }
+            // Made like `CreateChannel` (the same `channels::create_channel`) but NOT through the brake:
+            // making a session destroys nothing.
+            let (session, code) = match crate::sessions::create(conn, member, &name, end_mode, duration_secs, allow_sharing, max_uses)? {
+                Ok(x) => x,
+                Err(reason) => return err(&reason),
+            };
+            let channel = channels::get_channel(conn, session.channel_id)?
+                .ok_or_else(|| anyhow::anyhow!("session channel vanished after creation"))?;
+            let mut events = vec![
+                BroadcastEvent { target: EventTarget::All, event: ServerEvent::ChannelCreated { channel } },
+                BroadcastEvent {
+                    target: EventTarget::Members(vec![member.clone()]),
+                    event: ServerEvent::SessionUpdated { session: session.info() },
+                },
+            ];
+            if let Some(a) = audit_emit(conn, member, None, "session_created", json!({
+                "session_id": session.id, "channel_id": session.channel_id, "name": session.name,
+            })) {
+                events.push(a);
+            }
+            ok_with(ServerResponse::SessionCreated { session: session.info(), code }, events)
+        }
+
+        ServerRequest::EndSession { session_id } => {
+            let Some(session) = crate::sessions::get(conn, session_id)? else {
+                return err("that session does not exist");
+            };
+            if !crate::sessions::can_manage(&session, member, is_owner) {
+                return err("only the person who started this session, or the owner, can end it");
+            }
+            // Not through the brake either: ending a session is how it is meant to finish.
+            let Some(ended) = crate::sessions::end(conn, session_id)? else {
+                return err("that session has already ended");
+            };
+            // The people who were in the voice channel leave it; their media streams stop.
+            let mut events = vec![BroadcastEvent {
+                target: EventTarget::Members(ended.members.iter().cloned().chain(std::iter::once(ended.session.creator.clone())).collect()),
+                event: ServerEvent::SessionEnded { session_id },
+            }];
+            for (pk, chans) in &ended.left_voice {
+                for ch in chans {
+                    events.push(BroadcastEvent {
+                        target: EventTarget::All,
+                        event: ServerEvent::MediaLeft { channel_id: *ch, public_key: pk.clone() },
+                    });
+                }
+            }
+            {
+                let mut media = state.media.channels.write().unwrap();
+                if let Some(stream_state) = media.remove(&ended.session.channel_id) {
+                    for sid in stream_state.sessions.keys() {
+                        events.push(BroadcastEvent {
+                            target: EventTarget::All,
+                            event: ServerEvent::StreamLeft { channel_id: ended.session.channel_id, session_id: *sid },
+                        });
+                    }
+                }
+            }
+            events.push(BroadcastEvent {
+                target: EventTarget::All,
+                event: ServerEvent::ChannelDeleted { channel_id: ended.session.channel_id },
+            });
+            // Rule 1: the server closes their connections itself (after the events above are sent).
+            {
+                let mut scope = state.session_scope.write().unwrap();
+                let mut closes = state.pending_closes.lock().unwrap();
+                for pk in &ended.members {
+                    scope.remove(pk.as_bytes());
+                    closes.push(*pk.as_bytes());
+                }
+            }
+            if let Some(a) = audit_emit(conn, member, None, "session_ended", json!({
+                "session_id": session_id, "members": ended.members.len(),
+            })) {
+                events.push(a);
+            }
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::ListSessions => {
+            let open = crate::sessions::list_open(conn)?;
+            // A temporary member sees only their own session.
+            let sessions = match crate::sessions::member_session(conn, member) {
+                Some(mine) => open.into_iter().filter(|s| s.id == mine.id).map(|s| s.info()).collect(),
+                None => open.into_iter().map(|s| s.info()).collect(),
+            };
+            ok(ServerResponse::Sessions { sessions })
+        }
+
+        ServerRequest::KeepSessionMember { member: target } => {
+            let Some(session) = crate::sessions::member_session(conn, &target) else {
+                return err("that person is not a temporary member");
+            };
+            if !crate::sessions::can_manage(&session, member, is_owner) {
+                return err("only the person who started this session, or the owner, can keep its members");
+            }
+            crate::sessions::set_member_session(conn, &target, None)?;
+            state.session_scope.write().unwrap().remove(target.as_bytes());
+            let mut events = Vec::new();
+            if let Some(a) = audit_emit(conn, member, Some(&target), "session_member_kept", json!({ "session_id": session.id })) {
+                events.push(a);
+            }
+            ok_with(ServerResponse::Ok, events)
+        }
+
         ServerRequest::AnnounceCopy { address } => {
             if !is_owner && !members::is_replica(conn, member) {
                 return err("only the owner (or a replica the owner allowed) can announce a copy");
@@ -2837,6 +3003,18 @@ fn handle_request_inner(
                 let kind = crate::event_ingest::payload_type(&event.core.payload);
                 if !matches!(kind, "DeviceAuthorized" | "MemberJoined" | "MessagePosted") {
                     return err("guests can only join and post messages");
+                }
+            }
+            // A temporary session member is held to the same: join, and post in the session's channel only.
+            for who in [member, &event.core.author] {
+                if let Some(session) = crate::sessions::member_session(conn, who) {
+                    let kind = crate::event_ingest::payload_type(&event.core.payload);
+                    if !matches!(kind, "DeviceAuthorized" | "MemberJoined" | "MessagePosted") {
+                        return err("temporary members can only join and post messages");
+                    }
+                    if kind == "MessagePosted" && payload_channel(&event.core.payload) != Some(session.channel_id) {
+                        return err(crate::sessions::NOT_IN_SESSION);
+                    }
                 }
             }
 
@@ -10615,6 +10793,10 @@ mod tests {
                 | ServerRequest::GetPromotionInfo
                 | ServerRequest::NotifyHostTerm { .. }
                 | ServerRequest::AnnounceCopy { .. }
+                | ServerRequest::CreateSession { .. }
+                | ServerRequest::EndSession { .. }
+                | ServerRequest::ListSessions
+                | ServerRequest::KeepSessionMember { .. }
                 | ServerRequest::ReportMessage { .. }
                 | ServerRequest::ListReports { .. }
                 | ServerRequest::ResolveReport { .. }

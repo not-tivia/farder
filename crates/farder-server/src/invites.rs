@@ -27,6 +27,8 @@ pub struct InviteInfo {
     pub guest: bool,
     /// When the invite stops working (unix seconds), if it has an expiry.
     pub expires_at: Option<u64>,
+    /// The temporary session this invite joins, if it is a session invite.
+    pub session_id: Option<u64>,
 }
 
 // ---------------------------------------------------------------------------
@@ -94,7 +96,7 @@ pub fn create_guest_invite(
 pub fn validate_invite(conn: &Connection, code: &str) -> Result<Result<InviteInfo, String>> {
     let row = conn
         .query_row(
-            "SELECT code, max_uses, use_count, expires_at, target_channel, guest \
+            "SELECT code, max_uses, use_count, expires_at, target_channel, guest, session_id \
              FROM invites WHERE code = ?1",
             params![code],
             |row| {
@@ -104,12 +106,13 @@ pub fn validate_invite(conn: &Connection, code: &str) -> Result<Result<InviteInf
                 let expires_at: Option<i64> = row.get(3)?;
                 let target_channel: Option<i64> = row.get(4)?;
                 let guest: i64 = row.get(5)?;
-                Ok((code, max_uses, use_count, expires_at, target_channel, guest != 0))
+                let session_id: Option<i64> = row.get(6)?;
+                Ok((code, max_uses, use_count, expires_at, target_channel, guest != 0, session_id))
             },
         )
         .optional()?;
 
-    let (code, max_uses, use_count, expires_at, target_channel, guest) = match row {
+    let (code, max_uses, use_count, expires_at, target_channel, guest, session_id) = match row {
         None => return Ok(Err("invite not found".to_string())),
         Some(r) => r,
     };
@@ -133,6 +136,7 @@ pub fn validate_invite(conn: &Connection, code: &str) -> Result<Result<InviteInf
         target_channel: target_channel.map(|v| v as u64),
         guest,
         expires_at: expires_at.map(|v| v as u64),
+        session_id: session_id.map(|v| v as u64),
     }))
 }
 

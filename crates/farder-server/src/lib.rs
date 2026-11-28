@@ -2,6 +2,7 @@ pub mod attachments;
 pub mod backup;
 pub mod brake;
 pub mod snapshot;
+pub mod sessions;
 pub mod commands;
 pub mod copy_reload;
 pub mod webhooks;

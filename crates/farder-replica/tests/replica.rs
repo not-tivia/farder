@@ -94,7 +94,8 @@ async fn a_replica_is_refused_until_allowed_then_pulls_a_verified_copy_of_the_re
     // A damaged copy is rejected by the check (and a pull would have kept the old good one).
     let bad = work.path().join("bad.db");
     let mut bytes = std::fs::read(out.join("latest.db")).unwrap();
-    for i in 0..64 { let at = bytes.len() / 2 + i; bytes[at] ^= 0xFF; }
+    // Damage the start of every page after the header, so the damage cannot fall only into unused space.
+    for page in (4096..bytes.len().saturating_sub(64)).step_by(4096) { for i in 0..64 { bytes[page + i] ^= 0xFF; } }
     std::fs::write(&bad, &bytes).unwrap();
     assert!(verify_copy(&bad, bytes.len() as u64, "x").is_err(), "a corrupted copy must not verify");
     std::fs::write(&bad, b"not a database at all").unwrap();

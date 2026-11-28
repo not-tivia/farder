@@ -13,6 +13,7 @@ module relevant to what you're touching. New docs use
 
 ## Server (`crates/farder-server/`)
 - [`server-handlers.md`](server-handlers.md) — request dispatch, per-request permissions + DB effects + event broadcasts.
+- [`sessions.md`](sessions.md) — temporary sessions (server side, step 1): the gate, the scoping, create / end / keep.
 - [`server-connection.md`](server-connection.md) — QUIC connection lifecycle, broadcast, voice media relay, DB schema.
 - [`server-permissions.md`](server-permissions.md) — auth + the permission model (flags, role resolution, overrides).
 - [`server-widgets.md`](server-widgets.md) — interactive message widgets and the shared sweeper: polls, giveaways, RSVP event cards, personal reminders (`polls.rs`, `giveaways.rs`, `channel_events.rs`, `reminders.rs`, `widgets.rs`).
