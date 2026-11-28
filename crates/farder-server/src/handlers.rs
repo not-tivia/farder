@@ -2850,49 +2850,33 @@ fn handle_request_inner(
             let Some(ended) = crate::sessions::end(conn, session_id)? else {
                 return err("that session has already ended");
             };
-            // The people who were in the voice channel leave it; their media streams stop.
-            let mut events = vec![BroadcastEvent {
-                target: EventTarget::Members(ended.members.iter().cloned().chain(std::iter::once(ended.session.creator.clone())).collect()),
-                event: ServerEvent::SessionEnded { session_id },
-            }];
-            for (pk, chans) in &ended.left_voice {
-                for ch in chans {
-                    events.push(BroadcastEvent {
-                        target: EventTarget::All,
-                        event: ServerEvent::MediaLeft { channel_id: *ch, public_key: pk.clone() },
-                    });
-                }
-            }
-            {
-                let mut media = state.media.channels.write().unwrap();
-                if let Some(stream_state) = media.remove(&ended.session.channel_id) {
-                    for sid in stream_state.sessions.keys() {
-                        events.push(BroadcastEvent {
-                            target: EventTarget::All,
-                            event: ServerEvent::StreamLeft { channel_id: ended.session.channel_id, session_id: *sid },
-                        });
-                    }
-                }
-            }
-            events.push(BroadcastEvent {
-                target: EventTarget::All,
-                event: ServerEvent::ChannelDeleted { channel_id: ended.session.channel_id },
-            });
-            // Rule 1: the server closes their connections itself (after the events above are sent).
-            {
-                let mut scope = state.session_scope.write().unwrap();
-                let mut closes = state.pending_closes.lock().unwrap();
-                for pk in &ended.members {
-                    scope.remove(pk.as_bytes());
-                    closes.push(*pk.as_bytes());
-                }
-            }
+            // Told, out of voice, streams stopped, connections queued to close: shared with the sweeper.
+            let mut events = crate::sessions::end_events(state, &ended);
             if let Some(a) = audit_emit(conn, member, None, "session_ended", json!({
                 "session_id": session_id, "members": ended.members.len(),
             })) {
                 events.push(a);
             }
             ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::ExtendSession { session_id } => {
+            let Some(session) = crate::sessions::get(conn, session_id)? else {
+                return err("that session does not exist");
+            };
+            let in_it = crate::sessions::member_session(conn, member).is_some_and(|s| s.id == session_id);
+            if !(is_owner || in_it || &session.creator == member) {
+                return err("only people in this session, or the owner, can add time");
+            }
+            let session = match crate::sessions::extend(conn, session_id, crate::db::now())? {
+                Ok(s) => s,
+                Err(reason) => return err(&reason),
+            };
+            let to = crate::sessions::marked_members(conn, session_id)?.into_iter().chain(std::iter::once(session.creator.clone())).collect();
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent {
+                target: EventTarget::Members(to),
+                event: ServerEvent::SessionUpdated { session: session.info() },
+            }])
         }
 
         ServerRequest::ListSessions => {
@@ -10797,6 +10781,7 @@ mod tests {
                 | ServerRequest::EndSession { .. }
                 | ServerRequest::ListSessions
                 | ServerRequest::KeepSessionMember { .. }
+                | ServerRequest::ExtendSession { .. }
                 | ServerRequest::ReportMessage { .. }
                 | ServerRequest::ListReports { .. }
                 | ServerRequest::ResolveReport { .. }
