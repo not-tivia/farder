@@ -3710,3 +3710,5 @@ body {
 .chat-notices:empty { display: none; }
 .recovery-banner { text-align: center; pointer-events: none; padding: 6px 12px; border-radius: 6px; background: var(--xp-e2ee-error-soft); color: var(--xp-text-normal); border: 1px solid var(--xp-e2ee-error); font-size: var(--xp-font-size-small); box-shadow: 0 2px 6px rgba(0,0,0,0.3); }
 .recovery-banner.nudge { background: var(--xp-panel-bg); border-color: var(--xp-border); }
+.session-banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 6px 12px; border-radius: 6px; background: var(--xp-panel-bg); color: var(--xp-text-normal); border: 1px solid var(--xp-border); font-size: var(--xp-font-size-small); }
+.session-banner .session-banner-note { color: var(--xp-text-muted); }

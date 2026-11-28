@@ -46,3 +46,4 @@ set_data_saver_embeds: legacy setting, kept readable for the migration only
 # and useful, NOT because the gap is fine.
 list_servers: redundant -- it returns the CONNECTED servers, which the frontend already holds in its own state
 save_temp_audio: no caller since the voice-message recorder saves its own file
+keep_session_member: temporary sessions step 3 in progress; the member list does not yet say who is temporary (MemberInfo.session_id comes after #52), so there is no "Keep" menu item to call it yet

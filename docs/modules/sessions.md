@@ -75,3 +75,17 @@ Broadcasts: an event addressed to **everyone** (`EventTarget::All`, `PermissionH
 - Not exercised: joining through the signed history (`SubmitEvent` `MemberJoined` with an invite proof) on a server in log mode. The real-connection test uses a server without a signed history. A session invite is not recorded in the signed history by the server; whoever builds the app step must sign it as the owner does for ordinary invites.
 - A member who joins on a log-mode server can only be read from the signed history's member list afterwards (rule 1: the server cannot sign a `MemberRemoved` for the owner), so the gate is the only thing that holds them out.
 - Temporary members get no live `MemberJoined`/presence events; they re-ask `GetMembers`.
+
+## App side (step 3, IN PROGRESS, not yet verified end to end)
+
+- Invite dialog > **Start a session** (`SessionStartSection.tsx`): name; it ends when everyone has left voice / only when I
+  end it / after 30 min to 6 h; "friends can bring friends" or a number of people. Shows the link to copy.
+- The session's voice channel is marked "session" in the channel list; clicking it joins the call AND opens its chat
+  (the server accepts text in a voice channel). A temporary member's only channel opens by itself.
+- `SessionBanner.tsx` in that chat: name, how it ends (a live countdown when timed), "Not encrypted: the server can read
+  this channel", **End session** for its creator or the owner. Styled by `.session-banner` in every theme.
+- When a session ends, a temporary member sees "The session in <server> has ended" (the kicked-notice dialog,
+  `SESSION_ENDED_FOR_ME`) and the server leaves their list.
+- Not yet: **+10 min** (needs `ExtendSession`, step 2), the clock badge and **Keep** in the member list (needs a
+  `session_id` on `MemberInfo`), the link for temporary members when sharing is on (needs the code in `SessionInfo`),
+  and a Windows selftest that runs a whole session.

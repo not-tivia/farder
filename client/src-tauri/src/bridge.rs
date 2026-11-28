@@ -277,6 +277,11 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:mls_control_event", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "event_hash": event_hash, "payload_type": payload_type })),
         ServerEvent::ChannelCreatedV2 { channel } =>
             app.emit("server:channel_created_v2", serde_json::json!({ "server_id": sid, "channel": channel })),
+        // Temporary sessions (docs/modules/sessions.md): a session was made or changed, or ended.
+        ServerEvent::SessionUpdated { session } =>
+            app.emit("server:session_updated", serde_json::json!({ "server_id": sid, "session": session })),
+        ServerEvent::SessionEnded { session_id } =>
+            app.emit("server:session_ended", serde_json::json!({ "server_id": sid, "session_id": session_id })),
         _ => Ok(()),
     };
 }

@@ -585,6 +585,52 @@ export async function createInvite(serverId: string, logServerId: string | null,
   return invoke<InviteResult>("create_invite", { serverId, logServerId, maxUses: maxUses ?? null, requiresApproval: requiresApproval ?? false });
 }
 
+// ---------------------------------------------------------------------------
+// Temporary sessions (docs/modules/sessions.md)
+// ---------------------------------------------------------------------------
+
+export type SessionEndMode = "Empty" | "Manual" | "Timed";
+
+/** A temporary session: its voice channel and how it ends. `creator` is a public key as the server sends it. */
+export interface SessionInfo {
+  id: number;
+  name: string;
+  creator: { bytes: number[] };
+  channel_id: number;
+  end_mode: SessionEndMode;
+  ends_at: number | null;
+  allow_sharing: boolean;
+  max_uses: number | null;
+  created_at: number;
+}
+
+export interface SessionCreatedResult {
+  session: SessionInfo;
+  code: string;
+  link: string;
+  deep_link: string;
+}
+
+/** Start a session. `endMode`: "empty" (when everyone has left voice), "manual" (when I end it), "timed". */
+export async function createSession(
+  serverId: string, logServerId: string | null, name: string, endMode: "empty" | "manual" | "timed",
+  durationSecs: number | null, allowSharing: boolean, maxUses: number | null,
+): Promise<SessionCreatedResult> {
+  return invoke<SessionCreatedResult>("create_session", { serverId, logServerId, name, endMode, durationSecs, allowSharing, maxUses });
+}
+
+export async function listSessions(serverId: string): Promise<SessionInfo[]> {
+  return invoke<SessionInfo[]>("list_sessions", { serverId });
+}
+
+export async function endSession(serverId: string, sessionId: number): Promise<void> {
+  return invoke<void>("end_session", { serverId, sessionId });
+}
+
+export async function keepSessionMember(serverId: string, memberKey: string): Promise<void> {
+  return invoke<void>("keep_session_member", { serverId, memberKey });
+}
+
 /** Whether guest links (browser joins, no install) are turned on for this server. */
 export async function getGuestLinks(serverId: string): Promise<boolean> {
   return invoke<boolean>("get_guest_links", { serverId });

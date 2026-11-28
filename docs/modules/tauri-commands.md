@@ -1857,6 +1857,27 @@ skips the music source on the next tick.
 
 ---
 
+### Temporary sessions (`docs/modules/sessions.md`, design `docs/specs/2026-11-28-temporary-sessions-design.md`)
+
+#### `create_session(state, server_id, log_server_id, name, end_mode, duration_secs, allow_sharing, max_uses) -> Result<SessionCreatedResult, String>`
+Sends `CreateSession` (`end_mode`: `"empty"` / `"manual"` / `"timed"`; `duration_secs` for timed; `max_uses` when
+`allow_sharing` is false, default 5). The server makes the voice channel and the invite. Returns `{ session: SessionInfo,
+code, link, deep_link }`, built like `create_invite`'s links (`invite_links_for`). On a log server the invite is also
+recorded as a signed `InviteCreated` (unlimited uses when sharing; 7 days), so joiners can cite it.
+**invoke name:** `"create_session"` → `createSession()` in `tauri-bridge.ts` (caller: `SessionStartSection`).
+
+#### `list_sessions(state, server_id) -> Result<Vec<SessionInfo>, String>`
+`ListSessions`: the open sessions the caller can see (a temporary member: their own). **invoke name:** `"list_sessions"`
+→ `listSessions()` (caller: `useSessions`, and `useServerEvents` on `server:session_ended` to learn whether the
+session it was in is over).
+
+#### `end_session(state, server_id, session_id) -> Result<(), String>`
+`EndSession` (its creator or the owner). **invoke name:** `"end_session"` → `endSession()` (caller: `SessionBanner`).
+
+#### `keep_session_member(state, server_id, member_key) -> Result<(), String>`
+`KeepSessionMember`: the person becomes an ordinary member. **invoke name:** `"keep_session_member"` →
+`keepSessionMember()`. Dormant until the member list says who is temporary (`scripts/dormant_allowlist.txt`).
+
 ### `create_invite(state, server_id, log_server_id, max_uses, requires_approval) -> Result<InviteResult, String>`
 
 **Parameters:**

@@ -1,7 +1,7 @@
 import { type CSSProperties } from "react";
 
 interface Props {
-  kind: "kick" | "ban";
+  kind: "kick" | "ban" | "session";
   serverName: string;
   reason: string | null;
   onClose: () => void;
@@ -32,7 +32,14 @@ export default function KickedBannedDialog({ kind, serverName, reason, onClose }
   return (
     <div style={overlay}>
       <div style={card}>
-        <h3 style={{ marginTop: 0 }}>You were {verb} {serverName}</h3>
+        {kind === "session" ? (
+          <>
+            <h3 style={{ marginTop: 0 }}>The session in {serverName} has ended</h3>
+            <p style={{ fontSize: 12 }}>You joined it as a temporary guest. To come back, ask for a new link.</p>
+          </>
+        ) : (
+          <h3 style={{ marginTop: 0 }}>You were {verb} {serverName}</h3>
+        )}
         {reason && (
           <p style={{ fontSize: 12, color: "var(--xp-text-muted, #666)" }}>
             Reason: {reason}
