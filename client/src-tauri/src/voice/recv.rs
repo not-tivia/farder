@@ -16,6 +16,16 @@ use std::collections::VecDeque;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
 use tokio::sync::mpsc;
 
+/// Frames from each peer's call session that were decrypted AND decoded (not loss concealment): the one
+/// observation that sound from that person really arrived. Read by `VoiceController::state` (`frames_heard`).
+pub static HEARD: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, u64>>> =
+    std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// How many frames from `session` were decrypted and decoded so far.
+pub fn frames_heard(session: &SessionId) -> u64 {
+    HEARD.lock().unwrap().get(session).copied().unwrap_or(0)
+}
+
 /// Per-peer PCM ring. Mixer drains one frame's worth on each tick.
 pub struct PeerPcmRing {
     inner: Mutex<VecDeque<f32>>,
@@ -103,7 +113,10 @@ pub async fn run(cfg: RecvTaskConfig) {
         jitter.insert(seq, opus_pkt);
         match jitter.pop() {
             Some(pkt) => match decoder.decode(&pkt) {
-                Ok(pcm) => cfg.pcm_ring.push_frame(&pcm),
+                Ok(pcm) => {
+                    cfg.pcm_ring.push_frame(&pcm);
+                    *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;
+                }
                 Err(e) => eprintln!("[voice::recv] decode: {e}"),
             },
             None => {

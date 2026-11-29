@@ -483,3 +483,23 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 - **Mixer paces itself via backpressure, not a timer:** the `playback_tx.send()` call blocks when the `SyncSender` buffer fills. If the cpal playback callback stops pulling (e.g. a device error), the mixer stalls and the send task will also stall because `pcm_rx` accumulates. This avoids an explicit sleep loop but means a broken output device eventually blocks capture too.
 
 - **`VoiceMode::Vad` is a stub:** `GateMode::Vad` always returns `true` from `pass()`. It exists so the enum variants are wired; real VAD logic is a future task.
+
+## Ordering and late joiners (fixed 2026-11-29)
+
+Voice used to work only by luck for the person who joined a call second. Three faults, found by the selftest's
+frames-heard check (`node scripts/selftest/driver.mjs voice`, `ubuntu-suite.sh session`):
+
+1. **Order.** `bridge.rs` handed each voice event to its own task, so a peer's `StreamKeyOffer` and `TrackEnabled`
+   could run in either order, and a `TrackEnabled` handled first was dropped ("TrackEnabled before StreamKeyOffer").
+   Voice events now go through ONE queue (`voice_queue`, `handle_voice_event`) in arrival order.
+2. **Held, not dropped.** `TrackEnabled` names only the session; `on_track_enabled` starts it if that session's key
+   has come, otherwise holds it in `pending_tracks` until `on_stream_key_offer` brings the key. Key offers that arrive
+   while our own join is still setting up (no active call yet) are held in `early` and replayed when the call is up.
+3. **Late joiner.** Our audio key was wrapped only for the people present when we joined. `on_peer_stream_joined`
+   now re-offers it (and re-enables the Audio track) for a newcomer, as screen sharing already did for video.
+
+`VoicePeer.frames_heard` (filled by `state()` from `recv::HEARD`) counts each peer's frames that were decrypted and
+decoded: the observation that sound really arrives. Verified: A and B hear each other (about 280-295 frames in 6 s,
+both directions), in a normal voice channel and in a temporary session's channel with a temporary member. Unit test:
+`on_peer_stream_joined_reoffers_the_audio_key_to_a_late_joiner` (fails without the re-offer). The selftest pair runs
+with `FARDER_AUDIO_BACKEND=mock` (a tone, no speakers), never the real microphone.
