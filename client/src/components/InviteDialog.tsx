@@ -20,6 +20,8 @@ export default function InviteDialog({ onClose }: Props) {
   // Guest links: a browser join for people who do not want the app.
   const [ownPk, setOwnPk] = useState<string | null>(null);
   const [guestOn, setGuestOn] = useState<boolean | null>(null);
+  // Why the guest-link state is unknown: an older server says nothing, but an unreachable one should say so.
+  const [guestUnknownWhy, setGuestUnknownWhy] = useState<string | null>(null);
   const [guestName, setGuestName] = useState(() => (activeServer?.serverName ?? "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, ""));
   const [guestSecs, setGuestSecs] = useState(24 * 3600);
   const [guestLink, setGuestLink] = useState<string | null>(null);
@@ -30,7 +32,7 @@ export default function InviteDialog({ onClose }: Props) {
 
   useEffect(() => {
     api.getPublicKey().then(setOwnPk).catch(() => {});
-    if (serverId) api.getGuestLinks(serverId).then(setGuestOn).catch(() => setGuestOn(null));
+    if (serverId) api.getGuestLinks(serverId).then(setGuestOn).catch((e) => { setGuestOn(null); setGuestUnknownWhy(/not connected/i.test(String(e)) ? String(e) : null); });
   }, [serverId]);
 
   async function toggleGuest(on: boolean) {
@@ -130,7 +132,7 @@ export default function InviteDialog({ onClose }: Props) {
                     channels or inviting. The link stops working after the time you pick. The browser gateway can
                     see the messages in those channels (like a relay), so do not share secrets there.
                   </div>
-                  {guestOn === null && <div style={{ fontSize: 11 }}>Guest links are not available on this server.</div>}
+                  {guestOn === null && <div style={{ fontSize: 11 }}>{guestUnknownWhy ?? "Guest links are not available on this server."}</div>}
                   {guestOn === false && (isOwner ? (
                     <label className="connect-label">
                       <input type="checkbox" checked={false} disabled={guestBusy} onChange={() => toggleGuest(true)} />

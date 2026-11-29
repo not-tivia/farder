@@ -26,7 +26,12 @@ pub async fn send_request(state: &AppState, server_id: &str, request: ServerRequ
     let data = codec::encode(&frame)?;
     {
         let mut send = conn.send_stream.lock().await;
-        crate::connection::write_frame(&mut send, &data).await.context("failed to write request frame")?;
+        // A failed write means the connection is gone (the server is off, or the network dropped). Say that in
+        // words a person can act on; the raw "failed to write request frame" reached the screen as-is.
+        crate::connection::write_frame(&mut send, &data).await.map_err(|e| {
+            eprintln!("[bridge] request to {server_id} not sent: {e:#}");
+            anyhow::anyhow!("{NOT_CONNECTED}")
+        })?;
     }
 
     // Never wait forever. A server that restarted or vanished used to leave this waiting
@@ -41,6 +46,10 @@ pub async fn send_request(state: &AppState, server_id: &str, request: ServerRequ
         }
     }
 }
+
+/// What a request says when the connection to its server is gone. The app keeps reconnecting by itself
+/// (`server:disconnected` -> AppShell), so the person only needs to know to wait or check the server.
+pub const NOT_CONNECTED: &str = "Not connected to this server right now (it may be off, or the connection dropped). Farder keeps trying to reconnect; try again in a moment.";
 
 /// How long a request may wait for the server's answer. Generous (some requests make the
 /// server fetch a web page for you), but finite.

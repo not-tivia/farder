@@ -175,3 +175,10 @@ webview event. The controller then emits its own `voice://*` events.
   Emitting the raw serde `{bytes}` object would break the UI's string compares.
 - **`pending_requests` is a `std::sync::Mutex`:** never hold its guard across an
   `.await`, or you'll deadlock the event-reader task.
+
+## When the connection is gone
+
+`send_request` answers a failed write with `bridge::NOT_CONNECTED` ("Not connected to this server right now (it may be
+off, or the connection dropped). Farder keeps trying to reconnect; try again in a moment."), never the raw "failed to
+write request frame". The reader task notices a dead connection itself (keep-alive 15 s) and emits `server:disconnected`,
+which starts AppShell's reconnect loop. Test: `ubuntu-suite.sh offline`.
