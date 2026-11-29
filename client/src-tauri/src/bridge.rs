@@ -90,6 +90,40 @@ pub fn spawn_event_reader(
     })
 }
 
+/// The ordered voice-event queue (see `dispatch_event`): one consumer task per app, made on first use.
+static VOICE_QUEUE: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<ServerEvent>> = std::sync::OnceLock::new();
+
+fn voice_queue(app: &AppHandle) -> Option<&'static tokio::sync::mpsc::UnboundedSender<ServerEvent>> {
+    if let Some(q) = VOICE_QUEUE.get() {
+        return Some(q);
+    }
+    let ctrl = app.try_state::<Arc<crate::voice::VoiceController>>()?.inner().clone();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
+    if VOICE_QUEUE.set(tx).is_ok() {
+        tokio::spawn(async move {
+            while let Some(ev) = rx.recv().await {
+                handle_voice_event(&ctrl, ev).await;
+            }
+        });
+    }
+    VOICE_QUEUE.get()
+}
+
+async fn handle_voice_event(ctrl: &Arc<crate::voice::VoiceController>, ev: ServerEvent) {
+    match ev {
+        ServerEvent::StreamKeyOffer { session_id, sender, kind, wrapped_key, .. } =>
+            ctrl.on_stream_key_offer(session_id, kind, sender, wrapped_key).await,
+        // TrackEnabled names only the session; the controller starts it now or once that session's key arrives.
+        ServerEvent::TrackEnabled { session_id, kind, .. } => ctrl.on_track_enabled(session_id, kind).await,
+        ServerEvent::TrackDisabled { session_id, kind, .. } => ctrl.on_peer_track_disabled(session_id, kind).await,
+        ServerEvent::StreamLeft { session_id, .. } => ctrl.on_peer_stream_left(session_id).await,
+        ServerEvent::TrackActivityChanged { session_id, kind, active, .. } => ctrl.on_peer_activity(session_id, kind, active).await,
+        ServerEvent::StreamStateChanged { session_id, muted, deafened, .. } => ctrl.on_peer_stream_state(session_id, muted, deafened).await,
+        ServerEvent::StreamJoined { session_id, muted, deafened, .. } => ctrl.on_peer_stream_joined(session_id, muted, deafened).await,
+        _ => {}
+    }
+}
+
 /// Emit a Tauri frontend event for the given `ServerEvent`, including `server_id`.
 fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
     let sid = server_id;
@@ -167,78 +201,18 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:role_deleted", serde_json::json!({ "server_id": sid, "role_id": role_id })),
         ServerEvent::RoleUpdated { role } =>
             app.emit("server:role_updated", serde_json::json!({ "server_id": sid, "role": role })),
-        ServerEvent::StreamKeyOffer { session_id, sender, kind, wrapped_key, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_stream_key_offer(session_id, kind, sender, wrapped_key).await;
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::TrackEnabled { session_id, kind, .. } => {
-            // We need the peer's PublicKey to register/display them. The
-            // StreamKeyOffer that precedes TrackEnabled carries `sender`,
-            // which the controller has already stashed in `peer_pubkeys` keyed
-            // by session_id. Look it up there.
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    let peer_pk = ctrl.peer_pubkey_for(&session_id).await;
-                    if let Some(pk) = peer_pk {
-                        ctrl.on_peer_track_enabled(session_id, pk, kind).await;
-                    } else {
-                        eprintln!(
-                            "[voice] TrackEnabled before StreamKeyOffer for session {:?}; skipping",
-                            session_id
-                        );
-                    }
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::TrackDisabled { session_id, kind, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_peer_track_disabled(session_id, kind).await;
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::StreamLeft { session_id, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_peer_stream_left(session_id).await;
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::TrackActivityChanged { session_id, kind, active, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_peer_activity(session_id, kind, active).await;
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::StreamStateChanged { session_id, muted, deafened, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_peer_stream_state(session_id, muted, deafened).await;
-                });
-            }
-            Ok(())
-        }
-        ServerEvent::StreamJoined { session_id, muted, deafened, .. } => {
-            if let Some(ctrl) = app.try_state::<Arc<crate::voice::VoiceController>>() {
-                let ctrl = (*ctrl).clone();
-                tokio::spawn(async move {
-                    ctrl.on_peer_stream_joined(session_id, muted, deafened).await;
-                });
+        // Voice events go to the voice engine ONE AT A TIME, in the order the server sent them. Each used to get its
+        // own task, so "here is my key" and "my audio started" could be handled in either order, and a
+        // TrackEnabled handled first was dropped: a person in a call often heard nobody.
+        ev @ (ServerEvent::StreamKeyOffer { .. }
+        | ServerEvent::TrackEnabled { .. }
+        | ServerEvent::TrackDisabled { .. }
+        | ServerEvent::StreamLeft { .. }
+        | ServerEvent::TrackActivityChanged { .. }
+        | ServerEvent::StreamStateChanged { .. }
+        | ServerEvent::StreamJoined { .. }) => {
+            if let Some(q) = voice_queue(app) {
+                let _ = q.send(ev);
             }
             Ok(())
         }

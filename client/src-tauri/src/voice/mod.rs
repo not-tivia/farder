@@ -26,6 +26,10 @@ pub struct VoicePeer {
     pub speaking: bool,
     pub muted: bool,
     pub deafened: bool,
+    /// Audio frames from this person that were decrypted and decoded (filled by `state()`): proof that
+    /// their sound actually arrives, which the roster alone does not show.
+    #[serde(default)]
+    pub frames_heard: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -437,7 +441,22 @@ struct Inner {
     pre_deafen_muted: bool,
     /// Set while a call is active.
     active: Option<ActiveCall>,
+    /// Key offers and "track enabled" notices that arrived while our own join was still setting up (no
+    /// `active` call yet). They are replayed once the call is up; dropping them meant the person who joined
+    /// second never got the earlier people's audio keys and heard nobody. Cleared at the start of each join.
+    early: Vec<EarlyEvent>,
+    /// "Track enabled" notices whose sender we cannot name yet (the server's TrackEnabled carries only the
+    /// session; the sender comes with that session's key offer). Started as soon as the key arrives.
+    pending_tracks: Vec<(SessionId, TrackKind)>,
 }
+
+/// A peer event that arrived before our call was set up (see `Inner::early`).
+enum EarlyEvent {
+    KeyOffer { session_id: SessionId, kind: TrackKind, sender: PublicKey, wrapped: Vec<u8> },
+}
+
+/// At most this many early events are held (a join takes well under a second).
+const EARLY_EVENTS_MAX: usize = 256;
 
 struct ActiveCall {
     server: Arc<dyn ServerSession>,
@@ -468,6 +487,8 @@ struct ActiveCall {
     my_session_id: SessionId,
     /// The channel we're in (for re-querying members on a late-joiner re-offer).
     channel_id: u64,
+    /// Our own AUDIO stream key, kept for the call so a late joiner gets it too (see `on_peer_stream_joined`).
+    audio_key: [u8; 32],
     /// Connection-quality poller task; aborted on leave. `None` when no
     /// QUIC connection was supplied (e.g. tests).
     quality_poller: Option<JoinHandle<()>>,
@@ -552,6 +573,8 @@ impl VoiceController {
                 transmit: Arc::new(AtomicBool::new(false)),
                 pre_deafen_muted: false,
                 active: None,
+                early: Vec::new(),
+                pending_tracks: Vec::new(),
             })),
             emitter,
             pipeline_factory,
@@ -569,7 +592,16 @@ impl VoiceController {
     }
 
     pub async fn state(&self) -> VoiceState {
-        self.inner.lock().await.state.clone()
+        let inner = self.inner.lock().await;
+        let mut st = inner.state.clone();
+        if let Some(call) = inner.active.as_ref() {
+            for (sid, peer) in call.peers.iter() {
+                if let Some(p) = st.peers.iter_mut().find(|p| p.pubkey == peer.pubkey) {
+                    p.frames_heard = crate::voice::recv::frames_heard(sid);
+                }
+            }
+        }
+        st
     }
 
     #[cfg(test)]
@@ -617,6 +649,12 @@ impl VoiceController {
         let has_active = self.inner.lock().await.active.is_some();
         if has_active {
             self.leave().await?;
+        }
+        // Only events from THIS join's set-up time are held for it.
+        {
+            let mut inner = self.inner.lock().await;
+            inner.early.clear();
+            inner.pending_tracks.clear();
         }
 
         // 1. JoinStream → session_id
@@ -741,6 +779,7 @@ impl VoiceController {
                 gate_is_ptt: matches!(config.mode, VoiceMode::PushToTalk),
                 my_session_id: session_id,
                 channel_id,
+                audio_key: stream_key,
                 quality_poller,
                 video_share: None,
             });
@@ -748,6 +787,12 @@ impl VoiceController {
         };
         self.emitter
             .emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
+        // Replay the key offers that arrived while we were setting up; each starts the held tracks it names.
+        let early = std::mem::take(&mut self.inner.lock().await.early);
+        for e in early {
+            let EarlyEvent::KeyOffer { session_id, kind, sender, wrapped } = e;
+            self.on_stream_key_offer(session_id, kind, sender, wrapped).await;
+        }
         Ok(())
     }
 
@@ -952,6 +997,12 @@ impl VoiceController {
         wrapped_key: Vec<u8>,
     ) {
         let mut inner = self.inner.lock().await;
+        if inner.active.is_none() {
+            if inner.early.len() < EARLY_EVENTS_MAX {
+                inner.early.push(EarlyEvent::KeyOffer { session_id, kind, sender: sender_pubkey, wrapped: wrapped_key });
+            }
+            return;
+        }
         let call = match inner.active.as_mut() {
             Some(c) => c,
             None => return,
@@ -965,11 +1016,39 @@ impl VoiceController {
         ) {
             Ok(key) => {
                 call.peer_keys.insert((session_id, kind), key);
-                call.peer_pubkeys.insert(session_id, sender_pubkey);
+                call.peer_pubkeys.insert(session_id, sender_pubkey.clone());
             }
             Err(e) => {
                 eprintln!("[voice] unwrap_stream_key: {e}");
+                return;
             }
+        }
+        // Start the tracks of this session that were announced before their key arrived.
+        let ready: Vec<TrackKind> = {
+            let held = std::mem::take(&mut inner.pending_tracks);
+            let (mine, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(|(s, _)| *s == session_id);
+            inner.pending_tracks = rest;
+            mine.into_iter().map(|(_, k)| k).collect()
+        };
+        drop(inner);
+        for k in ready {
+            self.on_peer_track_enabled(session_id, sender_pubkey.clone(), k).await;
+        }
+    }
+
+    /// The server's TrackEnabled (it names only the session). Starts the track now if we know who that
+    /// session is (its key offer came first), otherwise holds it until the key offer arrives.
+    pub async fn on_track_enabled(&self, session_id: SessionId, kind: TrackKind) {
+        let pk = {
+            let mut inner = self.inner.lock().await;
+            let known = inner.active.as_ref().and_then(|c| c.peer_pubkeys.get(&session_id).cloned());
+            if known.is_none() && inner.pending_tracks.len() < EARLY_EVENTS_MAX {
+                inner.pending_tracks.push((session_id, kind));
+            }
+            known
+        };
+        if let Some(pk) = pk {
+            self.on_peer_track_enabled(session_id, pk, kind).await;
         }
     }
 
@@ -1060,6 +1139,7 @@ impl VoiceController {
                 speaking: false,
                 muted: m,
                 deafened: d,
+                frames_heard: 0,
             });
         }
         let snap = inner.state.clone();
@@ -1275,6 +1355,23 @@ impl VoiceController {
     /// A peer's StreamJoined arrived — remember their initial mute/deafen so
     /// it seeds the VoicePeer when their TrackEnabled registers them.
     pub async fn on_peer_stream_joined(&self, session_id: SessionId, muted: bool, deafened: bool) {
+        // Our VOICE must reach the newcomer too. Our audio key was wrapped only for the people present when we
+        // joined, and the server does not replay tracks to a late joiner, so without this the person who joins
+        // second hears nobody who was already there (found 2026-11-28: the selftest's frames-heard check).
+        let audio = {
+            let inner = self.inner.lock().await;
+            inner.active.as_ref().map(|c| (c.server.clone(), c.channel_id, c.audio_key))
+        };
+        if let Some((server, channel_id, audio_key)) = audio {
+            if let Err(e) = offer_track_key(&server, channel_id, TrackKind::Audio, &audio_key).await {
+                eprintln!("[voice] re-offer of audio key on peer join failed: {e}");
+            }
+            // Re-announce the Audio track so the newcomer builds its receive route (a duplicate for the others
+            // is a no-op: their route for us already exists).
+            if let Err(e) = server.enable_track(TrackKind::Audio).await {
+                eprintln!("[voice] re-enable Audio on peer join failed: {e}");
+            }
+        }
         let reoffer = {
             let mut inner = self.inner.lock().await;
             match inner.active.as_mut() {
@@ -2147,6 +2244,21 @@ mod controller_tests {
             .expect("peer present");
         assert!(peer.muted, "seeded mute must carry into the new VoicePeer");
         assert!(peer.deafened, "seeded deafen must carry into the new VoicePeer");
+    }
+
+    // A late joiner must get our AUDIO key and a fresh TrackEnabled(Audio), or the person who joins second hears
+    // nobody who was already in the call.
+    #[tokio::test]
+    async fn on_peer_stream_joined_reoffers_the_audio_key_to_a_late_joiner() {
+        let (ctrl, _emitter) = make_controller();
+        let peer = VoiceMember { public_key: Keypair::generate().public_key(), display_name: "peer".into(), joined_at: 0 };
+        let server = FakeServerSession::new_with_members(vec![peer]);
+        ctrl.join(7, server.clone()).await.unwrap();
+        let count = |v: &std::sync::Mutex<Vec<TrackKind>>| v.lock().unwrap().iter().filter(|k| **k == TrackKind::Audio).count();
+        let (offers0, enables0) = (count(&server.offered_kinds), count(&server.enabled_kinds));
+        ctrl.on_peer_stream_joined([42u8; 16], false, false).await;
+        assert_eq!(count(&server.offered_kinds), offers0 + 1, "the audio key is offered again for the newcomer");
+        assert_eq!(count(&server.enabled_kinds), enables0 + 1, "the Audio track is announced again");
     }
 
     // When a viewer joins mid-share, on_peer_stream_joined must (a) re-offer the

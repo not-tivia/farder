@@ -13,6 +13,7 @@ param(
     [int]$PortA = 9222,
     [int]$PortB = 9223,
     [switch]$Fresh,
+    [switch]$Logs,
     # Which monitor to put the two windows on: "second" (the one that is not the
     # main one, the default), "primary", or "leave" to not move them.
     [ValidateSet("second","primary","leave")][string]$Monitor = "second"
@@ -27,9 +28,18 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $dir = Join-Path $DataRoot $name
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $env:FARDER_DATA = $dir
+    # Test windows never use the real microphone or speakers: the app's mock audio (a tone in, nothing out).
+    $env:FARDER_AUDIO_BACKEND = "mock"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
-    $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
+    # -Logs keeps the app's own log (the [voice], [bridge] ... lines) next to its data, for diagnosing a failure.
+    # Off by default: a redirected child keeps the launcher's handles, so a launcher started from WSL never
+    # returns while the windows are open (it hung ubuntu-suite.sh for 48 minutes on 2026-11-29).
+    if ($Logs) {
+        $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru -RedirectStandardError (Join-Path $dir "app-stderr.log") -RedirectStandardOutput (Join-Path $dir "app-stdout.log")
+    } else {
+        $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
+    }
     $pids += $p.Id
     Write-Host "identity $name : pid $($p.Id), data $dir, debug port $port"
 }

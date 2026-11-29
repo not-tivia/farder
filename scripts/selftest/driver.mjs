@@ -1062,6 +1062,20 @@ async function voice() {
       if (names.length !== 2) throw new Error(`${name} sees ${JSON.stringify(roster).slice(0, 160)}`);
     }
   });
+  await check("both start the audio engine (test microphone: a tone); each one HEARS the other: frames decrypted and decoded", async () => {
+    await call(A.page, "voice_join", { serverId: aSid, channelId: chA });
+    await call(B.page, "voice_join", { serverId: bSid, channelId: chB });
+    await new Promise((r) => setTimeout(r, 6000));
+    const heard = {};
+    for (const [name, page] of [["A", A.page], ["B", B.page]]) {
+      const st = await call(page, "voice_get_state", {});
+      heard[name] = (st.peers || []).map((p) => p.frames_heard || 0);
+      if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${name} heard nothing: ${JSON.stringify(st.peers).slice(0, 200)}`);
+    }
+    await call(A.page, "voice_leave", {}).catch(() => {});
+    await call(B.page, "voice_leave", {}).catch(() => {});
+    return `frames heard: A ${heard.A}, B ${heard.B}`;
+  });
   await check("B leaves: A's roster drops to one", async () => {
     await call(B.page, "leave_voice", { serverId: bSid, channelId: chB });
     await new Promise((r) => setTimeout(r, 2500));
@@ -2846,6 +2860,24 @@ async function session() {
     await seesText(A, `${stamp} hi from the session`, 30000);
     await sendText(A, `${stamp} welcome to the session`);
     await seesText(B, `${stamp} welcome to the session`, 30000);
+  });
+  await check("A and B (a temporary member) talk in the session's voice channel: each one HEARS the other", async () => {
+    const sidOf = async (c) => (await c.page.evaluate(async (n) => (await window.__TAURI_INTERNALS__.invoke("list_servers")).find((x) => x.name === n)?.id, name));
+    const [aS, bS] = [await sidOf(A), await sidOf(B)];
+    const sessions = await A.page.evaluate((s) => window.__TAURI_INTERNALS__.invoke("list_sessions", { serverId: s }), aS);
+    const ch = sessions.find((x) => x.name === sname)?.channel_id;
+    if (!ch) throw new Error("no session channel id: " + JSON.stringify(sessions).slice(0, 120));
+    for (const [c, s] of [[A, aS], [B, bS]]) {
+      await c.page.evaluate(async ([s, ch]) => { const inv = window.__TAURI_INTERNALS__.invoke; await inv("join_voice", { serverId: s, channelId: ch }); await inv("voice_join", { serverId: s, channelId: ch }); }, [s, ch]);
+    }
+    await new Promise((r) => setTimeout(r, 6000));
+    const heard = {};
+    for (const [n, c] of [["A", A], ["B", B]]) {
+      const st = await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("voice_get_state"));
+      heard[n] = (st.peers || []).map((p) => p.frames_heard || 0);
+      if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${n} heard nothing: ${JSON.stringify(st.peers).slice(0, 160)}`);
+    }
+    return `frames heard: A ${heard.A}, B ${heard.B}`;
   });
   await check("A ends the session (End session in the banner); B is told, and the server leaves B's list", async () => {
     await A.page.locator(".session-banner button", { hasText: "End session" }).click();
