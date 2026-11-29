@@ -16,6 +16,7 @@ import IdentityGate from "./components/IdentityGate";
 import { TranslationFirstRunModal } from "./components/TranslationFirstRunModal";
 import ToastContainer from "./components/ToastContainer";
 import { toast } from "./lib/toast";
+import { selectServer } from "./lib/selectServer";
 import JoinConfirmModal from "./components/JoinConfirmModal";
 import * as api from "./lib/tauri-bridge";
 import { parseInviteLink } from "./lib/invite";
@@ -121,7 +122,16 @@ function AppInner() {
       refreshServerClasses(parsed.address, dispatch, api);
       dispatch({ type: "SET_ACTIVE_SERVER", serverId: parsed.address });
       if (parsed.inviteCode && result.server_id) {
-        try { await api.joinLogServer(parsed.address, result.server_id, parsed.inviteCode); }
+        try {
+          await api.joinLogServer(parsed.address, result.server_id, parsed.inviteCode);
+          // What was loaded on connect was asked BEFORE this person was in the signed history, when the server
+          // may hold content back. A normal member is told by the server-wide `MembershipChanged` broadcast, but a
+          // temporary session member gets no server-wide broadcasts, so it stayed on "Not a member" for good.
+          // Ask for the status and load the server again now.
+          const status = await api.getMembershipStatus(parsed.address).catch(() => null);
+          if (status) dispatch({ type: "SET_MEMBERSHIP_STATUS", serverId: parsed.address, status: status as "member" | "pending" | "none" });
+          await selectServer(dispatch, parsed.address);
+        }
         catch (e) {
           console.error("[mesh] join_log_server failed:", e);
           toast.error(`Joined, but the server did not take your membership: ${e}. You may not be able to post until you rejoin.`);

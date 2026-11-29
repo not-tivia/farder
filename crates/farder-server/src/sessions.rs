@@ -64,6 +64,7 @@ impl Session {
             allow_sharing: self.allow_sharing,
             max_uses: self.max_uses,
             created_at: self.created_at,
+            invite_code: None, // filled per caller by ListSessions (`invite_code`)
         }
     }
 }
@@ -113,6 +114,16 @@ fn open_count(conn: &Connection, creator: &PublicKey) -> Result<u32> {
 }
 
 /// The session this member is marked with (open or ended), if any.
+/// The code of a session's invite, while it exists (it is deleted when the session ends).
+pub fn invite_code(conn: &Connection, session_id: u64) -> Option<String> {
+    conn.query_row("SELECT code FROM invites WHERE session_id = ?1 LIMIT 1", rusqlite::params![session_id as i64], |r| r.get(0)).ok()
+}
+
+/// The OPEN session a temporary member is in, for the member list's marker; `None` for everyone else.
+pub fn open_session_id(conn: &Connection, pk: &PublicKey) -> Option<u64> {
+    member_session(conn, pk).filter(|s| s.is_open()).map(|s| s.id)
+}
+
 pub fn member_session(conn: &Connection, pk: &PublicKey) -> Option<Session> {
     let id: Option<i64> = conn
         .query_row("SELECT session_id FROM members WHERE public_key = ?1", params![pk.as_bytes().as_slice()], |r| r.get(0))

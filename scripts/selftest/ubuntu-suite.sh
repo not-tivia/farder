@@ -227,6 +227,7 @@ suite_session() {  # a temporary session through the app: start, a stranger join
   start_direct $PORT "$D"
   export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
   echo "== session"; winrun session
+  [ -n "${SESSION_HOLD:-}" ] && { echo "holding the server for ${SESSION_HOLD}s"; sleep "$SESSION_HOLD"; }
   python3 - "$D/u.db" <<'PY'
 import sqlite3, sys
 c = sqlite3.connect(sys.argv[1])

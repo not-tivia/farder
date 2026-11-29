@@ -72,6 +72,33 @@ impl World {
     }
 }
 
+/// What the app shows: the member list marks a temporary member (the clock badge, Keep), and the session's link
+/// goes to its creator always, and to the people in it only when friends may bring friends.
+#[test]
+fn the_member_list_marks_temporary_members_and_the_link_goes_only_where_it_should() {
+    let w = world();
+    let plain = add_member(&w.conn, "Regular");
+    for sharing in [false, true] {
+        let (s, code) = w.session(SessionEndMode::Manual, sharing, Some(3));
+        let guest = w.join(&code).expect("joins with the session link");
+        let ServerResponse::Members { members } = ask(&w.conn, &w.st, &w.owner, true, ServerRequest::GetMembers) else { panic!() };
+        let mark = |pk: &PublicKey| members.iter().find(|m| &m.public_key == pk).map(|m| m.session_id);
+        assert_eq!(mark(&guest), Some(Some(s.id)), "the temporary member is marked with its session");
+        assert_eq!(mark(&plain), Some(None), "an ordinary member is not");
+        let code_for = |who: &PublicKey, owner: bool| match ask(&w.conn, &w.st, who, owner, ServerRequest::ListSessions) {
+            ServerResponse::Sessions { sessions } => sessions.into_iter().find(|x| x.id == s.id).and_then(|x| x.invite_code),
+            o => panic!("list: {o:?}"),
+        };
+        assert_eq!(code_for(&w.owner, true).as_deref(), Some(code.as_str()), "the creator always gets the link");
+        let for_guest = code_for(&guest, false);
+        if sharing { assert_eq!(for_guest.as_deref(), Some(code.as_str()), "friends may bring friends: the guest gets it"); }
+        else { assert_eq!(for_guest, None, "sharing off: the guest does not get the link"); }
+        assert!(matches!(ask(&w.conn, &w.st, &w.owner, true, ServerRequest::EndSession { session_id: s.id }), ServerResponse::Ok));
+        let ServerResponse::Members { members } = ask(&w.conn, &w.st, &w.owner, true, ServerRequest::GetMembers) else { panic!() };
+        assert!(members.iter().all(|m| m.session_id.is_none()), "after the end nobody is marked as in an open session");
+    }
+}
+
 #[test]
 fn an_owner_creates_a_session_and_gets_a_voice_channel_and_a_code() {
     let w = world();

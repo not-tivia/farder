@@ -104,6 +104,7 @@ pub fn build_member_info(
         profile_hash: record.profile_hash,
         presence: state.presences.read().unwrap().get(pk.as_bytes()).cloned(),
         is_bot: record.is_bot,
+        session_id: crate::sessions::open_session_id(conn, pk),
     })
 }
 
@@ -1813,6 +1814,7 @@ fn handle_request_inner(
                 let profile_hash = m.profile_hash.clone();
                 let presence = presences.get(m.public_key.as_bytes()).cloned();
                 let is_bot = m.is_bot;
+                let session_id = crate::sessions::open_session_id(conn, &m.public_key);
                 member_infos.push(MemberInfo {
                     public_key: m.public_key,
                     display_name: m.display_name,
@@ -1823,6 +1825,7 @@ fn handle_request_inner(
                     profile_hash,
                     presence,
                     is_bot,
+                    session_id,
                 });
             }
             ok(ServerResponse::Members {
@@ -1851,6 +1854,7 @@ fn handle_request_inner(
                         profile_hash: rec.profile_hash,
                         presence: None,
                         is_bot: rec.is_bot,
+                        session_id: None,
                     });
                 }
             }
@@ -2109,6 +2113,7 @@ fn handle_request_inner(
                     profile_hash: other_record.profile_hash.clone(),
                     presence: state.presences.read().unwrap().get(other_key.as_bytes()).cloned(),
                     is_bot: other_record.is_bot,
+                    session_id: None,
                 };
                 let ch_id = ch.id;
                 let last_msgs = messages::fetch_history(conn, ch_id, None, 1, member)?;
@@ -2882,10 +2887,18 @@ fn handle_request_inner(
         ServerRequest::ListSessions => {
             let open = crate::sessions::list_open(conn)?;
             // A temporary member sees only their own session.
-            let sessions = match crate::sessions::member_session(conn, member) {
-                Some(mine) => open.into_iter().filter(|s| s.id == mine.id).map(|s| s.info()).collect(),
-                None => open.into_iter().map(|s| s.info()).collect(),
-            };
+            let mine = crate::sessions::member_session(conn, member);
+            let sessions = open.into_iter()
+                .filter(|s| mine.as_ref().map_or(true, |m| m.id == s.id))
+                .map(|s| {
+                    // The link: always for its creator and the owner; for everyone else only when friends may
+                    // bring friends (then it is meant to be passed on anyway).
+                    let show = s.allow_sharing || crate::sessions::can_manage(&s, member, is_owner);
+                    let mut info = s.info();
+                    if show { info.invite_code = crate::sessions::invite_code(conn, s.id); }
+                    info
+                })
+                .collect();
             ok(ServerResponse::Sessions { sessions })
         }
 

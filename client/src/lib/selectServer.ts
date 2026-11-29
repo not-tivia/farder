@@ -13,8 +13,14 @@ export async function selectServer(dispatch: Dispatch<AppAction>, serverId: stri
     dispatch({ type: "SERVER_REFRESHED", serverId, payload: info });
     const members = await api.getMembers(serverId);
     dispatch({ type: "SET_MEMBERS", serverId, payload: members });
-    const dms = await api.listDms(serverId);
-    dispatch({ type: "SET_DMS", serverId, payload: dms });
+    // DMs on their own: a temporary session member may not use them, and that refusal must not stop the
+    // rest (voice rosters) from loading.
+    try {
+      const dms = await api.listDms(serverId);
+      dispatch({ type: "SET_DMS", serverId, payload: dms });
+    } catch (e) {
+      console.warn("[server] no direct messages here:", e);
+    }
     // Load voice states for all voice channels
     const flatChannels = flattenChannelInfoV2(info.channels);
     const voiceChannels = flatChannels.filter((c) => c.channel_type === "Voice");

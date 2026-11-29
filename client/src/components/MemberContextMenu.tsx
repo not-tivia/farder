@@ -1,4 +1,5 @@
 import { toast } from "../lib/toast";
+import { useSessions } from "../hooks/useSessions";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
 import type { MemberInfo, RoleInfo } from "../lib/types";
@@ -87,6 +88,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
   const [showProfile, setShowProfile] = useState(false);
   const [showGarble, setShowGarble] = useState(false);
   const { state: garbleState } = useGarbleState(serverId);
+  const { sessions } = useSessions(serverId);
   const autoplay = useAutoplaySettings();
   const [error, setError] = useState<string | null>(null);
   const [isSubscribed, setIsSubscribed] = useState<boolean>(false);
@@ -170,6 +172,18 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
     } catch (e) {
       setError(String(e));
     }
+  }
+
+  async function keepConfirm() {
+    if (!window.confirm(`Keep ${target.display_name} as a member? They stay after the session ends, like anyone who joined with a normal invite.`)) return;
+    try {
+      await api.keepSessionMember(serverId, targetPk);
+      toast.success(`${target.display_name} is now a member.`);
+      window.dispatchEvent(new CustomEvent("farder:members-refresh", { detail: { serverId } }));
+    } catch (e) {
+      toast.error(String(e)); // the menu closes next, so an error shown in it would never be seen
+    }
+    onClose();
   }
 
   async function kickConfirm() {
@@ -300,6 +314,13 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
   const garbleRunning = garbleState.rules.some((r) => r.target === targetPk);
   if (!isSelf && !target.is_bot && logServerId && (garbleState.can_moderate || garbleConsentToMe > 0 || garbleRunning)) {
     rows.push({ kind: "item", label: "Garble\u2026", onClick: () => setShowGarble(true) });
+  }
+
+  // A temporary member (joined with a session link): its creator or the owner can keep them as a member.
+  const targetSession = target.session_id != null ? sessions.find((s) => s.id === target.session_id) : undefined;
+  const ownerPk = activeServer?.ownerPublicKey ?? null;
+  if (!isSelf && target.session_id != null && (ownPk === ownerPk || (!!targetSession && publicKeyToString(targetSession.creator) === ownPk))) {
+    rows.push({ kind: "item", label: "Keep as a member", onClick: () => void keepConfirm() });
   }
 
   if (!isSelf && !target.is_bot && (canKick || canBan || canTimeout)) {

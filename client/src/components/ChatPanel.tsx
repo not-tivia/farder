@@ -246,7 +246,8 @@ export default function ChatPanel() {
         return session && serverId ? (
           <div className="chat-notices">
             <SessionBanner serverId={serverId} session={session} ownPk={ownPk}
-              isOwner={!!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null)} />
+              isOwner={!!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null)}
+              inSession={members.some((m) => m.session_id === session.id && publicKeyToString(m.public_key) === ownPk)} />
           </div>
         ) : null;
       })()}

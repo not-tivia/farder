@@ -602,6 +602,10 @@ export interface SessionInfo {
   allow_sharing: boolean;
   max_uses: number | null;
   created_at: number;
+  /** The invite code, when the server gave it to this person (creator/owner; everyone when sharing is on). */
+  invite_code?: string | null;
+  /** The link built from `invite_code` (from `list_sessions`). */
+  link?: string | null;
 }
 
 export interface SessionCreatedResult {
@@ -621,6 +625,11 @@ export async function createSession(
 
 export async function listSessions(serverId: string): Promise<SessionInfo[]> {
   return invoke<SessionInfo[]>("list_sessions", { serverId });
+}
+
+/** Add 10 minutes to a timed session (anyone in it, its creator, or the owner). */
+export async function extendSession(serverId: string, sessionId: number): Promise<void> {
+  return invoke<void>("extend_session", { serverId, sessionId });
 }
 
 export async function endSession(serverId: string, sessionId: number): Promise<void> {

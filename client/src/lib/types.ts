@@ -56,6 +56,8 @@ export interface MemberInfo {
   profile_hash?: string | null;
   presence?: Presence | null;
   is_bot?: boolean;
+  /** Set for a temporary member: the open session they joined (docs/modules/sessions.md). */
+  session_id?: number | null;
 }
 
 export interface AttachmentInfo {

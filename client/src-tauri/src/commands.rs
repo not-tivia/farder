@@ -2982,11 +2982,33 @@ pub async fn create_session(
     }
 }
 
-/// The open sessions this member can see (their own one, for a temporary member).
+/// A session as the app shows it: what the server sent, plus its link when the server gave this person the code.
+#[derive(serde::Serialize)]
+pub struct SessionView {
+    #[serde(flatten)]
+    pub session: farder_protocol::server::SessionInfo,
+    pub link: Option<String>,
+}
+
+/// The open sessions this member can see (their own one, for a temporary member). `link` is set when the
+/// server handed over the code: to the creator and the owner, and to everyone when friends may bring friends.
 #[tauri::command]
-pub async fn list_sessions(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::SessionInfo>, String> {
+pub async fn list_sessions(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<SessionView>, String> {
     match bridge::send_request(&state, &server_id, ServerRequest::ListSessions).await.map_err(|e| e.to_string())? {
-        ServerResponse::Sessions { sessions } => Ok(sessions),
+        ServerResponse::Sessions { sessions } => Ok(sessions.into_iter().map(|s| {
+            let link = s.invite_code.as_deref().map(|c| invite_links_for(&server_id, c).0);
+            SessionView { session: s, link }
+        }).collect()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// Add 10 minutes to a timed session (anyone in it, its creator, or the owner).
+#[tauri::command]
+pub async fn extend_session(state: State<'_, Arc<AppState>>, server_id: String, session_id: u64) -> Result<(), String> {
+    match bridge::send_request(&state, &server_id, ServerRequest::ExtendSession { session_id }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }

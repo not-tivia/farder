@@ -235,6 +235,7 @@ pub fn run() {
             commands::create_session,
             commands::list_sessions,
             commands::end_session,
+            commands::extend_session,
             commands::keep_session_member,
             commands::set_replica,
             commands::list_replicas,

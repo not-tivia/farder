@@ -94,16 +94,32 @@ The app joins with `ResolveInvite` and a signed `DeviceAuthorized` + `MemberJoin
 - An `empty` session counts someone as "has been in" only if the sweeper saw them in voice (a join and leave between two looks, 15 s, is missed). The sweeper writes no audit entry for an automatic ending.
 - The sweeper and restart grace are tested with short clocks, not a real 15 s / 2 min run.
 
-## App side (step 3, IN PROGRESS, not yet verified end to end)
+## App side (step 3)
 
 - Invite dialog > **Start a session** (`SessionStartSection.tsx`): name; it ends when everyone has left voice / only when I
-  end it / after 30 min to 6 h; "friends can bring friends" or a number of people. Shows the link to copy.
+  end it / after 30 min to 6 h; "friends can bring friends" or a number of people. Shows the link to copy. On a log
+  server `create_session` also signs the invite's `InviteCreated`, so joiners can cite it.
 - The session's voice channel is marked "session" in the channel list; clicking it joins the call AND opens its chat
   (the server accepts text in a voice channel). A temporary member's only channel opens by itself.
 - `SessionBanner.tsx` in that chat: name, how it ends (a live countdown when timed), "Not encrypted: the server can read
-  this channel", **End session** for its creator or the owner. Styled by `.session-banner` in every theme.
-- When a session ends, a temporary member sees "The session in <server> has ended" (the kicked-notice dialog,
-  `SESSION_ENDED_FOR_ME`) and the server leaves their list.
-- Not yet: **+10 min** (needs `ExtendSession`, step 2), the clock badge and **Keep** in the member list (needs a
-  `session_id` on `MemberInfo`), the link for temporary members when sharing is on (needs the code in `SessionInfo`),
-  and a Windows selftest that runs a whole session.
+  this channel", **+10 min** (timed; people in it, its creator, the owner), **Copy link** (when the server handed over
+  the code: `SessionInfo.invite_code`, to the creator/owner, and to everyone when friends may bring friends), **End
+  session** (creator or owner). Styled by `.session-banner` in every theme.
+- Member list: a temporary member shows "⏱ session" (`MemberInfo.session_id`, set only while their session is open);
+  the member menu offers **Keep as a member** to its session's creator and the owner.
+- When a session ends, a temporary member sees "The session in <server> has ended" (`SESSION_ENDED_FOR_ME`) and the
+  server leaves their list; an app that was away and reconnects gets the same notice instead of retrying for ever.
+- Joining: after the signed-history join the app asks for its membership status and reloads the server. A temporary
+  member gets no server-wide broadcasts, so it never hears the `MembershipChanged` a normal joiner relies on, and it
+  stayed on "Not a member".
+
+**Verified** (`bash scripts/selftest/ubuntu-suite.sh session`, two Windows apps and a Linux server, 2026-11-28, 11/11):
+- a stranger joins only with the link and sees just the session channel and its banner;
+- they chat both ways with the owner;
+- the owner ends it; the stranger is told, the server leaves their list, and the link is refused ("this session has
+  ended");
+- a timed session counts down; +10 min from the guest moves the owner's countdown (29 -> 39 min); the guest sees the
+  link because friends may bring friends;
+- the owner sees the badge and keeps the guest, who stays (with #general) when that session ends.
+
+Server-tested only (short clocks): the automatic endings (`empty` after 2 min, timed, 7 days).
