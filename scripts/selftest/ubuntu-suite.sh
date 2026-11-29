@@ -237,6 +237,16 @@ PY
   pkill -x farder-server
 }
 
+suite_offline() {  # the server goes away: the app says it cannot reach it, in plain words
+  local D="$TMP/offline" PORT=4585; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  fresh_pair
+  start_direct $PORT "$D"
+  export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
+  echo "== claim, invite, chat"; winrun ubuntu
+  pkill -x farder-server; echo "server stopped; waiting 45 s for the app to notice"; sleep 45
+  echo "== offline"; winrun offline
+}
+
 suite_only() {  # claim + chat, then ONE scenario: ubuntu-suite.sh only <scenario>
   local D="$TMP/only" PORT=4580; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   fresh_pair
@@ -350,12 +360,15 @@ case "${1:-all}" in
   only) suite_only "$2" ;;
   newchannel) suite_newchannel ;;
   session) suite_session ;;
+  offline) suite_offline ;;
   guestlink) suite_guestlink ;;
   reset) suite_reset ;;
   restore) suite_restore ;;
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|e2ee|promote|ui|chatother|newchannel|session|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
+# Close the test windows: left open, they look like the real app and point at servers this script stopped.
+[ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1
 echo FINISHED

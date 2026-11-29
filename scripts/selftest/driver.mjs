@@ -2935,6 +2935,40 @@ async function session() {
   await B.browser.close().catch(() => {});
 }
 
+// Offline (ubuntu-suite.sh offline): A's server is switched off. Making an invite, a session, or opening the guest
+// links must say plainly that the server cannot be reached, not "failed to write request frame".
+async function offline() {
+  const name = process.env.UBU_NAME || "Ubuntu Server";
+  const A = await attach(PORT_A, "A");
+  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await A.page.locator(`.server-icon[title="${name}"]`).click();
+  const closeDialogs = async () => { for (let i = 0; i < 3 && (await A.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await A.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
+  await check("with the server off, Create Invite Link says the server cannot be reached", async () => {
+    await A.page.getByTitle("Create Invite").click();
+    await A.page.getByRole("button", { name: "Create Invite Link" }).click();
+    const e = A.page.locator(".modal-dialog:visible .error-text").first();
+    await e.waitFor({ timeout: 20000 });
+    const t = await e.innerText();
+    if (/request frame/i.test(t) || !/not connected/i.test(t)) throw new Error("says: " + t);
+    return t.slice(0, 90);
+  });
+  await check("the guest-link section says the server cannot be reached (not 'not available on this server')", async () => {
+    await A.page.getByText(/^Guest link/).click();
+    const t = await A.page.locator(".modal-dialog:visible").innerText();
+    if (!/not connected to this server/i.test(t)) throw new Error("guest section: " + (t.match(/Guest links[^\n]*/)?.[0] || t.slice(0, 200)));
+  });
+  await check("Start session says the server cannot be reached", async () => {
+    await A.page.getByText(/^Start a session/).click();
+    await A.page.getByRole("button", { name: "Start session" }).click();
+    const e = A.page.locator(".modal-dialog:visible .error-text").last();
+    await e.waitFor({ timeout: 20000 });
+    const t = await e.innerText();
+    if (/request frame/i.test(t) || !/not connected/i.test(t)) throw new Error("says: " + t);
+  });
+  await closeDialogs();
+  await A.browser.close().catch(() => {});
+}
+
 // Reply (run after `ubuntu`): B answers A's message with right-click > Reply; the answer must be linked
 // to it (not posted as a plain message) on both screens and in the server's history.
 async function reply() {
@@ -3170,6 +3204,7 @@ try {
   else if (scenario === "everyday") await everyday();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
+  else if (scenario === "offline") await offline();
   else if (scenario === "e2ee-diag") await e2eeDiag();
   else if (scenario === "voice") await voice();
   else if (scenario === "popup-size") await popupSize();
