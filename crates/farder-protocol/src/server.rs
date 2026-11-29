@@ -312,6 +312,10 @@ pub struct SessionInfo {
     pub allow_sharing: bool,
     pub max_uses: Option<u32>,
     pub created_at: u64,
+    /// The session's invite code, given to its creator and the owner, and to everyone in it when friends may
+    /// bring friends (`allow_sharing`). `None` otherwise (and from older servers). Appended last.
+    #[serde(default)]
+    pub invite_code: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -331,6 +335,9 @@ pub struct MemberInfo {
     pub presence: Option<Presence>,
     #[serde(default)]
     pub is_bot: bool,
+    /// Set for a TEMPORARY member: the open session they joined (`docs/modules/sessions.md`). Appended last.
+    #[serde(default)]
+    pub session_id: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

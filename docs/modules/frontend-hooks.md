@@ -120,6 +120,7 @@ of key to filename.
 | `useSmallWindows` | `()` | Main window only (mounted in `App.tsx`). Feeds the buddy list and chat windows: pushes `buddy:state` and a per-window `chat:state` (via `emitTo`) whenever app state changes, but only to windows that are open. Handles `buddy:ready`, `chat:ready` and `chat:read`, checking each against real servers/channels first. See `buddy-list.md`. |
 | `useReplySender` | `(onSent)` | Sends a one-line reply from a small window (pop-up or edge strip) by ASKING the main window (`notify:reply`), then waits for `notify:reply-result`. Returns `{ state, error, send(target, text), reset }` (`reset` returns it to idle, for the chat window which stays open). |
 | `useGarbleState` | `(serverId)` | Garble rules, consents and `can_moderate` for one server; re-asks on `farder:garble-changed` / `farder:capabilities-changed`. Returns `{ state, ownPk, refresh }`. |
+| `useSessions` | `(serverId)` | The open temporary sessions (`list_sessions`), re-read on `farder:sessions-changed`. Keeps the last list per server so `useServerEvents` can tell whether an ended session was this person's own (`knownSession`). Used by `ChannelSidebar` (a session's voice channel also opens its chat; a temporary member's only channel opens by itself) and `ChatPanel` (`SessionBanner`). |
 
 ---
 

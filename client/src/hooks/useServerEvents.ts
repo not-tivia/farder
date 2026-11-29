@@ -15,6 +15,7 @@ import {
   type ReplyRequest, type ReplyResult, type ReplyServerView,
 } from "../lib/quickReply";
 import { getGarble } from "../lib/garbleSettings";
+import { SESSIONS_CHANGED, knownSession } from "./useSessions";
 import {
   STRIP_OPEN_EVENT, STRIP_READY_EVENT, STRIP_STATE_EVENT, StripModel, parseOpen,
 } from "../lib/edgeStrip";
@@ -533,6 +534,38 @@ export function useServerEvents(): void {
         serverId: data.server_id,
         payload: { publicKey: data.public_key, untilMs: data.until_ms, reason: data.reason },
       });
+    }).then(safePush);
+
+    // Temporary sessions. `session_updated` only means "re-read the list". `session_ended` reaches the session's
+    // temporary members AND its creator: ask the server, and only a person it now refuses ("this session has
+    // ended") was a temporary member, whose access is over (the server is closing that connection).
+    listen("server:session_updated", (e) => {
+      const data = e.payload as { server_id: string };
+      window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: { serverId: data.server_id } }));
+    }).then(safePush);
+
+    listen("server:session_ended", (e) => {
+      const data = e.payload as { server_id: string; session_id: number };
+      const sid = data.server_id;
+      const known = knownSession(sid, data.session_id);
+      window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: { serverId: sid } }));
+      void (async () => {
+        let mine = false;
+        try {
+          await api.listSessions(sid);
+        } catch (err) {
+          const own = await getOwnPk();
+          mine = /session has ended/i.test(String(err))
+            || (!!known && !!own && publicKeyToString(known.creator) !== own);
+        }
+        if (!mine) return;
+        const serverName = stateRef.current.serverList.find((s) => s.id === sid)?.name ?? "the server";
+        dispatch({ type: "SESSION_ENDED_FOR_ME", serverId: sid, serverName });
+        api.voiceLeave().catch(() => {});
+        dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: sid });
+        api.disconnectServer(sid).catch(() => {});
+        dispatch({ type: "SERVER_REMOVED", serverId: sid });
+      })();
     }).then(safePush);
 
     listen("server:you_were_kicked", (e) => {

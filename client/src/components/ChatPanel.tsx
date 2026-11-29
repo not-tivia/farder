@@ -1,4 +1,6 @@
 import ChatNotices from "./ChatNotices";
+import SessionBanner from "./SessionBanner";
+import { useSessions } from "../hooks/useSessions";
 import React, { useEffect, useRef, useState } from "react";
 let cachedOwnPk: string | null = null;
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
@@ -20,6 +22,7 @@ export default function ChatPanel() {
   const activeServer = useActiveServer();
   const serverId = useActiveServerId();
   const bottomRef = useRef<HTMLDivElement>(null);
+  const { sessions } = useSessions(serverId);
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
@@ -238,6 +241,16 @@ export default function ChatPanel() {
       {/* Server-wide notices sit in the page flow under the header, pushing the messages down rather than
           covering the channel name or the first message. */}
       <ChatNotices />
+      {(() => {
+        const session = sessions.find((s) => s.channel_id === currentChannelId);
+        return session && serverId ? (
+          <div className="chat-notices">
+            <SessionBanner serverId={serverId} session={session} ownPk={ownPk}
+              isOwner={!!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null)}
+              inSession={members.some((m) => m.session_id === session.id && publicKeyToString(m.public_key) === ownPk)} />
+          </div>
+        ) : null;
+      })()}
       {equivocated && (
         <div className="e2ee-equivocation-banner">
           <strong>Channel state could not be confirmed.</strong>{" "}This channel's encryption keys failed verification{mlsState && mlsState.reason ? `: ${mlsState.reason}` : ""}. It has been frozen to protect you.

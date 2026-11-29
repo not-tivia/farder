@@ -68,6 +68,17 @@ export default function AppShell() {
 
   // Channel subscriptions live in hooks/useSubscriptions.ts (mounted in App.tsx).
 
+  // "Re-read the member list" (detail: { serverId }), e.g. after keeping a temporary member.
+  useEffect(() => {
+    const on = (e: Event) => {
+      const id = (e as CustomEvent<{ serverId: string }>).detail?.serverId;
+      if (!id) return;
+      api.getMembers(id).then((members) => dispatch({ type: "SET_MEMBERS", serverId: id, payload: members })).catch(() => {});
+    };
+    window.addEventListener("farder:members-refresh", on);
+    return () => window.removeEventListener("farder:members-refresh", on);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Reconnect logic per-server
   useEffect(() => {
     if (!serverId || !activeServer?.connectionLost) return;
@@ -90,6 +101,14 @@ export default function AppShell() {
           break;
         } catch (e) {
           console.error(`[reconnect] ${serverId}:`, e);
+          // A temporary member whose session ended while this app was away: the server will never take them
+          // back, so say so once instead of retrying every 3 seconds for ever.
+          if (/session has ended/i.test(String(e))) {
+            const serverName = activeServer?.serverName ?? "the server";
+            dispatch({ type: "SESSION_ENDED_FOR_ME", serverId, serverName });
+            dispatch({ type: "SERVER_REMOVED", serverId });
+            break;
+          }
           await new Promise((r) => setTimeout(r, 3000));
         }
       }

@@ -76,6 +76,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
         </span>
       )}
       {member.is_bot && <span className="member-bot-badge">BOT</span>}
+      {member.session_id != null && <span className="message-edited" title="In a temporary session: signed out when it ends">⏱ session</span>}
       {showModBadges && (
         <TimedOutBadge untilMs={member.timeout_until} reason={member.timeout_reason} />
       )}

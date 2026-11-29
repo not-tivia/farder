@@ -2873,30 +2873,7 @@ pub async fn create_invite(
     .map_err(|e| e.to_string())?;
     match response {
         ServerResponse::InviteCreated { code } => {
-            use base64::Engine;
-            let (encoded, deep_link) =
-                if let Some(target) = crate::connection::parse_relay_target(&server_id) {
-                    // Servers on the compiled-in default relay get the compact
-                    // form (drops the embedded addr + 64-char fingerprint).
-                    let on_default = crate::default_relay::default_relay()
-                        .map(|(addr, fp)| addr == target.relay_addr && fp == target.cert_fp)
-                        .unwrap_or(false);
-                    let deep_link = if on_default {
-                        crate::connection::build_compact_relay_link(&target.server_id, &code)
-                    } else {
-                        crate::connection::build_relay_link(&target, &code)
-                    };
-                    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .encode(deep_link.as_bytes());
-                    (encoded, deep_link)
-                } else {
-                    let plain = format!("{}/{}", server_id, code);
-                    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .encode(plain.as_bytes());
-                    let deep_link = format!("farder://{}/{}", server_id, code);
-                    (encoded, deep_link)
-                };
-            let link = crate::connection::build_web_invite(&encoded);
+            let (link, deep_link) = invite_links_for(&server_id, &code);
 
             // Mesh server: also record the invite as a signed InviteCreated event
             // in the log, so a joiner can cite it in their MemberJoined.
@@ -2912,6 +2889,147 @@ pub async fn create_invite(
 
             Ok(InviteResult { code, link, deep_link })
         }
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// The two forms of an invite for `code` on the server at `server_id`: the web link people paste
+/// (`https://farder.xyz/join/...`) and the `farder://` deep link. Shared by normal invites and sessions.
+fn invite_links_for(server_id: &str, code: &str) -> (String, String) {
+            use base64::Engine;
+            let (encoded, deep_link) =
+                if let Some(target) = crate::connection::parse_relay_target(server_id) {
+                    // Servers on the compiled-in default relay get the compact
+                    // form (drops the embedded addr + 64-char fingerprint).
+                    let on_default = crate::default_relay::default_relay()
+                        .map(|(addr, fp)| addr == target.relay_addr && fp == target.cert_fp)
+                        .unwrap_or(false);
+                    let deep_link = if on_default {
+                        crate::connection::build_compact_relay_link(&target.server_id, code)
+                    } else {
+                        crate::connection::build_relay_link(&target, code)
+                    };
+                    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .encode(deep_link.as_bytes());
+                    (encoded, deep_link)
+                } else {
+                    let plain = format!("{}/{}", server_id, code);
+                    let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                        .encode(plain.as_bytes());
+                    let deep_link = format!("farder://{}/{}", server_id, code);
+                    (encoded, deep_link)
+                };
+            let link = crate::connection::build_web_invite(&encoded);
+            (link, deep_link)
+}
+
+// ---------------------------------------------------------------------------
+// Temporary sessions (docs/specs/2026-11-28-temporary-sessions-design.md, docs/modules/sessions.md)
+// ---------------------------------------------------------------------------
+
+/// A new session: what the server made, plus its invite in both link forms.
+#[derive(serde::Serialize)]
+pub struct SessionCreatedResult {
+    pub session: farder_protocol::server::SessionInfo,
+    pub code: String,
+    pub link: String,
+    pub deep_link: String,
+}
+
+fn parse_end_mode(mode: &str) -> Result<farder_protocol::server::SessionEndMode, String> {
+    use farder_protocol::server::SessionEndMode as M;
+    match mode {
+        "empty" => Ok(M::Empty),
+        "manual" => Ok(M::Manual),
+        "timed" => Ok(M::Timed),
+        other => Err(format!("unknown way for a session to end: {other}")),
+    }
+}
+
+/// Start a session: the server makes a voice channel and an invite; on a server with a signed history the
+/// invite is also recorded there (as for normal invites), so the people who join can cite it.
+#[tauri::command]
+pub async fn create_session(
+    state: State<'_, Arc<AppState>>,
+    server_id: String,
+    log_server_id: Option<String>,
+    name: String,
+    end_mode: String,
+    duration_secs: Option<u64>,
+    allow_sharing: bool,
+    max_uses: Option<u32>,
+) -> Result<SessionCreatedResult, String> {
+    let mode = parse_end_mode(&end_mode)?;
+    let response = bridge::send_request(
+        &state,
+        &server_id,
+        ServerRequest::CreateSession { name, end_mode: mode, duration_secs, allow_sharing, max_uses },
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    match response {
+        ServerResponse::SessionCreated { session, code } => {
+            let (link, deep_link) = invite_links_for(&server_id, &code);
+            if let Some(log_sid) = log_server_id {
+                let uses = if allow_sharing { u32::MAX } else { max_uses.filter(|n| *n > 0).unwrap_or(5) };
+                record_invite_in_log(&state, &server_id, &log_sid, &code, uses, event_now_secs() + 7 * 24 * 60 * 60, false).await?;
+            }
+            Ok(SessionCreatedResult { session, code, link, deep_link })
+        }
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// A session as the app shows it: what the server sent, plus its link when the server gave this person the code.
+#[derive(serde::Serialize)]
+pub struct SessionView {
+    #[serde(flatten)]
+    pub session: farder_protocol::server::SessionInfo,
+    pub link: Option<String>,
+}
+
+/// The open sessions this member can see (their own one, for a temporary member). `link` is set when the
+/// server handed over the code: to the creator and the owner, and to everyone when friends may bring friends.
+#[tauri::command]
+pub async fn list_sessions(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<SessionView>, String> {
+    match bridge::send_request(&state, &server_id, ServerRequest::ListSessions).await.map_err(|e| e.to_string())? {
+        ServerResponse::Sessions { sessions } => Ok(sessions.into_iter().map(|s| {
+            let link = s.invite_code.as_deref().map(|c| invite_links_for(&server_id, c).0);
+            SessionView { session: s, link }
+        }).collect()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// Add 10 minutes to a timed session (anyone in it, its creator, or the owner).
+#[tauri::command]
+pub async fn extend_session(state: State<'_, Arc<AppState>>, server_id: String, session_id: u64) -> Result<(), String> {
+    match bridge::send_request(&state, &server_id, ServerRequest::ExtendSession { session_id }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// End a session now (its creator or the owner): its channel goes and its temporary members are signed out.
+#[tauri::command]
+pub async fn end_session(state: State<'_, Arc<AppState>>, server_id: String, session_id: u64) -> Result<(), String> {
+    match bridge::send_request(&state, &server_id, ServerRequest::EndSession { session_id }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// Make a temporary member an ordinary member (the session's creator or the owner).
+#[tauri::command]
+pub async fn keep_session_member(state: State<'_, Arc<AppState>>, server_id: String, member_key: String) -> Result<(), String> {
+    let member = parse_public_key(&member_key)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::KeepSessionMember { member }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }

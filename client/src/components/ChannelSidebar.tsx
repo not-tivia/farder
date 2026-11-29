@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
@@ -17,6 +17,7 @@ import VoiceParticipantContextMenu from "./VoiceParticipantContextMenu";
 import { getLastChannel } from "../lib/lastChannel";
 import { selectChannel } from "../lib/selectChannel";
 import type { UseVoice } from "../hooks/useVoice";
+import { useSessions } from "../hooks/useSessions";
 
 function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("../lib/types").RoleInfo[] }) {
   const serverId = useActiveServerId();
@@ -218,6 +219,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   const dms = activeServer?.dms ?? [];
   const members = activeServer?.members ?? [];
   const roles = activeServer?.roles ?? [];
+  // Temporary sessions: their voice channel also carries the session's chat (docs/modules/sessions.md).
+  const { sessions } = useSessions(serverId);
+  const sessionChannelIds = useMemo(() => new Set(sessions.map((s) => s.channel_id)), [sessions]);
 
   // Auto-open a text channel whenever a server has channels but none is selected
   // (fresh connect, server switch, or after a disconnect cleared the selection):
@@ -231,11 +235,14 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     const textChannels = channels.filter(
       (c) => c.channel_type === "Text" || c.channel_type === "Announcement",
     );
+    // A temporary member's only channel is the session's (a voice channel with its own chat): open it.
+    const sessionChannel = channels.find((c) => sessionChannelIds.has(c.id));
+    if (textChannels.length === 0 && sessionChannel) { void handleSelectChannel(sessionChannel); return; }
     if (textChannels.length === 0) return;
     const remembered = getLastChannel(serverId);
     const target = textChannels.find((c) => c.id === remembered) ?? textChannels[0];
     void handleSelectChannel(target);
-  }, [serverId, currentChannelId, channels]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [serverId, currentChannelId, channels, sessionChannelIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // ── Drag state ────────────────────────────────────────────
   const dragRef = useRef<{ type: "channel" | "category"; id: number; startY: number } | null>(null);
@@ -401,6 +408,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           className={`channel-item voice-channel${isInThisChannel ? " active" : ""}${dragOverId === ch.id ? " drag-over" : ""}`}
           onClick={async () => {
             if (!serverId) return;
+            // A session's voice channel is also its chat: show that chat as well as joining the call.
+            if (sessionChannelIds.has(ch.id) && ch.id !== currentChannelId) void handleSelectChannel(ch);
             if (isInThisChannel) {
               await leaveVoiceChannel(ch.id);
             } else {
@@ -438,6 +447,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         >
           <span className="channel-prefix">~</span>
           <span>{ch.name}</span>
+          {sessionChannelIds.has(ch.id) && <span className="message-edited" title="A temporary session: it ends, and its guests are signed out">session</span>}
           {participants.length > 0 && (
             <span className="voice-count">({participants.length})</span>
           )}

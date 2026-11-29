@@ -221,6 +221,22 @@ PY
   pkill -x farder-server
 }
 
+suite_session() {  # a temporary session through the app: start, a stranger joins with its link, end (docs/modules/sessions.md)
+  local D="$TMP/session" PORT=4584; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  fresh_pair
+  start_direct $PORT "$D"
+  export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
+  echo "== session"; winrun session
+  [ -n "${SESSION_HOLD:-}" ] && { echo "holding the server for ${SESSION_HOLD}s"; sleep "$SESSION_HOLD"; }
+  python3 - "$D/u.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+print("sessions (id, end_mode, ended):", c.execute("select id, end_mode, ended_at is not null from sessions").fetchall())
+print("temporary members:", c.execute("select display_name, session_id from members where session_id is not null").fetchall())
+PY
+  pkill -x farder-server
+}
+
 suite_only() {  # claim + chat, then ONE scenario: ubuntu-suite.sh only <scenario>
   local D="$TMP/only" PORT=4580; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   fresh_pair
@@ -333,12 +349,13 @@ case "${1:-all}" in
   chatother) suite_chatother ;;
   only) suite_only "$2" ;;
   newchannel) suite_newchannel ;;
+  session) suite_session ;;
   guestlink) suite_guestlink ;;
   reset) suite_reset ;;
   restore) suite_restore ;;
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|e2ee|promote|ui|chatother|newchannel|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|e2ee|promote|ui|chatother|newchannel|session|only <scenario>|all]"; exit 2 ;;
 esac
 echo FINISHED

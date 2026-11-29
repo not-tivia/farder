@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
+import SessionStartSection from "./SessionStartSection";
 
 interface Props {
   onClose: () => void;
@@ -171,6 +172,7 @@ export default function InviteDialog({ onClose }: Props) {
                   {guestError && <div className="error-text">{guestError}</div>}
                 </div>
               </details>
+              {serverId && <SessionStartSection serverId={serverId} logServerId={activeServer?.logServerId ?? null} />}
             </>
           ) : (
             <>
