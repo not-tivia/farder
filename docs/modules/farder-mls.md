@@ -297,14 +297,18 @@ OpenMLS is pre-1.0 and each minor release has broken APIs. Do not bump these
 casually — the wrapper surface was written against these exact versions.
 
 **Storage format (2026-12-20, 0.8.1 -> 0.9.2).** Devices hold group state
-written by openmls 0.8.1 through `SealedRmpCodec` (rmp-serde, which stores enum
-variants as integers). openmls 0.9 moved some of those integers (openmls #2034)
-and writes exactly the 0.8.1 layout only with `0-8-1-storage-format`. The
-moved values are rare variants (the SelfRemove/GREASE/custom proposal types,
-non-basic credential and custom extension types) that Farder's groups do not
-currently hold, so 0.8.1 stores happen to load either way today; the feature
-keeps it that way if any of them ever appears. Never drop the feature without
-a storage migration. `tests/storage_compat_0_8_1.rs` resumes real stores and
+written by openmls 0.8.1 through `SealedRmpCodec` (rmp-serde). openmls 0.9
+renumbered the integer storage tags of some enum variants (openmls #2034;
+`ProposalType`, `CredentialType`, `ExtensionType` and their GREASE/custom/
+unknown variants) and its `0-8-1-storage-format` feature restores the 0.8.1
+serde derive. That renumbering only matters to codecs that write variant
+*indices* (bincode, postcard). rmp-serde, as `SealedRmpCodec` uses it
+(`rmp_serde::to_vec`), writes variant *names*: measured 2026-12-20,
+`ProposalType::SelfRemove`, `CredentialType::Other(0xf000)` and
+`ExtensionType::Unknown(0xf000)` encode to identical bytes with the feature on
+and off. So the tag change does not affect Farder's stores. The feature is
+still enabled, so openmls serializes with exactly the 0.8.1 derive; if the
+codec ever changes to an index-based format, revisit this before shipping. `tests/storage_compat_0_8_1.rs` resumes real stores and
 in-flight wire bytes generated on 0.8.1 (`tests/fixtures/openmls-0.8.1/`, never
 regenerate on a newer openmls) and checks they still open, process, settle and
 keep working.

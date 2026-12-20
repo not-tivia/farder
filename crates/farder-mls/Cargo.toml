@@ -5,10 +5,11 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-# `0-8-1-storage-format`: devices hold group state written by openmls 0.8.1
-# (rmp-serde through SealedRmpCodec). openmls 0.9 changed its serde integer tags
-# (openmls #2034) and reads 0.8.1 data only with this feature. Never drop it
-# without a migration; tests/storage_compat_0_8_1.rs fails without it.
+# `0-8-1-storage-format`: openmls 0.9 renumbered some enum storage tags
+# (openmls #2034); this feature keeps the exact 0.8.1 serde derive. Our codec
+# (rmp-serde) writes variant names, so it is unaffected either way (measured);
+# kept on as belt-and-braces. See docs/modules/farder-mls.md "Storage format"
+# and tests/storage_compat_0_8_1.rs.
 openmls = { version = "=0.9.2", features = ["0-8-1-storage-format"] }
 openmls_rust_crypto = "=0.6.0"
 openmls_traits = "=0.6.0"

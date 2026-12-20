@@ -1,14 +1,12 @@
 //! Stores written by openmls 0.8.1 must keep working after an openmls upgrade.
 //!
 //! Every Farder device has MLS group state on disk, written through our
-//! `SealedRmpCodec` (rmp-serde, sealed with the at-rest key). openmls 0.9.0
-//! changed the integer tags it uses for non-self-describing serde formats
-//! (openmls PR #2034) and only stays readable for 0.8.1 data with its
-//! `0-8-1-storage-format` feature. (Today's Farder state uses only variants
-//! whose tags did not move, so this test also passes without the feature; the
-//! feature is what keeps it true if a moved variant ever gets stored. See
-//! docs/modules/farder-mls.md "Storage format".) Every other test in this repo builds fresh
-//! state, so none of them would notice if real devices' groups stopped loading.
+//! `SealedRmpCodec` (rmp-serde, sealed with the at-rest key). Any openmls
+//! upgrade can change what it stores (0.9 renumbered enum storage tags, openmls
+//! #2034; rmp-serde writes variant names so that one does not bite us, see
+//! docs/modules/farder-mls.md "Storage format"). Every other test in this repo
+//! builds fresh state, so none of them would notice if real devices' groups
+//! stopped loading after an upgrade. This one would.
 //!
 //! `tests/fixtures/openmls-0.8.1/` holds two stores (the group owner and alice)
 //! and the wire bytes that were "in flight" when they were saved, all produced by
@@ -23,6 +21,10 @@
 //!   owner, not yet processed by alice.
 //! - alice's store also holds a STAGED own commit (a self-update she had not
 //!   merged), so the pending-commit storage path is covered too.
+//! - `carol.db` holds only an UNUSED published KeyPackage (`carol_kp.bin`):
+//!   the state most devices are in when they upgrade. Its private init/HPKE keys
+//!   are found by a codec-serialized storage key, so a format change would show
+//!   up as "not found", not as a decode error.
 
 use std::path::{Path, PathBuf};
 
@@ -39,6 +41,8 @@ const OWNER_ID: [u8; 32] = [0x01; 32];
 const OWNER_DEV: [u8; 32] = [0x02; 32];
 const ALICE_ID: [u8; 32] = [0x03; 32];
 const ALICE_DEV: [u8; 32] = [0x04; 32];
+const CAROL_ID: [u8; 32] = [0x05; 32];
+const CAROL_DEV: [u8; 32] = [0x06; 32];
 
 fn fixture_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/openmls-0.8.1")
@@ -85,7 +89,7 @@ fn generate_fixture() {
     arm_store_key(STORE_KEY);
     let dir = fixture_dir();
     std::fs::create_dir_all(&dir).expect("fixture dir");
-    for f in ["owner.db", "alice.db"] {
+    for f in ["owner.db", "alice.db", "carol.db"] {
         let _ = std::fs::remove_file(dir.join(f));
     }
     let owner_id = Keypair::from_signing_key_bytes(&OWNER_ID);
@@ -137,6 +141,18 @@ fn generate_fixture() {
         .self_update_staged(&alice_store, &DeviceSigner(&alice_dev))
         .expect("alice stages a self update");
     assert!(alice.has_staged_own_commit());
+
+    // Carol: published a KeyPackage, never added.
+    let carol_id = Keypair::from_signing_key_bytes(&CAROL_ID);
+    let carol_dev = Keypair::from_signing_key_bytes(&CAROL_DEV);
+    let (carol_store, _) = FarderMlsStore::create(&dir.join("carol.db")).expect("carol store");
+    let carol_kp = generate_key_package(&carol_store, &carol_dev, &carol_id.public_key())
+        .expect("carol key package")
+        .key_package()
+        .tls_serialize_detached()
+        .expect("carol kp bytes");
+    std::fs::write(dir.join("carol_kp.bin"), &carol_kp).unwrap();
+    std::fs::write(dir.join("carol.instance"), hex::encode(carol_store.store_instance_hash())).unwrap();
 
     std::fs::write(dir.join("owner_msg.bin"), &owner_msg).unwrap();
     std::fs::write(dir.join("alice_msg.bin"), &alice_msg).unwrap();
@@ -217,6 +233,28 @@ fn stores_written_by_openmls_0_8_1_still_load_and_work() {
         .seal_message(&alice_store, &DeviceSigner(&alice_dev), &envelope("and back"))
         .expect("alice seals");
     assert_eq!(owner.open_message(&owner_store, &sealed).expect("owner opens").content, "and back");
+
+    // Carol's KeyPackage was published under 0.8.1 and never used: adding her
+    // now needs her stored private keys to be found and read.
+    let carol_store = FarderMlsStore::resume(&working_copy("carol"), &instance_hash("carol"))
+        .expect("resume the 0.8.1 carol store");
+    let carol_kp = decode_key_package(&owner_store, &std::fs::read(dir.join("carol_kp.bin")).unwrap())
+        .expect("carol's 0.8.1 key package decodes");
+    let added = owner
+        .add_members(&owner_store, &DeviceSigner(&owner_dev), &[carol_kp])
+        .expect("add carol");
+    alice.process_commit(&alice_store, &added.commit_bytes).expect("alice applies the add");
+    let (mut carol, _) = MlsChannelGroup::join_from_welcome(
+        &carol_store,
+        added.welcome_bytes.as_deref().expect("welcome for carol"),
+    )
+    .expect("carol joins with the private keys her 0.8.1 store kept");
+    assert_eq!(carol.epoch_authenticator(), owner.epoch_authenticator());
+    let sealed = owner
+        .seal_message(&owner_store, &DeviceSigner(&owner_dev), &envelope("welcome carol"))
+        .expect("owner seals for three");
+    assert_eq!(carol.open_message(&carol_store, &sealed).expect("carol opens").content, "welcome carol");
+    assert_eq!(alice.open_message(&alice_store, &sealed).expect("alice opens").content, "welcome carol");
 
     // The state written by the new version reloads too.
     drop(owner);

@@ -1122,6 +1122,38 @@ mod tests {
         MessageEnvelope { content: t.into(), attachment_keys: vec![], filenames: vec![], mimes: vec![] }
     }
 
+    /// openmls >= 0.9 hands our own pending commit back as `OwnPendingCommit`
+    /// instead of an error. Feeding the echo of a staged own commit to
+    /// `process_commit` must still be refused and change nothing: own commits
+    /// are settled through the chain, not by processing the echo.
+    #[test]
+    fn the_echo_of_our_own_staged_commit_is_refused_and_changes_nothing() {
+        let ((a_dev, a_prov, mut alice), (_b_dev, b_prov, mut bob)) = two_member_group(b"own-echo");
+        let start = alice.epoch();
+        let staged = alice.self_update_staged(&a_prov, &DeviceSigner(&a_dev)).unwrap();
+
+        let err = format!("{:#}", alice.process_commit(&a_prov, &staged.outcome.commit_bytes).unwrap_err());
+        assert!(err.contains("own pending commit"), "{err}");
+        assert_eq!(alice.epoch(), start, "refusing the echo must not move the group");
+        assert!(alice.has_staged_own_commit(), "the staged commit is still there to settle");
+
+        alice.merge_staged_own_commit(&a_prov).unwrap();
+        bob.process_commit(&b_prov, &staged.outcome.commit_bytes).unwrap();
+        assert_eq!(alice.epoch(), start + 1);
+        assert_eq!(alice.epoch_authenticator(), bob.epoch_authenticator());
+    }
+
+    /// Our own sealed message comes back from openmls >= 0.9 as
+    /// `OwnPrivateMessage`; `open_message` names it instead of a generic refusal.
+    #[test]
+    fn opening_our_own_sealed_message_is_refused_by_name() {
+        let ((a_dev, a_prov, mut alice), (_b_dev, b_prov, mut bob)) = two_member_group(b"own-message");
+        let sealed = alice.seal_message(&a_prov, &DeviceSigner(&a_dev), &text("mine")).unwrap();
+        let err = format!("{:#}", alice.open_message(&a_prov, &sealed).unwrap_err());
+        assert!(err.contains("own sealed message"), "{err}");
+        assert_eq!(bob.open_message(&b_prov, &sealed).unwrap().content, "mine");
+    }
+
     #[test]
     fn a_staged_refresh_changes_nothing_until_merged_and_a_discarded_one_never_does() {
         let ((a_dev, a_prov, mut alice), (b_dev, b_prov, mut bob)) = two_member_group(b"staged-refresh");
