@@ -12,10 +12,10 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 rmp-serde = "1"
 # Serializing a KeyPackage to its RFC 9420 TLS bytes before publishing it.
-# `tls_codec 0.4` is the exact crate openmls 0.8.1 already pulls in (see
+# `tls_codec 0.5` is the exact crate openmls 0.9.2 already pulls in (see
 # `farder-mls`), so this promotes an existing transitive dep to a direct one
 # rather than adding a new third-party crate.
-tls_codec = "0.4"
+tls_codec = "0.5"
 
 [dev-dependencies]
 tokio = { workspace = true }
@@ -23,7 +23,7 @@ tokio = { workspace = true }
 # Already in the tree at this exact version.
 sha2 = "0.10"
 # Dev-only: mint the impostor KeyPackage (cloned credential bytes over
-# attacker-owned keys) for the security-critical Gate-2 test. `openmls 0.8.1`
+# attacker-owned keys) for the security-critical Gate-2 test. `openmls 0.9.2`
 # is the exact crate `farder-mls` already pins, so this promotes an existing
 # transitive dep to a test-only direct one rather than adding a new crate.
-openmls = "=0.8.1"
+openmls = "=0.9.2"

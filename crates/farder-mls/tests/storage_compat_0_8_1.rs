@@ -4,7 +4,10 @@
 //! `SealedRmpCodec` (rmp-serde, sealed with the at-rest key). openmls 0.9.0
 //! changed the integer tags it uses for non-self-describing serde formats
 //! (openmls PR #2034) and only stays readable for 0.8.1 data with its
-//! `0-8-1-storage-format` feature. Every other test in this repo builds fresh
+//! `0-8-1-storage-format` feature. (Today's Farder state uses only variants
+//! whose tags did not move, so this test also passes without the feature; the
+//! feature is what keeps it true if a moved variant ever gets stored. See
+//! docs/modules/farder-mls.md "Storage format".) Every other test in this repo builds fresh
 //! state, so none of them would notice if real devices' groups stopped loading.
 //!
 //! `tests/fixtures/openmls-0.8.1/` holds two stores (the group owner and alice)

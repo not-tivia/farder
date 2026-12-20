@@ -6,7 +6,7 @@
 
 ## Purpose
 
-Pure-Rust wrapper around **OpenMLS 0.8.1** for Farder's E2EE channel groups
+Pure-Rust wrapper around **OpenMLS 0.9.2** for Farder's E2EE channel groups
 (mesh rung 2, sub-project 1). It owns group lifecycle (create / join from
 Welcome / add / remove / self-update), message sealing with a padding bucket
 ladder, the device-subkey signer adapter, and sqlite storage with store-instance
@@ -142,7 +142,7 @@ Methods (all take `provider: &impl OpenMlsProvider`; mutators also
   send it only after the commit is accepted and merged. `add_members` /
   `remove_members` (merge immediately) remain for `bootstrap_group` — the first
   commit of a new group has nothing to race.
-  Pinned by unit tests against OpenMLS 0.8.1: while staged the group still seals
+  Pinned by unit tests (written against OpenMLS 0.8.1, passing on 0.9.2): while staged the group still seals
   and opens in its current epoch, applying another member's commit drops the
   staged one, the staged commit survives a reload (`has_staged_own_commit`,
   `staged_own_commit_epoch`), and every other own commit fails until it is
@@ -291,10 +291,29 @@ profile copy, VM snapshot rollback, cloud-synced home dir. Hence:
 
 ## Dependency pinning (deliberate)
 
-`openmls =0.8.1`, `openmls_rust_crypto =0.5.1`, `openmls_traits =0.5.0`,
-`openmls_sqlite_storage =0.2.0` are all `=`-pinned: OpenMLS is pre-1.0 and each
-minor release has broken APIs. Do not bump these casually — the wrapper surface
-was written against these exact versions.
+`openmls =0.9.2` (feature `0-8-1-storage-format`), `openmls_rust_crypto =0.6.0`,
+`openmls_traits =0.6.0`, `openmls_sqlite_storage =0.3.0` are all `=`-pinned:
+OpenMLS is pre-1.0 and each minor release has broken APIs. Do not bump these
+casually — the wrapper surface was written against these exact versions.
+
+**Storage format (2026-12-20, 0.8.1 -> 0.9.2).** Devices hold group state
+written by openmls 0.8.1 through `SealedRmpCodec` (rmp-serde, which stores enum
+variants as integers). openmls 0.9 moved some of those integers (openmls #2034)
+and writes exactly the 0.8.1 layout only with `0-8-1-storage-format`. The
+moved values are rare variants (the SelfRemove/GREASE/custom proposal types,
+non-basic credential and custom extension types) that Farder's groups do not
+currently hold, so 0.8.1 stores happen to load either way today; the feature
+keeps it that way if any of them ever appears. Never drop the feature without
+a storage migration. `tests/storage_compat_0_8_1.rs` resumes real stores and
+in-flight wire bytes generated on 0.8.1 (`tests/fixtures/openmls-0.8.1/`, never
+regenerate on a newer openmls) and checks they still open, process, settle and
+keep working.
+
+**openmls 0.9 own-echo results.** Processing this device's own sealed message
+now returns `ProcessedMessageContent::OwnPrivateMessage` and its own pending
+commit returns `OwnPendingCommit` (0.8.1 returned errors). `open_message` and
+`process_commit` match both explicitly and still refuse them: own messages are
+rendered from the local send record, own commits are settled via the chain.
 
 ## Integration map
 
@@ -317,20 +336,21 @@ was written against these exact versions.
   sealed bytes must both fit the cap and **exceed** the padding bucket — the
   second assertion is what keeps the constant's headroom justified. Measured
   2026-07-29: 41125 bytes for a 40960-byte bucket.
-- **Workspace note:** `openmls_sqlite_storage` requires `rusqlite 0.32`; because
-  cargo allows only one `links = "sqlite3"` native lib per graph, the whole
-  workspace (`farder-node`, `farder-notify`, `farder-server`) is harmonized on
-  rusqlite 0.32.
+- **Workspace note:** `openmls_sqlite_storage 0.3` requires `rusqlite 0.37`;
+  because cargo allows only one `links = "sqlite3"` native lib per graph, the
+  whole workspace (`farder-node`, `farder-notify`, `farder-server`,
+  `farder-history`, `farder-replica`, the root dev-dependency) is harmonized on
+  rusqlite 0.37.
 
 ## Known gotchas
 
-- OpenMLS 0.8.1 gates `MlsGroup::tree_hash()`/`export_group_context()` behind
+- OpenMLS (0.8.1 and still 0.9.2) gates `MlsGroup::tree_hash()`/`export_group_context()` behind
   its `test-utils` feature, so `MlsChannelGroup` **caches** the current tree
   hash, maintained via ungated paths (`StagedWelcome::group_context()`,
   `StagedCommit::group_context()`, and `export_group_info` at creation).
   `MlsChannelGroup::load` (the store-resume path) re-derives the cache via a
   signed `export_group_info` — which is why it takes the device signer.
-- OpenMLS 0.8.1 has `debug_assert!(false, "Ciphertext decryption failed")` on
+- OpenMLS 0.8.1 had (0.9.2 no longer has; the containment stays as a backstop) `debug_assert!(false, "Ciphertext decryption failed")` on
   AEAD failure (`framing/private_message_in.rs`), which would make a
   tampered/undecryptable `PrivateMessage` **panic** inside `process_message`
   in debug builds (`cargo test`, `npm run tauri dev`) where release builds

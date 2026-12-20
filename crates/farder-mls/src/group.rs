@@ -132,7 +132,7 @@ pub struct JoinInfo {
 pub struct MlsChannelGroup {
     inner: MlsGroup,
     /// Current tree hash, maintained across every state transition (OpenMLS
-    /// 0.8.1 gates `MlsGroup::tree_hash()` behind its `test-utils` feature,
+    /// 0.8.1 and 0.9.2 gate `MlsGroup::tree_hash()` behind its `test-utils` feature,
     /// so we track it via the ungated `GroupContext` paths).
     tree_hash: [u8; 32],
 }
@@ -188,7 +188,7 @@ fn sorted(mut members: Vec<DeclaredMember>) -> Vec<DeclaredMember> {
 
 /// Run [`MlsGroup::process_message`] with panics contained to a clean `Err`.
 ///
-/// OpenMLS 0.8.1 fires `debug_assert!(false, "Ciphertext decryption failed")`
+/// OpenMLS 0.8.1 fired (0.9.2 no longer does; kept as a backstop) `debug_assert!(false, "Ciphertext decryption failed")`
 /// on AEAD failure (`framing/private_message_in.rs`), so in **debug builds**
 /// (`cargo test`, `npm run tauri dev`) a tampered/undecryptable
 /// `PrivateMessage` panics inside `process_message` where release builds
@@ -630,8 +630,16 @@ impl MlsChannelGroup {
             .map_err(|e| anyhow!("commit message is not a protocol message: {e}"))?;
         let processed = process_message_contained(&mut self.inner, provider, protocol_message)
             .context("process commit")?;
-        let ProcessedMessageContent::StagedCommitMessage(staged) = processed.into_content() else {
-            bail!("message is not a commit");
+        let staged = match processed.into_content() {
+            ProcessedMessageContent::StagedCommitMessage(staged) => staged,
+            // openmls >= 0.9 returns our own pending commit here instead of an
+            // error. Own commits are settled through the chain
+            // (`merge_staged_own_commit` / `discard_staged_own_commit`), never by
+            // processing the echo, so this stays a refusal.
+            ProcessedMessageContent::OwnPendingCommit => {
+                bail!("commit is this device's own pending commit; settle it via the chain, not by processing the echo")
+            }
+            _ => bail!("message is not a commit"),
         };
         let summary = staged_commit_summary(&self.inner, &staged)?;
         Ok((staged, summary))
@@ -743,8 +751,16 @@ impl MlsChannelGroup {
             }
             Err(e) => return Err(e.context("open message")),
         };
-        let ProcessedMessageContent::ApplicationMessage(app) = processed.into_content() else {
-            bail!("message is not an application message");
+        let app = match processed.into_content() {
+            ProcessedMessageContent::ApplicationMessage(app) => app,
+            // openmls >= 0.9 returns our own echoed message here instead of an
+            // error. It cannot be decrypted (MLS keeps no receive side for the
+            // sender's own ratchet) and its sender claim is unauthenticated:
+            // the client renders its own messages from the local send record.
+            ProcessedMessageContent::OwnPrivateMessage => {
+                bail!("message is this device's own sealed message; it cannot be opened by its sender (render it from the local send record)")
+            }
+            _ => bail!("message is not an application message"),
         };
         let encoded = unpad(&app.into_bytes())?;
         MessageEnvelope::decode(&encoded)
