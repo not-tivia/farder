@@ -102,6 +102,7 @@ Last updated: 2026-11-26.
 | Backup (automatic, rotated), restore, wipe-and-restore on a Linux server with two clients reconnecting | VERIFIED | 7 unit tests (3 deliberate breaks caught) + real run (selftest ubuntu + ubuntu-restored; server DB read directly) |
 | Chat box recovers after the server restarts (request fails at once, 60s limit) | VERIFIED | found by the restore run (box froze disabled); fixed; ubuntu-restored passes |
 | systemd: starts, setup token in the journal, auto-restarts after kill -9, stops cleanly (as a USER service, the unit's own settings) | VERIFIED | run 2026-11-15 on Ubuntu 24.04 (WSL) |
+| Always-on server container (`deploy/server`): starts, registers at the relay, back after the relay restarts and after `kill -9`, keeps backups | VERIFIED (here), Beelink: see the row below when run | 2026-12-25, by hand with docker; long uptime unproven |
 | systemd system install with `User=farder`, over the internet, long uptime | UNVERIFIED | needs sudo / a real host; never installed |
 
 See `docs/hosting-on-ubuntu.md`.
