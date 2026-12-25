@@ -971,6 +971,7 @@ dependencies = [
  "clap",
  "farder-crypto",
  "farder-protocol",
+ "farder-web",
  "futures-util",
  "hex",
  "quinn",

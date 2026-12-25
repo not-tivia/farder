@@ -1,6 +1,6 @@
 use anyhow::{bail, Result};
 use clap::Parser;
-use farder_gateway::{serve, GatewayConfig, Route};
+use farder_gateway::{serve, GatewayConfig, RelayRoute, Route};
 use std::net::SocketAddr;
 
 /// Browser gateway for guest links. Put a TLS-terminating web server (Caddy) in front of it so
@@ -14,16 +14,23 @@ struct Args {
     /// A route without fp does NOT check the certificate: only for a server on this machine/LAN.
     #[arg(long = "route")]
     routes: Vec<String>,
+    /// Reach servers registered at a relay: ip:port,fp=<sha256 hex of the relay's certificate>. The fingerprint
+    /// is required. Then /ws/<the server's 64 hex character id> reaches it (a --route name wins over this).
+    #[arg(long)]
+    relay: Option<String>,
     /// Simultaneous connections allowed per client address.
     #[arg(long, default_value_t = 8)]
     max_per_ip: usize,
+    /// Voice datagrams per second one browser connection may send; more are dropped.
+    #[arg(long, default_value_t = 100)]
+    datagram_rate: u32,
 }
 
 #[tokio::main]
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
     let args = Args::parse();
-    let mut cfg = GatewayConfig { max_per_ip: args.max_per_ip, ..Default::default() };
+    let mut cfg = GatewayConfig { max_per_ip: args.max_per_ip, datagram_rate: args.datagram_rate, ..Default::default() };
     for r in &args.routes {
         let (name, rest) = r.split_once('=').ok_or_else(|| anyhow::anyhow!("route must look like name=host:port[,fp=hex]"))?;
         let mut parts = rest.split(',');
@@ -37,7 +44,14 @@ async fn main() -> Result<()> {
         }
         cfg.routes.insert(name.to_string(), Route { addr, cert_fp });
     }
-    if cfg.routes.is_empty() { bail!("give at least one --route name=host:port"); }
+    if let Some(r) = &args.relay {
+        let (addr, rest) = r.split_once(',').ok_or_else(|| anyhow::anyhow!("--relay must look like ip:port,fp=<sha256 hex of the relay's certificate> (the fingerprint is required)"))?;
+        let fp = rest.strip_prefix("fp=").ok_or_else(|| anyhow::anyhow!("--relay: expected fp=<hex> after the address"))?;
+        let cert_fp = hex::decode(fp)?;
+        if cert_fp.len() != 32 { bail!("--relay: the fingerprint is a SHA-256 (64 hex characters)"); }
+        cfg.relay = Some(RelayRoute { addr: addr.parse()?, cert_fp });
+    }
+    if cfg.routes.is_empty() && cfg.relay.is_none() { bail!("give at least one --route name=host:port, or --relay"); }
     let listener = tokio::net::TcpListener::bind(args.listen).await?;
     tracing::info!("gateway listening on ws://{} for {} server(s)", args.listen, cfg.routes.len());
     serve(listener, cfg).await
