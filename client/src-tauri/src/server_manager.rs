@@ -105,7 +105,8 @@ pub fn pick_port(preferred: Option<u16>, start: u16, is_free: impl Fn(u16) -> bo
 /// `data_dir`. Windows has no `pgrep`; this is the equivalent. Pure so it can be
 /// tested on any machine.
 pub fn windows_reap_script(data_dir: &str) -> String {
-    let dir = data_dir.replace('\'', "''");
+    // The whole database path, so that cleaning up "Game" leaves "Game-2" running.
+    let dir = format!(r"{}\server.db", data_dir.replace('\'', "''"));
     format!(
         "Get-CimInstance Win32_Process | Where-Object {{ $_.Name -like 'farder-server*' -and $_.CommandLine -and $_.CommandLine.IndexOf('{dir}', [System.StringComparison]::OrdinalIgnoreCase) -ge 0 }} | ForEach-Object {{ Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue; Wait-Process -Id $_.ProcessId -Timeout 5 -ErrorAction SilentlyContinue }}"
     )
@@ -125,16 +126,27 @@ pub fn reap_orphans_windows(data_dir: &str) {
 }
 
 /// Resolve the data directory for a server. Creates it if needed.
+/// `<base>/<name>`, or `<name>-2`, `-3`, ... when a server lives there already: one that was removed from the list, or
+/// another account's on this computer. A new server on top of it would take over its members and its address.
+fn unused_dir(base: &std::path::Path, name: &str) -> PathBuf {
+    let taken = |d: &PathBuf| d.join("server.db").exists() || d.join("server_id").exists();
+    std::iter::once(base.join(name))
+        .chain((2u32..).map(|n| base.join(format!("{name}-{n}"))))
+        .find(|d| !taken(d))
+        .expect("endless names")
+}
+
 fn server_data_dir(server_name: &str) -> Result<PathBuf, String> {
     let safe_name = server_name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
         .collect::<String>();
-    let dir = dirs::data_dir()
-        .unwrap_or_else(|| PathBuf::from("."))
-        .join("farder")
-        .join("servers")
-        .join(&safe_name);
+    // A separate copy of the app (FARDER_DATA) keeps its servers with its other data.
+    let base = match std::env::var_os("FARDER_DATA") {
+        Some(d) => PathBuf::from(d).join("hosted"),
+        None => dirs::data_dir().unwrap_or_else(|| PathBuf::from(".")).join("farder").join("servers"),
+    };
+    let dir = unused_dir(&base, &safe_name);
     std::fs::create_dir_all(&dir)
         .map_err(|e| format!("failed to create server data dir {:?}: {}", dir, e))?;
     let files_dir = dir.join("files");
@@ -289,6 +301,21 @@ mod tests {
     use std::path::Path;
 
     #[test]
+    fn a_new_server_never_gets_a_folder_with_a_server_in_it() {
+        let base = std::env::temp_dir().join(format!("farder-unused-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        assert_eq!(unused_dir(&base, "Game"), base.join("Game"));
+        std::fs::create_dir_all(base.join("Game")).unwrap();
+        assert_eq!(unused_dir(&base, "Game"), base.join("Game"), "an empty folder is fine");
+        std::fs::write(base.join("Game/server.db"), b"x").unwrap();
+        assert_eq!(unused_dir(&base, "Game"), base.join("Game-2"));
+        std::fs::create_dir_all(base.join("Game-2")).unwrap();
+        std::fs::write(base.join("Game-2/server_id"), b"x").unwrap();
+        assert_eq!(unused_dir(&base, "Game"), base.join("Game-3"));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn relay_mode_args_use_relay_and_data_dir_not_bind() {
         let addr: SocketAddr = "203.0.113.42:4433".parse().unwrap();
         let args = build_server_args("MyServer", "blank", Path::new("/tmp/s"), &ServerMode::Relay { relay_addr: addr });
@@ -312,7 +339,7 @@ mod tests {
     #[test]
     fn the_windows_cleanup_script_names_the_folder_and_survives_quotes() {
         let s = windows_reap_script(r"C:\Users\O'Brien\farder\srv");
-        assert!(s.contains(r"C:\Users\O''Brien\farder\srv"), "{s}");
+        assert!(s.contains(r"C:\Users\O''Brien\farder\srv\server.db'"), "{s}");
         assert!(s.contains("farder-server*"));
         assert!(s.contains("OrdinalIgnoreCase"));
     }

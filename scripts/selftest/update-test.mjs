@@ -23,6 +23,8 @@ async function check(name, fn) {
   try { const d = await fn(); console.log(`PASS ${name}${d ? "  -- " + d : ""}`); }
   catch (e) {
     failed++; console.log(`FAIL ${name}  -- ${String(e.message || e).split("\n")[0]}`);
+    const open = browser?.contexts()[0]?.pages().find((p) => /tauri/.test(p.url()));
+    await open?.screenshot({ path: path.join(ROOT, `fail-${failed}.png`), timeout: 5000 }).catch(() => {});
     // An app left open would make the next checks fail too: they would look at the old one.
     for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
     await browser?.close().catch(() => {});
@@ -96,6 +98,8 @@ expect(!fs.existsSync(APP), `${APP} exists already; remove it first`);
 // The test build puts its windows on the second monitor (test_window.rs). test-screen.ps1 says whether that is possible.
 const screenFree = () => /^(second|only)$/.test(ps(`& '${path.join(import.meta.dirname, "test-screen.ps1")}'`));
 expect(screenFree(), "no screen is free for tests: this test never opens a window on the main one");
+// The installer closes every running Farder first, by its program name, also ones that are not this test's.
+expect(ps("@(Get-Process farder-client -ErrorAction SilentlyContinue).Count") === "0", "another Farder is running: the installer would close it");
 const before = realData();
 let page;
 await check("the installer installs without a window, and the app starts", async () => { install(OLD); page = await start("off"); const s = await call(page, "get_update_status"); expect(s.current === OLD && s.unavailable === null, JSON.stringify(s)); });
@@ -134,6 +138,7 @@ const flipped = Buffer.from(fs.readFileSync(exeOf(NEW))); flipped[flipped.length
 await refused("an installer with one changed bit", { body: flipped }, /signature/i);
 await refused("an installer signed with another key", { signature: fs.readFileSync(path.join(ROOT, "wrong-key.sig"), "utf8").trim() }, /key|signature/i);
 await refused("the old version dressed up as a new one", { version: "0.3.0", body: fs.readFileSync(exeOf(OLD)), signature: sig(OLD) }, /signed|version/i);
+await refused("an old version whose signature names no version", { version: "0.3.0", body: fs.readFileSync(exeOf(OLD)), signature: fs.readFileSync(path.join(ROOT, "no-version.sig"), "utf8").trim() }, /does not specify the version/i);
 await check("an older version is not offered", async () => {
   clear(); offer("latest", { version: "0.0.9" }); page = await start("ask"); await sleep(6000);
   const s = await call(page, "check_for_updates"); expect(s.offers.length === 0, JSON.stringify(s)); await quit(page);
