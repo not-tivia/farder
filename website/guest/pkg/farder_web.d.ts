@@ -55,6 +55,12 @@ export function decode_server_frame(bytes: Uint8Array): string;
  */
 export function encode_request(id: number, request_json: string): Uint8Array;
 
+/**
+ * A short name for a link's code, to file this browser's guest key under. One-way, so the browser's
+ * storage does not hold the code itself.
+ */
+export function link_id(code: string): string;
+
 export type InitInput = RequestInfo | URL | Response | BufferSource | WebAssembly.Module;
 
 export interface InitOutput {
@@ -70,6 +76,7 @@ export interface InitOutput {
     readonly guestkey_profile_request: (a: number, b: number, c: number, d: number) => [number, number, number, number];
     readonly guestkey_public_key: (a: number) => [number, number];
     readonly guestkey_secret: (a: number) => [number, number];
+    readonly link_id: (a: number, b: number) => [number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;

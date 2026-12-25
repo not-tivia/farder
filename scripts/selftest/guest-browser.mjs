@@ -134,6 +134,76 @@ await check("on a phone-sized screen: joins, nothing runs off the side, the box 
   await ctxP.close();
   return `${r.vw}x${r.vh}, messages ${r.msgWidth}px wide, Send ${r.send[2]}x${r.send[3]}, text ${r.font}px`;
 });
+// A temporary session's link (GUEST_SESSION, from the fixture): only the session's chat, and out when it ends.
+if (process.env.GUEST_SESSION) {
+  const SBASE = BASE + "#" + process.env.GUEST_SESSION;
+  // The same browser that already used the ordinary guest link: the session must not reuse that guest.
+  const s1 = await ctx.newPage();
+  s1.on("pageerror", (e) => errors.push("session: " + String(e)));
+  await check("session link: only the session's chat is there, with its name, its countdown and the not-encrypted note", async () => {
+    await s1.goto(SBASE);
+    await s1.locator("#go").click({ timeout: 20000 });
+    await s1.locator(".msg", { hasText: "Welcome to game night!" }).waitFor({ timeout: 30000 });
+    const chans = await s1.locator("#channels button").allInnerTexts();
+    if (chans.length !== 1 || /general/.test(chans[0])) throw new Error("channels: " + JSON.stringify(chans));
+    const bar = await s1.locator("#session").innerText();
+    if (!/Game night/.test(bar) || !/ends in (29|30):\d\d/.test(bar) || !/Not encrypted/.test(bar)) throw new Error("banner: " + bar);
+    await s1.screenshot({ path: `${SHOTS}/guest-session.png` });
+    return bar.replace(/\s+/g, " ");
+  });
+  const ctxS = await browser.newContext({ ...TLS });
+  const s2 = await ctxS.newPage();
+  await check("a friend opens the same session link; the two chat live and see each other's names", async () => {
+    await s2.goto(SBASE);
+    await s2.locator("#name").fill("Gamer");
+    await s2.locator("#go").click();
+    await s2.locator(".msg", { hasText: "Welcome to game night!" }).waitFor({ timeout: 30000 });
+    await s2.locator("#text").fill("anyone up for a round?");
+    await s2.locator("#composer button").click();
+    const got = s1.locator(".msg", { hasText: "anyone up for a round?" });
+    await got.waitFor({ timeout: 20000 });
+    const who = await got.locator(".who").innerText();
+    if (who !== "Gamer") throw new Error("the first guest sees the friend as " + who);
+    await s1.locator("#text").fill("yes!");
+    await s1.locator("#composer button").click();
+    await s2.locator(".msg", { hasText: "yes!" }).waitFor({ timeout: 20000 });
+  });
+  await check("+10 min moves the countdown for both", async () => {
+    await s2.locator("#session-more").click();
+    for (const p of [s1, s2]) await p.locator("#session-end", { hasText: /ends in (39|40):/ }).waitFor({ timeout: 15000 });
+  });
+  await check("a refresh keeps the same session guest", async () => {
+    await s2.reload();
+    await s2.locator("#go").click({ timeout: 20000 });
+    await s2.locator(".msg.mine", { hasText: "anyone up for a round?" }).waitFor({ timeout: 30000 });
+  });
+  await check("the owner ends the session: both are told, and neither page offers the chat any more", async () => {
+    await s1.locator("#text").fill("please end the session");
+    await s1.locator("#composer button").click();
+    for (const p of [s1, s2]) {
+      await p.locator("#problem", { hasText: "The session ended" }).waitFor({ state: "visible", timeout: 20000 });
+      if (await p.locator("#chat").isVisible()) throw new Error("the chat is still showing");
+    }
+    await s1.screenshot({ path: `${SHOTS}/guest-session-ended.png` });
+  });
+  await check("after the end the link is refused, for someone who was in it and for a newcomer", async () => {
+    await s2.reload();
+    await s2.locator("#go").click({ timeout: 20000 });
+    await s2.locator("#problem", { hasText: "The session ended" }).waitFor({ state: "visible", timeout: 20000 });
+    const ctxN = await browser.newContext({ ...TLS });
+    const n = await ctxN.newPage();
+    await n.goto(SBASE);
+    await n.locator("#go").click({ timeout: 20000 });
+    await n.locator("#problem").waitFor({ state: "visible", timeout: 20000 });
+    await ctxN.close();
+  });
+  await check("the ordinary guest link still works in the same browser afterwards", async () => {
+    await page.reload();
+    await page.locator("#go").click({ timeout: 20000 });
+    await page.locator(".msg", { hasText: "hello from a browser guest" }).waitFor({ timeout: 30000 });
+  });
+  await ctxS.close();
+}
 await check("no script errors on the page", async () => { if (errors.length) throw new Error(errors.slice(0, 2).join(" | ")); });
 await browser.close();
 console.log(`${pass} passed, ${fail} failed`);

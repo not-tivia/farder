@@ -88,6 +88,17 @@ pub fn decode_server_frame(bytes: &[u8]) -> Result<String, JsError> {
     decode_server_frame_impl(bytes).map_err(|e| JsError::new(&e))
 }
 
+/// A short name for a link's code, to file this browser's guest key under. One-way, so the browser's
+/// storage does not hold the code itself.
+#[wasm_bindgen]
+pub fn link_id(code: &str) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    h.update(b"farder-guest-link-v1");
+    h.update(code.as_bytes());
+    h.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect()
+}
+
 // ---- plain Rust, tested natively ----
 
 /// The guest's device key is derived from the guest's own with SHA-256 and a fixed label, so the page
@@ -176,6 +187,14 @@ mod tests {
         assert_eq!(device_key(&kp).public_key(), device_key(&Keypair::from_signing_key_bytes(kp.signing_key_bytes())).public_key());
         let EventPayload::MemberJoined { member, invite } = &e2.core.payload else { panic!() };
         assert_eq!((member, invite.as_str()), (&kp.public_key(), "invitehash"));
+    }
+
+    #[test]
+    fn each_link_gets_its_own_stable_name_that_does_not_show_the_code() {
+        assert_eq!(link_id("ABCD1234"), link_id("ABCD1234"));
+        assert_ne!(link_id("ABCD1234"), link_id("ABCD1235"));
+        assert_eq!(link_id("ABCD1234").len(), 16);
+        assert!(!link_id("ABCD1234").contains("ABCD1234"));
     }
 
     #[test]

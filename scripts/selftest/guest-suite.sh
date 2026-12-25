@@ -19,9 +19,10 @@ pkill -x guest_fixture; pkill -x farder-server
 STATIC_PID=$!
 setsid nohup target/debug/examples/guest_fixture > "$TMP/fixture.log" 2>&1 &
 for _ in $(seq 1 60); do grep -q GUEST_READY "$TMP/fixture.log" 2>/dev/null && break; sleep 1; done
-CODE=$(grep -o "code=[A-Za-z0-9]*" "$TMP/fixture.log" | cut -d= -f2)
+CODE=$(grep -o " code=[A-Za-z0-9]*" "$TMP/fixture.log" | cut -d= -f2)
+PARTY=$(grep -o " session=[A-Za-z0-9]*" "$TMP/fixture.log" | cut -d= -f2)
 [ -n "$CODE" ] || { echo "fixture did not start"; cat "$TMP/fixture.log"; exit 1; }
-powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-guest'; node scripts\\selftest\\guest-browser.mjs $CODE 2>&1" | tr -d '\r' | cut -c1-260
+powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-guest'; \$env:GUEST_SESSION='$PARTY'; node scripts\\selftest\\guest-browser.mjs $CODE 2>&1" | tr -d '\r' | cut -c1-260
 python3 - <<P
 import sqlite3
 c=sqlite3.connect("/tmp/farder-guest-fixture/s.db")

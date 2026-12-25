@@ -37,4 +37,13 @@ $env:DATAROOT = $DataRoot
 $env:RESULTS = Join-Path $DataRoot "results-tray.json"
 node "$here\driver.mjs" tray; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+# Every window must have stayed on the second monitor (watch-monitor.ps1 looked the whole time).
+$log = Join-Path $DataRoot "watch-monitor.log"
+if (-not (Test-Path $log)) { Write-Host "FAIL  monitor watcher left no log"; $bad++ }
+else {
+    $wrong = @(Select-String -Path $log -Pattern "^WRONG")
+    if ($wrong) { $wrong | ForEach-Object { Write-Host "FAIL  $($_.Line)" }; $bad++ }
+    else { Write-Host "PASS  no test window touched the main monitor" }
+    Select-String -Path $log -Pattern "^(FOCUS|SEEN)" | ForEach-Object { Write-Host "      $($_.Line)" }
+}
 if ($bad) { Write-Host "SELF-TEST FAILED ($bad scenario(s))"; exit 1 } else { Write-Host "SELF-TEST PASSED" }
