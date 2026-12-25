@@ -111,8 +111,8 @@ See `docs/hosting-on-ubuntu.md`.
 
 | Item | Status | Evidence |
 |---|---|---|
-| Updates: automatic / ask me / off, pushed and optional releases, signed | UNVERIFIED | rule tests pass and both test installers build; `scripts/selftest/update-test.ps1` (the real install) has not run yet, it waits for the second monitor |
-| Account recovery with an authenticator app and six words | UNVERIFIED | server, crypto and app tests pass, security review done and its findings fixed; the two-app run (`account-setup`, `account-restore`) waits for the second monitor |
+| Updates: automatic / ask me / off, pushed and optional releases, signed | VERIFIED | `scripts/selftest/update-test.ps1` 2026-12-25: real installers, tampered/foreign-key/older/version-less ones refused, a hosted server updated too. Nothing is published yet, so never from the real address |
+| Account recovery with an authenticator app and six words | VERIFIED | selftest `account-setup`, `account-restore` (2026-12-25): B's data deleted, back in with a code and the words. The codes were computed by the test, the QR code read by a decoder; no real phone app yet |
 
 ## Portability (Android / Apple)
 
@@ -138,7 +138,7 @@ See `docs/modules/portability.md`.
 | Owner's in-app screen for guest links: switch, make a link (duration, web name), copy; link then works in a real browser; both apps see the guest and their messages | VERIFIED | `ubuntu-suite.sh guestlink`: 2 + 9 + 2 checks (Windows apps, Ubuntu server, gateway, real Edge) |
 | Guest page on a phone browser | VERIFIED (emulated) | `ubuntu-suite.sh guestlink` (2026-11-27): an emulated iPhone 13 (390x664, touch, mobile browser) joins with the guest link; nothing runs off the side; the box and Send fit (Send 66x42, easy to tap); text 15px; sending by tap works. Fixed: on a phone the channel list is now one row above the messages (it took about a third of the width; messages now get 372 of 390px). NOT a real phone (ADB waits for the owner) |
 | Talk and listen in the browser on a session link | VERIFIED (invisible Chrome) | `guest-voice.sh` 18/18 direct and 18/18 through a real relay (`GUEST_RELAY=1`), delay about 0.15 s, also with the app's own Rust voice code. Not tried: a real microphone, phones, Firefox, Safari, the public site |
-| A browser link without setup for servers on the default relay | UNVERIFIED | unit test; the dialog has not been seen in a Windows window |
+| A browser link without setup for servers on the default relay | VERIFIED | selftest `web-link` (the link appears in the dialog). The public page it opens is not deployed yet |
 
 ## Mesh steps 1-2: a verified copy on another machine (docs/mesh-hosting-status.md)
 
