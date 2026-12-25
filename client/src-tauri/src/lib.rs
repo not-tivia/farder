@@ -63,6 +63,7 @@ mod voice_bridge;
 mod test_window;
 mod updater;
 mod account_backup;
+mod accounts;
 mod window_behavior;
 
 use state::AppState;
@@ -80,6 +81,7 @@ pub fn run() {
         std::env::set_var("FARDER_DATA", dir);
         std::env::set_var(test_window::ENV, "second");
     }
+    accounts::begin();
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("failed to install rustls crypto provider");
@@ -100,7 +102,7 @@ pub fn run() {
     // identity (the way to test with two people on one PC), so it must not be
     // folded into the first.
     #[cfg(windows)]
-    let builder = if std::env::var_os("FARDER_DATA").is_some() {
+    let builder = if !accounts::one_copy_only() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
@@ -225,6 +227,8 @@ pub fn run() {
             identity::restore_identity,
             identity::save_recovery_image,
             account_backup::show_recovery_phrase,
+            accounts::list_accounts,
+            accounts::switch_account,
             account_backup::account_backup_may_ask,
             account_backup::account_backup_status,
             account_backup::account_backup_acknowledge,

@@ -145,6 +145,15 @@ A key file that is already there is first copied to a new `old-account-<time>-<n
 
 ---
 
+### Several accounts: `list_accounts`, `switch_account`
+
+See `accounts.md`. Used by `AccountMenu` (your name at the bottom) and `AccountPicker` (PIN screen, "no servers yet").
+
+| Command → bridge | |
+|---|---|
+| `list_accounts() -> { accounts: [{ id, name, current }], hosting }` → `listAccounts` | accounts with a key on this computer; `hosting` = the open one hosts servers here |
+| `switch_account(id \| null)` → `switchAccount` | closes Farder and opens it at that account's PIN screen; null = a new account; the open account's own id = log out |
+
 ### Account recovery: `show_recovery_phrase`, `account_backup_*`
 
 Design and limits: [`account-recovery-design.md`](../account-recovery-design.md). UI: Settings > Account recovery,

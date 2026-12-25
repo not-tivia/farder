@@ -112,6 +112,7 @@ See `docs/hosting-on-ubuntu.md`.
 | Item | Status | Evidence |
 |---|---|---|
 | Updates: automatic / ask me / off, pushed and optional releases, signed | VERIFIED | `scripts/selftest/update-test.ps1` 2026-12-25: real installers, tampered/foreign-key/older/version-less ones refused, a hosted server updated too. Nothing is published yet, so never from the real address |
+| Several accounts on one computer: switch, add, log out from the menu on your own name | VERIFIED | selftest `accounts` (2026-12-25): own key, PIN and servers each; A hosts a server that comes back, and holds the one-Farder lock of a real install. Removing an account is not built |
 | Account recovery with an authenticator app and six words | VERIFIED | selftest `account-setup`, `account-restore` (2026-12-25): B's data deleted, back in with a code and the words. The codes were computed by the test, the QR code read by a decoder; no real phone app yet |
 
 ## Portability (Android / Apple)

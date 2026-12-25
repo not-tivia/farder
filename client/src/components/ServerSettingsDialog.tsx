@@ -270,7 +270,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             carry: that one has no CSS in any theme, so every tab here was
             rendering as a bare browser button while an identical, themed tab
             style already existed a few lines away in every theme file. */}
-        <div className="settings-tabs" style={{ padding: "0 12px" }}>
+        <div className="settings-tabs" style={{ padding: "0 12px", flexWrap: "wrap", whiteSpace: "nowrap" }}>
           <button
             className={`settings-tab${activeTab === "general" ? " active" : ""}`}
             onClick={() => setActiveTab("general")}
@@ -432,8 +432,8 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           </div>
 
           <div className="organizer-create" style={{ marginTop: 16, borderTop: "1px solid var(--xp-border)", paddingTop: 12 }}>
-            <div style={{ display: "flex", gap: 6, marginBottom: 8, alignItems: "flex-end" }}>
-              <div style={{ flex: 1 }}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "flex-end" }}>
+              <div style={{ flex: "1 1 160px" }}>
                 <label className="connect-label">New Channel</label>
                 <input className="connect-input" value={newChName} onChange={(e) => setNewChName(e.target.value)} placeholder="Channel name" />
               </div>

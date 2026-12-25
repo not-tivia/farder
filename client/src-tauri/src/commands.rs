@@ -18,7 +18,15 @@ use tauri::{AppHandle, State};
 // Profile helpers
 // ---------------------------------------------------------------------------
 
+/// The open account's data folder. What belongs to the computer, not the person, goes in `shared_data_dir`.
 pub(crate) fn farder_data_dir() -> std::path::PathBuf {
+    let dir = crate::accounts::current_dir(shared_data_dir());
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
+/// The data folder of all accounts together (it is also the first account's own).
+pub(crate) fn shared_data_dir() -> std::path::PathBuf {
     let dir = if let Ok(custom) = std::env::var("FARDER_DATA") {
         std::path::PathBuf::from(custom)
     } else {
@@ -1111,6 +1119,11 @@ fn verified_term(
 
 fn servers_list_path() -> std::path::PathBuf {
     farder_data_dir().join("servers.json")
+}
+
+/// Whether the open account hosts a server on this computer.
+pub(crate) fn hosts_servers_here() -> bool {
+    load_server_entries().iter().any(|e| e.local.is_some())
 }
 
 fn load_server_entries() -> Vec<ServerEntry> {

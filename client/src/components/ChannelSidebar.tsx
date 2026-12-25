@@ -10,6 +10,7 @@ import ServerSettingsDialog from "./ServerSettingsDialog";
 import ChannelSettingsDialog from "./ChannelSettingsDialog";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import UserProfilePopup from "./UserProfilePopup";
+import AccountMenu from "./AccountMenu";
 import SettingsModal from "./settings/SettingsModal";
 import { ConfirmDialog } from "./ConfirmDialog";
 import VoiceControlBar from "./VoiceControlBar";
@@ -24,6 +25,7 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
   const [name, setName] = useState<string | null>(null);
   const [ownPk, setOwnPk] = useState<string | null>(null);
   const [profilePopup, setProfilePopup] = useState<{ x: number; y: number } | null>(null);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
@@ -37,9 +39,12 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
     <>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
         <span
-          style={{ cursor: ownMember ? "pointer" : undefined }}
-          onClick={ownMember ? (e) => setProfilePopup({ x: e.clientX, y: e.clientY }) : undefined}
-          title={ownMember ? "View your profile" : undefined}
+          role="button"
+          aria-haspopup="menu"
+          aria-label="Your account"
+          style={{ cursor: "pointer" }}
+          onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })}
+          title="Your account: profile and status, switch accounts, log out"
         >
           ● {name ?? "Unknown"}
         </span>
@@ -54,6 +59,13 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
           style={{ fontSize: 10 }}
         >⚙</button>
       </div>
+      {menu && (
+        <AccountMenu
+          position={menu}
+          onProfile={ownMember && serverId ? () => { setProfilePopup(menu); setMenu(null); } : null}
+          onClose={() => setMenu(null)}
+        />
+      )}
       {profilePopup && ownMember && serverId && (
         <UserProfilePopup
           member={ownMember}

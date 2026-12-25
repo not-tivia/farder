@@ -55,7 +55,7 @@ impl Default for TranslationSettings {
 }
 
 fn translation_models_dir() -> std::path::PathBuf {
-    crate::commands::farder_data_dir_pub().join("translation-models")
+    crate::commands::shared_data_dir().join("translation-models")
 }
 
 fn pair_dir(pair: &LangPair) -> std::path::PathBuf {

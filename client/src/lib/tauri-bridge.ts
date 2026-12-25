@@ -149,6 +149,16 @@ export async function accountBackupSave(serverId: string, code: string): Promise
 export async function accountBackupRemove(serverId: string, pin: string): Promise<AccountBackupStatus> {
   return invoke<AccountBackupStatus>("account_backup_remove", { serverId, pin });
 }
+export interface AccountEntry { id: string; name: string | null; current: boolean }
+/** `hosting`: the open account hosts servers on this computer, which stop while another account is open. */
+export interface Accounts { accounts: AccountEntry[]; hosting: boolean }
+export async function listAccounts(): Promise<Accounts> {
+  return invoke<Accounts>("list_accounts");
+}
+/** Farder closes and opens at that account's PIN screen; null = a new account. The open account's own id = log out. */
+export async function switchAccount(id: string | null): Promise<void> {
+  return invoke("switch_account", { id });
+}
 /** Signed out: get the locked copy with a code. It stays in the app's memory for `accountBackupRestore`. */
 export async function accountBackupFetch(link: string, recoveryName: string, code: string): Promise<void> {
   await invoke("account_backup_fetch", { link, recoveryName, code });
