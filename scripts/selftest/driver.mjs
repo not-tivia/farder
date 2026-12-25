@@ -468,6 +468,16 @@ async function accounts() {
   const menu = async (...items) => { await A.page.getByLabel("Your account").first().click(); for (const i of items) await A.page.getByRole("menuitem", { name: i }).click(); };
   const key = await invoke(A, "get_public_key");
   let key2;
+  await check("Server Settings: nothing runs out of the dialog sideways", async () => {
+    await A.page.getByTitle("Server Settings").click();
+    await A.page.locator(".settings-tab", { hasText: "Backup copy" }).waitFor({ timeout: 10000 });
+    await shot(A.page, "A-server-settings");
+    const wide = await A.page.evaluate(() => [...document.querySelectorAll(".modal-dialog, .modal-dialog *")]
+      .filter((e) => e.scrollWidth > e.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(e).overflowX) && e.tagName !== "TEXTAREA").map((e) => `${e.className} ${e.scrollWidth}>${e.clientWidth}`)
+      .concat([...document.querySelectorAll(".settings-tab")].filter((t) => t.getBoundingClientRect().right > t.closest(".modal-dialog").getBoundingClientRect().right).map((t) => "tab " + t.innerText)));
+    await A.page.locator(".modal-close").first().click();
+    if (wide.length) throw new Error(wide.join("; "));
+  });
   await check("the menu on your own name: profile and status, switch accounts, log out", async () => {
     await menu("Switch accounts");
     for (const i of ["Profile and status", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
