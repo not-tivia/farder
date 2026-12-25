@@ -528,6 +528,15 @@ async function accounts() {
     await unlock(A);
     if (await invoke(A, "get_public_key") !== key) throw new Error("another key");
   });
+  // The server A hosts went away and came back with A; the next scenario needs B on it too.
+  await check("B comes back to A's server by itself", async () => {
+    const t0 = Date.now();
+    await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await sendText(A, "after the log out " + stamp);
+    await seesText(B, "after the log out " + stamp, 90000);
+    return `${Math.round((Date.now() - t0) / 1000)} s after A opened it`;
+  });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }
