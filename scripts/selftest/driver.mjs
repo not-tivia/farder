@@ -3059,6 +3059,8 @@ async function sound() {
     await B.page.locator(".settings-nav-item", { hasText: "Sound" }).click();
     const box = B.page.locator(".settings-panel input[type=checkbox]").first();
     await box.waitFor({ timeout: 10000 });
+    // It shows "off" and is locked until the saved setting is read; a look before that would turn a ceiling off again.
+    await B.page.locator(".settings-panel input[type=checkbox]:enabled").first().waitFor({ timeout: 10000 });
     if (!(await box.isChecked())) await box.check();
     await B.page.locator('input[aria-label="Max loudness in decibels"]').fill(String(db));
     await new Promise((r) => setTimeout(r, 800)); // saved after 200 ms of quiet
