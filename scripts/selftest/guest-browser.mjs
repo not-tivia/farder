@@ -26,7 +26,7 @@ async function check(name, fn) {
   try { const r = await fn(); pass++; console.log("PASS " + name + (r ? "  -- " + r : "")); return true; }
   catch (e) { fail++; console.log("FAIL " + name + "  -- " + String(e.message || e).split("\n")[0].slice(0, 200)); return false; }
 }
-const browser = await chromium.launch({ executablePath: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", headless: true });
+const browser = await chromium.launch({ executablePath: process.env.BROWSER_EXE || "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", headless: true });   // BROWSER_EXE: e.g. /usr/bin/chromium on Linux
 const ctx = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...TLS });
 const page = await ctx.newPage();
 const errors = [];

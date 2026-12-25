@@ -105,6 +105,6 @@ expired" instead of "connection lost".
 
 ## Not done
 
-The page does not use voice yet (microphone, playback: step 4 of browser voice). A Caddy install of the routes in `deploy/website/Caddyfile` (written, not run: no Caddy here), TLS
+The page uses voice since step 4 (`web-guest.md`, "Calls in the browser"); a browser that is refused the subprotocol by an older gateway retries without it. A Caddy install of the routes in `deploy/website/Caddyfile` (written, not run: no Caddy here), TLS
 (`wss://`) end to end, and a certificate pin for a server on another machine (tested only with the
 fake server and on one machine).
