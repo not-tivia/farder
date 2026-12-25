@@ -7,6 +7,7 @@ import * as api from "../lib/tauri-bridge";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
+import { noteArrival } from "../lib/history";
 import { getAutoplay, shouldAutoplay, firstDirectMediaUrl, prefersReducedMotion } from "../lib/autoplay";
 import { getDataSaver } from "../lib/dataSaver";
 import { buildNotificationText, normalizePopupContent } from "../lib/notificationText";
@@ -242,6 +243,7 @@ export function useServerEvents(): void {
       const data = e.payload as any;
       const serverId = data.server_id as string;
       const message = data.message as MessageInfo;
+      noteArrival(serverId, message.channel_id, message.id);
 
       // A message for a conversation this window has never heard of is almost
       // always the first message of a NEW direct message (the "new DM" event can be
@@ -346,6 +348,7 @@ export function useServerEvents(): void {
     listen("server:sealed_message", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message: MessageInfoV2 };
       const serverId = data.server_id;
+      noteArrival(serverId, data.channel_id, flattenMessageInfoV2([data.message])[0].id);
       if (serverId !== activeRef.current && !stateRef.current.servers[serverId]?.messages[data.channel_id]) return;
       const message = flattenMessageInfoV2([data.message])[0];
       dispatch({ type: "ADD_OR_UPDATE_MESSAGE", serverId, payload: message });

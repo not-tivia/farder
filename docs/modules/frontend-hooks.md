@@ -143,6 +143,11 @@ again after a reconnect (it forgets what it sent while `connectionLost`). Withou
 it, a message in any channel you are not viewing never arrived and unread badges and
 the buddy list never moved.
 
+Once the server confirms a list, the conversations on screen that are new in it are fetched once more
+(`lib/history.ts` `catchUp`): a message sent after the history was read but before the subscription was in force is
+pushed to nobody. After a reconnect this also brings in what was sent meanwhile. All history loading goes through
+`loadHistory` there, which keeps messages that arrive during the load. Pinned by the selftest `livegap`.
+
 ## Gotchas
 
 - **Mount order in `App.tsx` is part of the contract** (see above). Moving

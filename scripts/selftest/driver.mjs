@@ -180,6 +180,70 @@ async function relaunch() {
   await B.browser.close().catch(() => {});
 }
 
+// A message sent at the worst moment must still show up (run after `core`):
+//  1. while B's history answer is on its way (the answer must not wipe the live message), and
+//  2. after B's history was read but before the server has B's subscription (nobody pushes it to B).
+// Both are made to happen by holding B's own calls back, not by luck with timing.
+async function livegap() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  const home = async (c) => {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await seesText(c, "hello from A " + stamp);
+  };
+  for (const c of [A, B]) await home(c);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Hold B's calls of one kind: `answer` lets the call through and keeps its answer; otherwise the call itself waits.
+  // (The app's `invoke` is read-only; every call is a fetch to ipc.localhost/<command>, which is not.)
+  const hold = (cmd, answer) => {
+    const real = window.fetch;
+    window.__held = 0;
+    const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+    window.fetch = async (url, ...rest) => {
+      if (!String(url && url.url || url).endsWith("/" + cmd)) return real(url, ...rest);
+      if (window.__pass) { window.__pass = false; return real(url, ...rest); }
+      window.__held++;
+      if (answer) { const v = await real(url, ...rest); await gate; return v; }
+      await gate; return real(url, ...rest);
+    };
+  };
+  await check("a message that arrives while the history is loading is not wiped by it", async () => {
+    await B.page.evaluate(`(${hold})("fetch_history", true)`);
+    await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    await wait(700);                                         // the server has answered; the answer is held
+    await sendText(A, "gap one " + stamp);
+    await seesText(A, "gap one " + stamp);
+    await wait(700);                                         // it has reached B live
+    await B.page.evaluate(() => window.__release());
+    await wait(1500);
+    await seesText(B, "gap one " + stamp, 3000);
+  });
+  await check("a message sent after the history was read but before the subscription is not missed", async () => {
+    await B.page.addInitScript(`(${hold})("subscribe_channels", false)`);
+    await B.page.reload();
+    await home(B);
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    // The server still has B's old list from before the reload: clear it, as after a fresh start.
+    await B.page.evaluate(async (nm) => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+      window.__pass = true;
+      await inv("subscribe_channels", { serverId: s.id, channelIds: [] });
+    }, "SelfTest " + stamp);
+    await sendText(A, "gap two " + stamp);
+    await seesText(A, "gap two " + stamp);
+    await wait(700);
+    await B.page.evaluate(() => window.__release());
+    await seesText(B, "gap two " + stamp, 6000);
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Wait until a window whose address matches `re` exists (small windows are separate pages).
 async function pageMatching(c, re, ms = 30000) {
   const end = Date.now() + ms;
@@ -3207,6 +3271,7 @@ const scenario = process.argv[2] || "core";
 try {
   if (scenario === "core") await core();
   else if (scenario === "relaunch") await relaunch();
+  else if (scenario === "livegap") await livegap();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();

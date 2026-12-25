@@ -1,8 +1,7 @@
 import type { Dispatch } from "react";
 import type { AppAction } from "../context/ServerContext";
-import * as api from "./tauri-bridge";
+import { loadHistory } from "./history";
 import type { ChannelInfo } from "./types";
-import { flattenMessageInfoV2, isE2eeChannel } from "./types";
 import { setLastChannel } from "./lastChannel";
 
 /**
@@ -20,20 +19,9 @@ export async function selectChannel(
   dispatch({ type: "SELECT_CHANNEL", serverId, payload: channel.id });
   setLastChannel(serverId, channel.id);
   try {
-    const msgs = isE2eeChannel(channel)
-      ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, channel.id))
-      : await api.fetchHistory(serverId, channel.id);
-    // A direct message is stored encrypted: without this the conversation opened
-    // from the list showed raw ciphertext (the open-from-profile path decrypts).
-    const readable = peerPk
-      ? await Promise.all(msgs.map(async (m) => {
-          try { return { ...m, content: await api.dmDecrypt(peerPk, m.content) }; } catch { return m; }
-        }))
-      : msgs;
-    const reversed = readable.reverse();
-    dispatch({ type: "SET_MESSAGES", serverId, payload: { channelId: channel.id, messages: reversed } });
-    if (reversed.length > 0) {
-      const latestId = Math.max(...reversed.map((m) => m.id));
+    const loaded = await loadHistory(dispatch, serverId, channel, peerPk);
+    if (loaded.length > 0) {
+      const latestId = Math.max(...loaded.map((m) => m.id));
       dispatch({ type: "MARK_READ", serverId, payload: { channelId: channel.id, lastMessageId: latestId } });
     }
   } catch (e) {

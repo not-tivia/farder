@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { catchUp } from "../lib/history";
+import { publicKeyToString } from "../lib/types";
 import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
 
 /**
@@ -13,9 +15,12 @@ import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
  * list never moved. So: subscribe to every channel the person can see, plus what
  * is on screen and what small chat windows show. The server drops any channel the
  * caller may not see (`subscriptions::apply_subscribe`), so listing them all is safe.
+ *
+ * A message sent before the server had the list is pushed to nobody, so once a new
+ * list is confirmed the conversations on screen are checked for what they missed.
  */
 export function useSubscriptions(): void {
-  const { state } = useApp();
+  const { state, dispatch } = useApp();
   const last = useRef(new Map<string, string>());
   const [tick, setTick] = useState(0);
 
@@ -42,11 +47,21 @@ export function useSubscriptions(): void {
       if (ids.length === 0) continue;
       const key = JSON.stringify([...ids].sort((a, b) => a - b));
       if (last.current.get(sid) === key) continue;
+      const before: number[] = JSON.parse(last.current.get(sid) ?? "[]");
       last.current.set(sid, key);
-      api.subscribeChannels(sid, ids).catch((e) => {
+      const onScreen = subscriptionIds([sv.currentChannelId, sv.dmPanelChannelId], sid).filter((id) => !before.includes(id));
+      api.subscribeChannels(sid, ids).then(async () => {
+        for (const id of onScreen) {
+          const dm = sv.dms.find((d) => d.channel.id === id);
+          const channel = dm?.channel ?? sv.channels.find((c) => c.id === id);
+          if (!channel) continue;
+          await catchUp(dispatch, sid, channel, dm ? publicKeyToString(dm.participant.public_key) : null)
+            .catch((e) => console.warn("[subscribe] could not check for missed messages:", e));
+        }
+      }, (e) => {
         last.current.delete(sid); // try again on the next change
         console.error("[subscribe] failed; channels may stop receiving messages:", e);
       });
     }
-  }, [state.serverList, state.servers, tick]);
+  }, [state.serverList, state.servers, tick, dispatch]);
 }
