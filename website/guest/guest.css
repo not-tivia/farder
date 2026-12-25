@@ -30,6 +30,15 @@ details { margin-top: 10px; }
 #channels { width: 170px; flex: none; border-right: 1px solid var(--border); padding: 8px; overflow: auto; }
 #channels button { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); font-weight: 400; padding: 6px 8px; }
 #channels button[aria-current="true"] { background: var(--me); font-weight: 600; }
+.call { padding: 8px 14px; border-bottom: 1px solid var(--border); }
+.call p { margin: 4px 0; }
+.call-buttons { display: flex; gap: 8px; }
+#call-mute[aria-pressed="true"] { background: var(--err); color: var(--accent-text); }
+#call-leave { background: transparent; color: var(--text); border: 1px solid var(--border); }
+#call-people { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; }
+#call-people li { padding: 3px 10px; border: 1px solid var(--border); border-radius: 12px; }
+#call-people li[data-talking="true"] { border-color: var(--accent); background: var(--me); font-weight: 600; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pane { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 #messages { flex: 1; overflow: auto; padding: 10px 14px; }
 .msg { margin: 0 0 8px; overflow-wrap: anywhere; }

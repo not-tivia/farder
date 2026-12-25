@@ -23,8 +23,8 @@
       <details class="plain">
         <summary>What can this page see and do?</summary>
         <ul>
-          <li>Guests can read and write in the server's normal text channels. No encrypted channels, no voice, no file uploads, no inviting.</li>
-          <li>A link to a session shows only that session's chat, and signs you out when the session ends.</li>
+          <li>Guests can read and write in the server's normal text channels. No encrypted channels, no file uploads, no inviting.</li>
+          <li>A link to a session shows only that session's chat and call, and signs you out when the session ends. In a call, your browser asks for your microphone only when you press Join call; you can say no and still listen. Calls are end-to-end encrypted; the session's text is not.</li>
           <li>The gateway that connects this page to the server can see the messages in those normal channels, the same way a relay can. Do not share secrets here.</li>
           <li>Your key stays in this browser. Clearing site data ends your guest identity.</li>
           <li>For all of that and more, <a href="/#download">get the app</a>.</li>
@@ -44,6 +44,21 @@
       <div class="body">
         <nav id="channels" aria-label="Channels"></nav>
         <div class="pane">
+          <section id="call" class="call" aria-label="Call" hidden>
+            <p id="call-unsupported" class="plain" hidden>Calls in this page work in recent Chrome and Edge. Your browser can still read and write in this chat.</p>
+            <div id="call-idle" hidden>
+              <button id="call-join" type="button">Join call</button>
+              <span class="plain">Calls are end-to-end encrypted: the server and the gateway cannot hear them. The text in this session is not: the server can read it.</span>
+            </div>
+            <div id="call-live" hidden>
+              <div class="call-buttons">
+                <button id="call-mute" type="button" aria-pressed="false">Mute</button>
+                <button id="call-leave" type="button">Leave</button>
+              </div>
+              <ul id="call-people" aria-label="In the call"></ul>
+            </div>
+            <p id="call-message" class="plain" role="status"></p>
+          </section>
           <div id="messages" aria-live="polite"></div>
           <form id="composer" autocomplete="off">
             <input id="text" maxlength="2000" placeholder="Write a message" aria-label="Message">

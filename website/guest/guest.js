@@ -1,18 +1,14 @@
 // Farder guest page. Everything protocol-shaped (frames, signing, the join events) is done by the SAME
 // Rust the app and server use, compiled to WebAssembly (pkg/farder_web*). This file is only the screen.
-import init, { GuestKey, encode_request, decode_server_frame, link_id } from "./pkg/farder_web.js";
+import init, { GuestKey, VoiceSender, VoiceReceiver, encode_request, decode_server_frame, link_id } from "./pkg/farder_web.js";
+import { VOICE_PROTOCOL, parseRoute, tag, untag, TAG_FRAME, TAG_DATAGRAM, describeCallError } from "./voice-core.js";
+import { Call, voiceSupported } from "./voice.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
 
 // Where am I? Pretty form: /<server name>/t#<code>. Local/testing form: ?server=<name>#<code>.
-function route() {
-  const m = location.pathname.match(/^\/([A-Za-z0-9_-]+)\/t\/?$/);
-  const name = params.get("server") || (m && m[1]) || "";
-  const code = decodeURIComponent((location.hash || "").replace(/^#/, ""));
-  return { name, code };
-}
-const { name: routeName, code: inviteCode } = route();
+const { name: routeName, code: inviteCode } = parseRoute(location.pathname, location.search, location.hash);
 const gatewayUrl = params.get("gateway") || `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws/${encodeURIComponent(routeName)}`;
 // The name is kept per server; the key and "joined" per LINK. The server refuses a guest for good once their link
 // or session is over, so a new link needs a new guest: with one key per server it would be refused for ever.
@@ -40,9 +36,58 @@ const members = new Map();           // key bytes -> display name
 let myKey = "", channelList = [], current = null;
 let session = null, sessionOver = false;      // the temporary session this guest is in, if the link was for one
 
+let call = null, voiceOk = false, voiceCanCall = false;   // the call in progress; whether this browser can; whether the gateway speaks voice
+
+function nameKnown(pk) { return members.has(keyOf(pk)); }
+function learnName(pk, name) { if (name) members.set(keyOf(pk), name); else loadMembers().then(showCall).catch(() => {}); }
+function showCall() {
+  const inSession = !!session && !sessionOver;
+  $("call").hidden = !(inSession && (voiceOk || $("call-message").textContent));
+  $("call-unsupported").hidden = voiceCanCall || !voiceOk;
+  $("call-idle").hidden = !voiceCanCall || !!call || !voiceOk;
+  $("call-live").hidden = !call;
+  if (!call) return;
+  $("call-mute").textContent = call.muted ? "Unmute" : "Mute";
+  $("call-mute").setAttribute("aria-pressed", String(call.muted));
+  const ul = $("call-people");
+  ul.textContent = "";
+  const row = (name, talking, extra) => {
+    const li = document.createElement("li");
+    li.dataset.talking = String(talking);
+    li.textContent = name + extra + (talking ? " (talking)" : "");
+    ul.append(li);
+  };
+  row(store.get("name") || "You", call.talking, " (you)" + (call.muted ? " - muted" : "") + (call.hasMic ? "" : " - listening only"));
+  for (const p of call.roster()) row(nameOf(p.pk), p.talking, "");
+}
+function callEnded(kind, detail) {
+  call = null;
+  $("call-message").textContent = describeCallError(kind) + (kind === "failed" && detail ? " (" + detail + ")" : "");
+  showCall();
+}
+async function joinCall() {
+  if (call || sessionOver || !session) return;
+  $("call-message").textContent = "";
+  $("call-join").disabled = true;
+  const c = new Call({
+    wasm: { VoiceSender, VoiceReceiver }, guest: key, myKey, channelId: session.channel_id,
+    ask: async (json) => body(await ask(json)),
+    sendDatagram: (dg) => { if (ws && ws.readyState === 1) ws.send(tag(TAG_DATAGRAM, dg)); },
+    buffered: () => (ws ? ws.bufferedAmount : 0),
+    nameOf, nameKnown, learnName, onChange: showCall, onEnd: callEnded,
+    debug: params.get("voicetest") === "1",
+  });
+  call = c;
+  showCall();
+  $("call-message").textContent = "Joining the call...";
+  try { await c.start(); if (call === c) $("call-message").textContent = c.hasMic ? "" : "No microphone: you can listen, but nobody can hear you."; }
+  catch { /* callEnded already said why */ }
+  $("call-join").disabled = false;
+}
 const SESSION_OVER = ["The session ended", "Whoever started it ended it, or its time ran out. To talk again, ask them for a new link."];
 
-function send(bytes) { ws.send(bytes); }
+let voiceWire = false;                // the gateway answered with the voice subprotocol: every message carries a tag
+function send(bytes) { ws.send(voiceWire ? tag(TAG_FRAME, bytes) : bytes); }
 function ask(requestJson) {
   const id = nextId++;
   return new Promise((resolve, reject) => {
@@ -82,6 +127,7 @@ function showSession() {
 }
 function endSession() {
   sessionOver = true;
+  if (call) call.stop("ended");
   problem(...SESSION_OVER);
   if (ws) ws.close();
 }
@@ -147,6 +193,7 @@ async function enter() {
   $("join").hidden = true; $("chat").hidden = false;
   if (channelList[0]) await openChannel(channelList[0].id);
   showSession();
+  showCall();
   $("status").textContent = "connected as a guest";
 }
 
@@ -163,6 +210,7 @@ function onFrame(bytes, resolveAuth) {
     else if (ek === "SessionEnded" && ev.SessionEnded.session_id === session?.id) endSession();
     else if (ek === "SessionUpdated" && ev.SessionUpdated.session.id === session?.id) { session = ev.SessionUpdated.session; showSession(); }
     else if (ek === "MemberJoined") members.set(keyOf(ev.MemberJoined.public_key), ev.MemberJoined.display_name);
+    else if (call) call.onEvent(ek, ev[ek]);
   } else if (kind === "AuthError") {
     resolveAuth(new Error(frame.AuthError.reason));
   } else if (kind === "Authenticated") {
@@ -170,21 +218,42 @@ function onFrame(bytes, resolveAuth) {
   }
 }
 
+// Ask for voice first. A gateway that does not know the subprotocol answers without it, and a browser then refuses the
+// connection before it opens: that one failure is retried once without asking, and chat works as before (no call button).
 function connect() {
+  return openSocket(true).catch((err) => (err && err.retryWithoutVoice ? openSocket(false) : Promise.reject(err)));
+}
+function openSocket(withVoice) {
   return new Promise((resolve, reject) => {
-    ws = new WebSocket(gatewayUrl);
+    const sock = withVoice ? new WebSocket(gatewayUrl, VOICE_PROTOCOL) : new WebSocket(gatewayUrl);
+    ws = sock;
     ws.binaryType = "arraybuffer";
+    let opened = false;
+    ws.onopen = () => { opened = true; voiceWire = sock.protocol === VOICE_PROTOCOL; voiceOk = voiceWire; };
     let stage = "challenge";
-    ws.onerror = () => reject(new Error("Could not reach the server. It may be offline."));
+    ws.onerror = () => {
+      const err = new Error("Could not reach the server. It may be offline.");
+      if (withVoice && !opened) err.retryWithoutVoice = true;
+      reject(err);
+    };
     ws.onclose = () => {
+      if (ws !== sock || (withVoice && !opened)) return;       // the refused first try: the retry (or its error) speaks
       for (const p of pending.values()) p.reject(new Error("The server closed the connection."));
       pending.clear();
+      if (call) call.stop(sessionOver ? "ended" : "lost");
       if (sessionOver) return;
       if (stage !== "open") reject(new Error("The server closed the connection."));
-      else { $("status").textContent = "disconnected"; $("text").disabled = true; }
+      else { $("status").textContent = "disconnected"; $("text").disabled = true; voiceOk = false; showCall(); }
     };
     ws.onmessage = (e) => {
-      const bytes = new Uint8Array(e.data);
+      if (ws !== sock) return;
+      let bytes = new Uint8Array(e.data);
+      if (voiceWire) {                       // every message starts with a tag: 0 = a frame, 1 = a voice datagram
+        const m = untag(bytes);
+        if (!m) return;
+        if (m.kind === TAG_DATAGRAM) { if (call) call.onDatagram(m.bytes); return; }
+        bytes = m.bytes;
+      }
       if (stage === "challenge") {
         stage = "auth";
         try { send(key.answer_challenge(bytes, inviteCode)); } catch (err) { reject(err); }
@@ -223,6 +292,10 @@ async function start() {
       else $("join-error").textContent = msg;
     }
   };
+  voiceCanCall = await voiceSupported();
+  $("call-join").addEventListener("click", joinCall);
+  $("call-leave").addEventListener("click", () => { if (call) call.stop("left"); });
+  $("call-mute").addEventListener("click", () => { if (call) call.setMuted(!call.muted); });
   $("go").addEventListener("click", go);
   $("name").addEventListener("keydown", (e) => { if (e.key === "Enter") go(); });
   setInterval(showSession, 1000);

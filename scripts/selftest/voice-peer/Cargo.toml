@@ -1,0 +1,18 @@
+# The app's side of a browser call, for scripts/selftest/guest-voice.mjs. A crate of its own, OUTSIDE the workspace on
+# purpose: `audiopus` (the app's Opus binding) builds libopus with cmake, which `cargo test --workspace` should not need.
+[package]
+name = "voice-peer"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[workspace]
+
+[dependencies]
+audiopus = "0.3.0-rc.0"
+farder-crypto = { path = "../../../crates/farder-crypto" }
+farder-protocol = { path = "../../../crates/farder-protocol" }
+farder-web = { path = "../../../crates/farder-web" }
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.24"
+futures-util = "0.3"

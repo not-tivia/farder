@@ -29,14 +29,14 @@ rebuild and commit it with any change to `crates/farder-web`.
 | `VoiceReceiver::new(guest, session_id, sender_public_key, wrapped_key)` | One peer's incoming audio. The last three come from the `StreamKeyOffer` event. A key wrapped for someone else is an error |
 | `VoiceReceiver.open(datagram)` | `undefined` until a frame is complete, then an `OpenedFrame` with `seq` (a BigInt: a u64 does not fit a JS number) and `opus`. Throws for a datagram of another media session, not audio, tampered, or from a speaker other than the sender of the key; a throw affects only that datagram. A `seq` already opened, or more than 64 behind the newest, is refused (frames a little late still open) |
 
-Voice here is the crypto and datagram framing only: no microphone or codec yet (step 4). The gateway carries the datagrams since step 3 (`gateway.md`, subprotocol `farder-voice-1`), and cannot read them. Errors never
+Voice in the WebAssembly is the crypto and datagram framing only; the microphone, Opus and playback are in the page (step 4, below). The gateway carries the datagrams since step 3 (`gateway.md`, subprotocol `farder-voice-1`), and cannot read them. Errors never
 carry key material and the types hold keys, so none derives `Debug`. Checked on the real WebAssembly by
 `bash scripts/web_voice_vectors.sh` (fixed cross vectors in `crates/farder-web/tests/voice_vectors.json`, a round trip, the refusals, and that
 no key or counter is exposed). Unlike the app, the receiver also checks that the sealed frame's speaker is the sender of the key.
 
 ## `website/guest/` (the page)
 
-`index.html`, `guest.css`, `guest.js`. Link forms: `/<name>/t#<code>` (the code is after the `#`, so it
+`index.html`, `guest.css`, `guest.js`, and for calls `voice.js`, `voice-core.js`, `voice-worklet.js`. Link forms: `/<name>/t#<code>` (the code is after the `#`, so it
 is never sent to the web server or logged) and, for testing, `?server=<name>&gateway=<ws url>#<code>`.
 Shows what a guest can and cannot do, and that the gateway can see normal-channel messages. Plain text
 channels only; messages are put on the page as text, never HTML. Mind the order: until the guest is a
@@ -59,6 +59,64 @@ later sign-in is refused, it says "The session ended".
 browser from the app (the gateway only pumps frames), and a session guest is held to the session's own, narrower rules. A
 browser can only reach a server its host listed in the gateway (`--route`), and only with a code made by someone holding
 the invite power.
+
+### Calls in the browser (step 4 of browser voice)
+
+A person who opened a SESSION link can join its call: talk and listen. Ordinary guest links have no call (they only see text channels).
+
+**What the person sees:** in the session's channel a **Join call** button and one sentence: calls are end-to-end encrypted, the session's text
+is not (the server can read it). Until the click nothing touches the microphone, creates audio or asks for permission (tested: `getUserMedia`
+and `AudioContext` call counts are 0). In a call: **Mute** (a pressed button, `aria-pressed`), **Leave**, and who is in the call with "(talking)" in text, not
+colour alone. A muted person still listens; somebody who refuses (or has no) microphone joins and listens, and the page says so. Leaving, the
+session ending, being removed from the call or a lost connection stop the microphone at once (`track.stop()` is the first thing `stop()` does) and the
+page says why. Buttons are real `<button>`s with a visible focus ring; the layout is the same single column on a phone-sized screen.
+
+**Browsers:** needs WebCodecs `AudioEncoder`/`AudioDecoder` with Opus (`isConfigSupported` is asked, no codec library is added), `AudioWorklet` and a secure
+context (https, or localhost). Otherwise the button is replaced by one sentence saying calls work in recent Chrome and Edge, and chat works as before.
+Only Chromium (Chrome/Edge) was tested. Firefox and Safari were NOT tested.
+
+**The gateway:** the page asks for the WebSocket subprotocol `farder-voice-1` (`voice-core.js` `tag`/`untag`: one byte, 0 frame, 1 datagram). A gateway that does not
+know it answers without it and a browser refuses that connection before it opens; the page retries once WITHOUT asking, chat works as today and no call
+button is shown (tested through a proxy that removes the header, which is what an old gateway sees).
+
+**The call, in the app's order** (`Call.start` in `voice.js`; `voice/mod.rs` `join_with_config` is the model): `JoinChannelMedia`, `JoinStream`,
+new `VoiceSender`, `GetMediaState`, `OfferStreamKey` to each other person, start the encoder, `EnableTrack`. When someone else's `StreamJoined` arrives the page
+offers its key to them and sends `EnableTrack` again (as the app does: the server does not replay tracks to a late joiner). `StreamKeyOffer` makes a
+`VoiceReceiver` for that person's session id; an offer with the same key again changes nothing, a new key replaces the receiver. A new call is a new `VoiceSender`.
+
+**Sending:** `getUserMedia` (echo cancellation, noise suppression, auto gain, mono 48 kHz) -> `farder-capture` worklet cuts 20 ms frames (960 samples) -> the
+`SendGate` (as `send.rs`: nothing when muted, nothing after ~300 ms below the speak threshold 0.008, those frames `skip()`) -> `AudioEncoder` (Opus, 48 kHz mono, voip, 24 kbit/s, 20 ms,
+in-band FEC; DTX off because the page gates itself) -> `VoiceSender.seal` -> tagged datagrams. Frames are sealed in the order they were cut, so `seq` follows
+the clock. If the socket has more than 8 KB waiting (`bufferedAmount`) or the encoder is more than 5 frames behind, the frame is dropped (`skip()`), never queued.
+
+**Receiving:** `voice-core.js` `JitterBuffer` per person: orders by `seq`, plays after ~60 ms (3 frames), a missing frame is silence, a frame older than the slot already
+played is dropped and never played late, and each late frame raises the wait by one frame up to 200 ms. If more than 200 ms is waiting (the sender's clock runs fast) it
+skips ahead to 60 ms, so the delay cannot grow in a long call. The clock is the AUDIO clock: the `farder-playback` worklet says "tick" every 20 ms of sound played (a background
+tab's timers are slowed down, the audio clock is not); on each tick every person's buffer yields one slot, which goes through that person's own `AudioDecoder` and into
+the worklet, which mixes. Silence between frames costs nothing.
+
+**Debug handle:** with `?voicetest=1` in the page address the page sets `window.__farderVoice` (an `AnalyserNode` on what is played, the microphone track and the buffers' counters) for the test. It is off otherwise.
+
+**Headers (`deploy/website/Caddyfile`):** no change needed. The site sets no CSP and no `Permissions-Policy`, so nothing blocks the microphone, the worklet (same origin
+module) or WebAssembly. If a CSP is added one day it needs `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'` (worklets) and no `Permissions-Policy: microphone=()`.
+Nothing was deployed.
+
+**Verified** (2026-12-25, `bash scripts/selftest/guest-voice.sh`, headless Chromium 159 on Linux against the REAL `farder-server` and gateway; Windows: `BROWSER_CHANNEL=msedge`, `SHORT=1` skips the 60 s wait):
+17 checks, each measuring what a page PLAYS (an `AnalyserNode` on its output, Hann-windowed Goertzel), not what it received. Four browsers each with its own
+fake microphone tone (`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture`): A plays B's 880 Hz and B plays A's 440 Hz and neither its own;
+muting makes the other side silent and unmuting brings it back; a third person joining late hears both and both hear them; a listen-only person (no microphone) hears both;
+Leave ends the track (`readyState === "ended"`) and the others go silent; joining again works (new key); a broken connection ends the track and says why; the session ending ends the call; an old gateway
+(no subprotocol): chat works and no button; `/<64 hex>/t#<code>` works (through the stand-in for Caddy, the gateway route renamed: NOT through a relay).
+**Delay:** page B mutes, then unmutes while stamping `Date.now()`; page A stamps the first time its output shows 880 Hz; the difference is the delay of the whole path (capture, encode, seal, gateway, server,
+open, jitter buffer, decode, worklet). Three samples at about 5 s and three after 60 s in the call: 155/159/156 ms and 147/151/155 ms (medians 156 and 151), the test fails if the later median is more than 60 ms higher. The
+`JitterBuffer` counters at the end showed target 3 (60 ms), depth 3, nothing late, nothing skipped.
+**The app's own path:** `scripts/selftest/voice-peer` (a crate outside the workspace, because `audiopus` builds libopus with cmake) joins the session as a guest through the gateway with `SenderCore`/`ReceiverCore` and `audiopus` with the settings of
+`opus_codec.rs`, sends 700 Hz, and prints the amplitude of 440 Hz it decoded next to the amplitude at 3100 Hz (where nobody plays): the page plays 700 Hz and the app's decoder hears the page, both ways in one run (440 Hz at 0.054 against 0.0000; the amplitude is low because the frames of one speaker are joined without the gaps of lost ones, so the test asks for "far above the control", not for a level). Node tests (`node --test scripts/selftest/voice-core.test.mjs`, no packages) pin the route (incl. 64 hex), the tag byte, framing into 20 ms,
+the send gate, the jitter buffer (order, loss, duplicate, late, bounded delay with a fast sender) and the talking marker.
+**Mutation checks** (a piece removed, the test that failed): late frames played -> "a late one is dropped and never played"; catch-up removed -> "a sender that is faster than our clock cannot make the delay grow"; mute not gating -> "SendGate: muted never sends"; tag check removed -> "tag/untag"; and in the browser run: microphone not released on stop -> 4 of 17 failed ("Leave releases the microphone", the lost-connection and session-ended checks, and the app-path check); no retry without the subprotocol -> "a gateway WITHOUT the voice subprotocol"; key not offered to a newcomer -> 7 of 17 failed, the first being "A PLAYS B's tone ... and B PLAYS A's" (whoever joins second hears nobody).
+
+**Not tested:** real microphones and speakers (the fake device plays a file), phones and mobile browsers (only a phone-sized viewport in desktop Chromium), Firefox, Safari, acoustic echo (the fake device has none), long calls beyond about 70 s, poor networks (no loss or jitter was injected into the browser test; the jitter buffer's behaviour for those is covered by the Node tests only), being kicked from the call
+by the server (the page ends the call on `StreamLeft` for its own session or `MediaLeft` for itself, but no test triggers it), `wss://` through the real Caddy, and servers behind a real relay.
 
 ## Safety on the server side
 
