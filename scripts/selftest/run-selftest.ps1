@@ -10,40 +10,48 @@ $env:SHOTS = Join-Path $DataRoot "shots"
 $env:STATE = Join-Path $DataRoot "state.json"
 Set-Location $root
 $bad = 0
+# A screen that goes off ends the test apps (watch-monitor.ps1); nothing after that means anything.
+function Assert-Screens {
+    $l = Join-Path $DataRoot "watch-monitor.log"
+    $gone = if (Test-Path $l) { Select-String -Path $l -Pattern "^SCREENS" | Select-Object -First 1 }
+    if ($gone) { & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null; Write-Host "SELF-TEST STOPPED: a screen went off or came on ($($gone.Line)). Run it again with both screens on."; exit 2 }
+}
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+Remove-Item (Join-Path $DataRoot "watch-monitor.log") -ErrorAction SilentlyContinue
 & "$here\start-pair.ps1" -DataRoot $DataRoot -Fresh | Out-Null
 $env:RESULTS = Join-Path $DataRoot "results-core.json"
-node "$here\driver.mjs" core; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" core; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-dm.json"
-node "$here\driver.mjs" dm; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" dm; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-buddy.json"
-node "$here\driver.mjs" buddy; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" buddy; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-edit.json"
-node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct.json"
-node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
 foreach ($extra in @("unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "accounts", "account-setup", "report", "livegap", "dropped", "themes")) {
     $env:RESULTS = Join-Path $DataRoot "results-$extra.json"
-    node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
+    Assert-Screens; node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
 }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 & "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
 $env:RESULTS = Join-Path $DataRoot "results-relaunch.json"
-node "$here\driver.mjs" relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct-relaunch.json"
-node "$here\driver.mjs" direct-relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" direct-relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 # Last, because it hides B's window to the tray and nothing here clicks the tray back.
 $env:DATAROOT = $DataRoot
 $env:RESULTS = Join-Path $DataRoot "results-tray.json"
-node "$here\driver.mjs" tray; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" tray; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 # B on a new computer: only the server and B's authenticator app and words are left.
 Start-Sleep -Seconds 3
 Remove-Item -Recurse -Force (Join-Path $DataRoot "b")
 & "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
 $env:RESULTS = Join-Path $DataRoot "results-account-restore.json"
-node "$here\driver.mjs" account-restore; if ($LASTEXITCODE -ne 0) { $bad++ }
+Assert-Screens; node "$here\driver.mjs" account-restore; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+Assert-Screens
 # Every window must have stayed on the second monitor (watch-monitor.ps1 looked the whole time).
 $log = Join-Path $DataRoot "watch-monitor.log"
 if (-not (Test-Path $log)) { Write-Host "FAIL  monitor watcher left no log"; $bad++ }

@@ -4,6 +4,8 @@
 # <DataRoot>\watch-monitor.log:
 #   SEEN <title>    a kind of window that was looked at (proves the check is not blind)
 #   WRONG <title>   that window was on the main monitor
+#   SCREENS         a screen went off or came on. Windows then moves the test windows itself, maybe onto the one screen
+#                   the person has left, so the test apps are ended at once and the run stops.
 #   FOCUS <title>   that window had the keyboard (a note: clicking it does this too)
 param([Parameter(Mandatory)][string]$DataRoot)
 Add-Type -AssemblyName System.Windows.Forms
@@ -13,6 +15,9 @@ public static class FarderWatch {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  // How many screens there are, and the size of the main one.
+  public static string Screens() { return GetSystemMetrics(80) + " screens, main " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1); }
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -48,8 +53,15 @@ $told = @{}
 Add-Content $log "watching, main monitor $($m.X),$($m.Y) $($m.Width)x$($m.Height)"
 Set-Content (Join-Path $DataRoot "watch-ready.txt") "ready"
 $began = Get-Date
+$screens = [FarderWatch]::Screens()
 while ($true) {
     $ids = @(Get-Content $file -ErrorAction SilentlyContinue)
+    $now = [FarderWatch]::Screens()
+    if ($now -ne $screens) {
+        Add-Content $log "SCREENS were: $screens, now: $now"
+        if ($ids.Count) { & (Join-Path $PSScriptRoot "stop-pair.ps1") -DataRoot $DataRoot | Out-Null }
+        break
+    }
     if ($ids.Count -eq 0) {
         # Not started yet, or stopped.
         if ($told.Count -or ((Get-Date) - $began).TotalSeconds -gt 60) { break }
