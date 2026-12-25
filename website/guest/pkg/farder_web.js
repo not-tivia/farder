@@ -196,6 +196,27 @@ export function encode_request(id, request_json) {
     return v2;
 }
 
+/**
+ * A short name for a link's code, to file this browser's guest key under. One-way, so the browser's
+ * storage does not hold the code itself.
+ * @param {string} code
+ * @returns {string}
+ */
+export function link_id(code) {
+    let deferred2_0;
+    let deferred2_1;
+    try {
+        const ptr0 = passStringToWasm0(code, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.link_id(ptr0, len0);
+        deferred2_0 = ret[0];
+        deferred2_1 = ret[1];
+        return getStringFromWasm0(ret[0], ret[1]);
+    } finally {
+        wasm.__wbindgen_free(deferred2_0, deferred2_1, 1);
+    }
+}
+
 function __wbg_get_imports() {
     const import0 = {
         __proto__: null,
