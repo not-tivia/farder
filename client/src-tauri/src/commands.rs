@@ -2894,6 +2894,15 @@ pub async fn create_invite(
     }
 }
 
+/// The name a server has on the Farder web gateway without anybody setting it up: a server on the default relay is
+/// reached there under its relay id. `None` for any other server (its host has to put it on a gateway, under a name).
+#[tauri::command]
+pub fn get_auto_web_name(server_id: String) -> Option<String> {
+    let target = crate::connection::parse_relay_target(&server_id)?;
+    let (addr, fp) = crate::default_relay::default_relay()?;
+    (addr == target.relay_addr && fp == target.cert_fp && target.server_id.len() == 32).then(|| hex::encode(&target.server_id))
+}
+
 /// The two forms of an invite for `code` on the server at `server_id`: the web link people paste
 /// (`https://farder.xyz/join/...`) and the `farder://` deep link. Shared by normal invites and sessions.
 fn invite_links_for(server_id: &str, code: &str) -> (String, String) {
@@ -9505,5 +9514,22 @@ mod host_term_fencing_tests {
         // Unknown owner: nothing can be trusted.
         assert_eq!(verified_term(Some(term(&owner, "sid", 1)), None, Some("sid")), None);
         assert_eq!(verified_term(None, Some(&owner.public_key()), Some("sid")), None);
+    }
+}
+
+#[cfg(test)]
+mod auto_web_name_tests {
+    use super::get_auto_web_name;
+
+    #[test]
+    fn only_servers_on_the_default_relay_have_a_web_name_of_their_own() {
+        let id = "ab".repeat(32);
+        assert_eq!(get_auto_web_name(format!("farder://relayd/{id}/code")).as_deref(), Some(id.as_str()));
+        let (addr, fp) = crate::default_relay::default_relay().unwrap();
+        assert_eq!(get_auto_web_name(format!("farder://relay/{addr}/{id}/{}/code", hex::encode(&fp))).as_deref(), Some(id.as_str()));
+        // Another relay, or the same address with another certificate: the gateway does not go there.
+        assert_eq!(get_auto_web_name(format!("farder://relay/10.0.0.1:4433/{id}/{}/code", hex::encode(&fp))), None);
+        assert_eq!(get_auto_web_name(format!("farder://relay/{addr}/{id}/{}/code", "cd".repeat(32))), None);
+        assert_eq!(get_auto_web_name("192.168.1.5:4435".into()), None);
     }
 }

@@ -235,6 +235,7 @@ pub fn run() {
             commands::create_thread,
             commands::search_messages,
             commands::create_invite,
+            commands::get_auto_web_name,
             commands::create_session,
             commands::list_sessions,
             commands::end_session,

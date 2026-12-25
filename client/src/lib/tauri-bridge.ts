@@ -615,6 +615,10 @@ export interface SessionCreatedResult {
   deep_link: string;
 }
 
+/** The name this server already has on the web gateway (it is on the default relay), or null: then its host must give it one. */
+export async function getAutoWebName(serverId: string): Promise<string | null> {
+  return invoke<string | null>("get_auto_web_name", { serverId });
+}
 /** Start a session. `endMode`: "empty" (when everyone has left voice), "manual" (when I end it), "timed". */
 export async function createSession(
   serverId: string, logServerId: string | null, name: string, endMode: "empty" | "manual" | "timed",

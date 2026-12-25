@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
+import { useAutoWebName } from "../hooks/useAutoWebName";
 import SessionStartSection from "./SessionStartSection";
 import { savedWebName, saveWebName, toWebName } from "../lib/invite";
 
@@ -23,7 +24,9 @@ export default function InviteDialog({ onClose }: Props) {
   const [guestOn, setGuestOn] = useState<boolean | null>(null);
   // Why the guest-link state is unknown: an older server says nothing, but an unreachable one should say so.
   const [guestUnknownWhy, setGuestUnknownWhy] = useState<string | null>(null);
-  const [guestName, setGuestName] = useState(() => (serverId && savedWebName(serverId)) || toWebName(activeServer?.serverName ?? ""));
+  const autoName = useAutoWebName(serverId);
+  const [typedName, setGuestName] = useState(() => (serverId && savedWebName(serverId)) || toWebName(activeServer?.serverName ?? ""));
+  const guestName = autoName ?? typedName;
   const [guestSecs, setGuestSecs] = useState(24 * 3600);
   const [guestLink, setGuestLink] = useState<string | null>(null);
   const [guestBusy, setGuestBusy] = useState(false);
@@ -50,7 +53,7 @@ export default function InviteDialog({ onClose }: Props) {
     try {
       const r = await api.createGuestInvite(serverId, activeServer?.logServerId ?? null, guestName, guestSecs, maxUses);
       setGuestLink(r.link);
-      saveWebName(serverId, guestName.trim());
+      if (!autoName) saveWebName(serverId, guestName.trim());
     } catch (e) { setGuestError(String(e)); }
     finally { setGuestBusy(false); }
   }
@@ -149,10 +152,10 @@ export default function InviteDialog({ onClose }: Props) {
                           {" "}Allow guest links on this server
                         </label>
                       )}
-                      <div className="connect-section">
+                      {!autoName && <div className="connect-section">
                         <label className="connect-label">Web name (what your host called this server on the gateway)</label>
-                        <input className="connect-input" aria-label="Web name" value={guestName} onChange={(e) => setGuestName(e.target.value)} />
-                      </div>
+                        <input className="connect-input" aria-label="Web name" value={typedName} onChange={(e) => setGuestName(e.target.value)} />
+                      </div>}
                       <div className="connect-section">
                         <label className="connect-label">Link works for</label>
                         <select className="connect-input" aria-label="Guest link duration" value={guestSecs} onChange={(e) => setGuestSecs(Number(e.target.value))}>

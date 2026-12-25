@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { SESSIONS_CHANGED } from "../hooks/useSessions";
+import { useAutoWebName } from "../hooks/useAutoWebName";
 import { browserLink, savedWebName, saveWebName, toWebName } from "../lib/invite";
 
 /**
@@ -18,7 +19,9 @@ export default function SessionStartSection({ serverId, logServerId, serverName 
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
   const [code, setCode] = useState("");
-  const [webName, setWebName] = useState(() => savedWebName(serverId) || toWebName(serverName));
+  const auto = useAutoWebName(serverId);
+  const [typedName, setTypedName] = useState(() => savedWebName(serverId) || toWebName(serverName));
+  const webName = auto ?? typedName;
   const [copied, setCopied] = useState<"app" | "web" | null>(null);
 
   async function start() {
@@ -33,7 +36,7 @@ export default function SessionStartSection({ serverId, logServerId, serverName 
   }
 
   async function copy(which: "app" | "web", text: string) {
-    if (which === "web") saveWebName(serverId, webName);
+    if (which === "web" && !auto) saveWebName(serverId, webName);
     try { await navigator.clipboard.writeText(text); setCopied(which); setTimeout(() => setCopied(null), 2000); } catch { /* the field is selectable */ }
   }
 
@@ -53,18 +56,19 @@ export default function SessionStartSection({ serverId, logServerId, serverName 
               <input className="connect-input" aria-label="Session link" value={link} readOnly onClick={(e) => (e.target as HTMLInputElement).select()} />
               <button className="xp-button" onClick={() => copy("app", link)}>{copied === "app" ? "Copied!" : "Copy"}</button>
             </div>
-            <label className="connect-label" style={{ marginTop: 8 }}>Or, for friends without the app, a link that opens in their browser (text only, no voice yet):</label>
+            <label className="connect-label" style={{ marginTop: 8 }}>Or, for friends without the app, a link that opens in their browser (chat and voice):</label>
             <div className="invite-link-display">
               <input className="connect-input" aria-label="Browser session link" value={webName ? browserLink(webName, code) : ""} readOnly onClick={(e) => (e.target as HTMLInputElement).select()} />
               <button className="xp-button" disabled={!webName} onClick={() => copy("web", browserLink(webName, code))}>{copied === "web" ? "Copied!" : "Copy"}</button>
             </div>
-            <label className="connect-label">
+            {!auto && <label className="connect-label">
               Web name{" "}
-              <input className="connect-input" aria-label="Session web name" style={{ width: 160, display: "inline-block" }} value={webName} onChange={(e) => setWebName(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} />
-            </label>
+              <input className="connect-input" aria-label="Session web name" style={{ width: 160, display: "inline-block" }} value={typedName} onChange={(e) => setTypedName(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} />
+            </label>}
             <div style={{ fontSize: 11 }}>
-              The browser link works only if whoever runs this server has put it on the Farder web gateway, under this
-              web name. The gateway can see the messages, like a relay.
+              {auto
+                ? "The Farder web gateway can see the messages, like a relay. It cannot hear the voice."
+                : "The browser link works only if whoever runs this server has put it on the Farder web gateway, under this web name. The gateway can see the messages, like a relay. It cannot hear the voice."}
             </div>
             <button className="xp-button" style={{ marginTop: 6 }} onClick={() => setLink(null)}>Start another</button>
           </div>

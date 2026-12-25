@@ -1,13 +1,14 @@
 #!/bin/bash
 # Browser voice in a real headless Chromium (Linux) or Edge (Windows: BROWSER_CHANNEL=msedge) against the real server + gateway.
 #   (builds farder-server and the guest_fixture example itself)
+#   GUEST_RELAY=1 bash scripts/selftest/guest-voice.sh   the server is behind a real relay, reached under its 64-hex id
 #   bash scripts/selftest/guest-voice.sh            SHORT=1 skips the 60 s wait; BROWSER_EXE=/path/to/chromium overrides the browser
 # Uses 127.0.0.1:8480 (gateway) and a free port for the page; stops what it starts. No window appears (headless).
 set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 TMP="${SELFTEST_TMP:-/tmp/farder-guest-voice}"; mkdir -p "$TMP"
 cd "$ROOT"
-cargo build -q -p farder-server || exit 1
+cargo build -q -p farder-server -p farder-relay || exit 1
 cargo build -q -p farder-gateway --example guest_fixture || exit 1
 # The app's side of the call (audiopus builds libopus with cmake; a newer cmake needs the policy variable).
 ( cd scripts/selftest/voice-peer && CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build -q --target-dir ../../../target/voice-peer ) || exit 1

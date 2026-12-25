@@ -1859,6 +1859,11 @@ skips the music source on the next tick.
 
 ### Temporary sessions (`docs/modules/sessions.md`, design `docs/specs/2026-11-28-temporary-sessions-design.md`)
 
+#### `get_auto_web_name(server_id) -> Option<String>`
+
+The name the server already has on the Farder web gateway: its relay id (64 hex characters) when it is on the default relay,
+else `None` (its host puts it on a gateway under a name). No request is made. **invoke name:** `"get_auto_web_name"` -> `getAutoWebName(serverId)`, used through `useAutoWebName`.
+
 #### `create_session(state, server_id, log_server_id, name, end_mode, duration_secs, allow_sharing, max_uses) -> Result<SessionCreatedResult, String>`
 Sends `CreateSession` (`end_mode`: `"empty"` / `"manual"` / `"timed"`; `duration_secs` for timed; `max_uses` when
 `allow_sharing` is false, default 5). The server makes the voice channel and the invite. Returns `{ session: SessionInfo,

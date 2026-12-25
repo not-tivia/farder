@@ -3,6 +3,7 @@ import * as api from "../lib/tauri-bridge";
 import type { SessionInfo } from "../lib/tauri-bridge";
 import { publicKeyToString } from "../lib/types";
 import { toast } from "../lib/toast";
+import { useAutoWebName } from "../hooks/useAutoWebName";
 import { browserLink, savedWebName } from "../lib/invite";
 
 function timeLeft(endsAt: number, now: number): string {
@@ -21,7 +22,7 @@ export default function SessionBanner({ serverId, session, ownPk, isOwner, inSes
   inSession: boolean;
 }) {
   const [copied, setCopied] = useState<string | null>(null);
-  const webName = savedWebName(serverId);
+  const webName = useAutoWebName(serverId) ?? savedWebName(serverId);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [busy, setBusy] = useState(false);
   useEffect(() => {
