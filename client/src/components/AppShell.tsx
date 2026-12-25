@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useReconnect } from "../hooks/useReconnect";
 import TitleBar from "./TitleBar";
 import ChannelSidebar from "./ChannelSidebar";
 import ChatPanel from "./ChatPanel";
@@ -79,54 +80,7 @@ export default function AppShell() {
     return () => window.removeEventListener("farder:members-refresh", on);
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Reconnect logic per-server
-  useEffect(() => {
-    if (!serverId || !activeServer?.connectionLost) return;
-    let cancelled = false;
-    async function tryReconnect() {
-      while (!cancelled && serverId) {
-        try {
-          await api.getPublicKey();
-          await api.connectServer(serverId);
-          dispatch({ type: "RECONNECTED", serverId });
-          const info = await api.getServerInfoV2(serverId);
-          dispatch({ type: "CONNECTED", serverId, payload: info });
-          const members = await api.getMembers(serverId);
-          dispatch({ type: "SET_MEMBERS", serverId, payload: members });
-          try {
-            const dms = await api.listDms(serverId);
-            dispatch({ type: "SET_DMS", serverId, payload: dms });
-          } catch {}
-          // (Channel subscriptions are re-sent by hooks/useSubscriptions.ts.)
-          break;
-        } catch (e) {
-          console.error(`[reconnect] ${serverId}:`, e);
-          // A temporary member whose session ended while this app was away: the server will never take them
-          // back, so say so once instead of retrying every 3 seconds for ever.
-          if (/session has ended/i.test(String(e))) {
-            const serverName = activeServer?.serverName ?? "the server";
-            dispatch({ type: "SESSION_ENDED_FOR_ME", serverId, serverName });
-            dispatch({ type: "SERVER_REMOVED", serverId });
-            break;
-          }
-          await new Promise((r) => setTimeout(r, 3000));
-        }
-      }
-    }
-    tryReconnect();
-    return () => {
-      cancelled = true;
-    };
-  }, [serverId, activeServer?.connectionLost]);
-
-  // On connection loss, tear down any active voice call so the mic stops and we
-  // don't show a zombie "in call" state over a dead connection.
-  useEffect(() => {
-    if (serverId && activeServer?.connectionLost && activeServer?.currentVoiceChannelId != null) {
-      api.voiceLeave().catch(() => {});
-      dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId });
-    }
-  }, [serverId, activeServer?.connectionLost, activeServer?.currentVoiceChannelId]);
+  useReconnect();
 
   // Fetch membership status when connected to a log-mode (invite/join) server.
   // Default is "member" so the normal flow is never gated until explicitly fetched.
