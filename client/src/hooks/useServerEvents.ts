@@ -16,6 +16,7 @@ import {
   MIN_REPLY_GAP_MS, REPLY_EVENT, REPLY_RESULT_EVENT, executeReply, planReply,
   type ReplyRequest, type ReplyResult, type ReplyServerView,
 } from "../lib/quickReply";
+import { connectorHub, isExternal } from "../lib/connectors";
 import { getGarble } from "../lib/garbleSettings";
 import { SESSIONS_CHANGED, knownSession } from "./useSessions";
 import {
@@ -761,6 +762,16 @@ export function useServerEvents(): void {
       const now = Date.now();
       if (now - lastReplyAt < MIN_REPLY_GAP_MS) { void respond({ ok: false, error: "Slow down." }); return; }
       lastReplyAt = now;
+      // A chat from an outside service goes to its connector, never to a Farder server.
+      if (isExternal(req?.serverId)) {
+        try {
+          await connectorHub.send(req.serverId, req.channelId, req.text);
+          void respond({ ok: true });
+        } catch (err) {
+          void respond({ ok: false, error: err instanceof Error ? err.message : String(err) });
+        }
+        return;
+      }
       const server = typeof req?.serverId === "string" ? stateRef.current.servers[req.serverId] : undefined;
       const view: ReplyServerView | undefined = server && {
         channels: server.channels.map((c) => ({ id: c.id, class: c.class })),

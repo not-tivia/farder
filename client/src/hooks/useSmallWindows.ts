@@ -11,6 +11,7 @@ import {
   buildBuddyState, buildChatState, parseChatRead, parseChatRef,
   type ChatRef,
 } from "../lib/buddy";
+import { connectorHub, isExternal } from "../lib/connectors";
 
 /**
  * Feeds the buddy list and the chat windows (see lib/buddy.ts, buddy.rs).
@@ -41,7 +42,7 @@ export function useSmallWindows(): void {
   /** Record which channels the chat windows show; useSubscriptions subscribes to them. */
   function syncWatched() {
     const bySrv = new Map<string, number[]>();
-    for (const r of chats.current.values()) bySrv.set(r.serverId, [...(bySrv.get(r.serverId) ?? []), r.channelId]);
+    for (const r of chats.current.values()) if (!isExternal(r.serverId)) bySrv.set(r.serverId, [...(bySrv.get(r.serverId) ?? []), r.channelId]);
     for (const sid of new Set<string>([...bySrv.keys(), ...Object.keys(stateRef.current.servers)])) setWatched(sid, bySrv.get(sid) ?? []);
   }
 
@@ -50,7 +51,9 @@ export function useSmallWindows(): void {
     const own = await getOwnPk();
     // The buddy list.
     if (await exists("buddy")) {
-      const bs = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, st.activeServerId);
+      const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, st.activeServerId);
+      // Outside chats (connectors) go above the Farder ones.
+      const bs = { entries: [...connectorHub.buddyEntries(), ...farder.entries] };
       const json = JSON.stringify(bs);
       if (lastSent.current.get("buddy") !== json) {
         lastSent.current.set("buddy", json);
@@ -63,7 +66,9 @@ export function useSmallWindows(): void {
     // Each open chat window gets its own conversation, addressed by label.
     for (const [label, ref] of [...chats.current]) {
       if (!(await exists(label))) { chats.current.delete(label); lastSent.current.delete(label); syncWatched(); continue; }
-      const cs = buildChatState(st.servers[ref.serverId], ref.serverId, ref.channelId, own);
+      const cs = isExternal(ref.serverId)
+        ? connectorHub.chatState(ref.serverId, ref.channelId)
+        : buildChatState(st.servers[ref.serverId], ref.serverId, ref.channelId, own);
       const json = JSON.stringify(cs);
       if (lastSent.current.get(label) === json) continue;
       lastSent.current.set(label, json);
@@ -95,6 +100,8 @@ export function useSmallWindows(): void {
 
   // Anything in the app's state may change what these windows show.
   useEffect(() => { schedule(); }, [state]);
+  // So may a message from an outside service.
+  useEffect(() => connectorHub.onChange(schedule), []);
 
   useEffect(() => {
     const un: (() => void)[] = [];
@@ -114,6 +121,7 @@ export function useSmallWindows(): void {
     keep(listen(CHAT_READ_EVENT, (e) => {
       const r = parseChatRead(e.payload);
       if (!r) return;
+      if (isExternal(r.serverId)) { connectorHub.markRead(r.serverId, r.channelId, r.lastId); return; }
       const server = stateRef.current.servers[r.serverId];
       const known = server && (server.dms.some((d) => d.channel.id === r.channelId) || server.channels.some((c) => c.id === r.channelId));
       if (!known) return;

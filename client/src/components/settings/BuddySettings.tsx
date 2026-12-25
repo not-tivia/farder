@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
+import { setTestConnectorEnabled, testConnectorEnabled } from "../../lib/connectors";
 import type { BuddySettings as Buddy } from "../../lib/tauri-bridge";
 
 /**
@@ -10,6 +11,7 @@ import type { BuddySettings as Buddy } from "../../lib/tauri-bridge";
 export default function BuddySettings() {
     const [s, setS] = useState<Buddy | null>(null);
     const [error, setError] = useState<string | null>(null);
+    const [testChat, setTestChat] = useState(testConnectorEnabled);
 
     useEffect(() => {
         api.getBuddySettings().then(setS).catch((e) => setError(String(e)));
@@ -39,6 +41,10 @@ export default function BuddySettings() {
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                     <input type="checkbox" checked={cur.open_at_start} onChange={(e) => void save({ ...cur, open_at_start: e.target.checked })} />
                     <span>Open the buddy list when Farder starts</span>
+                </label>
+                <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+                    <input type="checkbox" checked={testChat} onChange={(e) => { setTestConnectorEnabled(e.target.checked); setTestChat(e.target.checked); }} />
+                    <span>Show the test chat (a pretend outside service that answers back)</span>
                 </label>
                 {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
             </div>
