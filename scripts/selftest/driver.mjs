@@ -316,7 +316,7 @@ async function threads() {
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
   const root = `thread root ${run}`;
-  const order = (c) => c.page.locator("[id^='msg-'] .message-content").allInnerTexts().then((l) => l.map((t) => (t.match(new RegExp(`line (\\d) ${run}`)) || [])[1]).filter(Boolean).join(""));
+  const order = (c) => c.page.locator("[id^='msg-']").allInnerTexts().then((l) => l.map((t) => (t.match(new RegExp(`line (\\d) ${run}`)) || [])[1]).filter(Boolean).join(""));
   const settles = async (c, want) => { let got; for (let i = 0; i < 16; i++) { got = await order(c); if (got === want) return got; await wait(500); } throw new Error(`${c.who} shows the lines as "${got}", wanted "${want}"`); };
   const open = (c) => c.page.locator(".message", { hasText: root }).last().locator(".thread-link").click();
   const back = (c) => c.page.locator(".thread-back-btn").click();
@@ -340,7 +340,8 @@ async function threads() {
     for (const c of [A, B]) await link(c).filter({ hasText: "3 replies" }).waitFor({ timeout: 8000 });
     await A.page.locator(".message", { hasText: root }).last().click({ button: "right" });
     if (await A.page.locator(".context-menu").getByText("Create Thread", { exact: true }).count()) throw new Error("Create Thread is still offered");
-    await A.page.mouse.click(5, 300);
+    await A.page.mouse.click(700, 60);                 // away from the menu, inside the chat
+    await A.page.locator(".context-menu").waitFor({ state: "detached", timeout: 3000 });
     await open(A);
   });
   await check("after a restart of B's screen, a line sent before the server knows B is in the thread still shows", async () => {

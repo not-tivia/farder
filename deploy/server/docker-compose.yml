@@ -1,0 +1,27 @@
+# A Farder server that is always on: starts with the machine, comes back after a crash, keeps its own backups.
+# It dials OUT to a relay, so no port is opened on the router or the machine, and nobody learns its address.
+#
+#   mkdir -p data && docker compose up -d
+#   docker compose logs | grep -A2 -i token      # first start only: the one-time link that makes you the owner
+#
+# Everything is in ./data, owned by the user below (`id -u`:`id -g`): database, files, identity, backups.
+services:
+  farder-server:
+    image: farder-server
+    container_name: farder-server
+    restart: unless-stopped
+    init: true              # so `docker stop` ends it at once instead of after 10 seconds
+    user: "${FARDER_UID:-1000}:${FARDER_GID:-1000}"
+    command: ["--relay", "${FARDER_RELAY:-45.61.136.29:4433}", "--name", "${FARDER_NAME:-My Farder Server}"]
+    environment:
+      RUST_LOG: info
+    volumes:
+      - ./data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
