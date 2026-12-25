@@ -28,7 +28,7 @@ WSLIP=$(hostname -I | awk '{print $1}')
 PS="powershell.exe -NoProfile -ExecutionPolicy Bypass -File"
 
 winrun() { # winrun <scenario>   (UBU_* come from the environment)
-  powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-ubuntu'; \$env:STATE='$DATA\\state.json'; \$env:RESULTS='$DATA\\r.json'; \$env:UBU_ADDR='${UBU_ADDR:-}'; \$env:UBU_TOKEN='${UBU_TOKEN:-}'; \$env:UBU_LINK='${UBU_LINK:-}'; \$env:UBU_NAME='${UBU_NAME:-}'; \$env:GUEST_PHASE='${GUEST_PHASE:-make}'; \$env:GUEST_ROUTE='${GUEST_ROUTE:-ubuntu}'; \$env:GUEST_LINK_OUT='${GUEST_LINK_OUT:-}'; \$env:RESET_PASS='${RESET_PASS:-1}'; \$env:FAILOVER_PHASE='${FAILOVER_PHASE:-}'; \$env:FAILOVER_ADDR='${FAILOVER_ADDR:-}'; \$env:REPLICA_KEY='${REPLICA_KEY:-}'; \$env:INVITE_OUT='${INVITE_OUT:-}'; \$env:E2EE_WORD='${E2EE_WORD:-}'; \$env:KEEP_CHANNEL='${KEEP_CHANNEL:-}'; \$env:MENU_TRACE='${MENU_TRACE:-}'; node scripts\\selftest\\driver.mjs $1 2>&1" | cut -c1-300
+  powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-ubuntu'; \$env:STATE='$DATA\\state.json'; \$env:RESULTS='$DATA\\r.json'; \$env:UBU_ADDR='${UBU_ADDR:-}'; \$env:UBU_TOKEN='${UBU_TOKEN:-}'; \$env:UBU_LINK='${UBU_LINK:-}'; \$env:UBU_NAME='${UBU_NAME:-}'; \$env:GUEST_PHASE='${GUEST_PHASE:-make}'; \$env:GUEST_ROUTE='${GUEST_ROUTE:-ubuntu}'; \$env:GUEST_SITE='${GUEST_SITE:-}'; \$env:GUEST_LINK_OUT='${GUEST_LINK_OUT:-}'; \$env:RESET_PASS='${RESET_PASS:-1}'; \$env:FAILOVER_PHASE='${FAILOVER_PHASE:-}'; \$env:FAILOVER_ADDR='${FAILOVER_ADDR:-}'; \$env:REPLICA_KEY='${REPLICA_KEY:-}'; \$env:INVITE_OUT='${INVITE_OUT:-}'; \$env:E2EE_WORD='${E2EE_WORD:-}'; \$env:KEEP_CHANNEL='${KEEP_CHANNEL:-}'; \$env:MENU_TRACE='${MENU_TRACE:-}'; node scripts\\selftest\\driver.mjs $1 2>&1" | cut -c1-300
 }
 fresh_pair() {
   [ -n "${PAIR_STARTED:-}" ] && monitor_check; PAIR_STARTED=1   # before -Fresh wipes the log
@@ -149,6 +149,8 @@ suite_guestlink() {
   powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; $SITE_ENV\$env:SHOTS='$DATA\\shots-guest'; \$env:GUEST_SERVER_NAME='Ubuntu Server'; \$env:GUEST_WELCOME='hello from A to ubuntu'; node scripts\\selftest\\guest-browser.mjs '$LINK' 2>&1" | tr -d '\r' | cut -c1-240
   echo "== the app sees the browser guest"
   GUEST_PHASE=seen winrun guest-link
+  echo "== a session's browser link, made in the app"
+  GUEST_SITE="${GUEST_CADDY:+https://localhost:8443}" GUEST_ROUTE=ubuntu winrun session-web
   python3 -c "
 import sqlite3; c=sqlite3.connect('$D/u.db')
 print('server: guest members:', c.execute('select display_name from members where guest_expires_at is not null').fetchall())"

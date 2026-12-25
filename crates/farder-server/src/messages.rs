@@ -295,6 +295,11 @@ pub fn set_widget(conn: &Connection, message_id: u64, widget_json: &str) -> Resu
     Ok(())
 }
 
+/// The channel a message is in, or `None` if there is no such message.
+pub fn channel_of(conn: &Connection, id: u64) -> Result<Option<u64>> {
+    Ok(conn.query_row("SELECT channel_id FROM messages WHERE id = ?1", params![id as i64], |r| r.get::<_, i64>(0)).optional()?.map(|c| c as u64))
+}
+
 pub fn get_message(conn: &Connection, id: u64, requester: &PublicKey) -> Result<Option<MessageInfo>> {
     let sql = format!("SELECT {} FROM messages WHERE id = ?1", MSG_SELECT);
     let mut msg = match conn.query_row(&sql, params![id as i64], row_to_message_info).optional()? {

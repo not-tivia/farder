@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
-import { catchUp } from "../lib/history";
+import { catchUp, threadChannel } from "../lib/history";
 import { publicKeyToString } from "../lib/types";
 import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
 
@@ -55,10 +55,10 @@ export function useSubscriptions(): void {
         // What is on screen NOW, not when the list went out: at start it goes out before any channel is open.
         const at = latest.current.servers[sid];
         if (!at) return;
-        const onScreen = subscriptionIds([at.currentChannelId, at.dmPanelChannelId], sid);
+        const onScreen = subscriptionIds([at.currentChannelId, at.dmPanelChannelId, at.threadChannelId], sid);
         for (const id of onScreen.filter((x) => ids.includes(x) && !before.includes(x))) {
           const dm = at.dms.find((d) => d.channel.id === id);
-          const channel = dm?.channel ?? at.channels.find((c) => c.id === id);
+          const channel = dm?.channel ?? (id === at.threadChannelId ? threadChannel(at, id) : at.channels.find((c) => c.id === id));
           if (!channel) continue;
           await catchUp(dispatch, sid, channel, dm ? publicKeyToString(dm.participant.public_key) : null)
             .catch((e) => console.warn("[subscribe] could not check for missed messages:", e));

@@ -102,7 +102,7 @@ The app joins with `ResolveInvite` and a signed `DeviceAuthorized` + `MemberJoin
 - The session's voice channel is marked "session" in the channel list; clicking it joins the call AND opens its chat
   (the server accepts text in a voice channel). A temporary member's only channel opens by itself.
 - `SessionBanner.tsx` in that chat: name, how it ends (a live countdown when timed), "Not encrypted: the server can read
-  this channel", **+10 min** (timed; people in it, its creator, the owner), **Copy link** (when the server handed over
+  this channel", **+10 min** (timed; people in it, its creator, the owner), **Copy browser link** (once a web name was used on this computer), **Copy link** (when the server handed over
   the code: `SessionInfo.invite_code`, to the creator/owner, and to everyone when friends may bring friends), **End
   session** (creator or owner). Styled by `.session-banner` in every theme.
 - Member list: a temporary member shows "⏱ session" (`MemberInfo.session_id`, set only while their session is open);

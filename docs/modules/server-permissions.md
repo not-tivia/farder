@@ -92,6 +92,8 @@ Each `Override` carries two `u64` fields: `allow` (bits to force-grant) and `den
 
 ### `resolve_member_perms_pub(conn, member, channel_id, is_owner) -> Result<u64>`
 
+**A thread has no rules of its own:** it resolves as the channel its parent message is in; if that message is gone, or the parent is a direct message, nobody but the owner gets in (test `a_thread_is_as_private_as_the_channel_it_hangs_under`; until 2026-12-25 threads had no restrictions at all).
+
 **What it does:** public-visibility wrapper around the private `resolve_member_perms`. Fetches the member's roles, the `@everyone` permissions, category overrides, and channel overrides from SQLite, then calls `permissions::resolve`.
 **Parameters:** `conn` — open SQLite connection; `member` — the requesting member's public key; `channel_id` — channel being accessed; `is_owner` — passed in by the connection handler.
 **Returns:** resolved permission bits for that member in that channel, or an `Err` on database failure.

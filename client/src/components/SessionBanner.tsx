@@ -3,6 +3,7 @@ import * as api from "../lib/tauri-bridge";
 import type { SessionInfo } from "../lib/tauri-bridge";
 import { publicKeyToString } from "../lib/types";
 import { toast } from "../lib/toast";
+import { browserLink, savedWebName } from "../lib/invite";
 
 function timeLeft(endsAt: number, now: number): string {
   const s = Math.max(0, endsAt - now);
@@ -19,7 +20,8 @@ export default function SessionBanner({ serverId, session, ownPk, isOwner, inSes
   /** This person joined with the session's link (a temporary member of it). */
   inSession: boolean;
 }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, setCopied] = useState<string | null>(null);
+  const webName = savedWebName(serverId);
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -39,9 +41,8 @@ export default function SessionBanner({ serverId, session, ownPk, isOwner, inSes
     finally { setBusy(false); }
   }
 
-  async function copyLink() {
-    if (!session.link) return;
-    try { await navigator.clipboard.writeText(session.link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* shown in the title */ }
+  async function copyLink(link: string) {
+    try { await navigator.clipboard.writeText(link); setCopied(link); setTimeout(() => setCopied(null), 2000); } catch { /* shown in the title */ }
   }
 
   async function end() {
@@ -60,7 +61,12 @@ export default function SessionBanner({ serverId, session, ownPk, isOwner, inSes
         <button className="xp-button" disabled={busy} onClick={extend} title="Keep the session going 10 minutes longer">+10 min</button>
       )}
       {session.link && (
-        <button className="xp-button" onClick={copyLink} title={session.link}>{copied ? "Copied!" : "Copy link"}</button>
+        <button className="xp-button" onClick={() => copyLink(session.link!)} title={session.link}>{copied === session.link ? "Copied!" : "Copy link"}</button>
+      )}
+      {session.invite_code && webName && (
+        <button className="xp-button" onClick={() => copyLink(browserLink(webName, session.invite_code!))} title={`Opens in a browser, without the app: ${browserLink(webName, session.invite_code)}`}>
+          {copied === browserLink(webName, session.invite_code) ? "Copied!" : "Copy browser link"}
+        </button>
       )}
       {canEnd && <button className="xp-button" disabled={busy} onClick={end}>{busy ? "Ending..." : "End session"}</button>}
     </div>

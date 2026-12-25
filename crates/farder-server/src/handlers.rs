@@ -252,6 +252,24 @@ fn resolve_member_perms(
         return Ok(permissions::ALL_PERMISSIONS);
     }
 
+    // A thread has no rules of its own: whoever may read or write the channel it hangs under may do so in it.
+    // No parent (its message is gone) means nobody can tell whose rules apply, so nobody gets in.
+    let mut channel = channels::get_channel(conn, channel_id)?;
+    let channel_id = match channel.as_ref().filter(|c| c.channel_type == ChannelType::Thread) {
+        None => channel_id,
+        Some(thread) => {
+            let parent = match thread.thread_parent_message_id {
+                Some(mid) => messages::channel_of(conn, mid)?,
+                None => None,
+            };
+            channel = match parent { Some(id) => channels::get_channel(conn, id)?, None => None };
+            match channel.as_ref() {
+                Some(p) if p.channel_type != ChannelType::Dm && p.channel_type != ChannelType::Thread => p.id,
+                _ => return Ok(0),
+            }
+        }
+    };
+
     // 1. Get member's role IDs.
     let role_ids = members::get_member_role_ids(conn, member)?;
 
@@ -267,8 +285,7 @@ fn resolve_member_perms(
     // 3. Get all role permissions for this member.
     let role_perms = members::get_member_role_permissions(conn, member)?;
 
-    // 4. Get channel info to find category_id.
-    let channel = channels::get_channel(conn, channel_id)?;
+    // 4. The channel's category.
     let category_id = channel.and_then(|ch| ch.category_id);
 
     // 5. Get category overrides for member's roles (if channel has a category).
@@ -1940,6 +1957,10 @@ fn handle_request_inner(
             if parent_channel.channel_type == ChannelType::Thread {
                 return err("cannot create threads inside threads");
             }
+            // A direct message is encrypted between two people; a thread would be a plain channel next to it.
+            if parent_channel.channel_type == ChannelType::Dm {
+                return err("direct messages have no threads");
+            }
             if crate::channels::get_thread_for_message(conn, message_id)?.is_some() {
                 return err("thread already exists for this message");
             }
@@ -1949,8 +1970,9 @@ fn handle_request_inner(
             });
             let thread_id = channels::create_thread(conn, &thread_name, msg.channel_id, message_id)?;
             let thread = channels::get_channel(conn, thread_id)?.unwrap();
+            // To the parent channel's readers only: the thread's name is the start of the message.
             ok_with(ServerResponse::Ok, vec![BroadcastEvent {
-                target: EventTarget::All,
+                target: EventTarget::Subscribers(msg.channel_id),
                 event: ServerEvent::ChannelCreated { channel: thread },
             }])
         }
@@ -4894,6 +4916,37 @@ mod tests {
         }, "", &fake_state()).unwrap();
         match result.response { ServerResponse::Ok => {} other => panic!("expected Ok, got {:?}", other) }
         assert!(!result.events.is_empty());
+    }
+
+    /// A thread under a private channel is as private as that channel: its name (the start of the message), its
+    /// messages and writing in it are only for people who may read the parent. It used to have no restrictions at all.
+    #[test]
+    fn a_thread_is_as_private_as_the_channel_it_hangs_under() {
+        let (conn, owner) = setup();
+        let bob = add_member(&conn, "bob");
+        let ch = channels::create_channel(&conn, "private", ChannelType::Text, None, 0).unwrap();
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone' AND builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let mid = messages::insert_message(&conn, ch, &owner, "the secret plan", None).unwrap();
+        let made = handle_request(&conn, &owner, true, ServerRequest::CreateThread { message_id: mid, name: None }, "", &fake_state()).unwrap();
+        // Announced to the people reading the parent channel, not to the whole server.
+        assert!(matches!(made.events[0].target, EventTarget::Subscribers(c) if c == ch), "{:?}", made.events[0].target);
+        let thread = channels::get_thread_for_message(&conn, mid).unwrap().unwrap().id;
+        messages::insert_message(&conn, thread, &owner, "step one", None).unwrap();
+        // While the channel is open to everyone, so is the thread.
+        assert!(permissions::has(resolve_member_perms(&conn, &bob, thread, false).unwrap(), permissions::READ_MESSAGES));
+
+        channels::set_channel_override(&conn, ch, everyone, 0, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES | permissions::SEND_MESSAGES).unwrap();
+        assert!(!permissions::has(resolve_member_perms(&conn, &bob, ch, false).unwrap(), permissions::READ_MESSAGES), "the test's own setup");
+        for req in [
+            ServerRequest::FetchHistory { channel_id: thread, before_id: None, limit: 50 },
+            ServerRequest::SendMessage { channel_id: thread, content: "hi".into(), reply_to: None, attachment_ids: vec![] },
+        ] {
+            let r = handle_request(&conn, &bob, false, req, "", &fake_state()).unwrap();
+            assert!(matches!(r.response, ServerResponse::Error { .. }), "bob got {:?}", r.response);
+        }
+        // If the message it hangs under is gone, nobody can tell whose rules apply: closed, not open.
+        conn.execute("UPDATE channels SET thread_parent_message_id = 999999 WHERE id = ?1", rusqlite::params![thread as i64]).unwrap();
+        assert_eq!(resolve_member_perms(&conn, &bob, thread, false).unwrap(), 0);
     }
 
     #[test]

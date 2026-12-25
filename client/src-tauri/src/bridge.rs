@@ -236,6 +236,9 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
         // `creator` as `{ bytes }`, same shape as MessageInfo.author); the
         // giveaway's optional `winner` is mapped to its "vk_<hex>" string form
         // by commands::giveaway_json, shared with the get_giveaway command.
+        // Only which channel: the reports themselves are read with `list_reports`.
+        ServerEvent::ReportCreated { report } =>
+            app.emit("server:report_created", serde_json::json!({ "server_id": sid, "channel_id": report.channel_id })),
         ServerEvent::PollUpdated { poll } =>
             app.emit("server:poll_updated", serde_json::json!({ "server_id": sid, "poll": poll })),
         ServerEvent::GiveawayUpdated { giveaway } =>
