@@ -4988,12 +4988,16 @@ pub async fn create_local_server(
         // ~1.5s) rather than hammering: rapid retries open a fresh relay
         // connection each time and would trip the relay's per-IP rate limit,
         // which then refuses the server's own registration too (deadlocking it).
+        let mut last_error = String::from("no answer");
         let connected = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             loop {
                 match crate::connection::connect_via_relay(endpoint.clone(), &target, &keypair, None).await {
                     Ok(t) => return t,
-                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(1500)).await,
+                    Err(e) => {
+                        last_error = format!("{e:#}");
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await
+                    }
                 }
             }
         })
@@ -5002,7 +5006,7 @@ pub async fn create_local_server(
             Ok(t) => t,
             Err(_) => {
                 crate::server_manager::stop_server(&procs, port)?;
-                return Err("the relayed server did not register with the relay within 30 seconds".to_string());
+                return Err(format!("could not reach the new server through the relay within 30 seconds ({last_error})"));
             }
         };
         let link = crate::connection::build_relay_link(&target, "");
@@ -5227,7 +5231,7 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
             };
             let cmdline = parts.next().unwrap_or("");
             // Only kill orphans whose --db arg matches OUR data directory.
-            if !cmdline.contains(data_dir) {
+            if !cmdline.contains(&format!("{data_dir}/server.db")) {
                 continue;
             }
             let pid: u32 = match pid_str.parse() {

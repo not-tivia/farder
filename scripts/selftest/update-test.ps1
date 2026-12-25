@@ -1,6 +1,6 @@
 # Builds two versions of a TEST Farder (its own name, key, address and data folder) and runs update-test.mjs on them.
 #   .\scripts\selftest\update-test.ps1 [-Root <folder>] [-SkipBuild | -BuildOnly] [-UnsignedVersion]
-# -UnsignedVersion builds them WITHOUT requireSignedVersion, to prove the "dressed up" check notices.
+# -UnsignedVersion builds them WITHOUT requireSignedVersion: then exactly the "names no version" check must FAIL.
 param([string]$Root = (Join-Path $env:USERPROFILE "farder-update-test"), [switch]$SkipBuild, [switch]$BuildOnly, [switch]$UnsignedVersion)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -22,6 +22,11 @@ if (-not $SkipBuild) {
     $new = "$Root\Farder Update Test_0.2.0_x64-setup.exe"
     Copy-Item "$new.sig" "$new.keep"
     cmd /c "`"$tauri`" signer sign -f `"$Root\wrong.key`" -p test --app-version 0.2.0 `"$new`" 2>&1" | Out-Null
+    # The old version signed with the right key, the way older tools did it: without saying which version it is.
+    $old = "$Root\Farder Update Test_0.1.0_x64-setup.exe"
+    Copy-Item "$old.sig" "$old.keep"
+    cmd /c "`"$tauri`" signer sign -f `"$Root\test.key`" -p test `"$old`" 2>&1" | Out-Null
+    Move-Item -Force "$old.sig" "$Root\no-version.sig"; Move-Item -Force "$old.keep" "$old.sig"
     Move-Item -Force "$new.sig" "$Root\wrong-key.sig"; Move-Item -Force "$new.keep" "$new.sig"
 }
 if ($BuildOnly) { exit 0 }

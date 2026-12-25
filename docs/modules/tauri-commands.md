@@ -2399,7 +2399,9 @@ connectivity modes selected by `relay_mode`:
 **Side effects:** spawns a child OS process; establishes a connection; writes
 `servers.json`; may write a server avatar file.
 **Gotcha:** duplicate name check (same name as existing local server) returns an
-error to prevent two processes from sharing one SQLite database.
+error to prevent two processes from sharing one SQLite database. A server never gets a folder that has a server
+in it (one removed from the list, or another account's): the folder becomes `<name>-2`, `-3`, ... Folders are in
+`<app data>/farder/servers/`, or `<FARDER_DATA>/hosted/` for a copy started with `FARDER_DATA`.
 **invoke name:** `"create_local_server"` → `createLocalServer()`.
 
 ---
