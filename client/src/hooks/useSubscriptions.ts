@@ -22,6 +22,8 @@ import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
 export function useSubscriptions(): void {
   const { state, dispatch } = useApp();
   const last = useRef(new Map<string, string>());
+  const latest = useRef(state);
+  latest.current = state;
   const [tick, setTick] = useState(0);
 
   useEffect(() => {
@@ -49,11 +51,14 @@ export function useSubscriptions(): void {
       if (last.current.get(sid) === key) continue;
       const before: number[] = JSON.parse(last.current.get(sid) ?? "[]");
       last.current.set(sid, key);
-      const onScreen = subscriptionIds([sv.currentChannelId, sv.dmPanelChannelId], sid).filter((id) => !before.includes(id));
       api.subscribeChannels(sid, ids).then(async () => {
-        for (const id of onScreen) {
-          const dm = sv.dms.find((d) => d.channel.id === id);
-          const channel = dm?.channel ?? sv.channels.find((c) => c.id === id);
+        // What is on screen NOW, not when the list went out: at start it goes out before any channel is open.
+        const at = latest.current.servers[sid];
+        if (!at) return;
+        const onScreen = subscriptionIds([at.currentChannelId, at.dmPanelChannelId], sid);
+        for (const id of onScreen.filter((x) => ids.includes(x) && !before.includes(x))) {
+          const dm = at.dms.find((d) => d.channel.id === id);
+          const channel = dm?.channel ?? at.channels.find((c) => c.id === id);
           if (!channel) continue;
           await catchUp(dispatch, sid, channel, dm ? publicKeyToString(dm.participant.public_key) : null)
             .catch((e) => console.warn("[subscribe] could not check for missed messages:", e));
