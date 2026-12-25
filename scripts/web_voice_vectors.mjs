@@ -84,7 +84,7 @@ check("the guest keys are the vectors' keys", eq(hex(vec.sender_public), hex(sen
   };
   const allowed = { VoiceSender: ["wrap_for", "seal", "skip"], VoiceReceiver: ["open"], Datagrams: ["length", "get"] };
   for (const [label, obj] of [["VoiceSender", tx], ["VoiceReceiver", rx], ["Datagrams", d]]) {
-    const got = names(obj).filter((n) => !["__wbg_ptr", "__destroy_into_raw", "free", "Symbol(Symbol.dispose)"].includes(n));
+    const got = names(obj).filter((n) => !["__wbg_ptr", "__destroy_into_raw", "free"].includes(n) && !/dispose\)$/.test(n));
     const bad = got.filter((n) => forbidden.test(n) && !(label === "VoiceSender" && n === "wrap_for"));
     check(`${label} exposes only ${allowed[label].join(", ")}`, bad.length === 0 && eq(got.sort(), [...allowed[label]].sort()), `[${got.join(", ")}]`);
   }
