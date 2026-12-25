@@ -1,6 +1,50 @@
 /* @ts-self-types="./farder_web.d.ts" */
 
 /**
+ * The datagrams for one sealed frame. `length` of them; `get(i)` is one datagram to send.
+ */
+export class Datagrams {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(Datagrams.prototype);
+        obj.__wbg_ptr = ptr;
+        DatagramsFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        DatagramsFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_datagrams_free(ptr, 0);
+    }
+    /**
+     * @param {number} index
+     * @returns {Uint8Array}
+     */
+    get(index) {
+        const ret = wasm.datagrams_get(this.__wbg_ptr, index);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * @returns {number}
+     */
+    get length() {
+        const ret = wasm.datagrams_length(this.__wbg_ptr);
+        return ret >>> 0;
+    }
+}
+if (Symbol.dispose) Datagrams.prototype[Symbol.dispose] = Datagrams.prototype.free;
+
+/**
  * A throwaway guest identity.
  */
 export class GuestKey {
@@ -150,6 +194,175 @@ export class GuestKey {
     }
 }
 if (Symbol.dispose) GuestKey.prototype[Symbol.dispose] = GuestKey.prototype.free;
+
+/**
+ * A complete frame: `seq` is a BigInt (a u64, so no precision is lost) and `opus` the packet.
+ */
+export class OpenedFrame {
+    static __wrap(ptr) {
+        ptr = ptr >>> 0;
+        const obj = Object.create(OpenedFrame.prototype);
+        obj.__wbg_ptr = ptr;
+        OpenedFrameFinalization.register(obj, obj.__wbg_ptr, obj);
+        return obj;
+    }
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        OpenedFrameFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_openedframe_free(ptr, 0);
+    }
+    /**
+     * @returns {Uint8Array}
+     */
+    get opus() {
+        const ret = wasm.openedframe_opus(this.__wbg_ptr);
+        var v1 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v1;
+    }
+    /**
+     * @returns {bigint}
+     */
+    get seq() {
+        const ret = wasm.openedframe_seq(this.__wbg_ptr);
+        return BigInt.asUintN(64, ret);
+    }
+}
+if (Symbol.dispose) OpenedFrame.prototype[Symbol.dispose] = OpenedFrame.prototype.free;
+
+/**
+ * One peer's incoming audio for one call.
+ */
+export class VoiceReceiver {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VoiceReceiverFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_voicereceiver_free(ptr, 0);
+    }
+    /**
+     * `session_id` is the peer's media session id; `sender_public_key` and `wrapped_key` are from the
+     * `StreamKeyOffer` event. A key wrapped for someone else is an error.
+     * @param {GuestKey} guest
+     * @param {Uint8Array} session_id
+     * @param {Uint8Array} sender_public_key
+     * @param {Uint8Array} wrapped_key
+     */
+    constructor(guest, session_id, sender_public_key, wrapped_key) {
+        _assertClass(guest, GuestKey);
+        const ptr0 = passArray8ToWasm0(session_id, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ptr1 = passArray8ToWasm0(sender_public_key, wasm.__wbindgen_malloc);
+        const len1 = WASM_VECTOR_LEN;
+        const ptr2 = passArray8ToWasm0(wrapped_key, wasm.__wbindgen_malloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.voicereceiver_new(guest.__wbg_ptr, ptr0, len0, ptr1, len1, ptr2, len2);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0] >>> 0;
+        VoiceReceiverFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Feed one datagram. `undefined` until a frame is complete, then an `OpenedFrame`. A bad datagram
+     * throws; the next good one still opens.
+     * @param {Uint8Array} datagram
+     * @returns {OpenedFrame | undefined}
+     */
+    open(datagram) {
+        const ptr0 = passArray8ToWasm0(datagram, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.voicereceiver_open(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return ret[0] === 0 ? undefined : OpenedFrame.__wrap(ret[0]);
+    }
+}
+if (Symbol.dispose) VoiceReceiver.prototype[Symbol.dispose] = VoiceReceiver.prototype.free;
+
+/**
+ * This guest's outgoing audio for one call. Make a new one for each call (it makes a new key).
+ */
+export class VoiceSender {
+    __destroy_into_raw() {
+        const ptr = this.__wbg_ptr;
+        this.__wbg_ptr = 0;
+        VoiceSenderFinalization.unregister(this);
+        return ptr;
+    }
+    free() {
+        const ptr = this.__destroy_into_raw();
+        wasm.__wbg_voicesender_free(ptr, 0);
+    }
+    /**
+     * `session_id` is the 16 bytes the server answered to `JoinStream`.
+     * @param {GuestKey} guest
+     * @param {Uint8Array} session_id
+     */
+    constructor(guest, session_id) {
+        _assertClass(guest, GuestKey);
+        const ptr0 = passArray8ToWasm0(session_id, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.voicesender_new(guest.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        this.__wbg_ptr = ret[0] >>> 0;
+        VoiceSenderFinalization.register(this, this.__wbg_ptr, this);
+        return this;
+    }
+    /**
+     * Seal one Opus packet; returns the datagrams to send.
+     * @param {Uint8Array} opus_packet
+     * @returns {Datagrams}
+     */
+    seal(opus_packet) {
+        const ptr0 = passArray8ToWasm0(opus_packet, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.voicesender_seal(this.__wbg_ptr, ptr0, len0);
+        if (ret[2]) {
+            throw takeFromExternrefTable0(ret[1]);
+        }
+        return Datagrams.__wrap(ret[0]);
+    }
+    /**
+     * A muted or silent frame: nothing is sent, the sequence number moves on.
+     */
+    skip() {
+        const ret = wasm.voicesender_skip(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
+    /**
+     * The stream key wrapped for one peer (32-byte public key), for `OfferStreamKey`.
+     * @param {Uint8Array} peer_public_key
+     * @returns {Uint8Array}
+     */
+    wrap_for(peer_public_key) {
+        const ptr0 = passArray8ToWasm0(peer_public_key, wasm.__wbindgen_malloc);
+        const len0 = WASM_VECTOR_LEN;
+        const ret = wasm.voicesender_wrap_for(this.__wbg_ptr, ptr0, len0);
+        if (ret[3]) {
+            throw takeFromExternrefTable0(ret[2]);
+        }
+        var v2 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
+        return v2;
+    }
+}
+if (Symbol.dispose) VoiceSender.prototype[Symbol.dispose] = VoiceSender.prototype.free;
 
 /**
  * Turn one frame from the server into readable JSON text.
@@ -335,14 +548,32 @@ function __wbg_get_imports() {
     };
 }
 
+const DatagramsFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_datagrams_free(ptr >>> 0, 1));
 const GuestKeyFinalization = (typeof FinalizationRegistry === 'undefined')
     ? { register: () => {}, unregister: () => {} }
     : new FinalizationRegistry(ptr => wasm.__wbg_guestkey_free(ptr >>> 0, 1));
+const OpenedFrameFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_openedframe_free(ptr >>> 0, 1));
+const VoiceReceiverFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_voicereceiver_free(ptr >>> 0, 1));
+const VoiceSenderFinalization = (typeof FinalizationRegistry === 'undefined')
+    ? { register: () => {}, unregister: () => {} }
+    : new FinalizationRegistry(ptr => wasm.__wbg_voicesender_free(ptr >>> 0, 1));
 
 function addToExternrefTable0(obj) {
     const idx = wasm.__externref_table_alloc();
     wasm.__wbindgen_externrefs.set(idx, obj);
     return idx;
+}
+
+function _assertClass(instance, klass) {
+    if (!(instance instanceof klass)) {
+        throw new Error(`expected instance of ${klass.name}`);
+    }
 }
 
 function getArrayU8FromWasm0(ptr, len) {

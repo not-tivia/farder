@@ -2,6 +2,17 @@
 /* eslint-disable */
 
 /**
+ * The datagrams for one sealed frame. `length` of them; `get(i)` is one datagram to send.
+ */
+export class Datagrams {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    get(index: number): Uint8Array;
+    readonly length: number;
+}
+
+/**
  * A throwaway guest identity.
  */
 export class GuestKey {
@@ -45,6 +56,59 @@ export class GuestKey {
 }
 
 /**
+ * A complete frame: `seq` is a BigInt (a u64, so no precision is lost) and `opus` the packet.
+ */
+export class OpenedFrame {
+    private constructor();
+    free(): void;
+    [Symbol.dispose](): void;
+    readonly opus: Uint8Array;
+    readonly seq: bigint;
+}
+
+/**
+ * One peer's incoming audio for one call.
+ */
+export class VoiceReceiver {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `session_id` is the peer's media session id; `sender_public_key` and `wrapped_key` are from the
+     * `StreamKeyOffer` event. A key wrapped for someone else is an error.
+     */
+    constructor(guest: GuestKey, session_id: Uint8Array, sender_public_key: Uint8Array, wrapped_key: Uint8Array);
+    /**
+     * Feed one datagram. `undefined` until a frame is complete, then an `OpenedFrame`. A bad datagram
+     * throws; the next good one still opens.
+     */
+    open(datagram: Uint8Array): OpenedFrame | undefined;
+}
+
+/**
+ * This guest's outgoing audio for one call. Make a new one for each call (it makes a new key).
+ */
+export class VoiceSender {
+    free(): void;
+    [Symbol.dispose](): void;
+    /**
+     * `session_id` is the 16 bytes the server answered to `JoinStream`.
+     */
+    constructor(guest: GuestKey, session_id: Uint8Array);
+    /**
+     * Seal one Opus packet; returns the datagrams to send.
+     */
+    seal(opus_packet: Uint8Array): Datagrams;
+    /**
+     * A muted or silent frame: nothing is sent, the sequence number moves on.
+     */
+    skip(): void;
+    /**
+     * The stream key wrapped for one peer (32-byte public key), for `OfferStreamKey`.
+     */
+    wrap_for(peer_public_key: Uint8Array): Uint8Array;
+}
+
+/**
  * Turn one frame from the server into readable JSON text.
  */
 export function decode_server_frame(bytes: Uint8Array): string;
@@ -77,12 +141,26 @@ export interface InitOutput {
     readonly guestkey_public_key: (a: number) => [number, number];
     readonly guestkey_secret: (a: number) => [number, number];
     readonly link_id: (a: number, b: number) => [number, number];
+    readonly __wbg_datagrams_free: (a: number, b: number) => void;
+    readonly __wbg_openedframe_free: (a: number, b: number) => void;
+    readonly __wbg_voicereceiver_free: (a: number, b: number) => void;
+    readonly __wbg_voicesender_free: (a: number, b: number) => void;
+    readonly datagrams_get: (a: number, b: number) => [number, number, number, number];
+    readonly datagrams_length: (a: number) => number;
+    readonly openedframe_opus: (a: number) => [number, number];
+    readonly openedframe_seq: (a: number) => bigint;
+    readonly voicereceiver_new: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number];
+    readonly voicereceiver_open: (a: number, b: number, c: number) => [number, number, number];
+    readonly voicesender_new: (a: number, b: number, c: number) => [number, number, number];
+    readonly voicesender_seal: (a: number, b: number, c: number) => [number, number, number];
+    readonly voicesender_skip: (a: number) => [number, number];
+    readonly voicesender_wrap_for: (a: number, b: number, c: number) => [number, number, number, number];
     readonly __wbindgen_exn_store: (a: number) => void;
     readonly __externref_table_alloc: () => number;
     readonly __wbindgen_externrefs: WebAssembly.Table;
-    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __externref_table_dealloc: (a: number) => void;
     readonly __wbindgen_free: (a: number, b: number, c: number) => void;
+    readonly __wbindgen_malloc: (a: number, b: number) => number;
     readonly __wbindgen_realloc: (a: number, b: number, c: number, d: number) => number;
     readonly __wbindgen_start: () => void;
 }
