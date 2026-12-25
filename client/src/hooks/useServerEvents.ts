@@ -8,6 +8,7 @@ import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
 import { noteArrival } from "../lib/history";
+import { toast } from "../lib/toast";
 import { getAutoplay, shouldAutoplay, firstDirectMediaUrl, prefersReducedMotion } from "../lib/autoplay";
 import { getDataSaver } from "../lib/dataSaver";
 import { buildNotificationText, normalizePopupContent } from "../lib/notificationText";
@@ -606,6 +607,15 @@ export function useServerEvents(): void {
       const data = e.payload as { server_id: string; event: AuditEvent };
       // Cross-component pubsub — AuditLogTab listens for this directly via window event.
       window.dispatchEvent(new CustomEvent("farder:audit-event-created", { detail: data }));
+    }).then(safePush);
+
+    // Sent only to people who can handle reports (Server Settings > Reports).
+    listen("server:report_created", (e) => {
+      const data = e.payload as { server_id: string; channel_id: number };
+      const channel = stateRef.current.servers[data.server_id]?.channels.find((c) => c.id === data.channel_id)?.name;
+      const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name;
+      toast.info(`New report${channel ? ` in #${channel}` : ""}${server ? ` on ${server}` : ""}: see Server Settings > Reports`);
+      window.dispatchEvent(new CustomEvent("farder:report-created", { detail: data }));
     }).then(safePush);
 
     listen("server:member_joined", (e) => {

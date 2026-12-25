@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import SessionStartSection from "./SessionStartSection";
+import { savedWebName, saveWebName, toWebName } from "../lib/invite";
 
 interface Props {
   onClose: () => void;
@@ -22,7 +23,7 @@ export default function InviteDialog({ onClose }: Props) {
   const [guestOn, setGuestOn] = useState<boolean | null>(null);
   // Why the guest-link state is unknown: an older server says nothing, but an unreachable one should say so.
   const [guestUnknownWhy, setGuestUnknownWhy] = useState<string | null>(null);
-  const [guestName, setGuestName] = useState(() => (activeServer?.serverName ?? "").toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, ""));
+  const [guestName, setGuestName] = useState(() => (serverId && savedWebName(serverId)) || toWebName(activeServer?.serverName ?? ""));
   const [guestSecs, setGuestSecs] = useState(24 * 3600);
   const [guestLink, setGuestLink] = useState<string | null>(null);
   const [guestBusy, setGuestBusy] = useState(false);
@@ -49,6 +50,7 @@ export default function InviteDialog({ onClose }: Props) {
     try {
       const r = await api.createGuestInvite(serverId, activeServer?.logServerId ?? null, guestName, guestSecs, maxUses);
       setGuestLink(r.link);
+      saveWebName(serverId, guestName.trim());
     } catch (e) { setGuestError(String(e)); }
     finally { setGuestBusy(false); }
   }
@@ -174,7 +176,7 @@ export default function InviteDialog({ onClose }: Props) {
                   {guestError && <div className="error-text">{guestError}</div>}
                 </div>
               </details>
-              {serverId && <SessionStartSection serverId={serverId} logServerId={activeServer?.logServerId ?? null} />}
+              {serverId && <SessionStartSection serverId={serverId} logServerId={activeServer?.logServerId ?? null} serverName={activeServer?.serverName ?? ""} />}
             </>
           ) : (
             <>

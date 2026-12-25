@@ -73,8 +73,13 @@ works (1 hour to 7 days) and the web name (what the host called the server on th
 The page's own files are linked by absolute path (`/guest/guest.js`, `/guest/guest.css`): it is served at `/<name>/t`, where
 relative links would point into `/<name>/`.
 
+**Sessions:** after starting a session, the dialog shows a browser link next to the app link, and the session's banner can copy it
+again. The person types the web name; it is remembered per server on that computer (`lib/invite.ts`). The app cannot know whether
+the host really has the server on a gateway, so it says so next to the link. Verified by `ubuntu-suite.sh guestlink` (scenario
+`session-web`: link made in the app, opened in Edge, chat both ways, ended).
+
 ## Not done
 
-The app does not make a browser link for a session yet (its link opens the app). Session links through Caddy; running behind Caddy over real TLS; phones'
+Running behind Caddy over real TLS; phones'
 browsers (layout is responsive but untested); voice; encrypted channels; an expired link shown nicely
 while already connected.

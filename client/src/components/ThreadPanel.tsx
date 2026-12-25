@@ -1,7 +1,8 @@
 import ChatNotices from "./ChatNotices";
 import { useEffect, useRef } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
-import * as api from "../lib/tauri-bridge";
+import { loadHistory, threadChannel } from "../lib/history";
+import { toast } from "../lib/toast";
 import { publicKeyToString } from "../lib/types";
 import Message from "./Message";
 import MessageInput from "./MessageInput";
@@ -24,13 +25,9 @@ export default function ThreadPanel() {
 
   useEffect(() => {
     if (threadChannelId === null || !serverId) return;
-    const id = threadChannelId;
-    (async () => {
-      try {
-        const msgs = await api.fetchHistory(serverId, id);
-        dispatch({ type: "SET_MESSAGES", serverId: serverId!, payload: { channelId: id, messages: msgs } });
-      } catch {}
-    })();
+    // `channels` only tells which thread this is: a change in the list is no reason to load again.
+    loadHistory(dispatch, serverId, threadChannel({ channels }, threadChannelId))
+      .catch((e) => toast.error(`Couldn't load the thread: ${e}`));
   }, [threadChannelId, serverId, dispatch]);
 
   useEffect(() => {
@@ -39,8 +36,10 @@ export default function ThreadPanel() {
 
   if (threadChannelId === null || !serverId) return null;
 
-  const threadChannel = channels.find((c) => c.id === threadChannelId);
   const threadMessages = messages[threadChannelId] ?? [];
+  // Threads made before the app was opened are not in `channels`: name them after their message, as the server does.
+  const threadName = channels.find((c) => c.id === threadChannelId)?.name
+    ?? Object.values(messages).flat().find((m) => m.thread_id === threadChannelId)?.content.slice(0, 50);
 
   function handleBack() {
     if (serverId) dispatch({ type: "VIEW_THREAD", serverId, payload: null });
@@ -54,7 +53,7 @@ export default function ThreadPanel() {
       <ChatNotices />
       <div className="channel-header">
         <span className="channel-header-name">
-          # {threadChannel?.name ?? "Thread"}
+          # {threadName || "Thread"}
         </span>
       </div>
       <div className="message-list">

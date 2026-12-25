@@ -121,7 +121,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 | `SET_MESSAGES` | Replaces the message array for one channel, except messages whose id is in `keep` (they arrived live while the history was loading). Dispatch it through `lib/history.ts` `loadHistory` |
 | `CATCH_UP_MESSAGES` | Adds the messages of the newest page that are missing (sent before the server had our subscription, or while disconnected); `lib/history.ts` `catchUp` |
 | `PREPEND_MESSAGES` | Prepends older messages to the front of a channel's array (pagination / history load) |
-| `NEW_MESSAGE` | Appends one message; deduplicates by id |
+| `NEW_MESSAGE` | Appends one message; deduplicates by id. A line in a thread is also counted on the message the thread hangs under |
 | `MESSAGE_EDITED` | Patches `content` and `edited_at` on the matching message |
 | `MESSAGE_DELETED` | Removes the matching message |
 | `ADD_OR_UPDATE_MESSAGE` | Whole-row upsert by id (append if absent, replace if present); used for sealed rows, where a sealed edit replaces the entire row (new ciphertext + `event_hash`) rather than patching `content`/`edited_at` |
@@ -135,7 +135,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 | Action type | What it mutates |
 |---|---|
 | `SELECT_CHANNEL` | Sets `currentChannelId`; clears `threadChannelId`; auto-advances `readState` for already-loaded messages |
-| `CHANNEL_CREATED` | Appends to `channels` (deduplicates by id) |
+| `CHANNEL_CREATED` | Appends to `channels` (deduplicates by id). For a thread it also sets `thread_id` on its parent message, which is what shows the link |
 | `CHANNEL_UPDATED` | Replaces the matching entry in `channels` |
 | `CHANNEL_DELETED` | Removes from `channels` |
 | `CATEGORY_CREATED` | Appends to `categories` |
@@ -233,6 +233,7 @@ Two module-level caches are populated at import time (not inside the effect): `n
 | `server:member_joined` | active only for reducer; background triggers notification | calls `api.getMembers` then `SET_MEMBERS` | Does a full refetch rather than an incremental insert, so `MEMBER_JOINED` action is never dispatched by this hook |
 | `server:member_left` | active only for reducer; background triggers notification | `MEMBER_LEFT` | |
 | `server:channel_created` | active only | `CHANNEL_CREATED` | |
+| `server:report_created` | none | none | Payload `{ server_id, channel_id }`, sent to MANAGE_MESSAGES holders. Shows a toast and fires the window event `farder:report-created`, on which `ReportsTab` reloads |
 | `server:channel_deleted` | active only | `CHANNEL_DELETED` | |
 | `server:channel_updated` | active only | `CHANNEL_UPDATED` | |
 | `server:category_created` | active only | `CATEGORY_CREATED` | |
