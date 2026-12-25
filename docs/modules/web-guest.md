@@ -29,7 +29,7 @@ rebuild and commit it with any change to `crates/farder-web`.
 | `VoiceReceiver::new(guest, session_id, sender_public_key, wrapped_key)` | One peer's incoming audio. The last three come from the `StreamKeyOffer` event. A key wrapped for someone else is an error |
 | `VoiceReceiver.open(datagram)` | `undefined` until a frame is complete, then an `OpenedFrame` with `seq` (a BigInt: a u64 does not fit a JS number) and `opus`. Throws for a datagram of another media session, not audio, tampered, or from a speaker other than the sender of the key; a throw affects only that datagram. A `seq` already opened, or more than 64 behind the newest, is refused (frames a little late still open) |
 
-Voice here is the crypto and datagram framing only: no microphone, codec or gateway yet (steps 3-4 of browser voice). Errors never
+Voice here is the crypto and datagram framing only: no microphone or codec yet (step 4). The gateway carries the datagrams since step 3 (`gateway.md`, subprotocol `farder-voice-1`), and cannot read them. Errors never
 carry key material and the types hold keys, so none derives `Debug`. Checked on the real WebAssembly by
 `bash scripts/web_voice_vectors.sh` (fixed cross vectors in `crates/farder-web/tests/voice_vectors.json`, a round trip, the refusals, and that
 no key or counter is exposed). Unlike the app, the receiver also checks that the sealed frame's speaker is the sender of the key.
@@ -87,5 +87,5 @@ relative links would point into `/<name>/`.
 ## Not done
 
 The app does not make a browser link for a session yet (its link opens the app). Session links through Caddy; running behind Caddy over real TLS; phones'
-browsers (layout is responsive but untested); voice in the browser beyond the crypto above (gateway, microphone, codec); encrypted channels; an expired link shown nicely
+browsers (layout is responsive but untested); voice in the browser beyond the crypto above and the gateway's carrying of it (microphone, playback, codec); encrypted channels; an expired link shown nicely
 while already connected.

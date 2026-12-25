@@ -8,22 +8,34 @@
 //!   key: the guest's identity lives in the browser, so the gateway cannot speak for the guest.
 //! * It does see normal-channel traffic in the clear, exactly as a relay does today. The guest
 //!   page says so.
-//! * Only the server's MAIN stream is carried (chat, history, members). No uploads, no voice.
+//! * The server's MAIN stream is carried (chat, history, members). No uploads.
+//! * Voice (opt in with the WebSocket subprotocol `farder-voice-1`): every binary message then starts
+//!   with one byte, `0` = a Farder frame, `1` = one media datagram (QUIC datagram). The gateway never
+//!   opens or changes a datagram's payload (it holds no key); it only checks the outer header.
+//! * A server behind a relay is reached with `--relay`: `/ws/<64 hex>` connects to the relay (pinned
+//!   certificate), `RelayConnect`, then the primary stream, as the app's `connect_via_relay` does.
 //!
 //! Guardrails: a route table (a browser can only reach servers the host listed), a cap on
-//! simultaneous connections per client address, a cap on frame size, and an idle timeout.
+//! simultaneous connections per client address, a cap on frame size, a connect time limit, a rate cap
+//! on datagrams, and an idle timeout (reset by traffic either way).
 
 use anyhow::{bail, Context, Result};
+use farder_protocol::media_datagram::OuterHeader;
+use farder_protocol::messages::Message;
+use farder_protocol::server::{RelayStreamRole, TrackKind};
+use farder_protocol::codec;
 use futures_util::{SinkExt, StreamExt};
 use quinn::{ClientConfig, Endpoint};
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message as Ws;
 
 /// A server the gateway may reach.
@@ -35,6 +47,22 @@ pub struct Route {
     pub cert_fp: Option<Vec<u8>>,
 }
 
+/// The relay that servers behind it register with. The fingerprint is required.
+#[derive(Clone, Debug)]
+pub struct RelayRoute {
+    pub addr: SocketAddr,
+    /// SHA-256 of the relay's certificate.
+    pub cert_fp: Vec<u8>,
+}
+
+/// The WebSocket subprotocol that turns voice datagrams on.
+pub const VOICE_SUBPROTOCOL: &str = "farder-voice-1";
+/// First byte of a binary message on a `farder-voice-1` connection: a Farder frame / a media datagram.
+const TAG_FRAME: u8 = 0;
+const TAG_DATAGRAM: u8 = 1;
+/// Largest media datagram carried either way (a datagram is under the QUIC packet size).
+const MAX_DATAGRAM: usize = 1500;
+
 #[derive(Clone, Debug)]
 pub struct GatewayConfig {
     /// URL path name (`/ws/<name>`) -> server.
@@ -45,11 +73,34 @@ pub struct GatewayConfig {
     pub idle: Duration,
     /// Largest frame a browser may send (the server accepts more; a guest has no need).
     pub max_frame: usize,
+    /// Servers behind a relay: `/ws/<64 hex>` (a name in `routes` wins over this).
+    pub relay: Option<RelayRoute>,
+    /// Media datagrams per second one browser connection may send (what is over it is dropped).
+    pub datagram_rate: u32,
+    /// How many datagrams may go at once before the rate applies.
+    pub datagram_burst: u32,
+    /// Towards the browser: datagrams kept while it is slow (the OLDEST is dropped when full) ...
+    pub down_queue: usize,
+    /// ... and how long one may wait before it is dropped.
+    pub down_queue_age: Duration,
+    /// Time allowed to reach the server or the relay (handshake, relay hand-over, main stream).
+    pub connect_timeout: Duration,
 }
 
 impl Default for GatewayConfig {
     fn default() -> Self {
-        Self { routes: HashMap::new(), max_per_ip: 8, idle: Duration::from_secs(300), max_frame: 1024 * 1024 }
+        Self {
+            routes: HashMap::new(),
+            max_per_ip: 8,
+            idle: Duration::from_secs(300),
+            max_frame: 1024 * 1024,
+            relay: None,
+            datagram_rate: 100,
+            datagram_burst: 20,
+            down_queue: 50,
+            down_queue_age: Duration::from_secs(1),
+            connect_timeout: Duration::from_secs(10),
+        }
     }
 }
 
@@ -85,7 +136,13 @@ impl rustls::client::danger::ServerCertVerifier for PinVerifier {
 fn client_endpoint(fp: Option<Vec<u8>>) -> Result<Endpoint> {
     let _ = rustls::crypto::ring::default_provider().install_default();
     let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(Arc::new(PinVerifier(fp))).with_no_client_auth();
-    let cfg = ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    let mut cfg = ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    // As the app does: keep-alive, and datagram buffers (voice).
+    let mut transport = quinn::TransportConfig::default();
+    transport.keep_alive_interval(Some(Duration::from_secs(15)));
+    transport.datagram_receive_buffer_size(Some(1 << 20));
+    transport.datagram_send_buffer_size(1 << 20);
+    cfg.transport_config(Arc::new(transport));
     let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
     ep.set_default_client_config(cfg);
     Ok(ep)
@@ -129,60 +186,256 @@ pub async fn serve(listener: TcpListener, cfg: GatewayConfig) -> Result<()> {
     }
 }
 
-async fn handle(tcp: TcpStream, ip: IpAddr, cfg: Arc<GatewayConfig>, limiter: Arc<Limiter>) -> Result<()> {
-    let mut chosen: Option<Route> = None;
-    let routes = cfg.routes.clone();
-    let ws = tokio_tungstenite::accept_hdr_async_with_config(
-        tcp,
-        |req: &Request, resp: Response| -> std::result::Result<Response, ErrorResponse> {
-            let name = req.uri().path().strip_prefix("/ws/").unwrap_or("");
-            match routes.get(name) {
-                Some(r) => { chosen = Some(r.clone()); Ok(resp) }
-                None => Err(tokio_tungstenite::tungstenite::http::Response::builder().status(StatusCode::NOT_FOUND).body(Some("no such server".to_string())).unwrap()),
+/// Where a connection goes.
+enum Target {
+    Server(Route),
+    /// A server registered at the relay under this id.
+    Relayed(Vec<u8>),
+}
+
+/// A close frame whose reason a page can show (a custom 4xxx code; reasons are limited to 123 bytes).
+fn close_with(reason: &str) -> Ws {
+    let mut r = reason.to_string();
+    while r.len() > 120 { r.pop(); }
+    Ws::Close(Some(CloseFrame { code: CloseCode::from(4404u16), reason: r.into() }))
+}
+
+/// One QUIC connection to the server (directly or through the relay) with its main stream.
+struct Upstream {
+    conn: quinn::Connection,
+    send: quinn::SendStream,
+    recv: quinn::RecvStream,
+    _ep: Endpoint,
+}
+
+async fn read_len_frame(r: &mut quinn::RecvStream) -> Result<Vec<u8>> {
+    let mut len = [0u8; 4];
+    r.read_exact(&mut len).await?;
+    let n = u32::from_be_bytes(len) as usize;
+    if n > 16 * 1024 * 1024 { bail!("frame too large: {n}"); }
+    let mut buf = vec![0u8; n];
+    r.read_exact(&mut buf).await?;
+    Ok(buf)
+}
+
+async fn write_len_frame(s: &mut quinn::SendStream, b: &[u8]) -> Result<()> {
+    s.write_all(&(b.len() as u32).to_be_bytes()).await?;
+    s.write_all(b).await?;
+    Ok(())
+}
+
+/// What the browser is told when it cannot be connected (shown by the page).
+struct Refused(String);
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+impl std::fmt::Debug for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(&self.0) }
+}
+impl std::error::Error for Refused {}
+
+async fn connect_upstream(target: &Target, cfg: &GatewayConfig) -> Result<Upstream> {
+    match target {
+        Target::Server(route) => {
+            let ep = client_endpoint(route.cert_fp.clone())?;
+            let conn = ep.connect(route.addr, "farder-server")?.await.context("could not reach the server")?;
+            // The server opens the main stream (Challenge first); accept it.
+            let (send, recv) = conn.accept_bi().await.context("server did not open its main stream")?;
+            Ok(Upstream { conn, send, recv, _ep: ep })
+        }
+        Target::Relayed(id) => {
+            // Exactly what the app's `connect_via_relay` does up to the login (the login is the browser's).
+            let relay = cfg.relay.as_ref().context("no relay configured")?;
+            let ep = client_endpoint(Some(relay.cert_fp.clone()))?;
+            let conn = ep.connect(relay.addr, "farder-relay")?.await.context("could not reach the relay")?;
+            let (mut rc_send, mut rc_recv) = conn.open_bi().await.context("open relay control stream")?;
+            write_len_frame(&mut rc_send, &codec::encode(&Message::RelayConnect { destination_id: id.clone() })?).await?;
+            match codec::decode::<Message>(&read_len_frame(&mut rc_recv).await?)? {
+                Message::RelayConnected => {}
+                Message::RelayError { reason } => return Err(Refused(format!("the relay refused: {reason}")).into()),
+                other => bail!("unexpected relay reply: {other:?}"),
             }
+            let _ = rc_send.finish();
+            let (mut send, recv) = conn.open_bi().await.context("open primary stream")?;
+            write_len_frame(&mut send, &codec::encode(&RelayStreamRole::Primary)?).await?;
+            Ok(Upstream { conn, send, recv, _ep: ep })
+        }
+    }
+}
+
+/// A token bucket: `rate` per second, up to `burst` at once.
+struct Bucket { tokens: f64, rate: f64, burst: f64, last: Instant }
+impl Bucket {
+    fn new(rate: u32, burst: u32) -> Self { Self { tokens: burst as f64, rate: rate as f64, burst: burst as f64, last: Instant::now() } }
+    fn take(&mut self) -> bool {
+        let now = Instant::now();
+        self.tokens = (self.tokens + now.duration_since(self.last).as_secs_f64() * self.rate).min(self.burst);
+        self.last = now;
+        if self.tokens >= 1.0 { self.tokens -= 1.0; true } else { false }
+    }
+}
+
+/// Datagrams waiting for a slow browser: bounded, the OLDEST is dropped when full or too old.
+struct DownQueue { items: Mutex<VecDeque<(Instant, Vec<u8>)>>, wake: tokio::sync::Notify, cap: usize, max_age: Duration }
+impl DownQueue {
+    fn push(&self, d: Vec<u8>) {
+        let mut q = self.items.lock().unwrap();
+        while q.len() >= self.cap { q.pop_front(); }
+        q.push_back((Instant::now(), d));
+        drop(q);
+        self.wake.notify_one();
+    }
+    /// The oldest datagram that is not too old (older ones are dropped here).
+    fn pop(&self) -> Option<Vec<u8>> {
+        let mut q = self.items.lock().unwrap();
+        while let Some((at, d)) = q.pop_front() {
+            if at.elapsed() <= self.max_age { return Some(d); }
+        }
+        None
+    }
+}
+
+/// A datagram the gateway will carry: a media datagram (outer header parses) and audio. It looks at
+/// the 26-byte header only, never the payload.
+fn carried(d: &[u8]) -> bool {
+    d.len() <= MAX_DATAGRAM && matches!(OuterHeader::parse(d), Ok((h, _)) if h.track_kind == TrackKind::Audio)
+}
+
+async fn handle(tcp: TcpStream, ip: IpAddr, cfg: Arc<GatewayConfig>, limiter: Arc<Limiter>) -> Result<()> {
+    let mut chosen: Option<Target> = None;
+    let mut voice = false;
+    let routes = cfg.routes.clone();
+    let relay_on = cfg.relay.is_some();
+    let mut ws = tokio_tungstenite::accept_hdr_async_with_config(
+        tcp,
+        |req: &Request, mut resp: Response| -> std::result::Result<Response, ErrorResponse> {
+            let name = req.uri().path().strip_prefix("/ws/").unwrap_or("");
+            if let Some(r) = routes.get(name) {
+                chosen = Some(Target::Server(r.clone()));
+            } else if relay_on && name.len() == 64 && name.bytes().all(|b| b.is_ascii_hexdigit()) {
+                chosen = Some(Target::Relayed(hex::decode(name).unwrap()));
+            } else {
+                return Err(tokio_tungstenite::tungstenite::http::Response::builder().status(StatusCode::NOT_FOUND).body(Some("no such server".to_string())).unwrap());
+            }
+            // Opt in to voice: answer with the subprotocol only when it was asked for. Others are ignored.
+            let asked = req.headers().get_all("sec-websocket-protocol").iter().filter_map(|v| v.to_str().ok()).flat_map(|v| v.split(',')).any(|p| p.trim() == VOICE_SUBPROTOCOL);
+            if asked {
+                voice = true;
+                resp.headers_mut().insert("Sec-WebSocket-Protocol", VOICE_SUBPROTOCOL.parse().unwrap());
+            }
+            Ok(resp)
         },
         Some({
             let mut c = tokio_tungstenite::tungstenite::protocol::WebSocketConfig::default();
-            c.max_message_size = Some(cfg.max_frame);
-            c.max_frame_size = Some(cfg.max_frame);
+            c.max_message_size = Some(cfg.max_frame + 1);
+            c.max_frame_size = Some(cfg.max_frame + 1);
             c
         }),
     )
     .await
     .context("websocket handshake")?;
-    let route = chosen.context("no route")?;
+    let target = chosen.context("no route")?;
     let _slot = limiter.take(ip, cfg.max_per_ip).context("too many connections from this address")?;
 
-    let ep = client_endpoint(route.cert_fp.clone())?;
-    let conn = ep.connect(route.addr, "farder-server")?.await.context("could not reach the server")?;
-    // The server opens the main stream (Challenge first); accept it.
-    let (mut qsend, mut qrecv) = conn.accept_bi().await.context("server did not open its main stream")?;
+    let up = match tokio::time::timeout(cfg.connect_timeout, connect_upstream(&target, &cfg)).await {
+        Ok(Ok(u)) => u,
+        Ok(Err(e)) => {
+            let why = match e.downcast_ref::<Refused>() {
+                Some(r) => r.0.clone(),
+                None => "could not reach the server".to_string(),
+            };
+            let _ = ws.send(close_with(&why)).await;
+            return Err(e);
+        }
+        Err(_) => {
+            let _ = ws.send(close_with("timed out reaching the server")).await;
+            bail!("timed out reaching the server");
+        }
+    };
+    let Upstream { conn, send: mut qsend, recv: mut qrecv, _ep } = up;
     let (mut wtx, mut wrx) = ws.split();
 
     let idle = cfg.idle;
     let max_frame = cfg.max_frame;
-    // server -> browser
-    let down = async {
+    // Time of the last traffic in either direction (resets the idle timeout).
+    let last = Arc::new(Mutex::new(Instant::now()));
+    let touch = { let last = last.clone(); move || { *last.lock().unwrap() = Instant::now(); } };
+
+    // server -> browser. Farder frames go first; datagrams wait in a bounded queue.
+    let (frame_tx, mut frame_rx) = tokio::sync::mpsc::channel::<Vec<u8>>(64);
+    let dq = Arc::new(DownQueue { items: Mutex::new(VecDeque::new()), wake: tokio::sync::Notify::new(), cap: cfg.down_queue, max_age: cfg.down_queue_age });
+    // When the server's stream ends, the frames already read are still written (a refusal comes just
+    // before the end): the sender is dropped here and the writer finishes once the channel is empty.
+    let touch_in = touch.clone();
+    let frames_in = async move {
         loop {
-            let mut len = [0u8; 4];
-            qrecv.read_exact(&mut len).await?;
-            let n = u32::from_be_bytes(len) as usize;
-            if n > 16 * 1024 * 1024 { bail!("server frame too large: {n}"); }
-            let mut buf = vec![0u8; n];
-            qrecv.read_exact(&mut buf).await?;
-            wtx.send(Ws::Binary(buf)).await?;
+            let Ok(buf) = read_len_frame(&mut qrecv).await else { return };
+            touch_in();
+            if frame_tx.send(buf).await.is_err() { return; }
+        }
+    };
+    let dgrams_in = async {
+        if !voice { std::future::pending::<()>().await; }
+        loop {
+            let d = conn.read_datagram().await?;
+            touch();
+            if carried(&d) { dq.push(d.to_vec()); }
         }
         #[allow(unreachable_code)]
         Ok::<(), anyhow::Error>(())
     };
+    let writer = async {
+        loop {
+            // Frames first; a datagram only when no frame is waiting.
+            let msg = loop {
+                if let Ok(f) = frame_rx.try_recv() {
+                    break if voice { let mut m = Vec::with_capacity(f.len() + 1); m.push(TAG_FRAME); m.extend_from_slice(&f); m } else { f };
+                }
+                if voice {
+                    if let Some(d) = dq.pop() {
+                        let mut m = Vec::with_capacity(d.len() + 1);
+                        m.push(TAG_DATAGRAM);
+                        m.extend_from_slice(&d);
+                        break m;
+                    }
+                }
+                tokio::select! {
+                    f = frame_rx.recv() => match f {
+                        Some(f) => break if voice { let mut m = Vec::with_capacity(f.len() + 1); m.push(TAG_FRAME); m.extend_from_slice(&f); m } else { f },
+                        None => return Ok::<(), anyhow::Error>(()),
+                    },
+                    _ = dq.wake.notified() => {}
+                }
+            };
+            wtx.send(Ws::Binary(msg)).await?;
+        }
+    };
     // browser -> server
-    let up = async {
+    let mut bucket = Bucket::new(cfg.datagram_rate, cfg.datagram_burst);
+    let from_browser = async {
         while let Some(msg) = wrx.next().await {
-            match msg? {
+            let msg = msg?;
+            touch();
+            match msg {
                 Ws::Binary(b) => {
-                    if b.len() > max_frame { bail!("browser frame too large"); }
-                    qsend.write_all(&(b.len() as u32).to_be_bytes()).await?;
-                    qsend.write_all(&b).await?;
+                    if !voice {
+                        if b.len() > max_frame { bail!("browser frame too large"); }
+                        write_len_frame(&mut qsend, &b).await?;
+                        continue;
+                    }
+                    match b.first() {
+                        Some(&TAG_FRAME) => {
+                            if b.len() - 1 > max_frame { bail!("browser frame too large"); }
+                            write_len_frame(&mut qsend, &b[1..]).await?;
+                        }
+                        Some(&TAG_DATAGRAM) => {
+                            // Best effort: over the rate, not audio, or refused by QUIC: dropped, the connection stays.
+                            if carried(&b[1..]) && bucket.take() {
+                                let _ = conn.send_datagram(b[1..].to_vec().into());
+                            }
+                        }
+                        _ => bail!("bad first byte on a voice connection"),
+                    }
                 }
                 Ws::Close(_) => break,
                 Ws::Ping(_) | Ws::Pong(_) => {}
@@ -192,10 +445,22 @@ async fn handle(tcp: TcpStream, ip: IpAddr, cfg: Arc<GatewayConfig>, limiter: Ar
         }
         Ok::<(), anyhow::Error>(())
     };
-    // Either side finishing ends the connection; so does going quiet for `idle`.
+    // Going quiet (no traffic either way) for `idle` ends it.
+    let idle_watch = async {
+        loop {
+            let due = *last.lock().unwrap() + idle;
+            if Instant::now() >= due { return; }
+            tokio::time::sleep_until(tokio::time::Instant::from_std(due)).await;
+        }
+    };
+    // Any side finishing ends the connection.
+    // `frames_in` ending does not end the connection by itself: the writer does, once it has written everything.
+    let frames_in = async { frames_in.await; std::future::pending::<()>().await };
     tokio::select! {
-        r = down => r,
-        r = up => r,
-        _ = tokio::time::sleep(idle) => { tracing::debug!("idle timeout"); Ok(()) }
+        _ = frames_in => Ok(()),
+        r = dgrams_in => r,
+        r = writer => r,
+        r = from_browser => r,
+        _ = idle_watch => { tracing::debug!("idle timeout"); Ok(()) }
     }
 }

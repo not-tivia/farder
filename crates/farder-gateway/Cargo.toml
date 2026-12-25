@@ -16,10 +16,11 @@ tokio-tungstenite = "0.24"
 futures-util = "0.3"
 sha2 = "0.10"
 hex = "0.4"
+farder-protocol = { workspace = true }
 
 [dev-dependencies]
 rcgen = "0.13"
 farder-crypto = { workspace = true }
-farder-protocol = { workspace = true }
+farder-web = { path = "../farder-web" }
 tempfile = "3"
 futures-util = "0.3"

@@ -2,7 +2,7 @@
 
 > **File(s):** `crates/farder-gateway/src/lib.rs`, `src/main.rs`, `tests/gateway.rs`
 > **Layer:** Server side (next to the relay). Step 2 of `docs/web-guest-join-design.md`.
-> **Last reviewed:** 2026-11-15
+> **Last reviewed:** 2026-12-25
 
 ## Purpose
 
@@ -15,12 +15,54 @@ frame and holds no key, so it cannot speak for a guest: the guest's own key, mad
 signs the login (a wrong signature is refused by the server, tested).
 
 What it can see: normal-channel traffic in the clear, exactly as a relay does today. The guest page
-must say so. It carries only the main stream: chat, history, members. No uploads, no voice.
+must say so. It carries the main stream (chat, history, members) and, for a browser that asks for it,
+voice datagrams (below). No uploads.
+
+**What it can and cannot see of voice:** a datagram's 26-byte outer header (kind, session id, frame id,
+fragment numbers: it routes on the same bytes a relay does) and its size. It never sees the Opus audio or
+a stream key: the browser seals each frame with the guest's own key (`VoiceSender`) and stream keys travel
+only wrapped for each peer. The gateway never opens, changes or logs a payload. Tested by capturing every
+message that passes through it in a real call and finding neither the Opus bytes nor the key, with a chat
+line (in the clear) found in the same capture as the control.
+
+## Voice over the WebSocket (`farder-voice-1`)
+
+A browser opts in by asking for the WebSocket subprotocol `farder-voice-1`; the gateway then answers with
+it. From then on EVERY binary message in both directions starts with one byte: `0` = a Farder frame (as
+before), `1` = one media datagram. Any other first byte, or an empty message, closes the connection.
+Without the subprotocol nothing changes, byte for byte, and the connection never receives a datagram;
+other subprotocols are ignored (none is echoed).
+
+| | Browser to server | Server to browser |
+|---|---|---|
+| `1` + datagram | one QUIC datagram (`send_datagram`, best effort, a failure for one datagram is ignored) | each QUIC datagram becomes one `1` message |
+| Checked | at most 1500 bytes, `OuterHeader::parse` succeeds, `TrackKind::Audio`; anything else is dropped (video too) | the same |
+| Limit | `datagram_rate` per second (default 100, `--datagram-rate`) with `datagram_burst` (20): over it is dropped, the connection stays | a bounded queue of `down_queue` (50) datagrams, none kept longer than `down_queue_age` (1 s): when full the OLDEST is dropped |
+
+**Voice never delays chat or piles up:** towards the browser Farder frames always go before datagrams,
+and a browser that stops reading costs at most the 50 queued datagrams (plus the frames it is owed). The
+gateway's QUIC endpoint has datagram buffers (1 MB each way) and a 15 s keep-alive, as the app's.
+
+## Servers behind a relay (`--relay`)
+
+```
+farder-gateway --relay <ip:port>,fp=<sha256 hex of the relay's certificate> ...
+```
+
+Optional, once; the fingerprint is required (the gateway never connects to a relay it did not pin). With it,
+`/ws/<64 hex characters>` reaches the server registered at that relay under that id (the server's
+`server_id`): QUIC to the relay with the pinned certificate, `RelayConnect`, then the primary stream marked
+`RelayStreamRole::Primary`: what `connect_via_relay` does up to the login; the login itself is the browser's.
+The same frame pump and datagrams follow (the relay tags and routes datagrams for the gateway's connection
+as for any client). A name in `--route` wins over this; without `--relay` a 64-hex name that is not a route
+is a 404. An id the relay does not know ends the WebSocket at once with close code 4404 and the reason
+"the relay refused: destination not connected"; a relay or server that cannot be reached, or does not
+answer within `connect_timeout` (10 s), ends it with a reason too (never a hang).
 
 ## Running it
 
 ```
-farder-gateway --listen 127.0.0.1:8480 --route main=127.0.0.1:4435 [--route other=host:port,fp=<sha256 hex of its certificate>]
+farder-gateway --listen 127.0.0.1:8480 --route main=127.0.0.1:4435 [--route other=host:port,fp=<sha256 hex of its certificate>] [--relay <ip:port>,fp=<hex>]
 ```
 
 A browser connects to `ws://<gateway>/ws/<route name>`. Put Caddy in front so browsers use
@@ -38,15 +80,23 @@ each start).
 | Per-address cap | `--max-per-ip` (default 8) simultaneous connections; a slot frees when one closes |
 | Frame size | Browser frames over `max_frame` (1 MB) close the connection |
 | Text messages | Not part of the protocol; close the connection |
-| Idle | No traffic for 5 minutes closes it |
+| Connect time | Reaching the server or relay (handshake, relay hand-over, main stream) has 10 s (`connect_timeout`) |
+| Datagram rate | `datagram_rate` per second per connection from the browser (default 100): the rest is dropped |
+| Idle | No traffic in EITHER direction (frames, datagrams, pings from the browser) for 5 minutes closes it. It used to be one 5 minute sleep for the whole connection; it is now reset by traffic (tested with a 1.5 s idle) |
 
 ## Tested against the real server
 
 `tests/gateway.rs` starts the real `farder-server` binary and speaks the real protocol over a
 WebSocket: an owner claims with the setup token, turns guest links on, makes a guest link; a guest
 with its own key joins with it, can read server info, is refused both kinds of invite, a used-up
-link admits nobody, and a wrong signature is refused with its reason. Build the server first
-(`cargo build -p farder-server`).
+link admits nobody, and a wrong signature is refused with its reason. It also drives a call: two guests of
+one session (joining as the page does: device, invite from the history, `MemberJoined`) `JoinStream`,
+`OfferStreamKey`, `EnableTrack`, and open each other's audio with `farder_web::voice::{SenderCore,
+ReceiverCore}`; the same through the REAL `farder-relay` binary with the server started `--relay`; a wrong
+relay fingerprint, an unknown server id, an old-style connection beside a speaking one, and (against a fake
+server that can send datagrams) the tagging, the audio-only filter, the rate cap, drop-oldest with chat
+first, the age limit, the bad first byte and the idle reset. Build the binaries first
+(`cargo build -p farder-server -p farder-relay`).
 
 Found by that test and fixed in the server: after refusing a login (bad signature, bad or expired
 invite) the server dropped the connection at once and the reason could be lost; it now lets the
@@ -55,6 +105,6 @@ expired" instead of "connection lost".
 
 ## Not done
 
-A Caddy install of the routes in `deploy/website/Caddyfile` (written, not run: no Caddy here), TLS
+The page does not use voice yet (microphone, playback: step 4 of browser voice). A Caddy install of the routes in `deploy/website/Caddyfile` (written, not run: no Caddy here), TLS
 (`wss://`) end to end, and a certificate pin for a server on another machine (tested only with the
 fake server and on one machine).
