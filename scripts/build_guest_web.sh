@@ -1,6 +1,6 @@
 #!/bin/bash
-# Build the browser guest page's WebAssembly package into website/guest/pkg (not committed: it is
-# a build output). One-time setup:
+# Build the browser guest page's WebAssembly package into website/guest/pkg (committed: the page is served as-is, so
+# rebuild and commit it with any change to crates/farder-web). One-time setup:
 #   rustup target add wasm32-unknown-unknown
 #   cargo install wasm-bindgen-cli --version 0.2.117 --locked     # must match the wasm-bindgen in Cargo.lock
 set -e

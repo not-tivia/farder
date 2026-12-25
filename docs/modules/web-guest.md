@@ -12,7 +12,8 @@ install, no account. The page talks to the server through the gateway (`docs/mod
 
 The SAME Rust as the app and server (`farder-crypto`, `farder-protocol`), so the page cannot drift from
 the wire format and the guest's key is made and kept in the browser. The page deals in JSON text and
-bytes only. Build with `scripts/build_guest_web.sh` into `website/guest/pkg` (not committed).
+bytes only. Build with `scripts/build_guest_web.sh` into `website/guest/pkg`, which IS committed (the page is served as-is):
+rebuild and commit it with any change to `crates/farder-web`.
 
 | Item | What it does |
 |---|---|
@@ -22,6 +23,16 @@ bytes only. Build with `scripts/build_guest_web.sh` into `website/guest/pkg` (no
 | `profile_request(id, name)` | The signed display-name update |
 | `link_id(code)` | A short one-way name for a link, used to file the guest key under |
 | `encode_request(id, json)` / `decode_server_frame(bytes)` | Requests as JSON in, frames as JSON out |
+| `VoiceSender::new(guest, session_id)` | One guest's outgoing audio for one call (`src/voice.rs`). `session_id` is the 16 bytes answered to `JoinStream` (other lengths are an error). Makes its own random stream key; a new call is a new sender. The key, `seq` and `frame_id` have no getter or setter (a settable `seq` or reused key could repeat a nonce) |
+| `VoiceSender.wrap_for(peer_public_key)` | The stream key wrapped for one peer (32 bytes, the same form as `keyOf` in `guest.js`): the bytes for `OfferStreamKey` |
+| `VoiceSender.seal(opus)` / `.skip()` | `seal` returns a `Datagrams` (`length`, `get(i)`): the datagrams to send, split at `DEFAULT_MAX_DGRAM_PAYLOAD`. `skip` is for a muted or silent frame and moves only `seq`. As in `voice/send.rs` `seq` moves on every call and `frame_id` only on a sent frame (it wraps, as in the app). Running out of `seq` is an error, never a wrap |
+| `VoiceReceiver::new(guest, session_id, sender_public_key, wrapped_key)` | One peer's incoming audio. The last three come from the `StreamKeyOffer` event. A key wrapped for someone else is an error |
+| `VoiceReceiver.open(datagram)` | `undefined` until a frame is complete, then an `OpenedFrame` with `seq` (a BigInt: a u64 does not fit a JS number) and `opus`. Throws for a datagram of another media session, not audio, tampered, or from a speaker other than the sender of the key; a throw affects only that datagram. A `seq` already opened, or more than 64 behind the newest, is refused (frames a little late still open) |
+
+Voice here is the crypto and datagram framing only: no microphone, codec or gateway yet (steps 3-4 of browser voice). Errors never
+carry key material and the types hold keys, so none derives `Debug`. Checked on the real WebAssembly by
+`bash scripts/web_voice_vectors.sh` (fixed cross vectors in `crates/farder-web/tests/voice_vectors.json`, a round trip, the refusals, and that
+no key or counter is exposed). Unlike the app, the receiver also checks that the sealed frame's speaker is the sender of the key.
 
 ## `website/guest/` (the page)
 
@@ -76,5 +87,5 @@ relative links would point into `/<name>/`.
 ## Not done
 
 The app does not make a browser link for a session yet (its link opens the app). Session links through Caddy; running behind Caddy over real TLS; phones'
-browsers (layout is responsive but untested); voice; encrypted channels; an expired link shown nicely
+browsers (layout is responsive but untested); voice in the browser beyond the crypto above (gateway, microphone, codec); encrypted channels; an expired link shown nicely
 while already connected.

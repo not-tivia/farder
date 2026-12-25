@@ -15,6 +15,8 @@ use farder_protocol::{
 };
 use wasm_bindgen::prelude::*;
 
+pub mod voice;
+
 /// A throwaway guest identity.
 #[wasm_bindgen]
 pub struct GuestKey {
