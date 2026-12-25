@@ -19,5 +19,5 @@ for _ in $(seq 1 60); do grep -q GUEST_READY "$TMP/fixture.log" 2>/dev/null && b
 grep -q GUEST_READY "$TMP/fixture.log" || { echo "fixture did not start"; cat "$TMP/fixture.log"; kill $FIX; exit 1; }
 FIXTURE_LOG="$TMP/fixture.log" node scripts/selftest/guest-voice.mjs
 RC=$?
-kill $FIX 2>/dev/null; pkill -P $FIX 2>/dev/null; pkill -x farder-server 2>/dev/null
+kill -- -$FIX 2>/dev/null   # its own group (setsid): the fixture and the server it started, nothing else
 exit $RC

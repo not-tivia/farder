@@ -80,7 +80,7 @@ async function joinCall() {
   call = c;
   showCall();
   $("call-message").textContent = "Joining the call...";
-  try { await c.start(); $("call-message").textContent = c.hasMic ? "" : "No microphone: you can listen, but nobody can hear you."; }
+  try { await c.start(); if (call === c) $("call-message").textContent = c.hasMic ? "" : "No microphone: you can listen, but nobody can hear you."; }
   catch { /* callEnded already said why */ }
   $("call-join").disabled = false;
 }

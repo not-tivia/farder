@@ -213,6 +213,20 @@ try {
     await pa.page.locator("#text").fill("still chatting after the call"); await pa.page.locator("#composer button").click();
     await pb.page.locator(".msg", { hasText: "still chatting after the call" }).waitFor({ timeout: 10000 });
   });
+  await check("Leave while the browser still asks for the microphone: never in the call, and Join works afterwards", async () => {
+    const asked = await pa.page.evaluate(() => new Promise((done) => {
+      const md = navigator.mediaDevices, real = md.getUserMedia; let answer;
+      md.getUserMedia = (...a) => new Promise((r) => { answer = async () => { const s = await real.apply(md, a); window.__trk2 = s.getAudioTracks()[0]; r(s); }; });
+      document.getElementById("call-join").click();
+      const iv = setInterval(async () => { if (!answer) return; clearInterval(iv); document.getElementById("call-leave").click(); await answer(); md.getUserMedia = real; done(true); }, 20);
+    }));
+    if (!asked) throw new Error("not asked");
+    await sleep(2000);
+    if ((await pa.page.evaluate(() => window.__trk2.readyState)) !== "ended") throw new Error("the microphone stayed on");
+    const inCall = await pb.page.evaluate(() => window.__farderVoice.inCall());
+    if (!inCall.includes("Bob") || inCall.includes("Ann")) throw new Error("the server has in the call: " + inCall);
+    if (!/left the call/.test(await pa.page.locator("#call-message").innerText())) throw new Error("message: " + await pa.page.locator("#call-message").innerText());
+  });
   await check("a new call is a new call: A joins again and is heard again (new key)", async () => {
     await joinCall(pa);
     await until(() => playing(F.a)(pb.page), 25000, "B hears 440 again");

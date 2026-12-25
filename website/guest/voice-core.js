@@ -81,7 +81,9 @@ export class SendGate {
 //   {gap: true}            nothing for this slot (lost, late, or the sender was quiet): play silence
 //   null                   not started yet (collecting the first ~60 ms)
 // A frame older than the slot already played is dropped, never played late. Delay: `target` frames (3 = 60 ms),
-// raised by one frame each time frames come late (up to `max` = 10 = 200 ms) and never lowered mid-call except by
+// up to `max` = 10 = 200 ms. When a frame comes late the NEXT slot waits (one silent slot per 20 ms of lateness, however
+// many late frames come in that time): without that, a line that becomes slower, or a sender whose clock runs slower than
+// ours, would make every later frame "late" and that person silent for the rest of the call. It is lowered only by
 // the catch-up rule: more than `max` frames waiting (the sender's clock runs faster than ours) skips ahead to
 // `target` frames, so the delay cannot grow during a long call.
 export class JitterBuffer {
@@ -91,6 +93,7 @@ export class JitterBuffer {
     this.next = null;              // the seq the next slot plays
     this.newest = -1;
     this.started = false;
+    this.wait = false;             // a frame came late since the last slot: hold the next slot once
     this.stats = { late: 0, duplicate: 0, lost: 0, skipped: 0, played: 0 };
   }
   /** `seq` may be a BigInt (what OpenedFrame.seq is). */
@@ -99,6 +102,7 @@ export class JitterBuffer {
     if (this.next === null) { this.next = seq; }
     if (this.started && seq < this.next) {
       this.stats.late++;
+      this.wait = true;
       if (this.target < this.max) this.target++;      // the line is slower than we allowed for: wait a little longer
       return false;
     }
@@ -116,6 +120,7 @@ export class JitterBuffer {
       if (this.depth < this.target) return null;
       this.started = true;
     }
+    if (this.wait) { this.wait = false; return { gap: true }; }
     if (this.depth > this.max) {                       // too far behind the sender: jump ahead, drop what we skip
       const to = this.newest - this.target + 1;
       for (const s of this.frames.keys()) if (s < to) { this.frames.delete(s); this.stats.skipped++; }

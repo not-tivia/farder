@@ -71,7 +71,7 @@ test("JitterBuffer: reordered frames are put in order", () => {
 test("JitterBuffer: a lost frame is silence, a duplicate is ignored, a late one is dropped and never played", () => {
   const jb = new JitterBuffer();
   const out = run(jb, { 0: [0], 1: [1, 1], 2: [2], 3: [4], 4: [5], 5: [6], 6: [3], 7: [7], 8: [8], 9: [9] }, 10);
-  assert.equal(kinds(out), "--012g4567");
+  assert.equal(kinds(out), "--012gg456");
   assert.equal(jb.stats.duplicate, 1); assert.equal(jb.stats.late, 1); assert.equal(jb.stats.lost, 1);
   assert.ok(!out.some((x) => x && x.frame && x.frame[0] === 3), "frame 3 arrived late and was not played");
 });
@@ -107,6 +107,23 @@ test("JitterBuffer: silence from the sender (seq moves, nothing sent) is gaps, a
   const a = {}; for (let k = 0; k < 6; k++) a[k] = [54 + k];
   const out = run(jb, a, 6);
   assert.equal(out.filter((x) => x && x.frame).length >= 3, true);
+});
+// 30 s of a call by the clock: frame n leaves every `every` ms and takes 40 ms, `slower` ms more after 10 s.
+function simulate({ slower = 0, every = 20 }) {
+  const jb = new JitterBuffer(); let seq = 0, sound = 0, deepest = 0;
+  for (let t = 0; t < 30000; t++) {
+    while (seq * every + 40 + (seq > 500 ? slower : 0) <= t) { jb.insert(seq, Uint8Array.of(1)); seq++; }
+    if (t % 20) continue;
+    const s = jb.tick(); deepest = Math.max(deepest, jb.depth);
+    if (t >= 20000 && s && s.frame) sound++;
+  }
+  return { sound, deepest };       // sound: slots with sound out of the last 500
+}
+test("JitterBuffer: a line that becomes slower, or a sender's slow or fast clock, is followed: sound goes on", () => {
+  for (const c of [{}, { slower: 150 }, { slower: 1000 }, { every: 20.1 }, { every: 19.9 }]) {
+    const r = simulate(c);
+    assert.ok(r.sound > 480, JSON.stringify({ c, r })); assert.ok(r.deepest <= 11, JSON.stringify({ c, r }));
+  }
 });
 test("Speaking: talking while loud and ~300 ms after", () => {
   const s = new Speaking();

@@ -61,21 +61,26 @@ export class Call {
       this.playback.connect(this.analyser); this.analyser.connect(this.ac.destination);
       await this.ac.resume();
       await this.openMicrophone();            // a refusal is not an error: this person listens only
+      if (this.over) return;                  // "Leave" while the browser was asking: never enter the call
       env.ask(JSON.stringify({ JoinChannelMedia: { channel_id: env.channelId } })).catch(() => {});
       const sid = (await env.ask(JSON.stringify({ JoinStream: { channel_id: env.channelId } }))).StreamSessionStarted?.session_id;
+      if (this.over) return;                  // left meanwhile: stop() asked LeaveStream after our JoinStream, in that order
       if (!sid) throw new Error("the server did not start the call");
       this.mySession = sessionHex(sid);
       this.sender = new env.wasm.VoiceSender(env.guest, sidBytes(sid));      // a new call, a new key
       const state = await env.ask(JSON.stringify({ GetMediaState: { channel_id: env.channelId } }));
       for (const m of state.MediaStateResp?.participants || []) { if (pkKey(m.public_key) !== env.myKey) env.learnName(m.public_key, m.display_name); }
+      if (this.over) return;
       const others = (state.MediaStateResp?.participants || []).filter((m) => pkKey(m.public_key) !== env.myKey);
       await this.offerTo(others.map((m) => m.public_key));
+      if (this.over) return;
       if (this.hasMic) this.startEncoder();
       await env.ask(JSON.stringify({ EnableTrack: { kind: "Audio" } }));
       if (this.over) return;
       if (env.debug) window.__farderVoice = this.debugHandle();
       env.onChange();
     } catch (err) {
+      if (this.over) return;
       this.stop("failed", String(err && err.message || err));
       throw err;
     }
@@ -290,6 +295,8 @@ export class Call {
       analyser: this.analyser, sampleRate: SAMPLE_RATE,
       tracks: () => (call.stream ? call.stream.getTracks() : []),
       get track() { return call.stream ? call.stream.getAudioTracks()[0] : null; },
+      /** Who the SERVER has in the call. */
+      inCall: async () => ((await call.env.ask(JSON.stringify({ GetMediaState: { channel_id: call.env.channelId } }))).MediaStateResp?.participants || []).map((m) => m.display_name),
       stats: () => ({ sent: call.sent, dropped: call.dropped, peers: [...call.peers.values()].map((p) => ({ ...p.jitter.stats, target: p.jitter.target, depth: p.jitter.depth })) }),
     };
   }
