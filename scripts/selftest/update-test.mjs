@@ -158,7 +158,7 @@ await check("the Updates page and the notice, on screen", async () => {
   await page.locator(".channel-item", { hasText: "general" }).first().click();
   await page.locator(".update-banner", { hasText: `Farder ${NEW} is out.` }).waitFor();
   await page.screenshot({ path: path.join(ROOT, "banner.png") });
-  await page.getByTitle(/Settings/).first().click(); await page.getByRole("button", { name: "Updates", exact: true }).click();
+  await page.getByRole("button", { name: "Your settings" }).click(); await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: "Check now" }).click();
   await page.getByText(`Farder ${NEW} (optional)`).waitFor();
   await page.screenshot({ path: path.join(ROOT, "settings.png") });
@@ -166,16 +166,19 @@ await check("the Updates page and the notice, on screen", async () => {
   await until("the setting", 5000, async () => (await call(page, "get_update_status")).mode === "auto");
 });
 await check("automatic, hosting a server: downloads quietly, installs at quit, does not start again", async () => {
-  await quit(page); clear(); offer("latest"); page = await start("auto");
+  await quit(page); clear(); offer("latest");
+  // Both versions carry the same server program: a few bytes at its end make the old one recognisable.
+  const server = path.join(APP, "farder-server.exe"), size = fs.statSync(server).size;
+  fs.appendFileSync(server, "old one");
+  page = await start("auto");
   await page.locator('input[aria-label="PIN entry"]').first().fill("1234");
   await until("the hosted server", 40000, () => running().some((p) => /farder-server/.test(p)));
   const pid = running().find((p) => /farder-client/.test(p));
   await until("the download", 30000, async () => (await call(page, "get_update_status")).offers.some((o) => o.ready));
   await sleep(3000); expect(running().includes(pid) && installed().startsWith(OLD), "it restarted by itself");
-  const serverBefore = fs.statSync(path.join(APP, "farder-server.exe")).mtimeMs;
   await quit(page); await settle(NEW); await sleep(6000);
   expect(running().length === 0, "it started again: " + running());
-  expect(fs.statSync(path.join(APP, "farder-server.exe")).mtimeMs !== serverBefore, "the server program was not replaced");
+  expect(fs.statSync(server).size === size, "the server program was not replaced");
 });
 await check("the new version opens the same identity and server, and is up to date", async () => {
   page = await start(); const s = await call(page, "get_update_status"); expect(s.current === NEW, s.current);
