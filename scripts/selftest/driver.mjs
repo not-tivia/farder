@@ -302,6 +302,129 @@ async function dropped() {
   await B.browser.close().catch(() => {});
 }
 
+// Threads (run after `core`): a thread opened again must read top to bottom like any conversation, and must show a
+// message that was sent before the server had our subscription to it.
+async function threads() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36);
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const root = `thread root ${run}`;
+  const order = (c) => c.page.locator("[id^='msg-']").allInnerTexts().then((l) => l.map((t) => (t.match(new RegExp(`line (\\d) ${run}`)) || [])[1]).filter(Boolean).join(""));
+  const settles = async (c, want) => { let got; for (let i = 0; i < 16; i++) { got = await order(c); if (got === want) return got; await wait(500); } throw new Error(`${c.who} shows the lines as "${got}", wanted "${want}"`); };
+  const open = (c) => c.page.locator(".message", { hasText: root }).last().locator(".thread-link").click();
+  const back = (c) => c.page.locator(".thread-back-btn").click();
+  await check("A makes a thread from a message; both see its link", async () => {
+    await sendText(A, root);
+    await seesText(B, root);
+    await A.page.locator(".message", { hasText: root }).last().click({ button: "right" });
+    await A.page.getByText("Create Thread", { exact: true }).click();
+    for (const c of [A, B]) await c.page.locator(".message", { hasText: root }).last().locator(".thread-link").waitFor({ timeout: 15000 });
+  });
+  await check("A writes three lines in the thread; opened by B, and again by A, they read 1, 2, 3", async () => {
+    await open(A);
+    for (const n of [1, 2, 3]) { await sendText(A, `line ${n} ${run}`); await seesText(A, `line ${n} ${run}`); }
+    await back(A);
+    await open(B); await settles(B, "123");
+    await open(A); await settles(A, "123");
+  });
+  await check("both see the number of replies under the message, and it is one thread per message", async () => {
+    for (const c of [A, B]) await back(c);
+    const link = (c) => c.page.locator(".message", { hasText: root }).last().locator(".thread-link");
+    for (const c of [A, B]) await link(c).filter({ hasText: "3 replies" }).waitFor({ timeout: 8000 });
+    await A.page.locator(".message", { hasText: root }).last().click({ button: "right" });
+    if (await A.page.locator(".context-menu").getByText("Create Thread", { exact: true }).count()) throw new Error("Create Thread is still offered");
+    await A.page.mouse.click(700, 60);                 // away from the menu, inside the chat
+    await A.page.locator(".context-menu").waitFor({ state: "detached", timeout: 3000 });
+    await open(A);
+  });
+  await check("after a restart of B's screen, a line sent before the server knows B is in the thread still shows", async () => {
+    await B.page.reload();                             // a thread from before: B's app no longer has it in its channel list
+    if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await seesText(B, root);
+    await wait(1500);
+    await B.page.evaluate(() => {                      // hold B's subscription call back (see livegap)
+      const real = window.fetch; window.__held = 0;
+      const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+      window.fetch = async (url, ...rest) => {
+        if (String(url && url.url || url).endsWith("/subscribe_channels")) { window.__held++; await gate; }
+        return real(url, ...rest);
+      };
+    });
+    await open(B); await settles(B, "123");
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    await sendText(A, `line 4 ${run}`); await seesText(A, `line 4 ${run}`);
+    await wait(700);
+    await B.page.evaluate(() => window.__release());
+    await settles(B, "1234");
+    if (!(await B.page.locator(".channel-header-name").first().innerText()).includes("thread root")) throw new Error("the thread lost its name");
+  });
+  await B.page.evaluate(() => window.__release && window.__release()).catch(() => {});
+  for (const c of [A, B]) { await back(c).catch(() => {}); await c.browser.close().catch(() => {}); }
+}
+
+// Reporting a message (run after `core`): B reports A's message, the moderator is told, reads it and closes it.
+async function report() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36);
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const file = async (text, why, attachCopy) => {
+    await B.page.locator(".message", { hasText: text }).last().click({ button: "right" });
+    await B.page.getByText("Report Message", { exact: true }).click();
+    const d = B.page.locator(".modal-dialog:visible", { hasText: "Report this message" });
+    if (why === null) { await d.getByRole("button", { name: "Send report" }).click(); await d.locator(".error-text").waitFor(); await d.getByRole("button", { name: "Cancel" }).click(); return; }
+    await d.locator("textarea").fill(why);
+    if (await d.locator("input[type=checkbox]").isChecked()) throw new Error("the copy is attached without asking");
+    if (attachCopy) await d.locator("input[type=checkbox]").check();
+    await d.getByRole("button", { name: "Send report" }).click();
+    await d.getByText("moderators can see it now").waitFor({ timeout: 15000 });
+    await d.getByRole("button", { name: "Close" }).click();
+  };
+  const row = (why) => A.page.locator(".modal-dialog:visible .connect-section", { hasText: why }).last();
+  await check("B reports A's message with a copy; a report without a reason is not sent", async () => {
+    for (const n of [1, 2]) { await sendText(A, `bad line ${n} ${run}`); await seesText(B, `bad line ${n} ${run}`); }
+    await file(`bad line 1 ${run}`, null);
+    await file(`bad line 1 ${run}`, `spam ${run}`, true);
+  });
+  await check("A (the owner) is told on screen that there is a new report", async () => {
+    await A.page.getByText(/New report/).first().waitFor({ timeout: 8000 });
+  });
+  await check("A finds it in Server Settings > Reports, with the reason, who sent it and the copy", async () => {
+    await A.page.locator("button[title='Server Settings']").click();
+    await A.page.locator(".settings-tab", { hasText: "Reports" }).click();
+    await row(`spam ${run}`).getByText(/reported by Bob/).waitFor();
+    if (await A.page.locator(".modal-dialog:visible").getByText(`bad line 1 ${run}`).count()) throw new Error("the copy is shown before A asks for it");
+    await row(`spam ${run}`).getByText("Show the attached copy").click();
+    await row(`spam ${run}`).getByText(`bad line 1 ${run}`).waitFor();
+  });
+  await check("a second report, without a copy, appears in the open list by itself and says there is none", async () => {
+    await file(`bad line 2 ${run}`, `rude ${run}`, false);
+    await row(`rude ${run}`).getByText(/No copy attached/).waitFor({ timeout: 8000 });
+  });
+  await check("A marks the first one handled; it stays in the list as handled", async () => {
+    await row(`spam ${run}`).getByRole("button", { name: "Mark actioned" }).click();
+    await row(`spam ${run}`).locator("strong", { hasText: "actioned" }).waitFor();
+    if (await row(`spam ${run}`).getByRole("button", { name: "Mark actioned" }).count()) throw new Error("it can still be handled again");
+  });
+  await A.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Wait until a window whose address matches `re` exists (small windows are separate pages).
 async function pageMatching(c, re, ms = 30000) {
   const end = Date.now() + ms;
@@ -1758,6 +1881,59 @@ async function guestLink() {
   }
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
+}
+
+// A session's browser link, made in the app and opened in a real (headless) Edge through the gateway. Run after
+// `ubuntu` with the gateway and the page server up (ubuntu-suite.sh guestlink).
+async function sessionWeb() {
+  const name = process.env.UBU_NAME || "Ubuntu Server", route = process.env.GUEST_ROUTE || "ubuntu", site = process.env.GUEST_SITE || "";
+  const run = Date.now().toString(36);
+  const A = await attach(PORT_A, "A");
+  A.page.on("dialog", (d) => { void d.accept(); });
+  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await A.page.locator(`.server-icon[title="${name}"]`).click();
+  let link = "";
+  if (!(await check("A starts a session and gets a browser link next to the app link", async () => {
+    await A.page.getByTitle("Create Invite").click();
+    await A.page.getByText(/^Start a session/).click();
+    await A.page.locator('input[aria-label="Session name"]').fill(`Web night ${run}`);
+    await A.page.getByText("only when I end it").click();
+    await A.page.getByRole("button", { name: "Start session" }).click();
+    const box = A.page.getByLabel("Browser session link");
+    await box.waitFor({ timeout: 20000 });
+    await A.page.getByLabel("Session web name").fill(route);
+    link = await box.inputValue();
+    if (!new RegExp(`^https://[^/]+/${route}/t#[A-Za-z0-9]+$`).test(link)) throw new Error("unexpected link " + link);
+    await box.locator("xpath=following-sibling::button").click();       // Copy: the web name is remembered
+    await A.page.locator(".modal-dialog:visible .modal-close").first().click();
+    return link;
+  }))) return;
+  const edge = await chromium.launch({ executablePath: "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe", headless: true });
+  const web = await (await edge.newContext({ ignoreHTTPSErrors: !!site })).newPage();
+  const code = link.split("#")[1];
+  const url = site ? `${site}/${route}/t#${code}` : `http://127.0.0.1:8099/guest/index.html?server=${route}&gateway=ws://127.0.0.1:8480/ws/${route}#${code}`;
+  await check("a friend without the app opens that link in a browser and is in the session; they chat both ways", async () => {
+    await web.goto(url);
+    await web.locator("#name").fill("Webster");
+    await web.locator("#go").click();
+    await web.locator("#session", { hasText: `Web night ${run}` }).waitFor({ timeout: 30000 });
+    await A.page.locator(".channel-item", { hasText: `Web night ${run}` }).first().click();
+    await web.locator("#text").fill(`from the browser ${run}`);
+    await web.locator("#composer button").click();
+    await seesText(A, `from the browser ${run}`);
+    await sendText(A, `from the app ${run}`);
+    await web.locator(".msg", { hasText: `from the app ${run}` }).waitFor({ timeout: 20000 });
+  });
+  await check("the session's banner in the app can hand out the browser link again", async () => {
+    const t = await A.page.locator(".session-banner").getByRole("button", { name: "Copy browser link" }).getAttribute("title");
+    if (!t.includes(link)) throw new Error("not the same link: " + t);
+  });
+  await check("A ends the session: the browser is told", async () => {
+    await A.page.locator(".session-banner").getByRole("button", { name: "End session" }).click();
+    await web.locator("#problem", { hasText: "The session ended" }).waitFor({ state: "visible", timeout: 20000 });
+  });
+  await edge.close().catch(() => {});
+  await A.browser.close().catch(() => {});
 }
 
 // The bulk-damage brake on the real stack: the OWNER (a stolen owner key is the case it exists for)
@@ -3272,6 +3448,23 @@ async function e2ee() {
     for (const c of [A, B]) if (await c.page.locator("em", { hasText: "couldn't decrypt" }).count()) throw new Error(`${c.who} shows couldn't decrypt`);
     return `B->A ${a}, A->B ${b}`;
   });
+  await check("B reports an encrypted message without attaching a copy; A gets the report and no copy (the suite then greps the server's files)", async () => {
+    await B.page.locator(".message", { hasText: `${word} later from A` }).first().click({ button: "right" });
+    if (await B.page.locator(".context-menu").getByText("Create Thread", { exact: true }).count()) throw new Error("a plain thread is offered under an encrypted message");
+    await B.page.getByText("Report Message", { exact: true }).click();
+    const d = B.page.locator(".modal-dialog:visible", { hasText: "Report this message" });
+    await d.getByText(/cannot read/).waitFor();
+    if (await d.locator("input[type=checkbox]").isChecked()) throw new Error("the copy is attached without asking");
+    await d.locator("textarea").fill(`sealed report ${stamp}`);
+    await d.getByRole("button", { name: "Send report" }).click();
+    await d.getByText("moderators can see it now").waitFor({ timeout: 15000 });
+    await d.getByRole("button", { name: "Close" }).click();
+    await A.page.getByText(/New report/).first().waitFor({ timeout: 8000 });
+    await A.page.getByTitle("Server Settings").click();
+    await A.page.locator(".settings-tab", { hasText: "Reports" }).click();
+    await A.page.locator(".modal-dialog:visible .connect-section", { hasText: `sealed report ${stamp}` }).last().getByText(/No copy attached/).waitFor();
+    await A.page.locator(".modal-dialog:visible .modal-close").first().click();
+  });
   await check("a reply in the encrypted channel is linked to the message it answers, on both screens", async () => {
     const target = `${word} later from A`;
     await B.page.locator(".message", { hasText: target }).first().click({ button: "right" });
@@ -3331,6 +3524,8 @@ try {
   else if (scenario === "relaunch") await relaunch();
   else if (scenario === "livegap") await livegap();
   else if (scenario === "dropped") await dropped();
+  else if (scenario === "threads") await threads();
+  else if (scenario === "report") await report();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();
@@ -3349,6 +3544,7 @@ try {
   else if (scenario === "recovery") await recovery();
   else if (scenario === "host-reset") await hostReset();
   else if (scenario === "guest-link") await guestLink();
+  else if (scenario === "session-web") await sessionWeb();
   else if (scenario === "brake") await brake();
   else if (scenario === "failover") await failover();
   else if (scenario === "e2ee") await e2ee();

@@ -397,6 +397,10 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const canManageMessages = hasPermission(viewerBits, PERMISSIONS.MANAGE_MESSAGES);
   const logServerId = activeServer?.logServerId ?? null;
 
+  // The server refuses a thread in a direct message, in an encrypted channel and inside another thread.
+  const canHaveThread = !message.is_e2ee && message.channel_id !== activeServer?.threadChannelId
+    && !activeServer?.dms.some((d) => d.channel.id === message.channel_id);
+
   // Build the list of message actions mirroring the context menu (same conditions),
   // so AttachmentDisplay can append them to the merged image right-click menu.
   // NOTE: these are intentionally plain onClick callbacks, not async -- the async
@@ -421,7 +425,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         });
       },
     }] : []),
-    ...(!message.thread_id ? [{
+    ...(!message.thread_id && canHaveThread ? [{
       label: "Create Thread",
       onClick: () => {
         void api.createThread(serverId, message.id).catch((e) => { toast.error(`Couldn't create thread: ${e}`); });

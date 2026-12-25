@@ -265,7 +265,7 @@ export function flattenMessageInfoV2(messages: MessageInfoV2[]): MessageInfo[] {
 }
 
 /** Ask "is this channel E2EE?" — unknown/absent class defaults to plaintext. */
-export function isE2eeChannel(channel: ChannelInfo | null | undefined): boolean {
+export function isE2eeChannel(channel: Pick<ChannelInfo, "class"> | null | undefined): boolean {
   return (channel?.class ?? "Plaintext") === "E2ee";
 }
 

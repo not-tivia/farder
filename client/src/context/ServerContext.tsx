@@ -300,10 +300,13 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       const channelId = action.payload.channel_id;
       const existing = state.messages[channelId] ?? [];
       if (existing.some((m) => m.id === action.payload.id)) return state;
-      return {
-        ...state,
-        messages: { ...state.messages, [channelId]: [...existing, action.payload] },
-      };
+      const messages = { ...state.messages, [channelId]: [...existing, action.payload] };
+      // A line in a thread: count it on the message the thread hangs under.
+      for (const [id, list] of Object.entries(state.messages)) {
+        if (!list.some((m) => m.thread_id === channelId)) continue;
+        messages[Number(id)] = list.map((m) => m.thread_id === channelId ? { ...m, thread_message_count: (m.thread_message_count ?? 0) + 1 } : m);
+      }
+      return { ...state, messages };
     }
     case "ADD_OR_UPDATE_MESSAGE": {
       // Whole-row upsert (sealed rows replace, never merge): a sealed edit
@@ -494,9 +497,17 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
           },
         },
       };
-    case "CHANNEL_CREATED":
+    case "CHANNEL_CREATED": {
       if (state.channels.some(c => c.id === action.payload.id)) return state;
-      return { ...state, channels: [...state.channels, { ...action.payload, class: action.payload.class ?? "Plaintext" }] };
+      const channels = [...state.channels, { ...action.payload, class: action.payload.class ?? "Plaintext" as const }];
+      // A new thread: put its link on the message it hangs under (it has no place in the channel list).
+      const parentId = action.payload.thread_parent_message_id;
+      if (parentId == null) return { ...state, channels };
+      const at = Object.keys(state.messages).map(Number).find((id) => state.messages[id].some((m) => m.id === parentId));
+      if (at === undefined) return { ...state, channels };
+      const marked = state.messages[at].map((m) => m.id === parentId ? { ...m, thread_id: action.payload.id } : m);
+      return { ...state, channels, messages: { ...state.messages, [at]: marked } };
+    }
     case "CHANNEL_DELETED": {
       const { channelId } = action.payload;
       // Prune the stale voice roster for the deleted channel, and exit voice if

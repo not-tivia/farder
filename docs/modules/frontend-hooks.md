@@ -147,6 +147,7 @@ Once the server confirms a list, the conversations on screen that are new in it 
 (`lib/history.ts` `catchUp`): a message sent after the history was read but before the subscription was in force is
 pushed to nobody. After a reconnect this also brings in what was sent meanwhile. All history loading goes through
 `loadHistory` there, which keeps messages that arrive during the load. Pinned by the selftest `livegap`.
+An open thread is caught up the same way (`threadChannel` in `lib/history.ts` stands in for threads the server does not list; selftest `threads`).
 
 ## `useReconnect` (mounted in `AppShell.tsx`)
 

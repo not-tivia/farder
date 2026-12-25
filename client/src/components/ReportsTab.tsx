@@ -37,6 +37,12 @@ export default function ReportsTab({ serverId }: { serverId: string }) {
 
   useEffect(() => { void refresh(); }, [refresh]);
 
+  useEffect(() => {
+    const onReport = (e: Event) => { if ((e as CustomEvent<{ server_id: string }>).detail.server_id === serverId) void refresh(); };
+    window.addEventListener("farder:report-created", onReport);
+    return () => window.removeEventListener("farder:report-created", onReport);
+  }, [refresh, serverId]);
+
   async function resolve(id: number, outcome: string) {
     setBusy(id);
     try {

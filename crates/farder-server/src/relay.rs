@@ -85,9 +85,14 @@ pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, se
     let endpoint = relay_client_endpoint()?;
     let mut backoff = Duration::from_millis(500);
     loop {
-        match connect_and_serve(&endpoint, relay_addr, server_id, &state).await {
-            Ok(()) => backoff = Duration::from_millis(500),
-            Err(e) => warn!("relay session ended: {}; reconnecting", e),
+        let since = std::time::Instant::now();
+        if let Err(e) = connect_and_serve(&endpoint, relay_addr, server_id, &state).await {
+            warn!("relay session ended: {}; reconnecting", e);
+        }
+        // A session that lasted was a good one: come back at once. (It only ever ends with an error, so waiting
+        // longer after every end left a server that had been up for months half a minute away after each blip.)
+        if since.elapsed() > Duration::from_secs(60) {
+            backoff = Duration::from_millis(500);
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));

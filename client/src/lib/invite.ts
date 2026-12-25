@@ -13,6 +13,17 @@ export const WEB_INVITE_HOST = "farder.xyz";
  *  character, or `farderaxyz/join/...` would parse as ours). */
 const HOST_PATTERN = WEB_INVITE_HOST.replace(/\./g, "\\.");
 
+/** A web name as the server's host may have given it to the gateway: letters, numbers, - and _. */
+export const toWebName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
+
+const webNameKey = (serverId: string) => `farder:web-name:${serverId}`;
+/** The web name used last for this server's browser links, or "" (kept on this computer only). */
+export const savedWebName = (serverId: string) => { try { return localStorage.getItem(webNameKey(serverId)) ?? ""; } catch { return ""; } };
+export const saveWebName = (serverId: string, name: string) => { try { localStorage.setItem(webNameKey(serverId), name); } catch { /* asked again next time */ } };
+
+/** A link that opens in a browser, without the app. The code is after the #, so it is never sent to the web server. */
+export const browserLink = (webName: string, code: string) => `https://${WEB_INVITE_HOST}/${webName}/t#${code}`;
+
 // Decode URL-safe base64 (no-pad) used by <host>/join links.
 function b64urlDecode(s: string): string {
   let t = s.replace(/-/g, "+").replace(/_/g, "/");

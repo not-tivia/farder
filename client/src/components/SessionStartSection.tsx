@@ -1,13 +1,14 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { SESSIONS_CHANGED } from "../hooks/useSessions";
+import { browserLink, savedWebName, saveWebName, toWebName } from "../lib/invite";
 
 /**
  * "Start a session" in the invite dialog: a voice channel plus a link for friends who join just for this
  * (a game night). The person starting it picks how it ends; temporary members see only that channel and are
  * signed out when it ends. Design: docs/specs/2026-11-28-temporary-sessions-design.md.
  */
-export default function SessionStartSection({ serverId, logServerId }: { serverId: string; logServerId: string | null }) {
+export default function SessionStartSection({ serverId, logServerId, serverName }: { serverId: string; logServerId: string | null; serverName: string }) {
   const [name, setName] = useState("Game night");
   const [mode, setMode] = useState<"empty" | "manual" | "timed">("empty");
   const [mins, setMins] = useState(60);
@@ -16,21 +17,24 @@ export default function SessionStartSection({ serverId, logServerId }: { serverI
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [code, setCode] = useState("");
+  const [webName, setWebName] = useState(() => savedWebName(serverId) || toWebName(serverName));
+  const [copied, setCopied] = useState<"app" | "web" | null>(null);
 
   async function start() {
-    setBusy(true); setError(null); setCopied(false);
+    setBusy(true); setError(null); setCopied(null);
     try {
       const r = await api.createSession(serverId, logServerId, name.trim(), mode, mode === "timed" ? mins * 60 : null, sharing, sharing ? null : people);
       setLink(r.link);
+      setCode(r.code);
       window.dispatchEvent(new CustomEvent(SESSIONS_CHANGED, { detail: { serverId } }));
     } catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
 
-  async function copy() {
-    if (!link) return;
-    try { await navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); } catch { /* the field is selectable */ }
+  async function copy(which: "app" | "web", text: string) {
+    if (which === "web") saveWebName(serverId, webName);
+    try { await navigator.clipboard.writeText(text); setCopied(which); setTimeout(() => setCopied(null), 2000); } catch { /* the field is selectable */ }
   }
 
   return (
@@ -47,7 +51,20 @@ export default function SessionStartSection({ serverId, logServerId }: { serverI
             <label className="connect-label">Send this link to the people you want in the session:</label>
             <div className="invite-link-display">
               <input className="connect-input" aria-label="Session link" value={link} readOnly onClick={(e) => (e.target as HTMLInputElement).select()} />
-              <button className="xp-button" onClick={copy}>{copied ? "Copied!" : "Copy"}</button>
+              <button className="xp-button" onClick={() => copy("app", link)}>{copied === "app" ? "Copied!" : "Copy"}</button>
+            </div>
+            <label className="connect-label" style={{ marginTop: 8 }}>Or, for friends without the app, a link that opens in their browser (text only, no voice yet):</label>
+            <div className="invite-link-display">
+              <input className="connect-input" aria-label="Browser session link" value={webName ? browserLink(webName, code) : ""} readOnly onClick={(e) => (e.target as HTMLInputElement).select()} />
+              <button className="xp-button" disabled={!webName} onClick={() => copy("web", browserLink(webName, code))}>{copied === "web" ? "Copied!" : "Copy"}</button>
+            </div>
+            <label className="connect-label">
+              Web name{" "}
+              <input className="connect-input" aria-label="Session web name" style={{ width: 160, display: "inline-block" }} value={webName} onChange={(e) => setWebName(e.target.value.replace(/[^A-Za-z0-9_-]/g, ""))} />
+            </label>
+            <div style={{ fontSize: 11 }}>
+              The browser link works only if whoever runs this server has put it on the Farder web gateway, under this
+              web name. The gateway can see the messages, like a relay.
             </div>
             <button className="xp-button" style={{ marginTop: 6 }} onClick={() => setLink(null)}>Start another</button>
           </div>

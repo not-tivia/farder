@@ -1,5 +1,5 @@
 import type { Dispatch } from "react";
-import type { AppAction } from "../context/ServerContext";
+import type { AppAction, PerServerState } from "../context/ServerContext";
 import * as api from "./tauri-bridge";
 import type { ChannelInfo, MessageInfo } from "./types";
 import { flattenMessageInfoV2, isE2eeChannel } from "./types";
@@ -23,8 +23,17 @@ export function noteArrival(serverId: string, channelId: number, id: number): vo
 const arrivedSince = (serverId: string, channelId: number, mark: number) =>
   arrivals.filter((a) => a.n > mark && a.serverId === serverId && a.channelId === channelId).map((a) => a.id);
 
+/** What loading needs to know about a channel. */
+type Loadable = Pick<ChannelInfo, "id" | "class">;
+
+/** A thread as something to load. The server does not list threads, so the app knows only the ones made while it was
+ *  open; the others are known by the id on their message. Threads are never encrypted (the server refuses them there). */
+export function threadChannel(server: Pick<PerServerState, "channels">, id: number): Loadable {
+  return server.channels.find((c) => c.id === id) ?? { id, class: "Plaintext" };
+}
+
 /** The newest page of a channel, oldest first, readable (`peerPk`: a direct message's other person). */
-async function fetchLatest(serverId: string, channel: ChannelInfo, peerPk?: string | null): Promise<MessageInfo[]> {
+async function fetchLatest(serverId: string, channel: Loadable, peerPk?: string | null): Promise<MessageInfo[]> {
   const msgs = isE2eeChannel(channel)
     ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, channel.id))
     : await api.fetchHistory(serverId, channel.id);
@@ -39,7 +48,7 @@ async function fetchLatest(serverId: string, channel: ChannelInfo, peerPk?: stri
 
 /** Load a channel's newest messages into the state. Returns them. */
 export async function loadHistory(
-  dispatch: Dispatch<AppAction>, serverId: string, channel: ChannelInfo, peerPk?: string | null,
+  dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null,
 ): Promise<MessageInfo[]> {
   const mark = count;
   const messages = await fetchLatest(serverId, channel, peerPk);
@@ -49,7 +58,7 @@ export async function loadHistory(
 
 /** Add whatever was missed before the server had our subscription to this channel. */
 export async function catchUp(
-  dispatch: Dispatch<AppAction>, serverId: string, channel: ChannelInfo, peerPk?: string | null,
+  dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null,
 ): Promise<void> {
   const messages = await fetchLatest(serverId, channel, peerPk);
   // A load that started earlier may still be on its way with an older answer: it must keep these.
