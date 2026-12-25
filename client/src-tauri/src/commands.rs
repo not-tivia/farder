@@ -720,6 +720,10 @@ fn write_settings(map: serde_json::Map<String, serde_json::Value>) -> Result<(),
     std::fs::write(settings_path(), pretty).map_err(|e| e.to_string())
 }
 
+pub(crate) fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 pub(crate) fn settings_get(key: &str) -> Option<serde_json::Value> {
     read_settings().get(key).cloned()
 }
@@ -1288,6 +1292,7 @@ pub async fn connect_server(
             *server_conn.server_name.lock().unwrap() = name.clone();
             // Save to persistent server list
             save_server_entry(&address, &name);
+            crate::account_backup::note_server_id(&address, server_id.as_deref());
             // Sync our signed profile to this server in the background.
             {
                 let state_arc: Arc<AppState> = Arc::clone(state.inner());
@@ -1582,6 +1587,7 @@ pub async fn disconnect_server(
         }
     }
     remove_server_entry(&server_id);
+    crate::account_backup::forget_server_id(&server_id);
     Ok(())
 }
 
@@ -2892,6 +2898,15 @@ pub async fn create_invite(
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
+}
+
+/// The name a server has on the Farder web gateway without anybody setting it up: a server on the default relay is
+/// reached there under its relay id. `None` for any other server (its host has to put it on a gateway, under a name).
+#[tauri::command]
+pub fn get_auto_web_name(server_id: String) -> Option<String> {
+    let target = crate::connection::parse_relay_target(&server_id)?;
+    let (addr, fp) = crate::default_relay::default_relay()?;
+    (addr == target.relay_addr && fp == target.cert_fp && target.server_id.len() == 32).then(|| hex::encode(&target.server_id))
 }
 
 /// The two forms of an invite for `code` on the server at `server_id`: the web link people paste
@@ -4960,12 +4975,16 @@ pub async fn create_local_server(
         // ~1.5s) rather than hammering: rapid retries open a fresh relay
         // connection each time and would trip the relay's per-IP rate limit,
         // which then refuses the server's own registration too (deadlocking it).
+        let mut last_error = String::from("no answer");
         let connected = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             loop {
                 match crate::connection::connect_via_relay(endpoint.clone(), &target, &keypair, None).await {
                     Ok(t) => return t,
-                    Err(_) => tokio::time::sleep(std::time::Duration::from_millis(1500)).await,
+                    Err(e) => {
+                        last_error = format!("{e:#}");
+                        tokio::time::sleep(std::time::Duration::from_millis(1500)).await
+                    }
                 }
             }
         })
@@ -4974,7 +4993,7 @@ pub async fn create_local_server(
             Ok(t) => t,
             Err(_) => {
                 crate::server_manager::stop_server(&procs, port)?;
-                return Err("the relayed server did not register with the relay within 30 seconds".to_string());
+                return Err(format!("could not reach the new server through the relay within 30 seconds ({last_error})"));
             }
         };
         let link = crate::connection::build_relay_link(&target, "");
@@ -5199,7 +5218,7 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
             };
             let cmdline = parts.next().unwrap_or("");
             // Only kill orphans whose --db arg matches OUR data directory.
-            if !cmdline.contains(data_dir) {
+            if !cmdline.contains(&format!("{data_dir}/server.db")) {
                 continue;
             }
             let pid: u32 = match pid_str.parse() {
@@ -9505,5 +9524,22 @@ mod host_term_fencing_tests {
         // Unknown owner: nothing can be trusted.
         assert_eq!(verified_term(Some(term(&owner, "sid", 1)), None, Some("sid")), None);
         assert_eq!(verified_term(None, Some(&owner.public_key()), Some("sid")), None);
+    }
+}
+
+#[cfg(test)]
+mod auto_web_name_tests {
+    use super::get_auto_web_name;
+
+    #[test]
+    fn only_servers_on_the_default_relay_have_a_web_name_of_their_own() {
+        let id = "ab".repeat(32);
+        assert_eq!(get_auto_web_name(format!("farder://relayd/{id}/code")).as_deref(), Some(id.as_str()));
+        let (addr, fp) = crate::default_relay::default_relay().unwrap();
+        assert_eq!(get_auto_web_name(format!("farder://relay/{addr}/{id}/{}/code", hex::encode(&fp))).as_deref(), Some(id.as_str()));
+        // Another relay, or the same address with another certificate: the gateway does not go there.
+        assert_eq!(get_auto_web_name(format!("farder://relay/10.0.0.1:4433/{id}/{}/code", hex::encode(&fp))), None);
+        assert_eq!(get_auto_web_name(format!("farder://relay/{addr}/{id}/{}/code", "cd".repeat(32))), None);
+        assert_eq!(get_auto_web_name("192.168.1.5:4435".into()), None);
     }
 }

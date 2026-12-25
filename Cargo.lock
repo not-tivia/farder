@@ -1128,6 +1128,7 @@ dependencies = [
  "rand 0.8.5",
  "rcgen",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

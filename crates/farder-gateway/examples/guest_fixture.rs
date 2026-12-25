@@ -3,6 +3,9 @@
 //! posts a first message) and prints the link parts. Leave it running while a browser opens the page.
 //!
 //!   cargo build -p farder-server && cargo run -p farder-gateway --example guest_fixture
+//!
+//! `GUEST_RELAY=1` (needs `cargo build -p farder-relay`): the server listens on no port and registers at a real relay;
+//! the gateway reaches it there under its 64-hex id, which is then the printed `server=`.
 use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload};
 use farder_crypto::identity::Keypair;
 use farder_gateway::{serve, GatewayConfig, Route};
@@ -21,6 +24,21 @@ async fn ask(w: &mut W, id: u32, body: ServerRequest) -> ServerResponse {
     loop { if let ServerFrame::Response { request_id, body } = recv(w).await { if request_id == id { return body; } } }
 }
 
+/// A real farder-relay of our own on a free port, and how the gateway reaches it.
+async fn start_relay(dir: &std::path::Path) -> (std::process::Child, farder_gateway::RelayRoute) {
+    use sha2::{Digest, Sha256};
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let log = dir.join("relay.log");
+    let out = std::fs::File::create(&log).unwrap();
+    let child = std::process::Command::new(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-relay"))
+        .args(["--bind", &format!("127.0.0.1:{port}"), "--webhook-bind", &format!("127.0.0.1:{web}"), "--data-dir"]).arg(dir.join("rd"))
+        .stdout(out.try_clone().unwrap()).stderr(out).spawn().expect("build the relay first: cargo build -p farder-relay");
+    while !std::fs::read_to_string(&log).unwrap_or_default().contains("Relay listening") { tokio::time::sleep(std::time::Duration::from_millis(100)).await; }
+    let cert_fp = Sha256::digest(std::fs::read(dir.join("rd/relay_cert.der")).unwrap()).to_vec();
+    (child, farder_gateway::RelayRoute { addr: format!("127.0.0.1:{port}").parse().unwrap(), cert_fp })
+}
+
 #[tokio::main]
 async fn main() {
     let port: u16 = { let s = std::net::UdpSocket::bind("127.0.0.1:0").unwrap(); s.local_addr().unwrap().port() };
@@ -30,27 +48,34 @@ async fn main() {
     let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-server");
     let log = dir.join("server.log");
     let out = std::fs::File::create(&log).unwrap();
-    let mut child = std::process::Command::new(&bin)
+    let relay = if std::env::var("GUEST_RELAY").is_ok() { Some(start_relay(&dir).await) } else { None };
+    let mut cmd = std::process::Command::new(&bin);
+    if let Some((_, r)) = &relay { cmd.arg("--relay").arg(r.addr.to_string()); }
+    let ready = if relay.is_some() { "registered with relay" } else { "Server listening" };
+    let mut child = cmd
         .args(["--bind", &format!("127.0.0.1:{port}"), "--name", "Friends Server", "--db"]).arg(dir.join("s.db"))
         .arg("--storage-dir").arg(dir.join("files")).arg("--data-dir").arg(dir.join("sd"))
         .stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
     let token = loop {
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         let t = std::fs::read_to_string(&log).unwrap_or_default();
-        if t.contains("Server listening") {
+        if t.contains(ready) {
             let clean: String = t.chars().filter(|c| !c.is_control() || *c == '\n').collect();
             break clean.split("token instead: ").nth(1).unwrap().split_whitespace().next().unwrap().trim_matches(|c: char| !c.is_ascii_hexdigit()).to_string();
         }
     };
     let mut cfg = GatewayConfig::default();
-    cfg.routes.insert("friends".into(), Route { addr: format!("127.0.0.1:{port}").parse().unwrap(), cert_fp: None });
+    let name = if relay.is_some() { hex::encode(std::fs::read(dir.join("sd/server_id")).unwrap()) } else { "friends".to_string() };
+    let mut relay_child = None;
+    if let Some((c, r)) = relay { relay_child = Some(c); cfg.relay = Some(r); }
+    else { cfg.routes.insert(name.clone(), Route { addr: format!("127.0.0.1:{port}").parse().unwrap(), cert_fp: None }); }
     let l = tokio::net::TcpListener::bind("127.0.0.1:8480").await.unwrap();
     tokio::spawn(async move { let _ = serve(l, cfg).await; });
 
     // The owner, through the gateway.
     let owner = Keypair::generate();
     let dev = Keypair::generate();
-    let (mut w, _) = tokio_tungstenite::connect_async("ws://127.0.0.1:8480/ws/friends").await.unwrap();
+    let (mut w, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:8480/ws/{name}")).await.unwrap();
     let ServerFrame::Challenge { nonce } = recv(&mut w).await else { panic!() };
     w.send(Ws::Binary(codec::encode(&ClientFrame::Authenticate { public_key: owner.public_key(), signed_challenge: owner.sign(&nonce), invite_code: None, setup_token: Some(token) }).unwrap())).await.unwrap();
     assert!(matches!(recv(&mut w).await, ServerFrame::Authenticated { .. }));
@@ -77,7 +102,7 @@ async fn main() {
     assert!(matches!(r, ServerResponse::MessageSent { .. }), "{r:?}");
     let r = ask(&mut w, 10, ServerRequest::Subscribe { channel_ids: vec![session.channel_id] }).await;
     assert!(!matches!(r, ServerResponse::Error { .. }), "{r:?}");
-    println!("GUEST_READY server=friends code={code} session={party}");
+    println!("GUEST_READY server={name} code={code} session={party}");
     // Stay connected until killed. The browser test says when to end the session, in the chat.
     loop {
         tokio::select! {
@@ -91,4 +116,5 @@ async fn main() {
         }
     }
     let _ = child.kill();
+    if let Some(mut c) = relay_child { let _ = c.kill(); }
 }

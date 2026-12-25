@@ -2979,6 +2979,22 @@ fn handle_request_inner(
                 Err(e) => err(&e.to_string()),
             }
         }
+        ServerRequest::SetAccountBackup { recovery_id, secret, blob, code, time, signature } => {
+            let server = state.genesis.lock().unwrap().as_ref().map(|g| g.server_id()).unwrap_or_default();
+            let new = crate::account_backup::New { recovery_id: &recovery_id, secret: &secret.0, blob: &blob.0, code: &code.0, time, signature: &signature };
+            match crate::account_backup::set(conn, member, &server, new, crate::account_backup::now_secs())? {
+                Ok(info) => ok(ServerResponse::AccountBackupStatus { info: Some(info) }),
+                Err(why) => err(why),
+            }
+        }
+        ServerRequest::GetAccountBackup => ok(ServerResponse::AccountBackupStatus { info: crate::account_backup::status(conn, member)? }),
+        ServerRequest::RemoveAccountBackup { recovery_id, time, signature } => {
+            let server = state.genesis.lock().unwrap().as_ref().map(|g| g.server_id()).unwrap_or_default();
+            match crate::account_backup::remove(conn, member, &server, &recovery_id, time, &signature, crate::account_backup::now_secs())? {
+                Ok(()) => ok(ServerResponse::AccountBackupStatus { info: None }),
+                Err(why) => err(why),
+            }
+        }
         ServerRequest::GetRecoveryStatus => {
             let guard = state.log_state.lock().unwrap();
             let Some(ls) = guard.as_ref() else {
@@ -3194,6 +3210,10 @@ fn handle_request_inner(
                     Ok(c) => c,
                     Err(e) => return err(&format!("event rejected: {}", e)),
                 };
+                // Leaving or being banned through the signed history ends the member's account backup here too.
+                if let EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } = &event.core.payload {
+                    crate::account_backup::forget(&tx, member)?;
+                }
                 let id = crate::event_ingest::derive_message_row(&tx, &event)
                     .map_err(|e| anyhow::anyhow!("failed to derive message: {}", e))?;
                 if id.is_some() {
@@ -10829,6 +10849,9 @@ mod tests {
                 | ServerRequest::GetGarbleState
                 | ServerRequest::GetCapabilities
                 | ServerRequest::GetRecoveryStatus
+                | ServerRequest::SetAccountBackup { .. }
+                | ServerRequest::GetAccountBackup
+                | ServerRequest::RemoveAccountBackup { .. }
                 | ServerRequest::CreateGuestInvite { .. }
                 | ServerRequest::SetGuestLinks { .. }
                 | ServerRequest::GetGuestLinks
@@ -12384,6 +12407,32 @@ mod tests {
             let (_, r) = submit(Some(&da), 2, p);
             assert!(matches!(&r, ServerResponse::Error { reason } if reason.contains("guests can only join and post")), "{r:?}");
         }
+    }
+
+    #[test]
+    fn a_ban_in_the_signed_history_deletes_the_members_account_backup() {
+        use farder_crypto::event_log::{DeviceCert, Event, EventPayload as EP, Genesis};
+        use farder_crypto::event_log_state::LogState;
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let conn = state.db.lock().unwrap();
+        let (owner, dev, bob) = (Keypair::generate(), Keypair::generate(), Keypair::generate());
+        for (k, n) in [(&owner, "Owner"), (&bob, "Bob")] { members::register_member(&conn, &k.public_key(), n).unwrap(); }
+        let g = Genesis { version: 1, name: "t".into(), owner: owner.public_key(), created_at: 1, nonce: [0u8; 16] };
+        crate::event_ingest::save_genesis(&conn, &g).unwrap();
+        *state.log_state.lock().unwrap() = Some(LogState::from_genesis(&g));
+        for k in [&owner, &bob] {
+            conn.execute("INSERT INTO account_backups (member, recovery_id, secret, blob, last_step, created_at) VALUES (?1,?2,x'00',x'00',1,1)",
+                rusqlite::params![k.public_key().as_bytes().as_slice(), k.public_key().to_string()]).unwrap();
+        }
+        let mut prev: Option<Event> = None;
+        for (n, p) in [EP::DeviceAuthorized { cert: DeviceCert::create(&owner, &dev.public_key(), 1) }, EP::MemberBanned { member: bob.public_key() }].into_iter().enumerate() {
+            let ev = Event::next(&dev, owner.public_key(), g.server_id(), prev.as_ref(), n as u64 + 1, 10 + n as u64, p);
+            let r = handle_request(&conn, &owner.public_key(), true, ServerRequest::SubmitEvent { event: ev.clone() }, "", &state).unwrap();
+            assert!(!matches!(r.response, ServerResponse::Error { .. }), "{:?}", r.response);
+            prev = Some(ev);
+        }
+        assert!(crate::account_backup::status(&conn, &bob.public_key()).unwrap().is_none());
+        assert!(crate::account_backup::status(&conn, &owner.public_key()).unwrap().is_some());
     }
 
     #[test]

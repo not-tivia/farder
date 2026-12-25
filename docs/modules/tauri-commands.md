@@ -141,6 +141,26 @@ phrase, re-stores it encrypted under a new PIN, and loads it into `AppState`.
 checksum or unknown words.
 **Side effects:** writes `identity.key`; mutates `AppState::signing_key_bytes`.
 **invoke name:** `"restore_identity"` → `restoreIdentity(phrase, pin)`.
+A key file that is already there is first copied to a new `old-account-<time>-<n>/`; if it was ANOTHER account, its device key, message history and per-server state move there too (also for `account_backup_restore`).
+
+---
+
+### Account recovery: `show_recovery_phrase`, `account_backup_*`
+
+Design and limits: [`account-recovery-design.md`](../account-recovery-design.md). UI: Settings > Account recovery,
+`AccountBackupBanner`, and "Restore with my authenticator app" on the sign-in screen.
+
+| command (`invoke name` → bridge) | what it does |
+|---|---|
+| `show_recovery_phrase(pin) -> String` → `showRecoveryPhrase` | the 24 words again; checks the PIN against the key file |
+| `account_backup_may_ask(server_id) -> bool` → `accountBackupMayAsk` | whether to look by itself after connecting: false for a server that was asked and never answered (too old) |
+| `account_backup_status(server_id) -> { recovery_name, created_at, last_opened, warning }` → `accountBackupStatus` | asks the server and compares with what this computer remembers; `warning` = `opened` / `missing` / `changed` / null |
+| `account_backup_acknowledge(server_id)` → `accountBackupAcknowledge` | the warning was read: remember how it is now |
+| `account_backup_prepare(server_id, pin) -> { recovery_name, words, secret, qr }` → `accountBackupPrepare` | makes everything and locks the copy; sends nothing |
+| `account_backup_save(server_id, code)` → `accountBackupSave` | sends the prepared copy with a current code |
+| `account_backup_remove(server_id, pin)` → `accountBackupRemove` | the server forgets the copy |
+| `account_backup_fetch(link, recovery_name, code)` → `accountBackupFetch` | signed out: gets the copy into the app's memory (never to the screen) |
+| `account_backup_restore(words, pin) -> public_key` → `accountBackupRestore` | opens it, writes `identity.key` under the new PIN and signs in. Wrong words can be retried without a new code |
 
 ---
 
@@ -1859,6 +1879,11 @@ skips the music source on the next tick.
 
 ### Temporary sessions (`docs/modules/sessions.md`, design `docs/specs/2026-11-28-temporary-sessions-design.md`)
 
+#### `get_auto_web_name(server_id) -> Option<String>`
+
+The name the server already has on the Farder web gateway: its relay id (64 hex characters) when it is on the default relay,
+else `None` (its host puts it on a gateway under a name). No request is made. **invoke name:** `"get_auto_web_name"` -> `getAutoWebName(serverId)`, used through `useAutoWebName`.
+
 #### `create_session(state, server_id, log_server_id, name, end_mode, duration_secs, allow_sharing, max_uses) -> Result<SessionCreatedResult, String>`
 Sends `CreateSession` (`end_mode`: `"empty"` / `"manual"` / `"timed"`; `duration_secs` for timed; `max_uses` when
 `allow_sharing` is false, default 5). The server makes the voice channel and the invite. Returns `{ session: SessionInfo,
@@ -2365,7 +2390,9 @@ connectivity modes selected by `relay_mode`:
 **Side effects:** spawns a child OS process; establishes a connection; writes
 `servers.json`; may write a server avatar file.
 **Gotcha:** duplicate name check (same name as existing local server) returns an
-error to prevent two processes from sharing one SQLite database.
+error to prevent two processes from sharing one SQLite database. A server never gets a folder that has a server
+in it (one removed from the list, or another account's): the folder becomes `<name>-2`, `-3`, ... Folders are in
+`<app data>/farder/servers/`, or `<FARDER_DATA>/hosted/` for a copy started with `FARDER_DATA`.
 **invoke name:** `"create_local_server"` → `createLocalServer()`.
 
 ---
@@ -3369,6 +3396,18 @@ cursor and rekey cadence**, which described a group that no longer exists.
 
 Added 2026-09-19 after `scripts/doc_audit.py` compared the handler list against
 this file. Six registered commands had no entry; they are as real as the rest.
+
+### `get_update_status() -> UpdateStatus`, `set_update_mode(mode) -> UpdateStatus`, `check_for_updates() -> UpdateStatus`, `install_update(version)`
+
+**What they do:** finding and installing a newer Farder; all rules in `updates.md`. `UpdateStatus` =
+`{ current, mode: "auto"|"ask"|"off", unavailable: string|null, offers: [{ version, notes, optional, ready }] }`.
+`check_for_updates` looks at pushed and optional releases whatever the setting; in automatic mode it also downloads a
+pushed one. `install_update` downloads if needed, checks the signature, ends the app and starts the new version, so it
+returns only on failure. The last two are refused in a copy that was not installed with the installer.
+**invoke names:** `"get_update_status"`, `"set_update_mode"`, `"check_for_updates"`, `"install_update"` ->
+`getUpdateStatus()`, `setUpdateMode()`, `checkForUpdates()`, `installUpdate()`. Event: `update:status`.
+
+---
 
 ### `get_window_behavior() -> WindowBehavior` / `set_window_behavior(close_to_tray, start_minimized) -> Result<(), String>`
 

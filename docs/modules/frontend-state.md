@@ -233,6 +233,7 @@ Two module-level caches are populated at import time (not inside the effect): `n
 | `server:member_joined` | active only for reducer; background triggers notification | calls `api.getMembers` then `SET_MEMBERS` | Does a full refetch rather than an incremental insert, so `MEMBER_JOINED` action is never dispatched by this hook |
 | `server:member_left` | active only for reducer; background triggers notification | `MEMBER_LEFT` | |
 | `server:channel_created` | active only | `CHANNEL_CREATED` | |
+| `server:account_backup_opened` | none | none | Payload `{ server_id, at }`. Fires the window event `farder:account-backup-opened`, on which `AccountBackupBanner` asks `account_backup_status` |
 | `server:report_created` | none | none | Payload `{ server_id, channel_id }`, sent to MANAGE_MESSAGES holders. Shows a toast and fires the window event `farder:report-created`, on which `ReportsTab` reloads |
 | `server:channel_deleted` | active only | `CHANNEL_DELETED` | |
 | `server:channel_updated` | active only | `CHANNEL_UPDATED` | |

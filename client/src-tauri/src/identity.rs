@@ -115,9 +115,31 @@ impl IdentityStore {
     /// Forgot-PIN path: rebuild the key from its recovery phrase and re-store
     /// it encrypted under a new `pin`.
     pub fn restore(&self, phrase: &str, pin: &str) -> Result<UnlockedIdentity, IdentityError> {
-        validate_pin(pin)?;
         let bytes = recovery::key_from_phrase(phrase).map_err(|_| IdentityError::InvalidPhrase)?;
-        let created = self.seal_new(Keypair::from_signing_key_bytes(&bytes), pin)?;
+        self.adopt(&bytes, pin)
+    }
+
+    /// Make `key` this computer's account, locked with a new `pin`. What was here is kept in `old-account-<time>`:
+    /// always a copy of the key file, and if the account was ANOTHER one (its device key does not open with `key`)
+    /// also everything that only works with it, or the new account could not sign or read anything.
+    pub fn adopt(&self, key: &[u8; 32], pin: &str) -> Result<UnlockedIdentity, IdentityError> {
+        validate_pin(pin)?;
+        if self.key_path().exists() {
+            let io = |e: std::io::Error| IdentityError::Io(e.to_string());
+            // `create_dir` refuses a folder that exists, so nothing kept earlier is ever overwritten.
+            let old = (0..100)
+                .map(|n| self.dir.join(format!("old-account-{}-{n}", crate::commands::unix_now())))
+                .find(|d| std::fs::create_dir(d).is_ok())
+                .ok_or_else(|| IdentityError::Io("could not make a folder for the old account".into()))?;
+            std::fs::copy(self.key_path(), old.join(KEY_FILE)).map_err(io)?;
+            let other = std::fs::read(self.dir.join("device.key")).ok().and_then(|d| crate::device::belongs_to(key, &d)) == Some(false);
+            if other {
+                for f in ["device.key", "servers", "history.db", "history.db-wal", "history.db-shm"] {
+                    if self.dir.join(f).exists() { std::fs::rename(self.dir.join(f), old.join(f)).map_err(io)?; }
+                }
+            }
+        }
+        let created = self.seal_new(Keypair::from_signing_key_bytes(key), pin)?;
         Ok(UnlockedIdentity {
             key_bytes: created.key_bytes,
             public_key: created.public_key,
@@ -171,7 +193,7 @@ fn validate_pin(pin: &str) -> Result<(), IdentityError> {
 /// which is why the arming belongs here: a path that set the identity without
 /// arming would create MLS stores under the random fallback key, and the next
 /// launch would refuse to resume them (`StoreResumeError::KeyMismatch`).
-fn store_key(state: &Arc<AppState>, key_bytes: [u8; 32]) -> Result<(), IdentityError> {
+pub(crate) fn store_key(state: &Arc<AppState>, key_bytes: [u8; 32]) -> Result<(), IdentityError> {
     // The MLS store's at-rest key (sub-7a H2). Its own HKDF info string keeps it
     // independent of the history-row and device-key subkeys.
     farder_mls::store::arm_store_key(farder_history::derive_local_key(
@@ -390,5 +412,30 @@ mod tests {
         assert_eq!(s.status(), IdentityStatus::Encrypted);
         // Unlocks with the chosen PIN.
         assert_eq!(s.unlock("1234").unwrap().key_bytes, raw);
+    }
+
+    #[test]
+    fn restoring_keeps_what_was_here_and_moves_another_accounts_files_aside() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = IdentityStore::at(dir.path().to_path_buf());
+        let first = store.create("1234").unwrap();
+        let here = |f: &str| dir.path().join(f);
+        let wrapped = crate::device::wrap_for_test(&first.key_bytes);
+        std::fs::write(here("device.key"), &wrapped).unwrap();
+        std::fs::create_dir(here("servers")).unwrap();
+        let kept = || std::fs::read_dir(dir.path()).unwrap().map(|e| e.unwrap().path()).filter(|p| p.file_name().unwrap().to_string_lossy().starts_with("old-account-")).collect::<Vec<_>>();
+        // The same account with a new PIN: its messages and device stay in place.
+        store.adopt(&first.key_bytes, "4321").unwrap();
+        assert!(here("device.key").exists() && here("servers").exists());
+        assert_eq!(kept().len(), 1);
+        // Another account.
+        let old = std::fs::read(here("identity.key")).unwrap();
+        store.adopt(&[7; 32], "1111").unwrap();
+        assert!(!here("device.key").exists() && !here("servers").exists());
+        assert_eq!(kept().len(), 2, "also when both happen within a second");
+        let aside = kept().into_iter().find(|p| p.join("device.key").exists()).expect("moved, not deleted");
+        assert!(aside.join("servers").exists());
+        assert_eq!(std::fs::read(aside.join("identity.key")).unwrap(), old);
+        assert_eq!(store.unlock("1111").unwrap().key_bytes, [7; 32]);
     }
 }

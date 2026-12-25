@@ -145,6 +145,26 @@ async fn one_address_cannot_hold_more_than_its_share_of_connections() {
     assert_eq!(next_bin(&mut fourth).await.unwrap(), b"hello");
 }
 
+/// Behind a web server on this machine everybody comes from 127.0.0.1: the cap must count visitors, not the web server.
+#[tokio::test]
+async fn behind_a_local_web_server_the_cap_counts_each_visitor() {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let (srv, fp) = fake_server().await;
+    let mut c = cfg_with("t", srv, Some(fp));
+    c.max_per_ip = 1;
+    let gw = start_gateway(c).await;
+    let from = |v: &'static str| async move {
+        let mut r = format!("ws://{gw}/ws/t").into_client_request().unwrap();
+        r.headers_mut().insert("x-forwarded-for", v.parse().unwrap());
+        tokio_tungstenite::connect_async(r).await.unwrap().0
+    };
+    let (mut a, mut b) = (from("203.0.113.1").await, from("203.0.113.2").await);
+    assert!(next_bin(&mut a).await.is_some() && next_bin(&mut b).await.is_some(), "two visitors, one place each");
+    // The same visitor again, also when they put another address in front themselves.
+    let mut again = from("198.51.100.9, 203.0.113.1").await;
+    assert!(next_bin(&mut again).await.is_none());
+}
+
 // ------------------------------------------------------------- the real server
 
 struct RealServer { child: std::process::Child, addr: SocketAddr, token: String, id_hex: String, _dir: tempfile::TempDir }

@@ -24,16 +24,13 @@ if ($Fresh -and (Test-Path $DataRoot)) { Remove-Item -Recurse -Force $DataRoot }
 New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
 $env:FARDER_TEST_MONITOR = ""
 if ($Monitor -eq "second") {
-    Add-Type -AssemblyName System.Windows.Forms
-    if (-not ([System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary })) {
-        throw "no second monitor: the self-test never runs on the main one (use -Monitor primary to allow it)"
-    }
+    $which = & (Join-Path $PSScriptRoot "test-screen.ps1")   # throws when no screen is free for tests
     # The app itself then opens every window there and never takes the keyboard (test_window.rs) ...
-    $env:FARDER_TEST_MONITOR = "second"
+    $env:FARDER_TEST_MONITOR = $which
     # ... and this checks that it really does, from before the first window until stop-pair.ps1.
     $ready = Join-Path $DataRoot "watch-ready.txt"
     Remove-Item $ready, (Join-Path $DataRoot "pids.txt") -ErrorAction SilentlyContinue
-    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'watch-monitor.ps1')`" -DataRoot `"$DataRoot`""
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'watch-monitor.ps1')`" -DataRoot `"$DataRoot`" -Which $which"
     for ($t = 0; $t -lt 60 -and -not (Test-Path $ready); $t++) { Start-Sleep -Milliseconds 250 }
     if (-not (Test-Path $ready)) { throw "the monitor watcher did not start" }
 }
@@ -82,7 +79,8 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
 # them once it has settled, and check the move held.
 if ($Monitor -ne "leave") {
     Start-Sleep -Seconds 12
-    & (Join-Path $PSScriptRoot "place-pair.ps1") -DataRoot $DataRoot -Monitor $Monitor
+    $to = if ($which -eq "only") { "primary" } else { $Monitor }
+    & (Join-Path $PSScriptRoot "place-pair.ps1") -DataRoot $DataRoot -Monitor $to
     Start-Sleep -Seconds 4
-    & (Join-Path $PSScriptRoot "place-pair.ps1") -DataRoot $DataRoot -Monitor $Monitor
+    & (Join-Path $PSScriptRoot "place-pair.ps1") -DataRoot $DataRoot -Monitor $to
 }

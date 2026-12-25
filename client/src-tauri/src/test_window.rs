@@ -3,6 +3,8 @@
 //! The self-test runs on a PC somebody is using. With `FARDER_TEST_MONITOR=second`
 //! (set only by `scripts/selftest/start-pair.ps1`) every window this app opens goes
 //! to the monitor that is not the main one, and none of them takes the keyboard.
+//! With `only` the one screen that is on is the test screen (`test-screen.ps1`
+//! checked which one it is), so the windows go there; the rest is the same.
 //! Without it nothing here does anything: the pop-up and the strip use the main
 //! monitor and windows come forward as usual.
 
@@ -10,19 +12,23 @@ use tauri::{AppHandle, Runtime};
 
 pub const ENV: &str = "FARDER_TEST_MONITOR";
 
-fn wants_second(value: Option<&str>) -> bool {
-    value == Some("second")
+fn wants_test_screen(value: Option<&str>) -> bool {
+    matches!(value, Some("second" | "only"))
 }
 
-/// Is this app running under the self-test, on the second monitor?
+/// Is this app running under the self-test?
 pub fn on() -> bool {
-    wants_second(std::env::var(ENV).ok().as_deref())
+    wants_test_screen(std::env::var(ENV).ok().as_deref())
 }
 
 /// Which monitor (by its top-left corner) is the second one: the first that is not
-/// the primary, the same rule as `place-pair.ps1`. Pure so it can be tested.
+/// the primary, the same rule as `place-pair.ps1`. With `only`, the single one there
+/// is, and none if there are more. Pure so it can be tested.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn second_of(all: &[(i32, i32)], primary: Option<(i32, i32)>) -> Option<usize> {
+fn second_of(all: &[(i32, i32)], primary: Option<(i32, i32)>, only: bool) -> Option<usize> {
+    if only {
+        return (all.len() == 1).then_some(0);
+    }
     let primary = primary?;
     all.iter().position(|m| *m != primary)
 }
@@ -32,7 +38,8 @@ fn second_monitor<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Monitor> {
     let corner = |m: &tauri::Monitor| (m.position().x, m.position().y);
     let mut all = app.available_monitors().ok()?;
     let primary = app.primary_monitor().ok()?;
-    let i = second_of(&all.iter().map(corner).collect::<Vec<_>>(), primary.as_ref().map(corner))?;
+    let only = std::env::var(ENV).as_deref() == Ok("only");
+    let i = second_of(&all.iter().map(corner).collect::<Vec<_>>(), primary.as_ref().map(corner), only)?;
     Some(all.swap_remove(i))
 }
 
@@ -96,18 +103,21 @@ mod tests {
 
     #[test]
     fn only_the_exact_switch_turns_it_on() {
-        assert!(wants_second(Some("second")));
-        assert!(!wants_second(None), "a normal run is never affected");
-        assert!(!wants_second(Some("")));
-        assert!(!wants_second(Some("primary")));
+        assert!(wants_test_screen(Some("second")));
+        assert!(wants_test_screen(Some("only")));
+        assert!(!wants_test_screen(None), "a normal run is never affected");
+        assert!(!wants_test_screen(Some("")));
+        assert!(!wants_test_screen(Some("primary")));
     }
 
     #[test]
     fn the_second_monitor_is_the_one_that_is_not_primary() {
         // Windows may list either one first, and it may sit to the left.
-        assert_eq!(second_of(&[(5120, 0), (0, 0)], Some((0, 0))), Some(0));
-        assert_eq!(second_of(&[(0, 0), (-2560, 0)], Some((0, 0))), Some(1));
-        assert_eq!(second_of(&[(0, 0)], Some((0, 0))), None, "one monitor: never fall back to the main one");
-        assert_eq!(second_of(&[(0, 0), (5120, 0)], None), None, "unknown primary: do not guess");
+        assert_eq!(second_of(&[(5120, 0), (0, 0)], Some((0, 0)), false), Some(0));
+        assert_eq!(second_of(&[(0, 0), (-2560, 0)], Some((0, 0)), false), Some(1));
+        assert_eq!(second_of(&[(0, 0)], Some((0, 0)), false), None, "one monitor: never fall back to the main one");
+        assert_eq!(second_of(&[(0, 0), (5120, 0)], None, false), None, "unknown primary: do not guess");
+        assert_eq!(second_of(&[(0, 0)], Some((0, 0)), true), Some(0), "the test screen is the only one on");
+        assert_eq!(second_of(&[(0, 0), (5120, 0)], Some((0, 0)), true), None, "a screen came on: do not guess");
     }
 }

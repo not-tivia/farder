@@ -17,7 +17,8 @@ const SESSION_CODE = (log.match(/ session=([A-Za-z0-9]+)/) || [])[1];
 const GUEST_CODE = (log.match(/ code=([A-Za-z0-9]+)/) || [])[1];
 if (!SESSION_CODE) { console.log("no fixture output"); process.exit(2); }
 const GATEWAY = { host: "127.0.0.1", port: 8480 };
-const HEX64 = "ab".repeat(32);
+const NAME = (log.match(/ server=([A-Za-z0-9_-]+)/) || [])[1];      // "friends", or the server's 64-hex id behind a relay
+const HEX64 = NAME.length === 64 ? NAME : "ab".repeat(32);
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "farder-voice-"));
 
 // ---- a stand-in for Caddy: serves website/, rewrites /<name>/t to the page, proxies /ws/<name> to the gateway ----
@@ -36,7 +37,7 @@ function site({ stripProtocol }) {
     // exactly what an OLD gateway sees as "the browser asked for nothing" (the new gateway answers such a request as before).
     const up = net.connect(GATEWAY.port, GATEWAY.host);
     sockets.add(client); sockets.add(up);
-    const lines = [`GET /ws/friends HTTP/1.1`];
+    const lines = [`GET /ws/${NAME} HTTP/1.1`];
     for (const [k, v] of Object.entries(req.headers)) {
       if (k === "host") lines.push(`Host: ${GATEWAY.host}:${GATEWAY.port}`);
       else if (stripProtocol && k === "sec-websocket-protocol") continue;
@@ -94,7 +95,7 @@ const playing = (freq) => async (page) => (await AMP(freq)(page)) > 0.03;
 const silent = (freq) => async (page) => (await AMP(freq)(page)) < 0.004;
 const F = { a: 440, b: 880, c: 1320 };
 
-async function openPage(browser, base, who, { path: p = `/friends/t`, extra = "voicetest=1", code = SESSION_CODE } = {}) {
+async function openPage(browser, base, who, { path: p = `/${NAME}/t`, extra = "voicetest=1", code = SESSION_CODE } = {}) {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 800 } });   // a phone-sized screen
   const page = await ctx.newPage();
   const errors = [];
@@ -234,7 +235,7 @@ try {
   });
   await check("the app's own Rust path (SenderCore/ReceiverCore + audiopus, the app's Opus settings) talks with the page both ways", async () => {
     const bin = path.join(ROOT, "target/voice-peer/debug/voice-peer" + (process.platform === "win32" ? ".exe" : ""));
-    const child = spawn(bin, [`ws://127.0.0.1:${GATEWAY.port}/ws/friends`, SESSION_CODE, "700", String(F.a), "14"], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn(bin, [`ws://127.0.0.1:${GATEWAY.port}/ws/${NAME}`, SESSION_CODE, "700", String(F.a), "14"], { stdio: ["ignore", "pipe", "pipe"] });
     let out = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
     const done = new Promise((r) => child.on("close", r));
     await until(() => /PEER_IN_CALL/.test(out), 30000, "the Rust peer in the call: " + out.slice(-300));

@@ -51,10 +51,12 @@ urlencoding = "2"
 # builds the bundled OpenH264 C/C++ via cc (nasm optional). Builds on all
 # platforms (validated on Linux + Windows 2026-06-12).
 openh264 = "0.9.3"
+qrcodegen = "1"
 
 # Native file dialogs exist on desktop only; phones use their own system pickers.
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 rfd = "0.15"
+tauri-plugin-updater = "2"
 
 [target.'cfg(windows)'.dependencies]
 # Windows Graphics Capture — screen/window/fullscreen capture. Windows-only;
@@ -72,3 +74,9 @@ rcgen = "0.13"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
+
+# The key lock is slow on purpose; without optimisation it takes 30 times longer in development builds and tests.
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

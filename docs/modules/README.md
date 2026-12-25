@@ -13,6 +13,7 @@ module relevant to what you're touching. New docs use
 
 ## Server (`crates/farder-server/`)
 - [`server-handlers.md`](server-handlers.md) — request dispatch, per-request permissions + DB effects + event broadcasts.
+- [`updates.md`](updates.md) — new versions: pushed and optional releases, the three settings, signing, making a release.
 - [`sessions.md`](sessions.md) — temporary sessions (server side, step 1): the gate, the scoping, create / end / keep.
 - [`server-connection.md`](server-connection.md) — QUIC connection lifecycle, broadcast, voice media relay, DB schema.
 - [`server-permissions.md`](server-permissions.md) — auth + the permission model (flags, role resolution, overrides).

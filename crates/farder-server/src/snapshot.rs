@@ -43,6 +43,10 @@ impl Snapshots {
         let path = dir.join(format!("snapshot-{id}-{}.db", std::process::id()));
         let _ = std::fs::remove_file(&path);
         conn.execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()]).context("snapshot the database")?;
+        if let Err(e) = strip_private(&path) {
+            let _ = std::fs::remove_file(&path); // never leave (or hand out) an unstripped one
+            return Err(e);
+        }
         let (sha, size) = sha256_file(&path)?;
         g.1.insert(id, Entry { path, size, made: Instant::now() });
         Ok((id, size, sha))
@@ -65,6 +69,16 @@ impl Snapshots {
     }
 }
 
+/// Take out what only the host may hold: members' account backups. VACUUM, because a plain DELETE leaves the bytes
+/// in the file's free pages.
+fn strip_private(path: &Path) -> Result<()> {
+    let copy = Connection::open(path).context("open the snapshot")?;
+    if copy.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'account_backups'", [], |r| r.get::<_, i64>(0))? > 0 {
+        copy.execute_batch("PRAGMA journal_mode = DELETE; DELETE FROM account_backups; DELETE FROM account_backup_orders; VACUUM;").context("take the account backups out of the snapshot")?;
+    }
+    Ok(())
+}
+
 pub fn sha256_file(p: &Path) -> Result<(String, u64)> {
     let mut f = std::fs::File::open(p)?;
     let mut h = Sha256::new();
@@ -82,6 +96,23 @@ pub fn sha256_file(p: &Path) -> Result<(String, u64)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_snapshot_never_holds_account_backups() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init_schema(&conn).unwrap();
+        let (secret, blob) = ([0xA7u8; 20], [0xC3u8; 77]);
+        conn.execute("INSERT INTO account_backups (member, recovery_id, secret, blob, last_step, created_at) VALUES (?1,'QQQQQWWWWW',?2,?3,1,1)", rusqlite::params![[1u8; 32].as_slice(), secret.as_slice(), blob.as_slice()]).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let s = Snapshots::default();
+        let (id, size, _) = s.begin(&conn, dir.path()).unwrap();
+        let bytes = s.chunk(id, 0, MAX_CHUNK).unwrap();
+        assert_eq!(bytes.len() as u64, size);
+        for needle in [secret.as_slice(), blob.as_slice(), b"QQQQQWWWWW"] {
+            assert!(!bytes.windows(needle.len()).any(|w| w == needle));
+        }
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM account_backups", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the host keeps its own");
+    }
 
     #[test]
     fn a_snapshot_is_consistent_readable_in_pieces_and_matches_its_hash() {

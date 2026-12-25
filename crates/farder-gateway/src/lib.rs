@@ -301,7 +301,16 @@ fn carried(d: &[u8]) -> bool {
     d.len() <= MAX_DATAGRAM && matches!(OuterHeader::parse(d), Ok((h, _)) if h.track_kind == TrackKind::Audio)
 }
 
-async fn handle(tcp: TcpStream, ip: IpAddr, cfg: Arc<GatewayConfig>, limiter: Arc<Limiter>) -> Result<()> {
+/// Whose connection this is. A web server on this machine passes everybody on from 127.0.0.1 and names the visitor in
+/// the LAST `X-Forwarded-For` entry (earlier ones are whatever the visitor sent). From anywhere else it is not believed.
+fn visitor(peer: IpAddr, req: &Request) -> IpAddr {
+    if !peer.is_loopback() { return peer; }
+    req.headers().get_all("x-forwarded-for").iter().last().and_then(|v| v.to_str().ok())
+        .and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
+}
+
+async fn handle(tcp: TcpStream, peer: IpAddr, cfg: Arc<GatewayConfig>, limiter: Arc<Limiter>) -> Result<()> {
+    let mut ip = peer;
     let mut chosen: Option<Target> = None;
     let mut voice = false;
     let routes = cfg.routes.clone();
@@ -309,6 +318,7 @@ async fn handle(tcp: TcpStream, ip: IpAddr, cfg: Arc<GatewayConfig>, limiter: Ar
     let mut ws = tokio_tungstenite::accept_hdr_async_with_config(
         tcp,
         |req: &Request, mut resp: Response| -> std::result::Result<Response, ErrorResponse> {
+            ip = visitor(peer, req);
             let name = req.uri().path().strip_prefix("/ws/").unwrap_or("");
             if let Some(r) = routes.get(name) {
                 chosen = Some(Target::Server(r.clone()));

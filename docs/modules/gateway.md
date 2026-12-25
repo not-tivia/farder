@@ -77,7 +77,7 @@ each start).
 |---|---|
 | Route table | Only servers the host listed with `--route`; an unlisted name is refused (404) |
 | Certificate pin | A server whose certificate is not the pinned one never gets a frame through |
-| Per-address cap | `--max-per-ip` (default 8) simultaneous connections; a slot frees when one closes |
+| Per-address cap | `--max-per-ip` (default 8) simultaneous connections; behind a web server on the same machine the visitor is the last `X-Forwarded-For` entry (believed only from localhost); a slot frees when one closes |
 | Frame size | Browser frames over `max_frame` (1 MB) close the connection |
 | Text messages | Not part of the protocol; close the connection |
 | Connect time | Reaching the server or relay (handshake, relay hand-over, main stream) has 10 s (`connect_timeout`) |

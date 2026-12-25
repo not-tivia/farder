@@ -59,6 +59,14 @@ fn unwrap_device_key(identity_seed: &[u8; 32], blob: &[u8]) -> Result<[u8; 32], 
         .map_err(|_| "device key has the wrong length".to_string())
 }
 
+#[cfg(test)]
+pub fn wrap_for_test(identity_seed: &[u8; 32]) -> Vec<u8> { wrap_device_key(identity_seed, &[3; 32]).unwrap() }
+
+/// Does this wrapped device key belong to the account `identity_seed`? `None`: an old, unwrapped file does not say.
+pub fn belongs_to(identity_seed: &[u8; 32], blob: &[u8]) -> Option<bool> {
+    (blob.len() > 32).then(|| unwrap_device_key(identity_seed, blob).is_ok())
+}
+
 /// Load the per-install device signing key, generating + persisting one on first
 /// use, **wrapped at rest** under a key derived from the unlocked identity.
 ///

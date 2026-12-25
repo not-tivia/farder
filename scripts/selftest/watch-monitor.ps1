@@ -4,8 +4,12 @@
 # <DataRoot>\watch-monitor.log:
 #   SEEN <title>    a kind of window that was looked at (proves the check is not blind)
 #   WRONG <title>   that window was on the main monitor
+#   SCREENS         a screen went off or came on. Windows then moves the test windows itself, maybe onto the one screen
+#                   the person has left, so the test apps are ended at once and the run stops.
 #   FOCUS <title>   that window had the keyboard (a note: clicking it does this too)
-param([Parameter(Mandatory)][string]$DataRoot)
+# With -Which only (test-screen.ps1: the test screen is the only one on) there is no other screen to touch, so no WRONG;
+# instead the test apps are ended as soon as somebody uses the PC (also a SCREENS line).
+param([Parameter(Mandatory)][string]$DataRoot, [string]$Which = "second")
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type @"
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
@@ -13,6 +17,12 @@ public static class FarderWatch {
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [StructLayout(LayoutKind.Sequential)] public struct R { public int l, t, r, b; }
   [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+  [DllImport("user32.dll")] static extern int GetSystemMetrics(int i);
+  // How many screens there are, and the size of the main one.
+  public static string Screens() { return GetSystemMetrics(80) + " screens, main " + GetSystemMetrics(0) + "x" + GetSystemMetrics(1); }
+  [StructLayout(LayoutKind.Sequential)] struct L { public uint size, tick; }
+  [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref L l);
+  public static uint LastInput() { var l = new L(); l.size = 8; GetLastInputInfo(ref l); return l.tick; }
   [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc p, IntPtr l);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
@@ -42,14 +52,24 @@ public static class FarderWatch {
 "@
 [FarderWatch]::SetProcessDPIAware() | Out-Null
 $m = ([System.Windows.Forms.Screen]::AllScreens | Where-Object Primary | Select-Object -First 1).Bounds
+if ($Which -eq "only") { $m = New-Object System.Drawing.Rectangle(-99999, -99999, 0, 0) }
 $file = Join-Path $DataRoot "pids.txt"
 $log = Join-Path $DataRoot "watch-monitor.log"
 $told = @{}
-Add-Content $log "watching, main monitor $($m.X),$($m.Y) $($m.Width)x$($m.Height)"
+Add-Content $log "watching, screen: $Which, main monitor $($m.X),$($m.Y) $($m.Width)x$($m.Height)"
 Set-Content (Join-Path $DataRoot "watch-ready.txt") "ready"
 $began = Get-Date
+$screens = [FarderWatch]::Screens()
+$input0 = [FarderWatch]::LastInput()
 while ($true) {
     $ids = @(Get-Content $file -ErrorAction SilentlyContinue)
+    $now = [FarderWatch]::Screens()
+    if ($Which -eq "only" -and [FarderWatch]::LastInput() -ne $input0) { $now = "somebody is using the PC" }
+    if ($now -ne $screens) {
+        Add-Content $log "SCREENS were: $screens, now: $now"
+        if ($ids.Count) { & (Join-Path $PSScriptRoot "stop-pair.ps1") -DataRoot $DataRoot | Out-Null }
+        break
+    }
     if ($ids.Count -eq 0) {
         # Not started yet, or stopped.
         if ($told.Count -or ((Get-Date) - $began).TotalSeconds -gt 60) { break }

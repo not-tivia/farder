@@ -9,6 +9,7 @@
 // anything failed. Nothing here touches your real identity.
 import { chromium } from "playwright-core";
 import fs from "node:fs";
+import { createHmac } from "node:crypto";
 
 const PORT_A = Number(process.env.PORT_A || 9222);
 const PORT_B = Number(process.env.PORT_B || 9223);
@@ -300,6 +301,177 @@ async function dropped() {
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
+}
+
+// What an authenticator app shows for this key (RFC 6238), `ahead` steps of 30 s from now.
+function totp(secret, ahead = 0) {
+  const bits = [...secret].map((c) => "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567".indexOf(c).toString(2).padStart(5, "0")).join("");
+  const key = Buffer.from(bits.match(/.{8}/g).map((b) => parseInt(b, 2)));
+  const step = Buffer.alloc(8); step.writeBigUInt64BE(BigInt(Math.floor(Date.now() / 30000) + ahead));
+  const h = createHmac("sha1", key).update(step).digest(); const at = h[19] & 15;
+  return String((h.readUInt32BE(at) & 0x7fffffff) % 1000000).padStart(6, "0");
+}
+const invoke = (c, cmd, args) => c.page.evaluate(([n, a]) => window.__TAURI_INTERNALS__.invoke(n, a), [cmd, args ?? {}]);
+const refused = async (what, job) => { const e = await job().then(() => null, (e) => String(e.message || e)); if (!e) throw new Error(what + " was accepted"); return e; };
+
+// Account recovery, first half (run after `core`): B sets it up on A's server. `account-restore` is the second half,
+// on a B whose data folder was deleted.
+async function accountSetup() {
+  const stateFile = process.env.STATE || "selftest-state.json";
+  const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), p = B.page;
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${state.stamp}"]`).click();
+  }
+  const link = await makeInvite(A);
+  const page = p.locator(".account-recovery");
+  const pin = (n) => page.locator('input[aria-label="PIN entry"]').nth(n);
+  await check("B opens Settings > Account recovery; a wrong PIN shows nothing, the right one the 24 words", async () => {
+    await p.locator("[aria-label='Your settings']").first().click();
+    await p.getByText("Account recovery", { exact: true }).first().click();
+    await pin(0).fill("9999");
+    await page.getByText("That PIN is not right.").waitFor({ timeout: 60000 });
+    await pin(0).fill(PIN);
+    await page.locator(".recovery-words").waitFor({ timeout: 60000 });
+    const n = (await page.locator(".recovery-words").innerText()).trim().split(/\s+/).length;
+    if (n !== 24) throw new Error(`${n} words`);
+    await page.getByRole("button", { name: "Hide" }).click();
+  });
+  let words, secret, name;
+  await check("B sets up the authenticator app: six words, a square code, and a wrong code is refused", async () => {
+    await page.getByRole("button", { name: "Set up" }).click();
+    await pin(1).fill(PIN);
+    await page.locator(".recovery-words").waitFor({ timeout: 60000 });
+    words = (await page.locator(".recovery-words").innerText()).trim();
+    if (words.split(/\s+/).length !== 6) throw new Error("not six words: " + words);
+    await page.getByRole("button", { name: "I wrote them down" }).click();
+    secret = (await page.getByText("Type this key into the app").locator("span").innerText()).trim();
+    name = (await page.getByText("Your authenticator app also shows").locator("b").innerText()).trim();
+    await shot(p, "B-recovery-code");
+    const right = [-1, 0, 1, 2].map((n) => totp(secret, n));
+    await page.getByLabel("Code from your authenticator app").fill(["000000", "111111", "222222", "333333", "444444"].find((c) => !right.includes(c)));
+    await page.getByRole("button", { name: "Finish" }).click();
+    await page.getByText("that code is not right").waitFor({ timeout: 15000 });
+  });
+  await check("the right code turns it on", async () => {
+    await page.getByLabel("Code from your authenticator app").fill(totp(secret));
+    await page.getByRole("button", { name: "Finish" }).click();
+    await page.getByText("keeps a locked copy. Recovery name").waitFor({ timeout: 15000 });
+    await page.getByText(name).first().waitFor();
+    await shot(p, "B-recovery-on");
+    await p.keyboard.press("Escape");
+  });
+  await check("somebody with the code gets the locked copy once, cannot open it, and B is told at once", async () => {
+    await refused("a wrong name", () => invoke(A, "account_backup_fetch", { link, recoveryName: "AAAAABBBBB", code: totp(secret, 1) }));
+    const code = totp(secret, 1);
+    await invoke(A, "account_backup_fetch", { link, recoveryName: name, code });
+    await refused("the same code again", () => invoke(A, "account_backup_fetch", { link, recoveryName: name, code }));
+    const why = await refused("six other words", () => invoke(A, "account_backup_restore", { words: "abandon ability able about above absent", pin: PIN }));
+    if (!/do not open/.test(why)) throw new Error(why);
+    const banner = p.locator(".account-backup-banner");
+    await banner.getByText("Somebody used your authenticator code").waitFor({ timeout: 15000 });
+    await shot(p, "B-recovery-warning");
+    await banner.getByRole("button", { name: "I have read this" }).click();
+    await banner.waitFor({ state: "detached", timeout: 10000 });
+  });
+  const key = await invoke(B, "get_public_key");
+  const server = (await invoke(A, "get_saved_servers")).find((x) => x.name === `SelfTest ${state.stamp}`);
+  const members = (await invoke(A, "get_members", { serverId: server.id })).length;
+  fs.writeFileSync(stateFile, JSON.stringify({ ...state, recovery: { link, words, secret, name, key, members } }));
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
+// Second half: B is a new, empty computer (its data folder is gone). A's server must be running.
+async function accountRestore() {
+  const { stamp, recovery: r } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), p = B.page;
+  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(A);
+  await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+  await check("B on a new computer gets its locked copy with the link, the name and a code", async () => {
+    await p.getByRole("button", { name: "Restore with my authenticator app" }).click({ timeout: 30000 });
+    await p.getByLabel("Link to the server").fill(r.link);
+    await p.getByLabel("Recovery name").fill(r.name.toLowerCase());
+    await p.getByLabel("Code from your authenticator app").fill(totp(r.secret, 1));
+    const boxes = await Promise.all(["Link to the server", "Recovery name", "Code from your authenticator app"].map((l) => p.getByLabel(l).boundingBox()));
+    if (!(boxes[0].y + boxes[0].height <= boxes[1].y && boxes[1].y + boxes[1].height <= boxes[2].y)) throw new Error("the fields are not under each other: " + JSON.stringify(boxes));
+    await shot(p, "B-restore-1");
+    await p.getByRole("button", { name: "Next" }).click();
+    await p.getByLabel("Recovery words").waitFor({ timeout: 25000 });
+  });
+  await check("a mistyped word is named and needs no new code; the right six words open the same account", async () => {
+    const w = r.words.split(/\s+/);
+    const pin = p.locator('input[aria-label="PIN entry"]');
+    await p.getByLabel("Recovery words").fill([...w.slice(0, 5), "farderr"].join(" "));
+    await pin.fill("4321");
+    await p.getByText('"farderr" is not one of the recovery words').waitFor({ timeout: 15000 });
+    await shot(p, "B-restore-2");
+    await p.getByLabel("Recovery words").fill(w.join("  ").toUpperCase());
+    await pin.fill("4321");
+    await p.getByPlaceholder("Display name").waitFor({ timeout: 90000 });
+    const key = await invoke(B, "get_public_key");
+    if (key !== r.key) throw new Error(`another account: ${key} instead of ${r.key}`);
+  });
+  await check("B is the same member on the server again, reads its history and chats", async () => {
+    await p.getByPlaceholder("Display name").fill("Bee");
+    await p.getByRole("button", { name: "Continue" }).click();
+    await joinWithLink(B, r.link);
+    await p.locator(".channel-item", { hasText: "general" }).first().click();
+    await sendText(B, "back again " + stamp);
+    await seesText(A, "back again " + stamp);
+    const server = (await invoke(A, "get_saved_servers")).find((x) => x.name === `SelfTest ${stamp}`);
+    const members = await invoke(A, "get_members", { serverId: server.id });
+    if (members.length !== r.members) throw new Error(`${members.length} members instead of ${r.members}`);
+  });
+  await check("B is not warned about its own restore, and turning it off makes the server forget the copy", async () => {
+    await p.locator("[aria-label='Your settings']").first().click();
+    await p.getByText("Account recovery", { exact: true }).first().click();
+    const page = p.locator(".account-recovery");
+    await page.getByText("Last used to get the account back").waitFor({ timeout: 15000 });
+    if (await p.getByText("Somebody used your authenticator code").count()) throw new Error("B is warned about itself");
+    await page.getByRole("button", { name: "Turn off" }).click();
+    await page.locator('input[aria-label="PIN entry"]').nth(1).fill("4321");
+    await page.getByRole("button", { name: "Set up" }).waitFor({ timeout: 60000 });
+    await refused("a code after turning it off", () => invoke(A, "account_backup_fetch", { link: r.link, recoveryName: r.name, code: totp(r.secret, 1) }));
+    await shot(p, "B-restored");
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
+// Browser links (run after `core`): A's server is on the default relay, so a session's browser link is there without
+// anybody typing a web name. (Opening one in a browser: guest-voice.sh.)
+async function webLink() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), p = A.page;
+  if (await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await p.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+  p.on("dialog", (d) => { void d.accept(); });
+  const sname = `Web ${stamp}`;
+  await check("a session on a relayed server shows a browser link by itself, and asks for no web name", async () => {
+    await p.getByTitle("Create Invite").click();
+    await p.getByText(/^Start a session/).click();
+    await p.locator('input[aria-label="Session name"]').fill(sname);
+    await p.getByText("only when I end it").click();
+    await p.getByRole("button", { name: "Start session" }).click();
+    const box = p.locator('input[aria-label="Browser session link"]');
+    await box.waitFor({ timeout: 20000 });
+    await box.scrollIntoViewIfNeeded();
+    await shot(p, "A-browser-link");
+    const link = await box.inputValue();
+    if (!/^https:\/\/farder\.xyz\/[0-9a-f]{64}\/t#.+/.test(link)) throw new Error("not a relay browser link: " + link);
+    if (await p.getByLabel("Session web name").count()) throw new Error("it still asks for a web name");
+    return link.slice(0, 40) + "...";
+  });
+  await check("the session's channel offers the same link, and the session can be ended", async () => {
+    for (let i = 0; i < 3 && (await p.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await p.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
+    await p.locator(".channel-item", { hasText: sname }).first().click();
+    await p.getByRole("button", { name: "Copy browser link" }).waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: "End session" }).click();
+    await p.locator(".channel-item", { hasText: sname }).first().waitFor({ state: "detached", timeout: 20000 });
+  });
+  await A.browser.close().catch(() => {});
 }
 
 // Threads (run after `core`): a thread opened again must read top to bottom like any conversation, and must show a
@@ -2805,6 +2977,8 @@ async function sound() {
     await B.page.locator(".settings-nav-item", { hasText: "Sound" }).click();
     const box = B.page.locator(".settings-panel input[type=checkbox]").first();
     await box.waitFor({ timeout: 10000 });
+    // It shows "off" and is locked until the saved setting is read; a look before that would turn a ceiling off again.
+    await B.page.locator(".settings-panel input[type=checkbox]:enabled").first().waitFor({ timeout: 10000 });
     if (!(await box.isChecked())) await box.check();
     await B.page.locator('input[aria-label="Max loudness in decibels"]').fill(String(db));
     await new Promise((r) => setTimeout(r, 800)); // saved after 200 ms of quiet
@@ -3525,7 +3699,10 @@ try {
   else if (scenario === "livegap") await livegap();
   else if (scenario === "dropped") await dropped();
   else if (scenario === "threads") await threads();
+  else if (scenario === "account-setup") await accountSetup();
+  else if (scenario === "account-restore") await accountRestore();
   else if (scenario === "report") await report();
+  else if (scenario === "web-link") await webLink();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();

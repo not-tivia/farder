@@ -90,7 +90,8 @@ in-band FEC; DTX off because the page gates itself) -> `VoiceSender.seal` -> tag
 the clock. If the socket has more than 8 KB waiting (`bufferedAmount`) or the encoder is more than 5 frames behind, the frame is dropped (`skip()`), never queued.
 
 **Receiving:** `voice-core.js` `JitterBuffer` per person: orders by `seq`, plays after ~60 ms (3 frames), a missing frame is silence, a frame older than the slot already
-played is dropped and never played late, and each late frame raises the wait by one frame up to 200 ms. If more than 200 ms is waiting (the sender's clock runs fast) it
+played is dropped and never played late, and after a late frame the next slot waits 20 ms, so a line that gets
+slower (or a sender whose clock is slow) is followed instead of going silent for good. If more than 200 ms is waiting (the sender's clock runs fast) it
 skips ahead to 60 ms, so the delay cannot grow in a long call. The clock is the AUDIO clock: the `farder-playback` worklet says "tick" every 20 ms of sound played (a background
 tab's timers are slowed down, the audio clock is not); on each tick every person's buffer yields one slot, which goes through that person's own `AudioDecoder` and into
 the worklet, which mixes. Silence between frames costs nothing.
@@ -142,8 +143,11 @@ works (1 hour to 7 days) and the web name (what the host called the server on th
 The page's own files are linked by absolute path (`/guest/guest.js`, `/guest/guest.css`): it is served at `/<name>/t`, where
 relative links would point into `/<name>/`.
 
+**Web name:** a server on the default relay needs none: its name is its relay id (64 hex characters, `get_auto_web_name`), which the
+gateway reaches with `--relay`. For any other server the host puts it on a gateway with `--route` and the person types the name.
+
 **Sessions:** after starting a session, the dialog shows a browser link next to the app link, and the session's banner can copy it
-again. The person types the web name; it is remembered per server on that computer (`lib/invite.ts`). The app cannot know whether
+again. Without an automatic name the person types the web name; it is remembered per server on that computer (`lib/invite.ts`). The app cannot know whether
 the host really has the server on a gateway, so it says so next to the link. Verified by `ubuntu-suite.sh guestlink` (scenario
 `session-web`: link made in the app, opened in Edge, chat both ways, ended).
 
