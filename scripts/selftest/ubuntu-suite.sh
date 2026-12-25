@@ -31,9 +31,17 @@ winrun() { # winrun <scenario>   (UBU_* come from the environment)
   powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-ubuntu'; \$env:STATE='$DATA\\state.json'; \$env:RESULTS='$DATA\\r.json'; \$env:UBU_ADDR='${UBU_ADDR:-}'; \$env:UBU_TOKEN='${UBU_TOKEN:-}'; \$env:UBU_LINK='${UBU_LINK:-}'; \$env:UBU_NAME='${UBU_NAME:-}'; \$env:GUEST_PHASE='${GUEST_PHASE:-make}'; \$env:GUEST_ROUTE='${GUEST_ROUTE:-ubuntu}'; \$env:GUEST_LINK_OUT='${GUEST_LINK_OUT:-}'; \$env:RESET_PASS='${RESET_PASS:-1}'; \$env:FAILOVER_PHASE='${FAILOVER_PHASE:-}'; \$env:FAILOVER_ADDR='${FAILOVER_ADDR:-}'; \$env:REPLICA_KEY='${REPLICA_KEY:-}'; \$env:INVITE_OUT='${INVITE_OUT:-}'; \$env:E2EE_WORD='${E2EE_WORD:-}'; \$env:KEEP_CHANNEL='${KEEP_CHANNEL:-}'; \$env:MENU_TRACE='${MENU_TRACE:-}'; node scripts\\selftest\\driver.mjs $1 2>&1" | cut -c1-300
 }
 fresh_pair() {
+  [ -n "${PAIR_STARTED:-}" ] && monitor_check; PAIR_STARTED=1   # before -Fresh wipes the log
   $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null
   $PS "$WIN_PATH\\scripts\\selftest\\start-pair.ps1" -Fresh >/dev/null 2>&1
   UBU_ADDR= UBU_TOKEN= UBU_LINK= UBU_NAME= winrun core | grep -E "^FAIL|passed,"
+}
+# Prints a FAIL for every test window that touched the main monitor (see watch-monitor.ps1).
+WATCH_LOG="$(wslpath "$DATA")/watch-monitor.log"
+monitor_check() {
+  [ -f "$WATCH_LOG" ] || { echo "FAIL  monitor watcher left no log"; return; }
+  tr -d '\r' < "$WATCH_LOG" | grep "^WRONG" | sed 's/^/FAIL  /' || true
+  tr -d '\r' < "$WATCH_LOG" | grep -q "^WRONG" || echo "PASS  no test window touched the main monitor"
 }
 wait_for() { for _ in $(seq 1 90); do grep -q "$2" "$1" 2>/dev/null && return 0; sleep 1; done; return 1; }
 token_of() { grep -o "token instead: [0-9a-f]*" "$1" | awk '{print $3}'; }
@@ -371,4 +379,5 @@ case "${1:-all}" in
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1
+[ -n "${PAIR_STARTED:-}" ] && monitor_check
 echo FINISHED

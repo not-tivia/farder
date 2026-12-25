@@ -1,0 +1,102 @@
+//! Keeps the self-test's windows off the main monitor.
+//!
+//! The self-test runs on a PC somebody is using. With `FARDER_TEST_MONITOR=second`
+//! (set only by `scripts/selftest/start-pair.ps1`) every window this app opens goes
+//! to the monitor that is not the main one, and none of them takes the keyboard.
+//! Without it nothing here does anything: the pop-up and the strip use the main
+//! monitor and windows come forward as usual.
+
+use tauri::{AppHandle, Runtime};
+
+pub const ENV: &str = "FARDER_TEST_MONITOR";
+
+fn wants_second(value: Option<&str>) -> bool {
+    value == Some("second")
+}
+
+/// Is this app running under the self-test, on the second monitor?
+pub fn on() -> bool {
+    wants_second(std::env::var(ENV).ok().as_deref())
+}
+
+/// Which monitor (by its top-left corner) is the second one: the first that is not
+/// the primary, the same rule as `place-pair.ps1`. Pure so it can be tested.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn second_of(all: &[(i32, i32)], primary: Option<(i32, i32)>) -> Option<usize> {
+    let primary = primary?;
+    all.iter().position(|m| *m != primary)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn second_monitor<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Monitor> {
+    let corner = |m: &tauri::Monitor| (m.position().x, m.position().y);
+    let mut all = app.available_monitors().ok()?;
+    let primary = app.primary_monitor().ok()?;
+    let i = second_of(&all.iter().map(corner).collect::<Vec<_>>(), primary.as_ref().map(corner))?;
+    Some(all.swap_remove(i))
+}
+
+/// The monitor the pop-up and the edge strip belong on: the main one, except in the
+/// self-test.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn overlay_monitor<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::Monitor, String> {
+    if on() {
+        return second_monitor(app).ok_or_else(|| "self-test: no second monitor".to_string());
+    }
+    app.primary_monitor()
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "no primary monitor".to_string())
+}
+
+/// Give a window the keyboard, except in the self-test.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn focus<R: Runtime>(win: &tauri::WebviewWindow<R>) -> Result<(), String> {
+    if on() {
+        return Ok(());
+    }
+    win.set_focus().map_err(|e| e.to_string())
+}
+
+/// Called for EVERY window the app creates, also ones the page opens itself, so a
+/// new kind of window is covered without anyone remembering to.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+    use tauri::Manager;
+    tauri::plugin::Builder::new("test-window")
+        .on_window_ready(|win| {
+            if !on() {
+                return;
+            }
+            let _ = win.set_focusable(false);
+            match second_monitor(win.app_handle()) {
+                Some(m) => {
+                    let area = m.work_area();
+                    let _ = win.set_position(tauri::PhysicalPosition::new(area.position.x + 40, area.position.y + 40));
+                }
+                None => eprintln!("[test-window] no second monitor for {}", win.label()),
+            }
+        })
+        .build()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_switch_turns_it_on() {
+        assert!(wants_second(Some("second")));
+        assert!(!wants_second(None), "a normal run is never affected");
+        assert!(!wants_second(Some("")));
+        assert!(!wants_second(Some("primary")));
+    }
+
+    #[test]
+    fn the_second_monitor_is_the_one_that_is_not_primary() {
+        // Windows may list either one first, and it may sit to the left.
+        assert_eq!(second_of(&[(5120, 0), (0, 0)], Some((0, 0))), Some(0));
+        assert_eq!(second_of(&[(0, 0), (-2560, 0)], Some((0, 0))), Some(1));
+        assert_eq!(second_of(&[(0, 0)], Some((0, 0))), None, "one monitor: never fall back to the main one");
+        assert_eq!(second_of(&[(0, 0), (5120, 0)], None), None, "unknown primary: do not guess");
+    }
+}

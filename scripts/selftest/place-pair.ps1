@@ -32,7 +32,7 @@ $pids = @(Get-Content $f)
 $screens = [System.Windows.Forms.Screen]::AllScreens
 $target = if ($Monitor -eq "primary") { $screens | Where-Object Primary | Select-Object -First 1 }
           else { $screens | Where-Object { -not $_.Primary } | Select-Object -First 1 }
-if (-not $target) { $target = $screens[0]; Write-Host "only one monitor found; using it" }
+if (-not $target) { throw "no second monitor: the self-test never runs on the main one (use -Monitor primary to allow it)" }
 $b = $target.WorkingArea
 $half = [int]($b.Width / 2)
 for ($i = 0; $i -lt $pids.Count; $i++) {
@@ -42,8 +42,8 @@ for ($i = 0; $i -lt $pids.Count; $i++) {
         if (-not $h) { Start-Sleep -Milliseconds 500 }
     }
     if (-not $h) { Write-Host "no visible window for pid $($pids[$i])"; continue }
-    [FarderWin]::ShowWindow($h, 9) | Out-Null   # restore if maximised/minimised
-    # SWP_NOZORDER 0x4 | SWP_SHOWWINDOW 0x40
-    [FarderWin]::SetWindowPos($h, [IntPtr]::Zero, $b.X + $i * $half, $b.Y, $half, $b.Height, 0x44) | Out-Null
+    [FarderWin]::ShowWindow($h, 4) | Out-Null   # restore if maximised/minimised, without taking the keyboard
+    # SWP_NOZORDER 0x4 | SWP_NOACTIVATE 0x10 | SWP_SHOWWINDOW 0x40
+    [FarderWin]::SetWindowPos($h, [IntPtr]::Zero, $b.X + $i * $half, $b.Y, $half, $b.Height, 0x54) | Out-Null
 }
 Write-Host "windows placed on monitor $($target.DeviceName) at x=$($b.X)"

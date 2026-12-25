@@ -22,6 +22,21 @@ $ErrorActionPreference = "Stop"
 if (-not (Test-Path $Exe)) { throw "Cannot find $Exe - run build-windows.ps1 first." }
 if ($Fresh -and (Test-Path $DataRoot)) { Remove-Item -Recurse -Force $DataRoot }
 New-Item -ItemType Directory -Force -Path $DataRoot | Out-Null
+$env:FARDER_TEST_MONITOR = ""
+if ($Monitor -eq "second") {
+    Add-Type -AssemblyName System.Windows.Forms
+    if (-not ([System.Windows.Forms.Screen]::AllScreens | Where-Object { -not $_.Primary })) {
+        throw "no second monitor: the self-test never runs on the main one (use -Monitor primary to allow it)"
+    }
+    # The app itself then opens every window there and never takes the keyboard (test_window.rs) ...
+    $env:FARDER_TEST_MONITOR = "second"
+    # ... and this checks that it really does, from before the first window until stop-pair.ps1.
+    $ready = Join-Path $DataRoot "watch-ready.txt"
+    Remove-Item $ready, (Join-Path $DataRoot "pids.txt") -ErrorAction SilentlyContinue
+    Start-Process powershell.exe -WindowStyle Hidden -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'watch-monitor.ps1')`" -DataRoot `"$DataRoot`""
+    for ($t = 0; $t -lt 60 -and -not (Test-Path $ready); $t++) { Start-Sleep -Milliseconds 250 }
+    if (-not (Test-Path $ready)) { throw "the monitor watcher did not start" }
+}
 $pids = @()
 foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $name = $who[0]; $port = $who[1]
@@ -41,9 +56,9 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
         $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
     }
     $pids += $p.Id
+    $pids | Set-Content (Join-Path $DataRoot "pids.txt")   # at once: the watcher follows this file
     Write-Host "identity $name : pid $($p.Id), data $dir, debug port $port"
 }
-$pids | Set-Content (Join-Path $DataRoot "pids.txt")
 
 # Put the two windows side by side on the chosen monitor (see place-pair.ps1).
 # The app puts itself at its default spot while it finishes starting, so move

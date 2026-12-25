@@ -60,6 +60,7 @@ mod screenshare;
 mod video_encoder;
 mod voice;
 mod voice_bridge;
+mod test_window;
 mod window_behavior;
 
 use state::AppState;
@@ -102,6 +103,8 @@ pub fn run() {
         .manage(Arc::new(AppState::new()))
         .manage(server_manager::ServerProcesses::new())
         .plugin(tauri_plugin_shell::init())
+        // Self-test only: keeps every window on the second monitor (test_window.rs).
+        .plugin(test_window::plugin())
         // Closing the main window hides it to the tray (or quits, per the setting);
         // see window_behavior.rs.
         .on_window_event(|window, event| {
