@@ -33,6 +33,7 @@ The rules are the pure functions `channels`, `may_download` and `may_install_at_
   farder.xyz can at worst withhold updates, or offer a genuine newer release (an optional one as a pushed one).
 - farder.xyz sees the address of a computer that asks, and nothing else: no version, name or id is in the address.
   GitHub is never asked.
+- A list that is missing or cannot be read does not hide the other one; Check now reports the error only when it found nothing.
 - A copy that was not installed (no `uninstall.exe` beside it), and every development build, never asks or installs.
 
 ## Gotchas

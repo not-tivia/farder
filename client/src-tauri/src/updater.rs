@@ -192,8 +192,14 @@ mod desktop {
     pub async fn check(app: &AppHandle, asked: bool) -> Result<(), String> {
         let updates = app.state::<Updates>();
         let _one = updates.busy.lock().await;
+        // One list that cannot be read must not hide what the other one offers.
+        let (mut failed, mut any) = (None, false);
         for &channel in channels(mode(), asked) {
-            let new = look(app, channel).await?;
+            let new = match look(app, channel).await {
+                Ok(n) => n,
+                Err(e) => { failed.get_or_insert(e); continue; } // what was found before stays
+            };
+            any |= new.is_some();
             let mut found = updates.found.lock().unwrap();
             let same = |f: &Found| f.channel == channel && new.as_ref().is_some_and(|n| n.update.version == f.update.version && n.update.signature == f.update.signature);
             if found.iter().any(same) { continue; } // keep what is already downloaded
@@ -203,7 +209,10 @@ mod desktop {
         tell(app);
         let next = updates.found.lock().unwrap().iter().find(|f| may_download(mode(), f.channel) && f.bytes.is_none()).map(|f| f.update.clone());
         if let Some(update) = next { fetch(app, &update).await?; }
-        Ok(())
+        match failed {
+            Some(e) if !any => Err(e),
+            _ => Ok(()),
+        }
     }
 
     /// Download and check the signature; nothing is installed. The caller holds `busy`.

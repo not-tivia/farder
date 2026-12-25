@@ -21,7 +21,12 @@ let failed = 0;
 
 async function check(name, fn) {
   try { const d = await fn(); console.log(`PASS ${name}${d ? "  -- " + d : ""}`); }
-  catch (e) { failed++; console.log(`FAIL ${name}  -- ${String(e.message || e).split("\n")[0]}`); }
+  catch (e) {
+    failed++; console.log(`FAIL ${name}  -- ${String(e.message || e).split("\n")[0]}`);
+    // An app left open would make the next checks fail too: they would look at the old one.
+    for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
+    await browser?.close().catch(() => {});
+  }
 }
 function expect(ok, what) { if (!ok) throw new Error(what); }
 async function until(what, ms, fn) {

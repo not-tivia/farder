@@ -1,7 +1,7 @@
 # Builds two versions of a TEST Farder (its own name, key, address and data folder) and runs update-test.mjs on them.
-#   .\scripts\selftest\update-test.ps1 [-Root <folder>] [-SkipBuild] [-UnsignedVersion]
+#   .\scripts\selftest\update-test.ps1 [-Root <folder>] [-SkipBuild | -BuildOnly] [-UnsignedVersion]
 # -UnsignedVersion builds them WITHOUT requireSignedVersion, to prove the "dressed up" check notices.
-param([string]$Root = (Join-Path $env:USERPROFILE "farder-update-test"), [switch]$SkipBuild, [switch]$UnsignedVersion)
+param([string]$Root = (Join-Path $env:USERPROFILE "farder-update-test"), [switch]$SkipBuild, [switch]$BuildOnly, [switch]$UnsignedVersion)
 $ErrorActionPreference = "Stop"
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $tauri = Join-Path $repo "client\node_modules\.bin\tauri.cmd"
@@ -24,6 +24,7 @@ if (-not $SkipBuild) {
     cmd /c "`"$tauri`" signer sign -f `"$Root\wrong.key`" -p test --app-version 0.2.0 `"$new`" 2>&1" | Out-Null
     Move-Item -Force "$new.sig" "$Root\wrong-key.sig"; Move-Item -Force "$new.keep" "$new.sig"
 }
+if ($BuildOnly) { exit 0 }
 foreach ($d in "data", "webview") { if (Test-Path "$Root\$d") { Remove-Item -Recurse -Force "$Root\$d" } }
 node (Join-Path $PSScriptRoot "update-test.mjs") $Root
 exit $LASTEXITCODE
