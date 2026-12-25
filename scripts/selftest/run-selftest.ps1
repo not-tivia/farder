@@ -14,7 +14,7 @@ $bad = 0
 function Assert-Screens {
     $l = Join-Path $DataRoot "watch-monitor.log"
     $gone = if (Test-Path $l) { Select-String -Path $l -Pattern "^SCREENS" | Select-Object -First 1 }
-    if ($gone) { & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null; Write-Host "SELF-TEST STOPPED: a screen went off or came on ($($gone.Line)). Run it again with both screens on."; exit 2 }
+    if ($gone) { & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null; Write-Host "SELF-TEST STOPPED: $($gone.Line). Run it again."; exit 2 }
 }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 Remove-Item (Join-Path $DataRoot "watch-monitor.log") -ErrorAction SilentlyContinue
@@ -58,6 +58,7 @@ if (-not (Test-Path $log)) { Write-Host "FAIL  monitor watcher left no log"; $ba
 else {
     $wrong = @(Select-String -Path $log -Pattern "^WRONG")
     if ($wrong) { $wrong | ForEach-Object { Write-Host "FAIL  $($_.Line)" }; $bad++ }
+    elseif (Select-String -Path $log -Pattern "^watching, screen: only") { Write-Host "NOTE  only the test screen was on: staying off the main monitor was not checked" }
     else { Write-Host "PASS  no test window touched the main monitor" }
     Select-String -Path $log -Pattern "^(FOCUS|SEEN)" | ForEach-Object { Write-Host "      $($_.Line)" }
 }

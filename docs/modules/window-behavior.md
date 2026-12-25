@@ -62,7 +62,10 @@ the app behaves as described above.
   opens a black console window on the main monitor.
 - `overlay_monitor(app)`: the monitor for the pop-up and the edge strip (the main one in a normal run).
 - `focus(win)`: `set_focus`, skipped in the self-test.
-- With only one monitor `start-pair.ps1` refuses to run (use `-Monitor primary` to allow it).
+- With only one monitor on, `test-screen.ps1` refuses, unless `FARDER_TEST_SCREEN` names that monitor's model (say
+  `VG27A`: the one set aside for tests while the other is off) and nobody has used the PC for ten minutes. The apps then
+  run with `FARDER_TEST_MONITOR=only`, and end as soon as somebody touches the mouse or keyboard. `-Monitor primary`
+  allows the main one outright.
 - Proof: `watch-monitor.ps1` looks at every window of both apps ten times a second for the whole run. `run-selftest.ps1`
   and `ubuntu-suite.sh` fail if one touched the main monitor.
 - What this gives up: the self-test sees the pop-up and the strip at the second monitor's scale, not the main one's, and

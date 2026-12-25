@@ -65,7 +65,7 @@ function install(v) {
 }
 let browser;
 async function start(mode) {
-  expect(secondMonitor(), "the second monitor went away");
+  expect(screenFree(), "no screen is free for tests any more");
   if (mode) {
     fs.mkdirSync(DATA, { recursive: true });
     const f = path.join(DATA, "settings.json");
@@ -93,9 +93,9 @@ const settle = (v) => until(`version ${v} on disk`, 90000, () => installed().sta
 
 // ---- the checks ----
 expect(!fs.existsSync(APP), `${APP} exists already; remove it first`);
-// The test build puts its windows on the second monitor (test_window.rs). Without one they would land on the main one.
-const secondMonitor = () => ps("Add-Type -AssemblyName System.Windows.Forms; @([System.Windows.Forms.Screen]::AllScreens | ? { -not $_.Primary }).Count") !== "0";
-expect(secondMonitor(), "no second monitor: this test never opens a window on the main one");
+// The test build puts its windows on the second monitor (test_window.rs). test-screen.ps1 says whether that is possible.
+const screenFree = () => /^(second|only)$/.test(ps(`& '${path.join(import.meta.dirname, "test-screen.ps1")}'`));
+expect(screenFree(), "no screen is free for tests: this test never opens a window on the main one");
 const before = realData();
 let page;
 await check("the installer installs without a window, and the app starts", async () => { install(OLD); page = await start("off"); const s = await call(page, "get_update_status"); expect(s.current === OLD && s.unavailable === null, JSON.stringify(s)); });
