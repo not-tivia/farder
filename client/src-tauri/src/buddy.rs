@@ -81,7 +81,9 @@ pub fn open_buddy_window(app: &AppHandle) -> Result<(), String> {
         .inner_size(BUDDY_W, BUDDY_H)
         .min_inner_size(190.0, 220.0)
         .resizable(true)
-        .visible(!crate::test_window::on()) // the self-test moves it first
+        // The self-test moves it first, then shows it without giving it the keyboard.
+        .visible(!crate::test_window::on())
+        .focused(!crate::test_window::on())
         .on_page_load(|w, p| eprintln!("[buddy] {} page {:?}: {}", w.label(), p.event(), p.url()))
         .build()
         .map_err(|e| e.to_string())?;
@@ -142,7 +144,9 @@ pub async fn chat_open(app: AppHandle, server_id: String, channel_id: u64, title
         .inner_size(CHAT_W, CHAT_H)
         .min_inner_size(240.0, 200.0)
         .resizable(true)
-        .visible(!crate::test_window::on()) // the self-test moves it first
+        // The self-test moves it first, then shows it without giving it the keyboard.
+        .visible(!crate::test_window::on())
+        .focused(!crate::test_window::on())
         .on_page_load(|w, p| eprintln!("[chat] {} page {:?}: {}", w.label(), p.event(), p.url()))
         .build()
         .map_err(|e| e.to_string())?;

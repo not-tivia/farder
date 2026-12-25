@@ -57,6 +57,17 @@ pub fn focus<R: Runtime>(win: &tauri::WebviewWindow<R>) -> Result<(), String> {
     win.set_focus().map_err(|e| e.to_string())
 }
 
+/// The windows listed in `tauri.conf.json` (the main one) must be CREATED unfocused: on Windows that is the only
+/// thing that makes the first `show()` leave the keyboard where it is; making them unfocusable afterwards does not.
+pub fn quiet<R: Runtime>(mut context: tauri::Context<R>) -> tauri::Context<R> {
+    if on() {
+        for w in &mut context.config_mut().app.windows {
+            w.focus = false;
+        }
+    }
+    context
+}
+
 /// Called for EVERY window the app creates, also ones the page opens itself, so a
 /// new kind of window is covered without anyone remembering to.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

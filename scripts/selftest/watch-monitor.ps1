@@ -19,6 +19,7 @@ public static class FarderWatch {
   [DllImport("user32.dll")] static extern bool IsIconic(IntPtr h);
   [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out R r);
   [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   // "kind|title|rect" for each visible window of these processes.
   public static List<string> Look(uint[] pids, int l, int t, int r, int b) {
@@ -26,6 +27,8 @@ public static class FarderWatch {
     EnumWindows((h, _) => {
       uint p; GetWindowThreadProcessId(h, out p);
       R w; if (Array.IndexOf(pids, p) < 0 || !IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out w) || w.r - w.l < 2 || w.b - w.t < 2) return true;
+      // The window framework's own helper: created see-through and click-through at 0,0, nobody can see it.
+      var c = new StringBuilder(200); GetClassName(h, c, 200); if (c.ToString() == "Tao Thread Event Target") return true;
       var s = new StringBuilder(200); GetWindowText(h, s, 200);
       string at = "|" + s + "|" + w.l + "," + w.t + " " + (w.r - w.l) + "x" + (w.b - w.t);
       o.Add("SEEN" + at);

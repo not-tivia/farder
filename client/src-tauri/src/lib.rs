@@ -489,7 +489,7 @@ pub fn run() {
             commands::list_my_reminders,
             commands::cancel_reminder,
         ])
-        .build(tauri::generate_context!())
+        .build(test_window::quiet(tauri::generate_context!()))
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             // Kill all locally-spawned farder-server children when the app exits,

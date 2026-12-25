@@ -37,6 +37,23 @@ if ($Monitor -eq "second") {
     for ($t = 0; $t -lt 60 -and -not (Test-Path $ready); $t++) { Start-Sleep -Milliseconds 250 }
     if (-not (Test-Path $ready)) { throw "the monitor watcher did not start" }
 }
+# The test build is a console program: started the usual way it also opens a black console window, on the main
+# monitor and with the keyboard. CREATE_NO_WINDOW (0x08000000) starts it without one. Nothing is inherited, so a
+# launcher started from WSL can return while the apps run.
+Add-Type @"
+using System; using System.ComponentModel; using System.Runtime.InteropServices;
+public static class FarderStart {
+  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] struct SI { public int cb; public string r, desktop, title; public int x, y, w, h, cw, ch, fill, flags; public short show, cb2; public IntPtr r2, i, o, e; }
+  [StructLayout(LayoutKind.Sequential)] struct PI { public IntPtr p, t; public int pid, tid; }
+  [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool CreateProcess(string app, string cmd, IntPtr a, IntPtr b, bool inherit, uint flags, IntPtr env, string dir, ref SI si, out PI pi);
+  [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+  public static int Run(string exe, string dir) {
+    var si = new SI(); si.cb = Marshal.SizeOf(typeof(SI)); PI pi;
+    if (!CreateProcess(exe, null, IntPtr.Zero, IntPtr.Zero, false, 0x08000000, IntPtr.Zero, dir, ref si, out pi)) throw new Win32Exception();
+    CloseHandle(pi.p); CloseHandle(pi.t); return pi.pid;
+  }
+}
+"@
 $pids = @()
 foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $name = $who[0]; $port = $who[1]
@@ -51,13 +68,13 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     # Off by default: a redirected child keeps the launcher's handles, so a launcher started from WSL never
     # returns while the windows are open (it hung ubuntu-suite.sh for 48 minutes on 2026-11-29).
     if ($Logs) {
-        $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru -RedirectStandardError (Join-Path $dir "app-stderr.log") -RedirectStandardOutput (Join-Path $dir "app-stdout.log")
+        $id = (Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru -NoNewWindow -RedirectStandardError (Join-Path $dir "app-stderr.log") -RedirectStandardOutput (Join-Path $dir "app-stdout.log")).Id
     } else {
-        $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path $Exe) -PassThru
+        $id = [FarderStart]::Run($Exe, (Split-Path $Exe))
     }
-    $pids += $p.Id
+    $pids += $id
     $pids | Set-Content (Join-Path $DataRoot "pids.txt")   # at once: the watcher follows this file
-    Write-Host "identity $name : pid $($p.Id), data $dir, debug port $port"
+    Write-Host "identity $name : pid $id, data $dir, debug port $port"
 }
 
 # Put the two windows side by side on the chosen monitor (see place-pair.ps1).
