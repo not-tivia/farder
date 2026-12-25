@@ -1,0 +1,67 @@
+import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import * as api from "../lib/tauri-bridge";
+import { useAccounts } from "../lib/accounts";
+import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
+import { ConfirmDialog } from "./ConfirmDialog";
+
+/** The menu on your own name: profile and status, switch accounts, log out. */
+export default function AccountMenu({ position, onProfile, onClose }: {
+  position: { x: number; y: number };
+  /** null when no server is open, so there is no profile to show. */
+  onProfile: (() => void) | null;
+  onClose: () => void;
+}) {
+  const all = useAccounts();
+  const ref = useRef<HTMLDivElement>(null);
+  const [listing, setListing] = useState(false);
+  const [ask, setAsk] = useState<{ id: string | null; out: boolean } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const style = useClickAnchoredPosition(ref, position);
+
+  useEffect(() => {
+    if (ask) return;
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("mousedown", away);
+    document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+  }, [ask, onClose]);
+
+  function go(id: string | null) {
+    setBusy(true); setError(null);
+    api.switchAccount(id).catch((e) => { setError(String(e)); setBusy(false); setAsk((a) => a ?? { id, out: false }); });
+  }
+  /** Servers hosted here stop with the account, which other people notice: say so first. */
+  const start = (id: string | null, out = false) => { if (all?.hosting) setAsk({ id, out }); else go(id); };
+  const current = all?.accounts.find((a) => a.current);
+
+  if (ask) return createPortal(
+    <ConfirmDialog
+      title={ask.out ? "Log out?" : "Switch accounts?"}
+      consequence={all?.hosting
+        ? "This account hosts a server on this computer. It goes offline for everybody until you open this account again. Farder closes and opens again."
+        : "Farder closes and opens again."}
+      confirmLabel={ask.out ? "Log out" : "Switch"} busy={busy} error={error} onCancel={onClose} onConfirm={() => go(ask.id)}
+    />, document.body);
+
+  return createPortal(
+    <div ref={ref} className="context-menu account-menu" role="menu" aria-label="Your account" style={style}>
+      {onProfile && <div className="context-menu-item" role="menuitem" onClick={onProfile}>Profile and status</div>}
+      <div className="context-menu-item" role="menuitem" aria-expanded={listing} onClick={() => setListing(!listing)}>Switch accounts</div>
+      {listing && all && (
+        <>
+          {all.accounts.map((a) => (
+            <div key={a.id} className="context-menu-item" role="menuitem" style={{ paddingLeft: 24 }} aria-current={a.current || undefined}
+              onClick={() => (a.current ? onClose() : start(a.id))}>
+              {a.name ?? "Account without a name"}{a.current ? " (open now)" : ""}
+            </div>
+          ))}
+          <div className="context-menu-item" role="menuitem" style={{ paddingLeft: 24 }} onClick={() => start(null)}>+ Add an account</div>
+        </>
+      )}
+      <div className="context-menu-separator" />
+      <div className="context-menu-item" role="menuitem" onClick={() => current && start(current.id, true)}>Log out</div>
+    </div>, document.body);
+}

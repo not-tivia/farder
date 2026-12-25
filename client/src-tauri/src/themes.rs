@@ -67,7 +67,7 @@ fn parse_meta(raw_json: &str, source: &str) -> Option<ThemeMeta> {
 }
 
 fn user_themes_dir() -> PathBuf {
-    crate::commands::farder_data_dir_pub().join("themes")
+    crate::commands::shared_data_dir().join("themes")
 }
 
 fn ensure_user_themes_dir() {

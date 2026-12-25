@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "../lib/tauri-bridge";
+import AccountPicker from "./AccountPicker";
 
 type Screen = "loading" | "set-pin" | "enter-pin" | "migrate" | "restore" | "restore-app" | "show-phrase";
 
@@ -332,6 +333,7 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         <div className="connect-dialog-body" style={{ padding: 24 }}>
           {body}
           {error && <p style={{ color: "var(--danger, #d9534f)", marginTop: 8 }}>{error}</p>}
+          {(screen === "set-pin" || screen === "enter-pin") && <AccountPicker canAdd={screen === "enter-pin"} />}
         </div>
       </div>
     </div>

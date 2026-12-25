@@ -440,6 +440,88 @@ async function accountRestore() {
   await B.browser.close().catch(() => {});
 }
 
+// Several accounts (run after `core`): A, who hosts the server, adds a second account, goes back, and logs out.
+// Every switch ends the app and starts it again, so the driver attaches to a new window each time.
+async function accounts() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  let A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const pins = () => A.page.locator('input[aria-label="PIN entry"]');
+  /** Do what switches, and attach to the app that comes back. */
+  const across = async (job) => {
+    const gone = new Promise((r) => A.browser.once("disconnected", r));
+    await job();
+    await Promise.race([gone, new Promise((_, no) => setTimeout(() => no(new Error("the app did not close")), 30000))]);
+    for (let i = 0; ; i++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const c = await attach1(PORT_A, "A").catch(() => null);
+      if (c && await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) { A = c; return; }
+      await c?.browser.close().catch(() => {});
+      if (i > 40) throw new Error("the app did not come back at a PIN screen");
+    }
+  };
+  const menu = async (...items) => { await A.page.getByLabel("Your account").first().click(); for (const i of items) await A.page.getByRole("menuitem", { name: i }).click(); };
+  const key = await invoke(A, "get_public_key");
+  let key2;
+  await check("the menu on your own name: profile and status, switch accounts, log out", async () => {
+    await menu("Switch accounts");
+    for (const i of ["Profile and status", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
+    const box = await A.page.locator(".account-menu").boundingBox(), h = await A.page.evaluate(() => window.innerHeight);
+    if (box.y < 0 || box.y + box.height > h) throw new Error("the menu runs off the window");
+    await shot(A.page, "A-account-menu");
+    await A.page.keyboard.press("Escape");
+    await menu("Profile and status");
+    await A.page.locator(".profile-popup, .user-profile-popup").first().waitFor();
+    await A.page.keyboard.press("Escape"); await A.page.mouse.click(600, 20);
+  });
+  if (!(await check("adding an account first says that the hosted server goes offline, then opens at Set a PIN", async () => {
+    await menu("Switch accounts", "+ Add an account");
+    await A.page.getByText("hosts a server on this computer").waitFor();
+    await shot(A.page, "A-account-ask");
+    await across(() => A.page.getByRole("button", { name: "Switch", exact: true }).click());
+    await A.page.getByRole("button", { name: "Alice", exact: true }).waitFor();
+    await shot(A.page, "A-account-new");
+  }))) return;
+  await check("the new account is another person with nothing of the first one: other key, no servers, no name, own PIN", async () => {
+    await pins().nth(0).fill("5678"); await pins().nth(1).fill("5678");
+    await A.page.getByRole("button", { name: /saved it/ }).click({ timeout: 120000 });
+    await A.page.getByPlaceholder("Display name").fill("Carol");
+    await A.page.getByRole("button", { name: "Continue" }).click();
+    await A.page.getByText("Create a Server").waitFor({ timeout: 60000 });
+    key2 = await invoke(A, "get_public_key");
+    if (key2 === key) throw new Error("the same key");
+    const saved = await invoke(A, "get_saved_servers");
+    if (saved.length) throw new Error("it knows servers: " + saved.map((x) => x.name));
+    await shot(A.page, "A-account-second");
+  });
+  if (!(await check("back to the first account: its own PIN only, same key, server and history; B sees it again", async () => {
+    await across(() => A.page.getByRole("button", { name: "Alice", exact: true }).click());
+    await A.page.getByRole("button", { name: "Carol", exact: true }).waitFor();
+    await pins().first().fill("5678");
+    await A.page.getByText("Incorrect PIN").waitFor({ timeout: 60000 });
+    await unlock(A);
+    if (await invoke(A, "get_public_key") !== key) throw new Error("another key");
+    await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await seesText(A, "hello from B " + stamp);
+    await sendText(A, "back as Alice " + stamp);
+    await seesText(B, "back as Alice " + stamp, 90000);
+  }))) return;
+  await check("log out: Farder is at the PIN screen of the same account, and opens it again", async () => {
+    await menu("Log out");
+    await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click());
+    await unlock(A);
+    if (await invoke(A, "get_public_key") !== key) throw new Error("another key");
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Browser links (run after `core`): A's server is on the default relay, so a session's browser link is there without
 // anybody typing a web name. (Opening one in a browser: guest-voice.sh.)
 async function webLink() {
@@ -3701,6 +3783,7 @@ try {
   else if (scenario === "account-restore") await accountRestore();
   else if (scenario === "report") await report();
   else if (scenario === "web-link") await webLink();
+  else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();

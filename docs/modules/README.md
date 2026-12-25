@@ -8,6 +8,7 @@ module relevant to what you're touching. New docs use
 
 ## Tauri client backend (`client/src-tauri/src/`)
 - [`tauri-commands.md`](tauri-commands.md) — every `#[tauri::command]`, grouped by area, + the `invoke()` seam.
+- [`accounts.md`](accounts.md) — several accounts on one computer: folders, switching, logging out.
 - [`tauri-bridge.md`](tauri-bridge.md) — the server-event → UI-event bus (`bridge.rs`) and `send_request`.
 - [`tauri-voice.md`](tauri-voice.md) — the local voice engine (`VoiceController`, audio pipeline, cpal device layer).
 

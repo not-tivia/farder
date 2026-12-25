@@ -1,3 +1,4 @@
+import AccountPicker from "./AccountPicker";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
@@ -249,6 +250,7 @@ export default function ConnectDialog() {
                 Change display name
               </button>
             </div>
+            <AccountPicker canAdd />
           </div>
         </div>
       </div>

@@ -7,6 +7,11 @@ foreach ($id in $ids) {
     Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" -ErrorAction SilentlyContinue | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
     Stop-Process -Id $id -Force -ErrorAction SilentlyContinue
 }
+# Apps that took over from one of those (switching accounts starts Farder again): this folder's own test build only.
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+Get-CimInstance Win32_Process -Filter "Name='farder-client.exe'" -ErrorAction SilentlyContinue |
+    Where-Object { $_.ExecutablePath -like "$repo\*" } |
+    ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 # Servers the app started from the self-test folders (they can outlive the app).
 Get-CimInstance Win32_Process -Filter "Name='farder-server.exe'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*$DataRoot*" } |
