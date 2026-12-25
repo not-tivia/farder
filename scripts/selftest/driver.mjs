@@ -476,7 +476,7 @@ async function accounts() {
     await shot(A.page, "A-account-menu");
     await A.page.keyboard.press("Escape");
     await menu("Profile and status");
-    await A.page.locator(".profile-popup, .user-profile-popup").first().waitFor();
+    await A.page.locator(".profile-card").first().waitFor();
     await A.page.keyboard.press("Escape"); await A.page.mouse.click(600, 20);
   });
   if (!(await check("adding an account first says that the hosted server goes offline, then opens at Set a PIN", async () => {
