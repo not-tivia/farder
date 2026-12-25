@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { publicKeyToString } from "../lib/types";
-import * as api from "../lib/tauri-bridge";
+import { loadHistory } from "../lib/history";
 import Message from "./Message";
 import MessageInput from "./MessageInput";
 
@@ -29,22 +29,8 @@ export default function DmPanel() {
 
   useEffect(() => {
     if (!channelId || !serverId || !dm) return;
-    (async () => {
-      const msgs = await api.fetchHistory(serverId, channelId);
-      const peerPk = publicKeyToString(dm.participant.public_key);
-      const decrypted = await Promise.all(
-        msgs.map(async (msg) => {
-          try {
-            const plaintext = await api.dmDecrypt(peerPk, msg.content);
-            return { ...msg, content: plaintext };
-          } catch {
-            // Message predates E2EE or decryption failed — show as-is
-            return msg;
-          }
-        })
-      );
-      dispatch({ type: "SET_MESSAGES", serverId: serverId!, payload: { channelId, messages: decrypted.reverse() } });
-    })();
+    loadHistory(dispatch, serverId, dm.channel, publicKeyToString(dm.participant.public_key))
+      .catch((e) => console.error("[dm] failed to load history:", e));
   }, [channelId, serverId]);
 
   useEffect(() => {

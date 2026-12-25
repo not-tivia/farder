@@ -42,7 +42,7 @@ sha2 = "0.10"
 # database at the byte level; rusqlite is already a transitive dependency via
 # farder-server, promoted here to a direct dev-dependency so the root harness
 # can name `rusqlite::Connection`.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 
 [[test]]
 name = "relay_live"

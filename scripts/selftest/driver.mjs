@@ -180,6 +180,128 @@ async function relaunch() {
   await B.browser.close().catch(() => {});
 }
 
+// A message sent at the worst moment must still show up (run after `core`):
+//  1. while B's history answer is on its way (the answer must not wipe the live message), and
+//  2. after B's history was read but before the server has B's subscription (nobody pushes it to B).
+// Both are made to happen by holding B's own calls back, not by luck with timing.
+async function livegap() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36);          // its own words each time: a rerun must not find an older run's message
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  const home = async (c) => {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await seesText(c, "hello from A " + stamp);
+  };
+  for (const c of [A, B]) await home(c);
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  // Hold B's calls of one kind: `answer` lets the call through and keeps its answer; otherwise the call itself waits.
+  // (The app's `invoke` is read-only; every call is a fetch to ipc.localhost/<command>, which is not.)
+  const hold = (cmd, answer) => {
+    const real = window.fetch;
+    window.__held = 0;
+    const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+    window.fetch = async (url, ...rest) => {
+      if (!String(url && url.url || url).endsWith("/" + cmd)) return real(url, ...rest);
+      if (window.__pass) { window.__pass = false; return real(url, ...rest); }
+      window.__held++;
+      if (answer) { const v = await real(url, ...rest); await gate; return v; }
+      await gate; return real(url, ...rest);
+    };
+  };
+  await check("a message that arrives while the history is loading is not wiped by it", async () => {
+    await B.page.evaluate(`(${hold})("fetch_history", true)`);
+    await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    await wait(700);                                         // the server has answered; the answer is held
+    await sendText(A, "gap one " + run);
+    await seesText(A, "gap one " + run);
+    await wait(700);                                         // it has reached B live
+    await B.page.evaluate(() => window.__release());
+    await wait(1500);
+    await seesText(B, "gap one " + run, 3000);
+  });
+  await check("a message sent after the history was read but before the subscription is not missed", async () => {
+    await B.page.addInitScript(`(${hold})("subscribe_channels", false)`);
+    await B.page.reload();
+    await home(B);
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    // The server still has B's old list from before the reload: clear it, as after a fresh start.
+    await B.page.evaluate(async (nm) => {
+      const inv = window.__TAURI_INTERNALS__.invoke;
+      const s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+      window.__pass = true;
+      await inv("subscribe_channels", { serverId: s.id, channelIds: [] });
+    }, "SelfTest " + stamp);
+    await sendText(A, "gap two " + run);
+    await seesText(A, "gap two " + run);
+    await wait(700);
+    await B.page.evaluate(() => window.__release());
+    await seesText(B, "gap two " + run, 6000);
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
+// B's computer "sleeps" (its app is frozen until the servers drop it), A writes meanwhile, B wakes up (run after
+// `core` and `direct`). B must reconnect by itself, show what it missed in the channel on screen without a click, and
+// get live messages again -- also from the server B was NOT looking at.
+async function dropped() {
+  const { execFileSync } = await import("node:child_process");
+  const pathMod = await import("node:path");
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36);          // its own words each time: a rerun must not find an older run's message
+  const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[1];
+  const freeze = (on) => execFileSync("powershell.exe", ["-NoProfile", "-Command",
+    `Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'; $r = [S.N]::${on ? "NtSuspendProcess" : "NtResumeProcess"}((Get-Process -Id ${pid}).Handle); if ($r -ne 0) { throw "failed: $r" }`]);
+  const first = `.server-icon[title="SelfTest ${stamp}"]`, second = `.server-icon[title="Direct ${stamp}"]`;
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const general = async (c, server) => {
+    await c.page.locator(server).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  };
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(c);
+    await general(c, first);
+    await seesText(c, "hello from A " + stamp);
+  }
+  let connects = 0;
+  B.page.on("request", (r) => { if (/\/connect_server$/.test(r.url())) connects++; });
+  await check("B is away for 45 s; A writes; on waking B reconnects by itself and shows it without a click", async () => {
+    freeze(true);
+    try {
+      await wait(40000);                                   // the servers drop a silent connection after 30 s
+      await sendText(A, "while you slept " + run);
+      await seesText(A, "while you slept " + run);
+      await wait(5000);
+    } finally { freeze(false); }
+    const woke = Date.now();
+    await seesText(B, "while you slept " + run, 60000);
+    if (connects === 0) throw new Error("B was never disconnected, so this proves nothing");
+    return `shown ${Math.round((Date.now() - woke) / 1000)} s after waking, ${connects} reconnect(s)`;
+  });
+  await check("live messages work again both ways, and nothing is shown twice", async () => {
+    await sendText(A, "awake now " + run);
+    await seesText(B, "awake now " + run);
+    await sendText(B, "morning " + run);
+    await seesText(A, "morning " + run);
+    const n = await B.page.locator("[id^='msg-']", { hasText: "while you slept " + run }).count();
+    if (n !== 1) throw new Error(`the missed message is shown ${n} times`);
+  });
+  await check("the server B was not looking at is back too: a message there gives an unread dot", async () => {
+    await general(A, second);
+    await sendText(A, "other server " + run);
+    await seesText(A, "other server " + run);
+    await B.page.locator(`${second} .server-unread-dot`).waitFor({ timeout: 20000 });
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Wait until a window whose address matches `re` exists (small windows are separate pages).
 async function pageMatching(c, re, ms = 30000) {
   const end = Date.now() + ms;
@@ -3207,6 +3329,8 @@ const scenario = process.argv[2] || "core";
 try {
   if (scenario === "core") await core();
   else if (scenario === "relaunch") await relaunch();
+  else if (scenario === "livegap") await livegap();
+  else if (scenario === "dropped") await dropped();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();

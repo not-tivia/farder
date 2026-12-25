@@ -9,7 +9,7 @@ farder-crypto = { workspace = true }
 anyhow = { workspace = true }
 # The same pinned versions the rest of the workspace already uses, so this adds
 # no new third-party crate to the tree — only direct edges to existing ones.
-rusqlite = { version = "0.32", features = ["bundled"] }
+rusqlite = { version = "0.37", features = ["bundled"] }
 aes-gcm = "0.10"
 rand = "0.8"
 sha2 = "0.10"

@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import type { MemberInfo, RoleInfo } from "../lib/types";
 import { publicKeyToString, memberDisplayName } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
+import { loadHistory } from "../lib/history";
 import { useApp, useActiveServer } from "../context/ServerContext";
 import { useMemberProfile } from "../hooks/useMemberProfile";
 import ProfileEffect, { PROFILE_EFFECTS } from "./ProfileEffect";
@@ -435,8 +436,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                   const dms = await api.listDms(serverId);
                   dispatch({ type: "SET_DMS", serverId, payload: dms });
                   dispatch({ type: "SELECT_CHANNEL", serverId, payload: result.channel.id });
-                  const msgs = await api.fetchHistory(serverId, result.channel.id);
-                  dispatch({ type: "SET_MESSAGES", serverId, payload: { channelId: result.channel.id, messages: msgs.reverse() } });
+                  await loadHistory(dispatch, serverId, result.channel, pkStr);
                   onClose();
                 } catch (e) {
                   console.error("open dm failed:", e);

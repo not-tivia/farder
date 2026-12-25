@@ -1,4 +1,4 @@
-//! `farder-mls` — pure-Rust wrapper around OpenMLS 0.8.1 for Farder's E2EE
+//! `farder-mls` — pure-Rust wrapper around OpenMLS 0.9.2 for Farder's E2EE
 //! channel groups (mesh rung 2, sub-project 1).
 //!
 //! Client-side only: the server never links this crate and never holds group

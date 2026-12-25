@@ -153,7 +153,8 @@ export type AppAction =
   | { type: "SET_MEMBERS"; serverId: string; payload: MemberInfo[] }
   | { type: "SELECT_CHANNEL"; serverId: string; payload: number }
   | { type: "HIGHLIGHT_MESSAGE"; serverId: string; payload: { messageId: number | null } }
-  | { type: "SET_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[] } }
+  | { type: "SET_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[]; /** Ids that arrived live during the load: not wiped by it. */ keep?: number[] } }
+  | { type: "CATCH_UP_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[] } }
   | { type: "PREPEND_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[] } }
   | { type: "NEW_MESSAGE"; serverId: string; payload: MessageInfo }
   | { type: "MESSAGE_EDITED"; serverId: string; payload: { channelId: number; messageId: number; newContent: string; editedAt: number } }
@@ -270,11 +271,21 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return { ...state, highlightMessageId: action.payload.messageId };
     case "SET_MEMBERSHIP_STATUS":
       return { ...state, membershipStatus: action.status };
-    case "SET_MESSAGES":
-      return {
-        ...state,
-        messages: { ...state.messages, [action.payload.channelId]: action.payload.messages },
-      };
+    case "SET_MESSAGES": {
+      const { channelId, messages, keep = [] } = action.payload;
+      const live = (state.messages[channelId] ?? []).filter((m) => keep.includes(m.id) && !messages.some((x) => x.id === m.id));
+      return { ...state, messages: { ...state.messages, [channelId]: [...messages, ...live] } };
+    }
+    case "CATCH_UP_MESSAGES": {
+      const { channelId, messages } = action.payload;
+      const existing = state.messages[channelId] ?? [];
+      const newest = existing.reduce((n, m) => Math.max(n, m.id), 0);
+      const missed = messages.filter((m) => m.id > newest || !existing.some((x) => x.id === m.id) && m.id > (existing[0]?.id ?? 0));
+      if (missed.length === 0) return state;
+      // Everything in the newest page was missed: older ones may be missing too, so start from this page.
+      if (missed.length === messages.length) return { ...state, messages: { ...state.messages, [channelId]: messages } };
+      return { ...state, messages: { ...state.messages, [channelId]: [...existing, ...missed].sort((a, b) => a.id - b.id) } };
+    }
     case "PREPEND_MESSAGES": {
       const existing = state.messages[action.payload.channelId] ?? [];
       return {
