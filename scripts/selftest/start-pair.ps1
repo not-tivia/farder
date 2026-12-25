@@ -52,11 +52,16 @@ public static class FarderStart {
 }
 "@
 $pids = @()
+# A runs with the "one Farder per person" lock of a real install, so that the `accounts` scenario hands it over. Not when
+# another Farder is open: A would come to that one's window instead of starting.
+$lock = -not (Get-Process farder-client -ErrorAction SilentlyContinue)
+Write-Host "A holds the one-Farder lock: $lock"
 foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $name = $who[0]; $port = $who[1]
     $dir = Join-Path $DataRoot $name
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $env:FARDER_DATA = $dir
+    $env:FARDER_ONE_COPY = if ($name -eq "a" -and $lock) { "1" } else { $null }
     # Test windows never use the real microphone or speakers: the app's mock audio (a tone in, nothing out).
     $env:FARDER_AUDIO_BACKEND = "mock"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"

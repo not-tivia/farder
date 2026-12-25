@@ -102,7 +102,7 @@ pub fn run() {
     // identity (the way to test with two people on one PC), so it must not be
     // folded into the first.
     #[cfg(windows)]
-    let builder = if std::env::var_os("FARDER_DATA").is_some() {
+    let builder = if !accounts::one_copy_only() {
         builder
     } else {
         builder.plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {

@@ -18,6 +18,13 @@ const ACTIVE_FILE: &str = "active-account";
 const TAKEOVER: &str = "FARDER_TAKEOVER";
 const WEBVIEW_DATA: &str = "WEBVIEW2_USER_DATA_FOLDER";
 
+/// Does this copy hold the "one Farder per person" lock? Not a copy with its own FARDER_DATA, except the one the
+/// self-test starts with FARDER_ONE_COPY to see an account switch hand the lock over.
+#[cfg(windows)]
+pub fn one_copy_only() -> bool {
+    std::env::var_os("FARDER_DATA").is_none() || std::env::var_os("FARDER_ONE_COPY").is_some()
+}
+
 /// The account this process opened, fixed at the start. "" = the first account.
 static SELECTED: OnceLock<String> = OnceLock::new();
 /// `WEBVIEW2_USER_DATA_FOLDER` as it was before `begin` changed it, for the copy that takes over.
@@ -183,9 +190,9 @@ fn take_over(app: &AppHandle) -> Result<(), String> {
         Some(v) => cmd.env(WEBVIEW_DATA, v),
         None => cmd.env_remove(WEBVIEW_DATA),
     };
-    // Else the next copy would find this one, hand over to it and end. (Not registered when FARDER_DATA is set.)
+    // Else the next copy would find this one, hand over to it and end. (Only registered when `one_copy_only`.)
     #[cfg(windows)]
-    if std::env::var_os("FARDER_DATA").is_none() { tauri_plugin_single_instance::destroy(app); }
+    if one_copy_only() { tauri_plugin_single_instance::destroy(app); }
     let child = cmd.spawn().map_err(|e| format!("could not open Farder again: {e}"))?;
     std::mem::forget(child); // its stdin must stay open until this process ends
     if let Some(procs) = app.try_state::<crate::server_manager::ServerProcesses>() { procs.stop_all(); }
