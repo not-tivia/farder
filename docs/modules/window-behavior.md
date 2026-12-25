@@ -47,3 +47,23 @@ Apache-2.0/MIT); everything it needs was already in the build. Not enabled off W
 Unit-tested: the close/start decisions, the registry argument shapes. UNVERIFIED until
 run on Windows: the tray icon appearing, left-click opening, hide-on-close, a hidden
 start, the first-time hint, and that a hidden window really stops its timers.
+
+## Self-test windows (`test_window.rs`)
+The self-test runs on a PC somebody is using, so its windows stay on the second monitor and never take the keyboard.
+`scripts/selftest/start-pair.ps1` starts the apps with `FARDER_TEST_MONITOR=second`; nothing else sets it, and without it
+the app behaves as described above.
+
+- `plugin()` runs for every window the app creates: it moves the window to the monitor that is not the main one and makes
+  it unfocusable. The buddy and chat windows are created hidden in this mode and shown after the move. The screen-share
+  pop-out is opened by the page, so it can appear for an instant before it is moved.
+- `quiet(context)`: the main window is created unfocused, which is what makes its first `show()` not take the keyboard
+  (`set_focusable(false)` alone does not). The buddy and chat windows are built with `focused(false)`.
+- The test build is a console program, so `start-pair.ps1` starts it with `CREATE_NO_WINDOW`: otherwise each app also
+  opens a black console window on the main monitor.
+- `overlay_monitor(app)`: the monitor for the pop-up and the edge strip (the main one in a normal run).
+- `focus(win)`: `set_focus`, skipped in the self-test.
+- With only one monitor `start-pair.ps1` refuses to run (use `-Monitor primary` to allow it).
+- Proof: `watch-monitor.ps1` looks at every window of both apps ten times a second for the whole run. `run-selftest.ps1`
+  and `ubuntu-suite.sh` fail if one touched the main monitor.
+- What this gives up: the self-test sees the pop-up and the strip at the second monitor's scale, not the main one's, and
+  does not exercise real keyboard focus.

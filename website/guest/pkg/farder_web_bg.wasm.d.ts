@@ -12,6 +12,7 @@ export const guestkey_new: () => number;
 export const guestkey_profile_request: (a: number, b: number, c: number, d: number) => [number, number, number, number];
 export const guestkey_public_key: (a: number) => [number, number];
 export const guestkey_secret: (a: number) => [number, number];
+export const link_id: (a: number, b: number) => [number, number];
 export const __wbindgen_exn_store: (a: number) => void;
 export const __externref_table_alloc: () => number;
 export const __wbindgen_externrefs: WebAssembly.Table;

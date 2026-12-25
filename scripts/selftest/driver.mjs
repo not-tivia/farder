@@ -2116,12 +2116,12 @@ async function smallwin() {
   const win = () => A.page.evaluate(() => ({ w: window.innerWidth, h: window.innerHeight, layout: document.documentElement.dataset.layout }));
   const visible = (sel) => A.page.evaluate((sel) => { const e = document.querySelector(sel); if (!e) return false; const r = e.getBoundingClientRect(); return getComputedStyle(e).display !== "none" && r.width > 0 && r.height > 0; }, sel);
   // Resize A's window from OUTSIDE, the way a person drags its edge: the app (rightly) does not let its own
-  // page resize it. A is the first process start-pair.ps1 recorded. Sizes are in screen pixels.
+  // page resize it. It stays where it is (0x16 = no move, no z-order, no focus). A is the first process start-pair.ps1 recorded. Sizes are in screen pixels.
   const resize = async (w, h) => {
     const { execFileSync } = await import("node:child_process");
     const pathMod = await import("node:path");
     const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[0];
-    const ps = `Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(System.IntPtr h, int x, int y, int w, int g, bool r);'; $p = Get-Process -Id ${pid}; [U.W]::MoveWindow($p.MainWindowHandle, 40, 40, ${w}, ${h}, $true) | Out-Null`;
+    const ps = `Add-Type -Name W -Namespace U -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetWindowPos(System.IntPtr h, System.IntPtr a, int x, int y, int w, int g, uint f);'; $p = Get-Process -Id ${pid}; [U.W]::SetWindowPos($p.MainWindowHandle, [IntPtr]::Zero, 0, 0, ${w}, ${h}, 0x16) | Out-Null`;
     execFileSync("powershell.exe", ["-NoProfile", "-Command", ps]);
   };
   // The smallest size Windows lets a person DRAG the window to (WM_GETMINMAXINFO's ptMinTrackSize, screen

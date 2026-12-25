@@ -188,10 +188,7 @@ pub fn strip_layout(app: AppHandle, has_content: bool) -> Result<(), String> {
         let _ = win.set_focusable(false);
         return win.hide().map_err(|e| e.to_string());
     }
-    let monitor = app
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no primary monitor".to_string())?;
+    let monitor = crate::test_window::overlay_monitor(&app)?;
     let work = monitor.work_area();
     let l = layout_for(&s, work.position.x, work.position.y, work.size.width, work.size.height, monitor.scale_factor());
     // Move first, then size in physical pixels (see notify_popup::place_window for why).
@@ -216,7 +213,7 @@ pub fn strip_focus(app: AppHandle, focusable: bool) -> Result<(), String> {
         .ok_or_else(|| "strip window is not running".to_string())?;
     win.set_focusable(focusable).map_err(|e| e.to_string())?;
     if focusable {
-        win.set_focus().map_err(|e| e.to_string())?;
+        crate::test_window::focus(&win)?;
     }
     Ok(())
 }
@@ -245,7 +242,7 @@ pub fn strip_open(app: AppHandle, server_id: Option<String>, channel_id: Option<
     let _ = main.unminimize();
     let _ = main.show();
     let _ = app.emit_to("main", "strip:open", OpenPayload { server_id, channel_id });
-    main.set_focus().map_err(|e| e.to_string())
+    crate::test_window::focus(&main)
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

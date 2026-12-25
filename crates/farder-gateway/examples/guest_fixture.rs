@@ -61,14 +61,34 @@ async fn main() {
     assert!(matches!(ask(&mut w, 3, ServerRequest::SetGuestLinks { enabled: true }).await, ServerResponse::GuestLinks { enabled: true }));
     let ServerResponse::InviteCreated { code } = ask(&mut w, 4, ServerRequest::CreateGuestInvite { max_uses: Some(5), expires_in_secs: Some(3600) }).await else { panic!("invite") };
     let inv = Event::next(&dev, owner.public_key(), sid.clone(), Some(&da), da.core.lamport, now, EventPayload::InviteCreated { code_hash: invite_code_hash(&code), max_uses: 5, expires_at: now + 3600, requires_approval: false });
-    let r = ask(&mut w, 5, ServerRequest::SubmitEvent { event: inv }).await;
+    let r = ask(&mut w, 5, ServerRequest::SubmitEvent { event: inv.clone() }).await;
     assert!(!matches!(r, ServerResponse::Error { .. }), "invite event: {r:?}");
     let general = channels.iter().find(|c| c.name == "general").unwrap().id;
     let r = ask(&mut w, 6, ServerRequest::SendMessage { channel_id: general, content: "Welcome to the friends server!".into(), reply_to: None, attachment_ids: vec![] }).await;
     assert!(matches!(r, ServerResponse::MessageSent { .. }), "{r:?}");
-    println!("GUEST_READY server=friends code={code}");
-    // Keep the owner connected (and the server up) until killed.
-    let _keep = &mut w;
-    tokio::signal::ctrl_c().await.unwrap();
+    // A temporary session (30 min, friends may bring friends), its invite signed into the history as the app does.
+    let ServerResponse::SessionCreated { session, code: party } = ask(&mut w, 7, ServerRequest::CreateSession {
+        name: "Game night".into(), end_mode: SessionEndMode::Timed, duration_secs: Some(1800), allow_sharing: true, max_uses: None,
+    }).await else { panic!("session") };
+    let inv2 = Event::next(&dev, owner.public_key(), sid.clone(), Some(&inv), inv.core.lamport, now, EventPayload::InviteCreated { code_hash: invite_code_hash(&party), max_uses: 1000, expires_at: now + 7 * 86400, requires_approval: false });
+    let r = ask(&mut w, 8, ServerRequest::SubmitEvent { event: inv2 }).await;
+    assert!(!matches!(r, ServerResponse::Error { .. }), "session invite event: {r:?}");
+    let r = ask(&mut w, 9, ServerRequest::SendMessage { channel_id: session.channel_id, content: "Welcome to game night!".into(), reply_to: None, attachment_ids: vec![] }).await;
+    assert!(matches!(r, ServerResponse::MessageSent { .. }), "{r:?}");
+    let r = ask(&mut w, 10, ServerRequest::Subscribe { channel_ids: vec![session.channel_id] }).await;
+    assert!(!matches!(r, ServerResponse::Error { .. }), "{r:?}");
+    println!("GUEST_READY server=friends code={code} session={party}");
+    // Stay connected until killed. The browser test says when to end the session, in the chat.
+    loop {
+        tokio::select! {
+            _ = tokio::signal::ctrl_c() => break,
+            f = recv(&mut w) => if let ServerFrame::Event(ServerEvent::NewMessage { message, .. }) = f {
+                if message.content == "please end the session" {
+                    let r = ask(&mut w, 11, ServerRequest::EndSession { session_id: session.id }).await;
+                    println!("ended the session: {r:?}");
+                }
+            }
+        }
+    }
     let _ = child.kill();
 }

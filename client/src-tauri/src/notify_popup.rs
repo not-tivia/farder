@@ -214,10 +214,7 @@ pub fn notify_layout(app: AppHandle, count: u32, height: f64) -> Result<(), Stri
         let _ = win.set_focusable(false);
         return win.hide().map_err(|e| e.to_string());
     }
-    let monitor = app
-        .primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no primary monitor".to_string())?;
+    let monitor = crate::test_window::overlay_monitor(&app)?;
     let l = layout_for(
         height,
         monitor.position().x,
@@ -249,7 +246,7 @@ pub fn notify_focus(app: AppHandle, focusable: bool) -> Result<(), String> {
         .ok_or_else(|| "notification window is not running".to_string())?;
     win.set_focusable(focusable).map_err(|e| e.to_string())?;
     if focusable {
-        win.set_focus().map_err(|e| e.to_string())?;
+        crate::test_window::focus(&win)?;
     }
     Ok(())
 }
@@ -269,7 +266,7 @@ pub fn notify_activate(app: AppHandle) -> Result<(), String> {
         .ok_or_else(|| "main window not found".to_string())?;
     let _ = main.unminimize();
     let _ = main.show();
-    main.set_focus().map_err(|e| e.to_string())
+    crate::test_window::focus(&main)
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

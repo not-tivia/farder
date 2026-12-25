@@ -24,6 +24,7 @@
         <summary>What can this page see and do?</summary>
         <ul>
           <li>Guests can read and write in the server's normal text channels. No encrypted channels, no voice, no file uploads, no inviting.</li>
+          <li>A link to a session shows only that session's chat, and signs you out when the session ends.</li>
           <li>The gateway that connects this page to the server can see the messages in those normal channels, the same way a relay can. Do not share secrets here.</li>
           <li>Your key stays in this browser. Clearing site data ends your guest identity.</li>
           <li>For all of that and more, <a href="/#download">get the app</a>.</li>
@@ -36,6 +37,10 @@
         <strong id="server-name">Farder</strong>
         <span id="status" role="status">connecting...</span>
       </header>
+      <div id="session" class="session" hidden>
+        <span><strong id="session-name"></strong> <span id="session-end"></span>. Not encrypted: the server can read this chat.</span>
+        <button id="session-more" type="button">+10 min</button>
+      </div>
       <div class="body">
         <nav id="channels" aria-label="Channels"></nav>
         <div class="pane">

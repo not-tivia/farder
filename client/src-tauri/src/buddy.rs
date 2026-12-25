@@ -74,16 +74,22 @@ pub fn open_buddy_window(app: &AppHandle) -> Result<(), String> {
     if let Some(w) = app.get_webview_window(BUDDY_LABEL) {
         let _ = w.unminimize();
         let _ = w.show();
-        return w.set_focus().map_err(|e| e.to_string());
+        return crate::test_window::focus(&w);
     }
-    WebviewWindowBuilder::new(app, BUDDY_LABEL, WebviewUrl::App("index.html?buddy=1".into()))
+    let win = WebviewWindowBuilder::new(app, BUDDY_LABEL, WebviewUrl::App("index.html?buddy=1".into()))
         .title("Farder")
         .inner_size(BUDDY_W, BUDDY_H)
         .min_inner_size(190.0, 220.0)
         .resizable(true)
+        // The self-test moves it first, then shows it without giving it the keyboard.
+        .visible(!crate::test_window::on())
+        .focused(!crate::test_window::on())
         .on_page_load(|w, p| eprintln!("[buddy] {} page {:?}: {}", w.label(), p.event(), p.url()))
         .build()
         .map_err(|e| e.to_string())?;
+    if crate::test_window::on() {
+        win.show().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -124,7 +130,7 @@ pub async fn chat_open(app: AppHandle, server_id: String, channel_id: u64, title
     if let Some(w) = app.get_webview_window(&label) {
         let _ = w.unminimize();
         let _ = w.show();
-        return w.set_focus().map_err(|e| e.to_string());
+        return crate::test_window::focus(&w);
     }
     // The ids ride in the page address and are read back by the page; encode them.
     let url = format!(
@@ -133,14 +139,20 @@ pub async fn chat_open(app: AppHandle, server_id: String, channel_id: u64, title
         channel_id
     );
     eprintln!("[chat] opening {label} at {url}");
-    WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+    let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
         .title(clean_title(&title))
         .inner_size(CHAT_W, CHAT_H)
         .min_inner_size(240.0, 200.0)
         .resizable(true)
+        // The self-test moves it first, then shows it without giving it the keyboard.
+        .visible(!crate::test_window::on())
+        .focused(!crate::test_window::on())
         .on_page_load(|w, p| eprintln!("[chat] {} page {:?}: {}", w.label(), p.event(), p.url()))
         .build()
         .map_err(|e| e.to_string())?;
+    if crate::test_window::on() {
+        win.show().map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
