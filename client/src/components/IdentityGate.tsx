@@ -157,12 +157,21 @@ function RestoreWithApp({ onDone, onBack }: { onDone: () => void; onBack: () => 
   return (
     <>
       {!got ? (
-        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { await api.accountBackupFetch(link, name, code); setGot(true); }); }}>
+        <form style={{ display: "flex", flexDirection: "column", gap: 12 }} onSubmit={(e) => { e.preventDefault(); void run(async () => { await api.accountBackupFetch(link, name, code); setGot(true); }); }}>
           <p>For accounts that were set up for this in Settings. You need a link to the server that keeps your locked copy (any invite link to it, even an old one), your authenticator app, and your six words.</p>
-          <input className="connect-input" placeholder="Link to that server" aria-label="Link to the server" value={link} onChange={(e) => setLink(e.target.value)} />
-          <input className="connect-input" placeholder="Recovery name (your authenticator app shows it)" aria-label="Recovery name" value={name} onChange={(e) => setName(e.target.value)} />
-          <input className="connect-input" placeholder="The six digits" aria-label="Code from your authenticator app" inputMode="numeric" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
-          <button className="connect-button" disabled={busy || !link.trim() || !name.trim() || code.length !== 6}>{busy ? "Asking the server..." : "Next"}</button>
+          <label className="connect-section">
+            <span className="connect-label">A link to that server</span>
+            <input className="connect-input" placeholder="https://farder.xyz/join/..." aria-label="Link to the server" value={link} onChange={(e) => setLink(e.target.value)} />
+          </label>
+          <label className="connect-section">
+            <span className="connect-label">Your recovery name (your authenticator app shows it)</span>
+            <input className="connect-input" placeholder="ABCDE-FGHIJ" aria-label="Recovery name" value={name} onChange={(e) => setName(e.target.value)} />
+          </label>
+          <label className="connect-section">
+            <span className="connect-label">The six digits your authenticator app shows now</span>
+            <input className="connect-input" placeholder="123456" aria-label="Code from your authenticator app" inputMode="numeric" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+          </label>
+          <button className="xp-button connect-button" disabled={busy || !link.trim() || !name.trim() || code.length !== 6}>{busy ? "Asking the server..." : "Next"}</button>
         </form>
       ) : (
         <>
@@ -170,11 +179,11 @@ function RestoreWithApp({ onDone, onBack }: { onDone: () => void; onBack: () => 
           <textarea className="connect-input" rows={2} placeholder="word1 word2 word3 ..." aria-label="Recovery words" value={words} onChange={(e) => setWords(e.target.value)} />
           <p style={{ textAlign: "center", color: "var(--text-muted, #888)", fontSize: 13, margin: "0 0 4px" }}>New PIN</p>
           <PinField value={pin} onChange={setPin} onComplete={restore} />
-          <button className="connect-button" disabled={busy} onClick={() => restore(pin)}>{busy ? "Opening..." : "Restore"}</button>
+          <button className="xp-button connect-button" disabled={busy} onClick={() => restore(pin)}>{busy ? "Opening..." : "Restore"}</button>
         </>
       )}
       {error && <div className="error-text">{error}</div>}
-      <button className="connect-link" onClick={onBack}>Back</button>
+      <button className="xp-button connect-link" onClick={onBack}>Back</button>
     </>
   );
 }
@@ -349,13 +358,13 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
           autoFocus={confirmFocus}
           onComplete={handleCreate}
         />
-        <button className="connect-button" disabled={busy} onClick={() => handleCreate()}>
+        <button className="xp-button connect-button" disabled={busy} onClick={() => handleCreate()}>
           {busy ? "Creating..." : "Create identity"}
         </button>
-        <button className="connect-link" onClick={() => { reset(); setScreen("restore"); }}>
+        <button className="xp-button connect-link" onClick={() => { reset(); setScreen("restore"); }}>
           Restore from recovery phrase
         </button>
-        <button className="connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
+        <button className="xp-button connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
           Restore with my authenticator app
         </button>
       </>,
@@ -380,7 +389,7 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
           autoFocus={confirmFocus}
           onComplete={handleMigrate}
         />
-        <button className="connect-button" disabled={busy} onClick={() => handleMigrate()}>
+        <button className="xp-button connect-button" disabled={busy} onClick={() => handleMigrate()}>
           {busy ? "Securing..." : "Secure account"}
         </button>
       </>,
@@ -392,16 +401,16 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
       <>
         <PinField value={pin} onChange={setPin} autoFocus onComplete={handleUnlock} />
         <button
-          className="connect-button"
+          className="xp-button connect-button"
           disabled={busy || pin.length !== 4}
           onClick={() => handleUnlock()}
         >
           {busy ? "Unlocking..." : "Unlock"}
         </button>
-        <button className="connect-link" onClick={() => { reset(); setScreen("restore"); }}>
+        <button className="xp-button connect-link" onClick={() => { reset(); setScreen("restore"); }}>
           Forgot PIN? Restore from recovery phrase
         </button>
-        <button className="connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
+        <button className="xp-button connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
           Restore with my authenticator app
         </button>
       </>,
@@ -421,10 +430,10 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         />
         <p style={{ textAlign: "center", color: "var(--text-muted, #888)", fontSize: 13, margin: "0 0 4px" }}>New PIN</p>
         <PinField value={pin} onChange={setPin} onComplete={handleRestore} />
-        <button className="connect-button" disabled={busy} onClick={() => handleRestore()}>
+        <button className="xp-button connect-button" disabled={busy} onClick={() => handleRestore()}>
           {busy ? "Restoring..." : "Restore"}
         </button>
-        <button className="connect-link" onClick={() => { reset(); setScreen("enter-pin"); }}>
+        <button className="xp-button connect-link" onClick={() => { reset(); setScreen("enter-pin"); }}>
           Back
         </button>
       </>,
@@ -449,10 +458,10 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         {recoveryPhrase}
       </p>
       <div style={{ display: "flex", gap: 8 }}>
-        <button className="connect-link" onClick={handleCopyPhrase}>
+        <button className="xp-button connect-link" onClick={handleCopyPhrase}>
           {copied ? "Copied!" : "Copy"}
         </button>
-        <button className="connect-link" onClick={handleSaveImage}>
+        <button className="xp-button connect-link" onClick={handleSaveImage}>
           Save as image
         </button>
       </div>
@@ -463,7 +472,7 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
       {saveNote && (
         <p style={{ fontSize: 12, color: "var(--text-muted, #888)", marginTop: 4 }}>{saveNote}</p>
       )}
-      <button className="connect-button" onClick={onUnlocked}>
+      <button className="xp-button connect-button" onClick={onUnlocked}>
         I've saved it - continue
       </button>
     </>,

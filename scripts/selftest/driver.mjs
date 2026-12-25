@@ -394,6 +394,8 @@ async function accountRestore() {
     await p.getByLabel("Link to the server").fill(r.link);
     await p.getByLabel("Recovery name").fill(r.name.toLowerCase());
     await p.getByLabel("Code from your authenticator app").fill(totp(r.secret, 1));
+    const boxes = await Promise.all(["Link to the server", "Recovery name", "Code from your authenticator app"].map((l) => p.getByLabel(l).boundingBox()));
+    if (!(boxes[0].y + boxes[0].height <= boxes[1].y && boxes[1].y + boxes[1].height <= boxes[2].y)) throw new Error("the fields are not under each other: " + JSON.stringify(boxes));
     await shot(p, "B-restore-1");
     await p.getByRole("button", { name: "Next" }).click();
     await p.getByLabel("Recovery words").waitFor({ timeout: 25000 });
@@ -404,6 +406,7 @@ async function accountRestore() {
     await p.getByLabel("Recovery words").fill([...w.slice(0, 5), "farderr"].join(" "));
     await pin.fill("4321");
     await p.getByText('"farderr" is not one of the recovery words').waitFor({ timeout: 15000 });
+    await shot(p, "B-restore-2");
     await p.getByLabel("Recovery words").fill(w.join("  ").toUpperCase());
     await pin.fill("4321");
     await p.getByPlaceholder("Display name").waitFor({ timeout: 90000 });
@@ -435,6 +438,40 @@ async function accountRestore() {
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
+}
+
+// Browser links (run after `core`): A's server is on the default relay, so a session's browser link is there without
+// anybody typing a web name. (Opening one in a browser: guest-voice.sh.)
+async function webLink() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), p = A.page;
+  if (await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await p.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+  p.on("dialog", (d) => { void d.accept(); });
+  const sname = `Web ${stamp}`;
+  await check("a session on a relayed server shows a browser link by itself, and asks for no web name", async () => {
+    await p.getByTitle("Create Invite").click();
+    await p.getByText(/^Start a session/).click();
+    await p.locator('input[aria-label="Session name"]').fill(sname);
+    await p.getByText("only when I end it").click();
+    await p.getByRole("button", { name: "Start session" }).click();
+    const box = p.locator('input[aria-label="Browser session link"]');
+    await box.waitFor({ timeout: 20000 });
+    await box.scrollIntoViewIfNeeded();
+    await shot(p, "A-browser-link");
+    const link = await box.inputValue();
+    if (!/^https:\/\/farder\.xyz\/[0-9a-f]{64}\/t#.+/.test(link)) throw new Error("not a relay browser link: " + link);
+    if (await p.getByLabel("Session web name").count()) throw new Error("it still asks for a web name");
+    return link.slice(0, 40) + "...";
+  });
+  await check("the session's channel offers the same link, and the session can be ended", async () => {
+    for (let i = 0; i < 3 && (await p.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await p.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
+    await p.locator(".channel-item", { hasText: sname }).first().click();
+    await p.getByRole("button", { name: "Copy browser link" }).waitFor({ timeout: 15000 });
+    await p.getByRole("button", { name: "End session" }).click();
+    await p.locator(".channel-item", { hasText: sname }).first().waitFor({ state: "detached", timeout: 20000 });
+  });
+  await A.browser.close().catch(() => {});
 }
 
 // Threads (run after `core`): a thread opened again must read top to bottom like any conversation, and must show a
@@ -3663,6 +3700,7 @@ try {
   else if (scenario === "account-setup") await accountSetup();
   else if (scenario === "account-restore") await accountRestore();
   else if (scenario === "report") await report();
+  else if (scenario === "web-link") await webLink();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();
