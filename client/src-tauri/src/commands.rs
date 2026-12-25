@@ -720,6 +720,10 @@ fn write_settings(map: serde_json::Map<String, serde_json::Value>) -> Result<(),
     std::fs::write(settings_path(), pretty).map_err(|e| e.to_string())
 }
 
+pub(crate) fn unix_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 pub(crate) fn settings_get(key: &str) -> Option<serde_json::Value> {
     read_settings().get(key).cloned()
 }
@@ -1288,6 +1292,7 @@ pub async fn connect_server(
             *server_conn.server_name.lock().unwrap() = name.clone();
             // Save to persistent server list
             save_server_entry(&address, &name);
+            crate::account_backup::note_server_id(&address, server_id.as_deref());
             // Sync our signed profile to this server in the background.
             {
                 let state_arc: Arc<AppState> = Arc::clone(state.inner());
@@ -1582,6 +1587,7 @@ pub async fn disconnect_server(
         }
     }
     remove_server_entry(&server_id);
+    crate::account_backup::forget_server_id(&server_id);
     Ok(())
 }
 

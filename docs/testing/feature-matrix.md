@@ -102,10 +102,17 @@ Last updated: 2026-11-26.
 | Backup (automatic, rotated), restore, wipe-and-restore on a Linux server with two clients reconnecting | VERIFIED | 7 unit tests (3 deliberate breaks caught) + real run (selftest ubuntu + ubuntu-restored; server DB read directly) |
 | Chat box recovers after the server restarts (request fails at once, 60s limit) | VERIFIED | found by the restore run (box froze disabled); fixed; ubuntu-restored passes |
 | systemd: starts, setup token in the journal, auto-restarts after kill -9, stops cleanly (as a USER service, the unit's own settings) | VERIFIED | run 2026-11-15 on Ubuntu 24.04 (WSL) |
-| Always-on server container (`deploy/server`): starts, registers at the relay, back after the relay restarts and after `kill -9`, keeps backups | VERIFIED (here), Beelink: see the row below when run | 2026-12-25, by hand with docker; long uptime unproven |
+| Always-on server container (`deploy/server`): starts, registers at the relay, back after the relay restarts and after `kill -9`, keeps backups | VERIFIED | 2026-12-25, on a home server (Beelink) with two Windows apps through the relay: claim, invite, join, chat 4/4; after `kill -9` history, membership, chat and ownership 4/4. Long uptime unproven |
 | systemd system install with `User=farder`, over the internet, long uptime | UNVERIFIED | needs sudo / a real host; never installed |
 
 See `docs/hosting-on-ubuntu.md`.
+
+## Updates and account recovery (2026-12-25)
+
+| Item | Status | Evidence |
+|---|---|---|
+| Updates: automatic / ask me / off, pushed and optional releases, signed | UNVERIFIED | rule tests pass and both test installers build; `scripts/selftest/update-test.ps1` (the real install) has not run yet, it waits for the second monitor |
+| Account recovery with an authenticator app and six words | UNVERIFIED | server, crypto and app tests pass, security review done and its findings fixed; the two-app run (`account-setup`, `account-restore`) waits for the second monitor |
 
 ## Portability (Android / Apple)
 
@@ -130,6 +137,8 @@ See `docs/modules/portability.md`.
 | Caddy routes `/<name>/t` and `/ws/*` over real TLS | VERIFIED (locally) | `GUEST_CADDY=1 ubuntu-suite.sh guestlink` (2026-11-27): the real Caddyfile in Docker (`caddy:2-alpine`, Caddy's own certificate for localhost:8443); Edge opens the link the way a friend does (`https://localhost:8443/ubuntu/t#code`), the page talks wss through the `/ws/*` proxy, and all 10 guest checks pass. Found and fixed: the page used relative paths, so at `/<name>/t` its stylesheet and script were 404 (the old test went to `/guest/index.html` directly and could not see it). Not yet on the public site (needs a public server + gateway) |
 | Owner's in-app screen for guest links: switch, make a link (duration, web name), copy; link then works in a real browser; both apps see the guest and their messages | VERIFIED | `ubuntu-suite.sh guestlink`: 2 + 9 + 2 checks (Windows apps, Ubuntu server, gateway, real Edge) |
 | Guest page on a phone browser | VERIFIED (emulated) | `ubuntu-suite.sh guestlink` (2026-11-27): an emulated iPhone 13 (390x664, touch, mobile browser) joins with the guest link; nothing runs off the side; the box and Send fit (Send 66x42, easy to tap); text 15px; sending by tap works. Fixed: on a phone the channel list is now one row above the messages (it took about a third of the width; messages now get 372 of 390px). NOT a real phone (ADB waits for the owner) |
+| Talk and listen in the browser on a session link | VERIFIED (invisible Chrome) | `guest-voice.sh` 18/18 direct and 18/18 through a real relay (`GUEST_RELAY=1`), delay about 0.15 s, also with the app's own Rust voice code. Not tried: a real microphone, phones, Firefox, Safari, the public site |
+| A browser link without setup for servers on the default relay | UNVERIFIED | unit test; the dialog has not been seen in a Windows window |
 
 ## Mesh steps 1-2: a verified copy on another machine (docs/mesh-hosting-status.md)
 

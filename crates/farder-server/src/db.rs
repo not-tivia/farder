@@ -429,6 +429,23 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         )",
         [],
     )?;
+    // Account backups (account_backup.rs). NOT for replicas: snapshot.rs takes the rows out of what they fetch.
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS account_backups (
+            member BLOB PRIMARY KEY,
+            recovery_id TEXT NOT NULL UNIQUE,
+            secret BLOB NOT NULL,
+            blob BLOB NOT NULL,
+            last_step INTEGER NOT NULL,
+            fails INTEGER NOT NULL DEFAULT 0,
+            locked_until INTEGER NOT NULL DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            last_opened INTEGER
+        );
+        -- The newest signed order of each member. Outlives the backup, or a removed one could be put back.
+        CREATE TABLE IF NOT EXISTS account_backup_orders (member BLOB PRIMARY KEY, signed_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS account_backup_misses (id INTEGER PRIMARY KEY, n INTEGER NOT NULL);",
+    )?;
     conn.execute(
         "CREATE TABLE IF NOT EXISTS audit_events (
             id INTEGER PRIMARY KEY AUTOINCREMENT,

@@ -526,6 +526,28 @@ pub enum ClientFrame {
     /// copies uses this (it is not a member of the copy). The term is owner-signed and meant to be
     /// relayed, so anyone may read it; whoever asks must verify it. Appended last.
     GetHostTerm,
+    /// Pre-auth: sent INSTEAD of Authenticate after the Challenge, by somebody who lost their account. Answered
+    /// with [`ServerFrame::AccountBackup`] or [`ServerFrame::AccountBackupRefused`] and the connection ends.
+    /// `code` = the six digits the authenticator app shows. Appended last.
+    FetchAccountBackup { recovery_id: String, code: Hidden<String> },
+}
+
+/// A secret on its way: like the value itself on the wire, but it never shows up in a log line.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Hidden<T>(pub T);
+
+impl<T> std::fmt::Debug for Hidden<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("<hidden>") }
+}
+
+/// What a member is told about the account backup a server keeps for them.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountBackupInfo {
+    pub recovery_id: String,
+    pub created_at: u64,
+    /// When the locked copy was last handed out, if ever. Survives replacing the backup.
+    pub last_opened: Option<u64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -892,6 +914,15 @@ pub enum ServerRequest {
     /// refused for other session kinds and for a session that is over. `SessionUpdated` goes to the session's
     /// members and its creator. Answered with `Ok` or `Error`. Appended last.
     ExtendSession { session_id: u64 },
+    /// Keep a locked copy of the caller's account key, handed out to whoever shows a code of their authenticator app
+    /// (docs/account-recovery-design.md). `code` proves the app was set up; `signature` is the account key's over
+    /// `farder_crypto::recovery::backup_order_bytes`. Replaces the caller's earlier one. Answered with
+    /// `AccountBackupStatus`. Refused for temporary members and guests.
+    SetAccountBackup { recovery_id: String, secret: Hidden<Vec<u8>>, blob: Hidden<Vec<u8>>, code: Hidden<String>, time: u64, signature: Vec<u8> },
+    /// The caller's own backup, if there is one. Answered with `AccountBackupStatus`.
+    GetAccountBackup,
+    /// Forget the caller's backup; signed like `SetAccountBackup`. Appended last.
+    RemoveAccountBackup { recovery_id: String, time: u64, signature: Vec<u8> },
 }
 
 impl ServerRequest {
@@ -933,6 +964,10 @@ pub enum ServerFrame {
     /// Answer to the pre-auth [`ClientFrame::GetHostTerm`]: the newest term held, `None` = original host.
     /// Appended last.
     HostTerm { term: Option<farder_crypto::host_term::HostTerm> },
+    /// Answers to [`ClientFrame::FetchAccountBackup`]. The refusal is the same whatever was wrong. Appended last.
+    /// `at` = when, as the server will report it in `AccountBackupInfo::last_opened`.
+    AccountBackup { blob: Hidden<Vec<u8>>, at: u64 },
+    AccountBackupRefused,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1094,6 +1129,8 @@ pub enum ServerResponse {
     SessionCreated { session: SessionInfo, code: String },
     /// Answer to [`ServerRequest::ListSessions`].
     Sessions { sessions: Vec<SessionInfo> },
+    /// Answer to `SetAccountBackup`, `GetAccountBackup` and `RemoveAccountBackup`. Appended last.
+    AccountBackupStatus { info: Option<AccountBackupInfo> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.
@@ -1268,6 +1305,9 @@ pub enum ServerEvent {
     /// A garble rule or consent changed. A bare pointer: clients re-ask
     /// `GetGarbleState` rather than trusting a server-shaped summary. v2-only.
     GarbleChanged { target: PublicKey },
+    /// The receiver's own account backup was just handed out. Best effort: the app also compares
+    /// `AccountBackupInfo` at every connect. v2-only.
+    AccountBackupOpened { at: u64 },
     /// A session was made or changed. v2-only.
     SessionUpdated { session: SessionInfo },
     /// A session ended: its members are signed out and refused from now on. v2-only.
@@ -1294,6 +1334,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
         | ServerEvent::GarbleChanged { .. }
+        | ServerEvent::AccountBackupOpened { .. }
         | ServerEvent::SessionUpdated { .. }
         | ServerEvent::SessionEnded { .. } => true,
 

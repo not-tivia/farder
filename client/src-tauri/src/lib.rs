@@ -61,6 +61,8 @@ mod video_encoder;
 mod voice;
 mod voice_bridge;
 mod test_window;
+mod updater;
+mod account_backup;
 mod window_behavior;
 
 use state::AppState;
@@ -72,6 +74,12 @@ use tauri::Manager;
 /// entry point that Tauri's generated project loads).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), tauri::mobile_entry_point)]
 pub fn run() {
+    // Only in the update test's own builds (scripts/release/test-update.ps1): the installer starts the new version
+    // itself, without this process's environment, and that copy must not open the person's real data.
+    if let Some(dir) = option_env!("FARDER_BUILD_TEST_DATA") {
+        std::env::set_var("FARDER_DATA", dir);
+        std::env::set_var(test_window::ENV, "second");
+    }
     rustls::crypto::ring::default_provider()
         .install_default()
         .expect("failed to install rustls crypto provider");
@@ -102,6 +110,8 @@ pub fn run() {
     builder
         .manage(Arc::new(AppState::new()))
         .manage(server_manager::ServerProcesses::new())
+        .manage(updater::Updates::default())
+        .manage(account_backup::Drafts::default())
         .plugin(tauri_plugin_shell::init())
         // Self-test only: keeps every window on the second monitor (test_window.rs).
         .plugin(test_window::plugin())
@@ -184,6 +194,11 @@ pub fn run() {
                 }
             };
             window_behavior::set_tray_available(tray_ok);
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            {
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
+                updater::start(app.handle());
+            }
             // The main window is created hidden (tauri.conf.json) so a start-minimised
             // launch never flashes it. Show it unless we are starting in the tray --
             // which we only do when the tray really exists.
@@ -209,6 +224,15 @@ pub fn run() {
             identity::migrate_plaintext_identity,
             identity::restore_identity,
             identity::save_recovery_image,
+            account_backup::show_recovery_phrase,
+            account_backup::account_backup_may_ask,
+            account_backup::account_backup_status,
+            account_backup::account_backup_acknowledge,
+            account_backup::account_backup_prepare,
+            account_backup::account_backup_save,
+            account_backup::account_backup_remove,
+            account_backup::account_backup_fetch,
+            account_backup::account_backup_restore,
             commands::set_display_name,
             commands::get_display_name,
             commands::set_bio,
@@ -459,6 +483,10 @@ pub fn run() {
             commands::get_presence_enabled,
             commands::get_audio_limits,
             commands::get_window_behavior,
+            updater::get_update_status,
+            updater::set_update_mode,
+            updater::check_for_updates,
+            updater::install_update,
             commands::set_window_behavior,
             commands::set_autostart,
             commands::set_audio_limits,

@@ -196,6 +196,43 @@ pub async fn connect_via_relay(
     keypair: &Keypair,
     setup_token: Option<String>,
 ) -> Result<(Connection, SendStream, RecvStream, Vec<u8>)> {
+    let (conn, mut send, mut recv) = open_via_relay(endpoint, target).await?;
+    // An empty token means "no invite" -- the owner auto-claims a fresh server.
+    let invite = if target.invite_token.is_empty() {
+        None
+    } else {
+        Some(target.invite_token.clone())
+    };
+    let session_token = run_client_handshake(&mut send, &mut recv, keypair, invite, setup_token).await?;
+    Ok((conn, send, recv, session_token))
+}
+
+/// One question to a server without logging in (the account is lost). `link` is any link to that server, expired
+/// ones included: only the address in it is used.
+pub async fn ask_before_login(link: &str, question: &ClientFrame) -> Result<ServerFrame> {
+    let link = unwrap_web_invite(link).unwrap_or_else(|| link.trim().to_string());
+    let (_endpoint, _conn, mut send, mut recv) = if let Some(target) = parse_relay_target(&link) {
+        let endpoint = crate::tls::make_pinned_relay_endpoint(target.cert_fp.clone())?;
+        let (conn, send, recv) = open_via_relay(endpoint.clone(), &target).await?;
+        (endpoint, conn, send, recv)
+    } else {
+        let address = link.strip_prefix("farder://").unwrap_or(&link).split('/').next().unwrap_or("");
+        let address: SocketAddr = address.parse().map_err(|_| anyhow::anyhow!("that is not a Farder link"))?;
+        let endpoint = crate::tls::make_client_endpoint()?;
+        let conn = endpoint.connect(address, "farder-server")?.await.context("no answer")?;
+        let (send, recv) = conn.accept_bi().await.context("no answer")?;
+        (endpoint, conn, send, recv)
+    };
+    match recv_server_frame(&mut recv).await? {
+        ServerFrame::Challenge { .. } => {}
+        _ => bail!("that is not a Farder server"),
+    }
+    send_client_frame(&mut send, question).await?;
+    recv_server_frame(&mut recv).await
+}
+
+/// The relay's part of connecting: hand over to the server and open the primary stream. No login yet.
+async fn open_via_relay(endpoint: Endpoint, target: &RelayTarget) -> Result<(Connection, SendStream, RecvStream)> {
     let conn = endpoint
         .connect(target.relay_addr, "farder-relay")
         .context("failed to initiate relay connection")?
@@ -217,16 +254,9 @@ pub async fn connect_via_relay(
     let _ = rc_send.finish();
 
     // Open the primary stream, mark it Primary, then run the normal handshake.
-    let (mut send, mut recv) = conn.open_bi().await.context("open primary stream")?;
+    let (mut send, recv) = conn.open_bi().await.context("open primary stream")?;
     write_frame(&mut send, &codec::encode(&RelayStreamRole::Primary)?).await?;
-    // An empty token means "no invite" -- the owner auto-claims a fresh server.
-    let invite = if target.invite_token.is_empty() {
-        None
-    } else {
-        Some(target.invite_token.clone())
-    };
-    let session_token = run_client_handshake(&mut send, &mut recv, keypair, invite, setup_token).await?;
-    Ok((conn, send, recv, session_token))
+    Ok((conn, send, recv))
 }
 
 /// Parse a DIRECT invite link into (server_addr, invite_code), mirroring the

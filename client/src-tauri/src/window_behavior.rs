@@ -114,6 +114,9 @@ pub fn quit_app(app: &AppHandle) {
     if let Some(procs) = app.try_state::<crate::server_manager::ServerProcesses>() {
         procs.stop_all();
     }
+    // Ends the process itself when an update is waiting and "automatic" is on.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    crate::updater::install_at_quit(app);
     app.exit(0);
 }
 

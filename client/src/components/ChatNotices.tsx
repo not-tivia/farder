@@ -1,5 +1,7 @@
 import RecoveryBanner from "./RecoveryBanner";
 import SavedCopyBanner from "./SavedCopyBanner";
+import UpdateBanner from "./UpdateBanner";
+import AccountBackupBanner from "./AccountBackupBanner";
 
 /**
  * Server-wide notices (a recovery takeover in progress, reading a saved copy) in the chat flow under the
@@ -11,6 +13,8 @@ export default function ChatNotices() {
     <div className="chat-notices">
       <RecoveryBanner />
       <SavedCopyBanner />
+      <UpdateBanner />
+      <AccountBackupBanner />
     </div>
   );
 }

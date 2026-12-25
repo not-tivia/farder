@@ -22,7 +22,7 @@ $env:RESULTS = Join-Path $DataRoot "results-edit.json"
 node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct.json"
 node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
-foreach ($extra in @("unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "report", "livegap", "dropped", "themes")) {
+foreach ($extra in @("unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "account-setup", "report", "livegap", "dropped", "themes")) {
     $env:RESULTS = Join-Path $DataRoot "results-$extra.json"
     node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
 }
@@ -36,6 +36,13 @@ node "$here\driver.mjs" direct-relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:DATAROOT = $DataRoot
 $env:RESULTS = Join-Path $DataRoot "results-tray.json"
 node "$here\driver.mjs" tray; if ($LASTEXITCODE -ne 0) { $bad++ }
+& "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+# B on a new computer: only the server and B's authenticator app and words are left.
+Start-Sleep -Seconds 3
+Remove-Item -Recurse -Force (Join-Path $DataRoot "b")
+& "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
+$env:RESULTS = Join-Path $DataRoot "results-account-restore.json"
+node "$here\driver.mjs" account-restore; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 # Every window must have stayed on the second monitor (watch-monitor.ps1 looked the whole time).
 $log = Join-Path $DataRoot "watch-monitor.log"

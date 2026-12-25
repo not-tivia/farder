@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "../lib/tauri-bridge";
 
-type Screen = "loading" | "set-pin" | "enter-pin" | "migrate" | "restore" | "show-phrase";
+type Screen = "loading" | "set-pin" | "enter-pin" | "migrate" | "restore" | "restore-app" | "show-phrase";
 
 // Render the 24-word recovery phrase to a PNG and return its raw base64 (no
 // data-URL prefix). The image bakes in a "keep secret" warning so an exported
@@ -66,7 +66,7 @@ function renderPhraseImage(phrase: string): string | null {
 // A visually-hidden <input> handles all keystrokes; clicking/tapping the circle
 // row focuses it. onComplete fires as soon as the 4th digit is entered, or on
 // Enter when 4 digits are already present.
-function PinField({
+export function PinField({
   value,
   onChange,
   autoFocus,
@@ -133,6 +133,52 @@ function PinField({
   );
 }
 
+/** Two steps: the server hands over the locked copy for a code, then the six words open it here. */
+function RestoreWithApp({ onDone, onBack }: { onDone: () => void; onBack: () => void }) {
+  const [link, setLink] = useState("");
+  const [name, setName] = useState("");
+  const [code, setCode] = useState("");
+  const [words, setWords] = useState("");
+  const [pin, setPin] = useState("");
+  const [got, setGot] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  async function run(job: () => Promise<void>) {
+    if (busy) return;
+    setBusy(true); setError(null);
+    try { await job(); } catch (e) { setError(String(e)); setPin(""); } finally { setBusy(false); }
+  }
+  const restore = (p: string) => run(async () => {
+    if (p.length !== 4) throw "The new PIN must be 4 digits.";
+    await api.accountBackupRestore(words, p); onDone();
+  });
+
+  return (
+    <>
+      {!got ? (
+        <form onSubmit={(e) => { e.preventDefault(); void run(async () => { await api.accountBackupFetch(link, name, code); setGot(true); }); }}>
+          <p>For accounts that were set up for this in Settings. You need a link to the server that keeps your locked copy (any invite link to it, even an old one), your authenticator app, and your six words.</p>
+          <input className="connect-input" placeholder="Link to that server" aria-label="Link to the server" value={link} onChange={(e) => setLink(e.target.value)} />
+          <input className="connect-input" placeholder="Recovery name (your authenticator app shows it)" aria-label="Recovery name" value={name} onChange={(e) => setName(e.target.value)} />
+          <input className="connect-input" placeholder="The six digits" aria-label="Code from your authenticator app" inputMode="numeric" autoComplete="off" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
+          <button className="connect-button" disabled={busy || !link.trim() || !name.trim() || code.length !== 6}>{busy ? "Asking the server..." : "Next"}</button>
+        </form>
+      ) : (
+        <>
+          <p>The server handed over your locked copy. Type your six recovery words and choose a new 4-digit PIN.</p>
+          <textarea className="connect-input" rows={2} placeholder="word1 word2 word3 ..." aria-label="Recovery words" value={words} onChange={(e) => setWords(e.target.value)} />
+          <p style={{ textAlign: "center", color: "var(--text-muted, #888)", fontSize: 13, margin: "0 0 4px" }}>New PIN</p>
+          <PinField value={pin} onChange={setPin} onComplete={restore} />
+          <button className="connect-button" disabled={busy} onClick={() => restore(pin)}>{busy ? "Opening..." : "Restore"}</button>
+        </>
+      )}
+      {error && <div className="error-text">{error}</div>}
+      <button className="connect-link" onClick={onBack}>Back</button>
+    </>
+  );
+}
+
 export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void }) {
   const [screen, setScreen] = useState<Screen>("loading");
   const [pin, setPin] = useState("");
@@ -148,14 +194,15 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
   const [copied, setCopied] = useState(false);
   const [saveNote, setSaveNote] = useState<string | null>(null);
 
-  useEffect(() => {
+  const refreshStatus = () =>
     api
       .identityStatus()
       .then((s) =>
         setScreen(s === "none" ? "set-pin" : s === "plaintext" ? "migrate" : "enter-pin"),
       )
       .catch(() => setScreen("set-pin"));
-  }, []);
+
+  useEffect(() => { void refreshStatus(); }, []);
 
   const reset = () => {
     setPin("");
@@ -308,6 +355,9 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         <button className="connect-link" onClick={() => { reset(); setScreen("restore"); }}>
           Restore from recovery phrase
         </button>
+        <button className="connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
+          Restore with my authenticator app
+        </button>
       </>,
     );
 
@@ -351,6 +401,9 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         <button className="connect-link" onClick={() => { reset(); setScreen("restore"); }}>
           Forgot PIN? Restore from recovery phrase
         </button>
+        <button className="connect-link" onClick={() => { reset(); setScreen("restore-app"); }}>
+          Restore with my authenticator app
+        </button>
       </>,
     );
 
@@ -375,6 +428,12 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
           Back
         </button>
       </>,
+    );
+
+  if (screen === "restore-app")
+    return shell(
+      "Restore with my authenticator app",
+      <RestoreWithApp onDone={onUnlocked} onBack={() => { reset(); setScreen("loading"); void refreshStatus(); }} />,
     );
 
   // show-phrase

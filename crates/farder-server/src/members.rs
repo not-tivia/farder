@@ -228,6 +228,7 @@ pub fn list_members_visible(conn: &Connection) -> Result<Vec<MemberRecord>> {
 }
 
 pub fn ban_member(conn: &Connection, pk: &PublicKey, reason: Option<&str>) -> Result<()> {
+    crate::account_backup::forget(conn, pk)?;
     conn.execute(
         "UPDATE members SET banned = 1, ban_reason = ?2 WHERE public_key = ?1",
         rusqlite::params![pk.as_bytes().as_slice(), reason],
@@ -315,6 +316,7 @@ pub fn revoke_member(conn: &Connection, pk: &PublicKey) -> Result<()> {
 }
 
 pub fn remove_member(conn: &Connection, pk: &PublicKey) -> Result<()> {
+    crate::account_backup::forget(conn, pk)?;
     conn.execute(
         "DELETE FROM member_roles WHERE member_key = ?1",
         params![pk.as_bytes().as_slice()],

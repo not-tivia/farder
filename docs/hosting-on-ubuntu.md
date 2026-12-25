@@ -16,9 +16,19 @@ Windows connects to it the same way it connects to a server on another Windows P
 ## Not tested yet
 
 - Running it as a boot-time service: the unit's start, restart-after-crash and stop were run as a user service; the full system install (`User=farder`) is untested.
-- Over the internet, through a router, or through the relay (`--relay`) from Ubuntu.
-- A release build, a long uptime, and restart after a crash.
+- Reached directly over the internet (an open port in a router). Through the relay it is tested, see below.
+- A long uptime (weeks).
 - Copying backups to ANOTHER machine automatically (a backup is a plain folder; copying it off the host is manual for now).
+
+## Always on, in a container, through the relay (tested on a real home server 2026-12-25)
+
+`deploy/server/` builds a small image and starts it so that it comes back after a crash or a reboot. It connects OUT to
+the relay, so no router setting and no open port is needed. Run on a home server (Ubuntu, Docker): two Windows apps
+claimed it, invited, joined and chatted through the relay; after `kill -9` it was back within seconds with its history,
+members and owner. It uses about 4 MB of memory. Backups land in `data/backups`.
+
+The first start prints a setup token (`docker logs farder-server`). Whoever opens the owner link first owns the server,
+so do that yourself, before telling anyone.
 
 ## Steps
 

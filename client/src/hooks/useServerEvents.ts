@@ -609,6 +609,11 @@ export function useServerEvents(): void {
       window.dispatchEvent(new CustomEvent("farder:audit-event-created", { detail: data }));
     }).then(safePush);
 
+    listen("server:account_backup_opened", (e) => {
+      const { server_id } = e.payload as { server_id: string };
+      window.dispatchEvent(new CustomEvent("farder:account-backup-opened", { detail: { serverId: server_id } }));
+    }).then(safePush);
+
     // Sent only to people who can handle reports (Server Settings > Reports).
     listen("server:report_created", (e) => {
       const data = e.payload as { server_id: string; channel_id: number };

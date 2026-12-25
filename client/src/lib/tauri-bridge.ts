@@ -113,6 +113,51 @@ export async function restoreIdentity(phrase: string, pin: string): Promise<stri
   return invoke<string>("restore_identity", { phrase, pin });
 }
 
+// ---- getting the account back (docs/account-recovery-design.md) ----
+
+export type AccountBackupWarning = "opened" | "missing" | "changed";
+/** The locked copy a server keeps for the signed-in account; all null = none. */
+export interface AccountBackupStatus {
+  recovery_name: string | null;
+  created_at: number | null;
+  last_opened: number | null;
+  warning: AccountBackupWarning | null;
+}
+export interface AccountBackupSetup { recovery_name: string; words: string; secret: string; qr: string[] }
+
+/** The 24 words again; rejects on a wrong PIN. */
+export async function showRecoveryPhrase(pin: string): Promise<string> {
+  return invoke<string>("show_recovery_phrase", { pin });
+}
+/** Whether to look at this server's copy by itself after connecting (not at one too old to answer). */
+export async function accountBackupMayAsk(serverId: string): Promise<boolean> {
+  return invoke<boolean>("account_backup_may_ask", { serverId });
+}
+export async function accountBackupStatus(serverId: string): Promise<AccountBackupStatus> {
+  return invoke<AccountBackupStatus>("account_backup_status", { serverId });
+}
+export async function accountBackupAcknowledge(serverId: string): Promise<AccountBackupStatus> {
+  return invoke<AccountBackupStatus>("account_backup_acknowledge", { serverId });
+}
+/** Makes the words and the square code. Nothing is sent before `accountBackupSave`. */
+export async function accountBackupPrepare(serverId: string, pin: string): Promise<AccountBackupSetup> {
+  return invoke<AccountBackupSetup>("account_backup_prepare", { serverId, pin });
+}
+export async function accountBackupSave(serverId: string, code: string): Promise<AccountBackupStatus> {
+  return invoke<AccountBackupStatus>("account_backup_save", { serverId, code });
+}
+export async function accountBackupRemove(serverId: string, pin: string): Promise<AccountBackupStatus> {
+  return invoke<AccountBackupStatus>("account_backup_remove", { serverId, pin });
+}
+/** Signed out: get the locked copy with a code. It stays in the app's memory for `accountBackupRestore`. */
+export async function accountBackupFetch(link: string, recoveryName: string, code: string): Promise<void> {
+  await invoke("account_backup_fetch", { link, recoveryName, code });
+}
+/** Opens it with the six words and signs in; resolves to the public key. */
+export async function accountBackupRestore(words: string, pin: string): Promise<string> {
+  return invoke<string>("account_backup_restore", { words, pin });
+}
+
 // Save the recovery phrase as a PNG (rendered on a canvas, passed as raw
 // base64) via a native Save dialog. Resolves true if saved, false if cancelled.
 export async function saveRecoveryImage(pngBase64: string): Promise<boolean> {
@@ -1842,6 +1887,35 @@ export interface WindowBehavior {
   autostart_unavailable: string | null;
   /** Whether the system tray exists (without it, closing quits). */
   tray_available: boolean;
+}
+
+/** A newer Farder. `optional` = not pushed: listed in Settings only, installed only by a click. */
+export interface UpdateOffer { version: string; notes: string; optional: boolean; ready: boolean }
+export type UpdateMode = "auto" | "ask" | "off";
+export interface UpdateStatus {
+  current: string;
+  mode: UpdateMode;
+  /** Why this copy cannot update itself, if it cannot. */
+  unavailable: string | null;
+  offers: UpdateOffer[];
+}
+
+export async function getUpdateStatus(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("get_update_status");
+}
+
+export async function setUpdateMode(mode: UpdateMode): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("set_update_mode", { mode });
+}
+
+/** "Check now": looks for pushed and optional releases, whatever the setting is. */
+export async function checkForUpdates(): Promise<UpdateStatus> {
+  return invoke<UpdateStatus>("check_for_updates");
+}
+
+/** Closes Farder, installs `version`, and opens it again. Only returns if that failed. */
+export async function installUpdate(version: string): Promise<void> {
+  await invoke("install_update", { version });
 }
 
 export async function getWindowBehavior(): Promise<WindowBehavior> {

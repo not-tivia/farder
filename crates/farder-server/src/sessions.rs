@@ -458,6 +458,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::FetchKeyPackages { .. } | R::FetchMlsControl { .. } | R::FetchDeviceCerts { .. } | R::ListBlocked
         | R::ReportMessage { .. } | R::ListReports { .. } | R::ResolveReport { .. } | R::ListActivityEvents { .. }
         | R::GetActivityLogging | R::SetActivityLogging { .. } | R::GetGarbleState | R::GetCapabilities
+        | R::SetAccountBackup { .. } | R::GetAccountBackup | R::RemoveAccountBackup { .. }
         | R::GetRecoveryStatus | R::CreateGuestInvite { .. } | R::SetGuestLinks { .. } | R::GetGuestLinks
         | R::FetchLog { .. } | R::SetReplica { .. } | R::ListReplicas | R::SnapshotBegin | R::SnapshotChunk { .. }
         | R::GetOwnChainHead { .. } | R::GetHostTerm | R::PromoteToHost { .. } | R::GetPromotionInfo

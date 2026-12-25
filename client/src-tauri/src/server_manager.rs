@@ -186,6 +186,19 @@ fn find_server_binary() -> Result<PathBuf, String> {
     Err("could not find the farder-server binary next to the app or on PATH. Build it (`cargo build -p farder-server`) and place the sidecar (see client/src-tauri/binaries/copy-sidecar.sh on Linux/macOS or copy-sidecar.ps1 on Windows).".to_string())
 }
 
+/// The installed app has no console, so without this Windows opens a black window for every hosted server.
+fn server_command(bin: &std::path::Path) -> Command {
+    #[allow(unused_mut)]
+    let mut cmd = Command::new(bin);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Spawn a farder-server process. `relay` = Some((relay_addr, server_id)) starts
 /// it in relay mode (writes the server_id, dials the relay, no bind); None is a
 /// direct server bound to a local port.
@@ -212,7 +225,7 @@ pub fn spawn_server(
     };
     let args = build_server_args(name, template, &data_dir, &mode);
 
-    let child = Command::new(&server_bin)
+    let child = server_command(&server_bin)
         .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -251,7 +264,7 @@ pub fn spawn_server_with_data_dir(
     };
     let args = build_server_args(name, template, &data_path, &mode);
 
-    let child = Command::new(&server_bin)
+    let child = server_command(&server_bin)
         .args(&args)
         .stdout(Stdio::null())
         .stderr(Stdio::null())

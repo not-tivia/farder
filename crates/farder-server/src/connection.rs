@@ -15,13 +15,21 @@ use tracing::{info, warn};
 
 const MAX_FRAME_SIZE: u32 = 16 * 1024 * 1024; // 16 MB
 
+/// Before the login nobody is known, so nobody gets to make the server hold 16 MB or wait for ever.
+const MAX_PRELOGIN_FRAME: u32 = 16 * 1024;
+const PRELOGIN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
 async fn read_frame(recv: &mut RecvStream) -> Result<Vec<u8>> {
+    read_frame_up_to(recv, MAX_FRAME_SIZE).await
+}
+
+async fn read_frame_up_to(recv: &mut RecvStream, max: u32) -> Result<Vec<u8>> {
     let mut len_buf = [0u8; 4];
     recv.read_exact(&mut len_buf)
         .await
         .context("failed to read frame length")?;
     let len = u32::from_be_bytes(len_buf);
-    if len > MAX_FRAME_SIZE {
+    if len > max {
         anyhow::bail!("frame too large: {} bytes", len);
     }
     let mut payload = vec![0u8; len as usize];
@@ -505,7 +513,10 @@ pub(crate) async fn authenticate(
     send_server_frame(send, &ServerFrame::Challenge { nonce }).await?;
 
     // Step 2: Receive authentication frame
-    let client_frame = recv_client_frame(recv).await?;
+    let client_frame: ClientFrame = {
+        let data = tokio::time::timeout(PRELOGIN_TIMEOUT, read_frame_up_to(recv, MAX_PRELOGIN_FRAME)).await.context("no login in time")??;
+        codec::decode(&data).context("failed to decode client frame")?
+    };
     let (public_key, signed_challenge, invite_code, setup_token) = match client_frame {
         ClientFrame::Authenticate {
             public_key,
@@ -539,6 +550,25 @@ pub(crate) async fn authenticate(
                 }
             }
             anyhow::bail!("served invite preview (throwaway connection, not an auth failure)");
+        }
+        ClientFrame::FetchAccountBackup { recovery_id, code } => {
+            // Pre-auth: somebody who lost their account. Never from a read-only copy: it cannot count wrong codes.
+            let opened = if state.is_read_only() { None } else {
+                let conn_db = state.db.lock().unwrap();
+                crate::account_backup::fetch(&conn_db, &recovery_id, &code.0, crate::account_backup::now_secs())
+            };
+            let frame = match opened {
+                Some((member, blob, at)) => {
+                    if let Some(tx) = state.clients.read().await.get(member.as_bytes()) {
+                        if handlers::connection_speaks_v2(state, &member) { let _ = tx.try_send(ServerEvent::AccountBackupOpened { at }); }
+                    }
+                    ServerFrame::AccountBackup { blob: farder_protocol::server::Hidden(blob), at }
+                }
+                None => ServerFrame::AccountBackupRefused,
+            };
+            send_server_frame(send, &frame).await?;
+            flush_refusal(send).await; // a lost answer would burn the code
+            anyhow::bail!("answered an account backup request (throwaway connection, not an auth failure)");
         }
         ClientFrame::GetHostTerm => {
             // Pre-auth, for a host asking its copies whether it was replaced. The term is owner-signed
