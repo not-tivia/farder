@@ -57,6 +57,8 @@ pub struct Waiting {
     /// `n` and the number of their newest notification: opening it lets Discord's page go to the conversation itself.
     pub id: String,
     pub name: String,
+    /// Not looked at yet.
+    pub news: bool,
 }
 const MAX_WAITING: usize = 20;
 static WAITING: std::sync::Mutex<Vec<Waiting>> = std::sync::Mutex::new(Vec::new());
@@ -161,7 +163,7 @@ fn wait_for(list: &mut Vec<Waiting>, c: &WebChats, title: &str, note: &str) -> b
     let name = clean_name(title);
     if name.is_empty() || title.contains("(#") || c.removed_names.contains(&name) || c.people.iter().any(|p| p.discord_name == name) { return false; }
     list.retain(|w| w.name != name);
-    list.push(Waiting { id: note.to_string(), name });
+    list.push(Waiting { id: note.to_string(), name, news: true });
     let extra = list.len().saturating_sub(MAX_WAITING);
     list.drain(..extra);
     true
@@ -372,13 +374,14 @@ mod window {
     /// Discord's own window, at the message of this notification. If the page has forgotten it: at whatever it shows.
     pub fn open_note(app: &AppHandle, note: &str) -> Result<(), String> {
         open(app, None)?;
-        WAITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.id != note);
+        // The row stays: its conversation gives it a lasting one in a moment (`load` then leaves this one out).
+        for w in WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter_mut().filter(|w| w.id == note) { w.news = false; }
         let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
         #[cfg(windows)]
         {
             let note = note.to_string();
             app.run_on_main_thread(move || {
-                let found = NOTES.with(|n| { let mut n = n.borrow_mut(); n.iter().position(|(i, _)| *i == note).map(|at| n.remove(at).1) });
+                let found = NOTES.with(|n| { let n = n.borrow(); n.iter().find(|(i, _)| *i == note).map(|(_, n)| n.clone()) });
                 if let Some(n) = found { if let Err(e) = unsafe { n.ReportClicked() } { eprintln!("[web-chat] the page did not take the click: {e}"); } }
             }).map_err(|e| e.to_string())?;
         }

@@ -944,9 +944,11 @@ async function webChat() {
       await row("carl (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 10000 });
       if (await row("ben & co (Discord)").locator(".buddy-unread").count()) throw new Error("ben's row says new");
       await shot(list, "A-discord-waiting");
+      await list.evaluate(() => { window.gaps = 0; new MutationObserver(() => { if (!document.body.innerText.includes("carl (Discord)")) window.gaps++; }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
       await row("carl (Discord)").click();
       await until(() => web.url().endsWith(CARL), "the page went to carl's chat");
       await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats"))).people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
+      if (await list.evaluate(() => window.gaps)) throw new Error("the row was away for a moment");
       const n = await row("carl (Discord)").count(); if (n !== 1) throw new Error(n + " rows for carl");
       await row("carl (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
     });
