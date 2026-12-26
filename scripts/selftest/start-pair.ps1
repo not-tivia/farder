@@ -77,7 +77,8 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
         $id = [FarderStart]::Run($Exe, (Split-Path $Exe))
     }
     $pids += $id
-    $pids | Set-Content (Join-Path $DataRoot "pids.txt")   # at once: the watcher follows this file
+    # At once: the watcher follows this file. It reads it ten times a second, and Windows refuses to write during a read.
+    for ($t = 1; ; $t++) { try { $pids | Set-Content (Join-Path $DataRoot "pids.txt") -ErrorAction Stop; break } catch { if ($t -ge 20) { throw }; Start-Sleep -Milliseconds 50 } }
     Write-Host "identity $name : pid $id, data $dir, debug port $port"
 }
 
