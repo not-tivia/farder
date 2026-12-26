@@ -830,10 +830,12 @@ async function webChat() {
   const site = http.createServer((req, res) => {
     const id = (req.url.match(/^\/channels\/@me\/(\d+)$/) || [])[1];
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(`<title>(${unread}) Discord | ${id ? "@" + (names[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>
+    res.end(`<title>(${unread}) Discord | ${id ? "@" + ({ ...names, "1586241689083974222": "eve (the, best)" }[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>
       <nav><div role="treeitem" data-list-item-id="guildsnav___home"><span class="hiddenVisually_x">Direct Messages</span></div><p id="rail"></p>
       <div data-dnd-name="My server"><div role="treeitem" data-list-item-id="guildsnav___1586241689083975555" aria-setsize="1"><span class="hiddenVisually_x">2 mentions, My server</span></div></div></nav>
-      <ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul>`);
+      <div id="pane" style="height:150px;overflow-y:auto"><ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul><p style="height:900px"></p></div>
+      <script>{ let done = 0; document.querySelector("#pane").addEventListener("scroll", (e) => { // draws only what is scrolled to, as Discord does
+        if (e.target.scrollTop > 500 && !done++) document.querySelector("#dms").insertAdjacentHTML("beforeend", '<li aria-posinset="90"><a href="/channels/@me/1586241689083970090" aria-label="\u{1D50F}\u{1D526}\u{1D529}\u{1D536} deep down (direct message), Offline">x</a></li>'); }); }</script>`);
   });
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
@@ -854,6 +856,9 @@ async function webChat() {
       await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
       list = await pageMatching(A, /[?&]buddy=1/);
       await row("Discord").first().waitFor({ timeout: 20000 });
+      // Most checks below look at who is in the list, read or not.
+      const all = section().getByLabel(/Show everybody/); if (await all.isChecked()) throw new Error("everybody is shown by default");
+      await all.click(); await until(() => all.isChecked(), "everybody is shown");
     }))) return;
     await check("A: a click opens the site in its own window, and the row shows how much is unread there", async () => {
       await row("Discord").first().click();
@@ -1010,6 +1015,23 @@ async function webChat() {
       await put([BAPE, EVE, ANN, BEN]); await until(async () => (await order()) === "bape > eve (the, best) > Annie", "bape first");
       await put([ANN, BAPE, EVE, BEN]); await until(async () => (await order()) === "Annie > bape > eve (the, best)", "ann first");
       await new Promise((r) => setTimeout(r, 4000)); const o = await order(); if (o !== "Annie > bape > eve (the, best)") throw new Error(o);
+    });
+    await check("A: only who has something new, except who is ticked Always; the search finds everybody, also far down Discord's list", async () => {
+      const all = section().getByLabel(/Show everybody/); await all.click(); await until(async () => !(await all.isChecked()), "only news");
+      await row("eve").waitFor({ state: "detached", timeout: 10000 }); if (await row("(Discord)").count()) throw new Error("somebody read is still there");
+      await section().getByLabel("Always show Annie").click(); await row("Annie (Discord)").waitFor({ timeout: 10000 });
+      const find = list.getByLabel("Find a person or channel");
+      await find.fill("EVE"); await row("eve (the, best)").waitFor({ timeout: 5000 }); if (await row("Annie").count()) throw new Error("Annie fits eve");
+      await shot(list, "A-buddy-search");
+      if (menu("(3) Discord", "close") !== "closed") throw new Error("no window to close"); // the walk through the list waits for that
+      await find.fill("lily"); await row("deep down (Discord)").waitFor({ timeout: 30000 });
+      await find.fill("gener"); await row("general").first().waitFor({ timeout: 5000 });
+      await find.fill("zzz"); await list.getByText("Nobody here by that name.").waitFor({ timeout: 5000 });
+      await find.fill("eve"); await find.press("Enter");
+      const eve = await until(() => A.ctx.pages().find((p) => p.url().endsWith("4222")), "eve's window"); await eve.waitForLoadState();
+      if ((await find.inputValue()) !== "") throw new Error("the search is not cleared");
+      await row("eve").waitFor({ state: "detached", timeout: 10000 });
+      if (await web.evaluate(() => document.querySelector("#pane").scrollTop) !== 0) throw new Error("the list was not put back to the top");
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

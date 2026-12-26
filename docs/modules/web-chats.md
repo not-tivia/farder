@@ -2,7 +2,7 @@
 
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
 website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
-a row of their own (up to 300), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
+a row of their own (up to 1000), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
 Names can be changed and people removed in the settings, or with **Remove ... from buddy list** in the window's menu; somebody removed
 stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
@@ -15,6 +15,12 @@ person's window) and their row says **new** until their conversation is looked a
 Discord's Social SDK terms forbid using it in a product that could compete with Discord, and automating a user account or
 reading the page with software is against its terms too. So Farder shows the unchanged website and does nothing in it. Discord does not
 officially support showing its site inside another app; the settings say so.
+
+## Who is in the list
+
+By default a person is in the buddy list only while they have something new (`hidden` in `webEntries`). "Show everybody" and, per person, "Always" change
+that. The search at the top of the buddy list (`findEntries`; Farder's people and channels too) finds everybody; accents and fancy letters do not matter, Enter opens the first.
+Friends without a conversation on Discord are not known to Farder.
 
 ## How messages are noticed
 
@@ -42,8 +48,10 @@ message", without the words) and **new**, people of the message list (the part D
 The rows follow the order of Discord's list (newest first; only when
 its top is drawn, otherwise whoever wrote moves to the front). A notification that does come is told once, with its words. The first look tells nobody anything.
 
+Once per start, while the window is out of sight, `web_sweep.js` scrolls that list to its end and back, so that people further down are known too.
+
 **This is against Discord's rules** (software reading its pages); the user's account could be suspended. The settings say so, and it must
-stay off by default. The script only looks: it clicks, sends and changes nothing, reads no messages, tokens or storage, and its answer is
+stay off by default. The scripts only look, and scroll once: they click, send and change nothing, read no messages, tokens or storage, and the answer is
 checked (`read_answer`). It depends on Discord's page (`data-list-item-id`, `href`, `aria-label`): if the names stop coming, look there first.
 
 ## Why not the whole friend list

@@ -39,13 +39,20 @@ export default function WebChatSettings() {
                     <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(null).catch((e) => setError(String(e))); }}>
                         Open Discord
                     </button>
+                    <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+                        <input type="checkbox" checked={w.show_all} onChange={(e) => void run(api.setWebChatsShowAll(e.target.checked))} />
+                        <span>Show everybody, not only people with something new</span>
+                    </label>
+                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
+                        Off, somebody leaves the buddy list once you have read them. The search at the top of the buddy list finds everybody.
+                    </div>
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(e.target.checked))} />
                         <span>Look at Discord's page for who wrote and who you chat with (works on Do Not Disturb too)</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
                         Discord's rules do not allow this. Your Discord account could be suspended for it. Farder only looks at the names and
-                        unread marks in your message list; it sends and clicks nothing.
+                        unread marks in your message list, and scrolls through it once at the start; it sends and clicks nothing.
                     </div>
                     <div style={{ marginTop: 10 }}>
                         To see who writes to you, Discord's own switch must be on: open Discord, click the gear next to your name, then Notifications, and
@@ -54,8 +61,9 @@ export default function WebChatSettings() {
                     <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
                             ? "Open Discord and open your chat with somebody: they then get their own row in the buddy list."
-                            : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out."}
+                            : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out. Tick Always to keep somebody in the list."}
                     </div>
+                    <div style={{ maxHeight: 280, overflowY: "auto", marginTop: 4 }}>
                     {w.people.map((p) => (
                         <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
                             <input
@@ -72,9 +80,14 @@ export default function WebChatSettings() {
                                 }}
                                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                             />
+                            <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
+                                <input type="checkbox" checked={p.always} aria-label={`Always show ${p.name}`} onChange={(e) => void run(api.setWebPersonAlways(p.id, e.target.checked))} />
+                                Always
+                            </label>
                             <button className="connect-btn" onClick={() => void run(api.removeWebPerson(p.id))}>Remove</button>
                         </div>
                     ))}
+                    </div>
                 </>
             )}
             {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}

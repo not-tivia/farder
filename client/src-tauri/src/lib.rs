@@ -405,6 +405,8 @@ pub fn run() {
             web_chats::get_web_chats,
             web_chats::set_web_chats_enabled,
             web_chats::set_web_chats_read,
+            web_chats::set_web_chats_show_all,
+            web_chats::set_web_person_always,
             web_chats::rename_web_person,
             web_chats::remove_web_person,
             web_chats::open_web_chat,

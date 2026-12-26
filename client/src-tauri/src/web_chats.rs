@@ -18,11 +18,11 @@ const SETTINGS_KEY: &str = "web_chats";
 /// Tells Farder's own windows that the list, or the unread number, changed.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 const CHANGED: &str = "web-chats:changed";
-const MAX_PEOPLE: usize = 300;
+const MAX_PEOPLE: usize = 1000;
 /// How many removed people are remembered, so that opening their chat does not bring them back.
 const MAX_REMOVED: usize = 1000;
 
-#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct WebPerson {
     /// Discord's number for the conversation. Text, because it does not fit a JavaScript number.
     pub id: String,
@@ -30,6 +30,9 @@ pub struct WebPerson {
     /// The name Discord gives them, which its notifications carry. `name` may have been changed by the person.
     #[serde(default)]
     pub discord_name: String,
+    /// In the buddy list also with nothing new.
+    #[serde(default)]
+    pub always: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -39,6 +42,8 @@ pub struct WebChats {
     pub enabled: bool,
     /// Also look at the page for who wrote. Off until the person turns it on, after a warning.
     pub read: bool,
+    /// Everybody in the buddy list, not only who wrote something new. (The list's search finds everybody either way.)
+    pub show_all: bool,
     /// In the order shown: who wrote or was written to last comes first, as far as Farder knows.
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
@@ -156,7 +161,7 @@ fn met(c: &mut WebChats, id: &str, name: &str) -> bool {
         return true;
     }
     if c.people.len() >= MAX_PEOPLE || c.removed.iter().any(|x| x == id) { return false; }
-    c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), discord_name: name.to_string() });
+    c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), discord_name: name.to_string(), always: false });
     true
 }
 
@@ -286,6 +291,23 @@ pub fn rename_web_person(app: AppHandle, id: String, name: String) -> Result<Web
 }
 
 #[tauri::command]
+pub fn set_web_chats_show_all(app: AppHandle, on: bool) -> Result<WebChats, String> {
+    let c = change(|c| { c.show_all = on; Ok(()) })?;
+    told(&app);
+    Ok(c)
+}
+
+#[tauri::command]
+pub fn set_web_person_always(app: AppHandle, id: String, on: bool) -> Result<WebChats, String> {
+    let c = change(|c| {
+        c.people.iter_mut().find(|p| p.id == id).ok_or("That person is not in the list any more.")?.always = on;
+        Ok(())
+    })?;
+    told(&app);
+    Ok(c)
+}
+
+#[tauri::command]
 pub fn remove_web_person(app: AppHandle, id: String) -> Result<WebChats, String> {
     let c = change(|c| { take_out(c, &id); Ok(()) })?;
     told(&app);
@@ -353,21 +375,50 @@ mod window {
         if !wanted() || LOOKING.swap(true, Ordering::AcqRel) { return; }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
+            let mut swept = false;
             while wanted() {
                 if let Some(w) = app.get_webview_window(LABEL) {
-                    if w.url().is_ok_and(|u| u.scheme() != "about" && allowed(&u, &home())) {
-                        let a = app.clone();
-                        let _ = w.eval_with_callback(include_str!("web_read.js"), move |s| {
-                            let a = a.clone();
-                            // Not here: this is the main thread.
-                            if let Some(all) = read_answer(&s) { tauri::async_runtime::spawn(async move { looked(&a, all).await }); }
-                        });
+                    if let Some(all) = look(&w).await {
+                        let listed = all.iter().any(|l| l.place > 0);
+                        tauri::async_runtime::spawn({ let app = app.clone(); async move { looked(&app, all).await } });
+                        if listed && !swept && !w.is_visible().unwrap_or(true) { swept = true; sweep(&w).await; }
                     }
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             }
             LOOKING.store(false, Ordering::Release);
         });
+    }
+
+    /// Run a script in Discord's window and wait for its answer (JSON).
+    async fn ask(w: &WebviewWindow, js: String) -> Option<String> {
+        if !w.url().is_ok_and(|u| u.scheme() != "about" && allowed(&u, &home())) { return None; }
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+        w.eval_with_callback(js, move |s| { let _ = tx.send(s); }).ok()?;
+        tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.ok()?
+    }
+
+    async fn look(w: &WebviewWindow) -> Option<Vec<Line>> {
+        read_answer(&ask(w, include_str!("web_read.js").to_string()).await?)
+    }
+
+    /// Once: down the whole message list and back up, to know the people further down too. Stops when the window is opened.
+    async fn sweep(w: &WebviewWindow) {
+        let step = |down: bool| ask(w, include_str!("web_sweep.js").replace("(DOWN)", if down { "(true)" } else { "(false)" }));
+        let mut found: std::collections::BTreeMap<u32, Line> = Default::default();
+        for _ in 0..200 {
+            if w.is_visible().unwrap_or(true) || step(true).await.as_deref() != Some("\"more\"") { break; }
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            for l in look(w).await.unwrap_or_default() { if l.place > 0 { found.insert(l.place, l); } }
+        }
+        step(false).await;
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let c = load();
+        if !(c.enabled && c.read) || found.is_empty() { return; }
+        match change(|c| { for l in found.values() { met(c, &l.id, &l.name); } Ok(()) }) {
+            Ok(_) => super::told(w.app_handle()),
+            Err(e) => eprintln!("[web-chat] could not save: {e}"),
+        }
     }
 
     async fn looked(app: &AppHandle, all: Vec<Line>) {
@@ -672,7 +723,7 @@ mod window {
                 c.removed.retain(|x| *x != id);
                 c.removed_names.retain(|x| *x != name);
                 if before >= MAX_PEOPLE { return Err(format!("The buddy list holds at most {MAX_PEOPLE} people from Discord.")); }
-                c.people.push(WebPerson { id, discord_name: name.clone(), name });
+                c.people.push(WebPerson { id, discord_name: name.clone(), name, always: false });
             }
             Ok(())
         });
@@ -837,7 +888,7 @@ mod tests {
 
     #[test]
     fn a_notification_finds_its_person_only_when_the_name_is_certain() {
-        let p = |id: &str, name: &str, d: &str| WebPerson { id: id.into(), name: name.into(), discord_name: d.into() };
+        let p = |id: &str, name: &str, d: &str| WebPerson { id: id.into(), name: name.into(), discord_name: d.into(), always: false };
         let all = [p("1", "Annie", "ann"), p("2", "ben", "ben"), p("3", "x", "twin"), p("4", "y", "twin")];
         assert_eq!(sender(&all, "ann").map(|p| p.id.as_str()), Some("1"), "by Discord's name, not the changed one");
         for no in ["Annie", "twin", "ann (#general, My server)", ""] { assert_eq!(sender(&all, no), None, "{no}"); }

@@ -41,6 +41,8 @@ export interface BuddyEntry {
   unread: number;
   /** Something new, but nobody knows how much (a person from Discord). */
   news?: boolean;
+  /** Not in the list as it stands, only found by its search. */
+  hidden?: boolean;
   encrypted: boolean;
   /** Not a Farder conversation: a click opens Discord's website, at this saved person or (null) at its start. */
   web?: { person: string | null };
@@ -122,7 +124,7 @@ export const WEB_CHATS_EVENT = "web-chats:changed";
 
 /** Discord and the people saved from it (web_chats.rs), as rows. Only Discord's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { enabled: boolean; people: { id: string; name: string }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
+export function webEntries(w: { enabled: boolean; show_all: boolean; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: "web:discord", channel_id: n, label, kind: "person", server_name: "Discord", unread, encrypted: false, web: { person },
@@ -130,10 +132,25 @@ export function webEntries(w: { enabled: boolean; people: { id: string; name: st
   return [
     row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)),
     // Wrote just now, but their conversation was never opened here: a row until it is.
-    ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news })),
+    ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
     // As Rust keeps them: the newest conversation first.
-    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id) })),
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && !p.always && !w.news.includes(p.id) })),
   ];
+}
+
+/** Letters as somebody would type them: no accents, no fancy alphabets (many Discord names use them), no capitals. */
+function plain(s: string): string {
+  return s.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().trim();
+}
+
+/** The rows the list shows: with nothing searched all but the hidden ones, otherwise everything whose name (or server) fits. */
+export function findEntries(entries: BuddyEntry[], query: string): BuddyEntry[] {
+  const words = plain(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return entries.filter((e) => !e.hidden);
+  const starts = (e: BuddyEntry) => plain(e.label).startsWith(words[0]);
+  const hits = entries.filter((e) => { const t = plain(`${e.label} ${e.server_name}`); return words.every((w) => t.includes(w)); });
+  // Names that begin with it first; otherwise the list's own order. Nobody reads more than 50.
+  return [...hits.filter(starts), ...hits.filter((e) => !starts(e))].slice(0, 50);
 }
 
 // --- chat windows -----------------------------------------------------------
