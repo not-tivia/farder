@@ -2124,6 +2124,20 @@ message, or with `id` that saved person's
 conversation in `web-discord-<id>`. Refused while Discord is off and for an id that is not in the list.
 **invoke name:** `"open_web_chat"` -> `openWebChat()`.
 
+### `signal_state() -> SignalState` / `signal_set_enabled(enabled)` / `signal_link()` / `signal_unlink()`
+
+**What they do:** Signal as a linked device (`signal.md`). The state says how far it is: `off`, `getting` (download, `percent`), `starting`, `unlinked`, `linking` (`qr`), `ready` (`number`), `trouble` (`error`).
+The first time it is enabled a helper program is downloaded. `signal_link` shows a new code and waits for the phone in the background. `signal_unlink` switches it off and deletes the keys from this computer.
+Every change is told with the event `signal:changed` (main window).
+
+**invoke names:** `signalState()`, `signalSetEnabled()`, `signalLink()`, `signalUnlink()`. UI: Settings -> Buddy list.
+
+### `signal_chats() -> Vec<Chat>` / `signal_send(chat, message)` / `signal_read(chat, line)`
+
+**What they do:** the chats as Farder's chat windows draw them; send a line; a chat is on screen up to this line (kept in memory, nobody is told).
+
+**invoke names:** `signalChats()`, `signalSend()`, `signalRead()`. Used by `lib/connectors/signal.ts`.
+
 ---
 
 ### `get_notification_prefs() -> Result<Value, String>` / `save_notification_prefs(prefs) -> Result<(), String>`
