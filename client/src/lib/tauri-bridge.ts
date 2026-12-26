@@ -1000,55 +1000,55 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
   return invoke<void>("chat_open", { serverId, channelId, title });
 }
 
-/** A person from Discord in the buddy list: the number of their conversation and a name. */
+/** A person from a chat service (Discord, ...) in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string; always: boolean }
-export interface WebChats { enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
+export interface WebChats { service: string; service_name: string; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
-/** Discord's website in a Farder window (see web_chats.rs). */
-export async function getWebChats(): Promise<WebChats> {
-  return invoke<WebChats>("get_web_chats");
+/** The websites of chat services in Farder windows, one entry each (see web_chats/mod.rs). `service` below is the entry's. */
+export async function getWebChats(): Promise<WebChats[]> {
+  return invoke<WebChats[]>("get_web_chats");
 }
 
-export async function setWebChatsEnabled(enabled: boolean): Promise<WebChats> {
-  return invoke<WebChats>("set_web_chats_enabled", { enabled });
+export async function setWebChatsEnabled(service: string, enabled: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_enabled", { service, enabled });
 }
 
-/** Also look at Discord's page for who wrote (off by default; against Discord's rules). */
-export async function setWebChatsRead(on: boolean): Promise<WebChats> {
-  return invoke<WebChats>("set_web_chats_read", { on });
+/** Also look at the service's page for who wrote (off by default; against the services' rules). */
+export async function setWebChatsRead(service: string, on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_read", { service, on });
 }
 
-/** Everybody from Discord in the buddy list, or only who wrote something new. */
-export async function setWebChatsShowAll(on: boolean): Promise<WebChats> {
-  return invoke<WebChats>("set_web_chats_show_all", { on });
+/** Everybody from the service in the buddy list, or only who wrote something new and the newest. */
+export async function setWebChatsShowAll(service: string, on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_show_all", { service, on });
 }
 
-/** How many of the newest Discord conversations are listed also with nothing new. */
-export async function setWebChatsRecent(count: number): Promise<WebChats> {
-  return invoke<WebChats>("set_web_chats_recent", { count });
+/** How many of the newest conversations are listed also with nothing new. */
+export async function setWebChatsRecent(service: string, count: number): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_recent", { service, count });
 }
 
-/** A Discord person opens as a small chat window (off by default; it restyles Discord's page, against Discord's rules). */
-export async function setWebChatsSmall(on: boolean): Promise<WebChats> {
-  return invoke<WebChats>("set_web_chats_small", { on });
+/** A person opens as a small chat window (off by default; it restyles the service's page, against the services' rules). */
+export async function setWebChatsSmall(service: string, on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_small", { service, on });
 }
 
 /** This person stays in the buddy list also with nothing new. */
-export async function setWebPersonAlways(id: string, on: boolean): Promise<WebChats> {
-  return invoke<WebChats>("set_web_person_always", { id, on });
+export async function setWebPersonAlways(service: string, id: string, on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_person_always", { service, id, on });
 }
 
-export async function renameWebPerson(id: string, name: string): Promise<WebChats> {
-  return invoke<WebChats>("rename_web_person", { id, name });
+export async function renameWebPerson(service: string, id: string, name: string): Promise<WebChats> {
+  return invoke<WebChats>("rename_web_person", { service, id, name });
 }
 
-export async function removeWebPerson(id: string): Promise<WebChats> {
-  return invoke<WebChats>("remove_web_person", { id });
+export async function removeWebPerson(service: string, id: string): Promise<WebChats> {
+  return invoke<WebChats>("remove_web_person", { service, id });
 }
 
-/** Open Discord, or with `id` the window of one saved person. */
-export async function openWebChat(id: string | null): Promise<void> {
-  return invoke<void>("open_web_chat", { id });
+/** Open the service, or with `id` the window of one saved person. */
+export async function openWebChat(service: string, id: string | null): Promise<void> {
+  return invoke<void>("open_web_chat", { service, id });
 }
 
 export interface NotificationPrefs {

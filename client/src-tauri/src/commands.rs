@@ -4456,7 +4456,7 @@ pub async fn show_notification(
     deliver_notification(&app, title, body, media_url, reply, None)
 }
 
-/// Show one notification the way the person chose. Also used for Discord's (`web_chats.rs`).
+/// Show one notification the way the person chose. Also used for Discord's and others' (`web_chats/mod.rs`).
 pub(crate) fn deliver_notification(
     app: &tauri::AppHandle,
     title: String,

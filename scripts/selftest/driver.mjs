@@ -879,7 +879,7 @@ async function webChat() {
       const got = await web.evaluate(async () => {
         const t = window.__TAURI_INTERNALS__; if (!t) return ["no bridge at all"];
         const out = [];
-        for (const [c, a] of [["get_web_chats", {}], ["get_buddy_settings", {}], ["get_active_theme", {}], ["set_web_chats_enabled", { enabled: false }],
+        for (const [c, a] of [["get_web_chats", {}], ["get_buddy_settings", {}], ["get_active_theme", {}], ["set_web_chats_enabled", { service: "discord", enabled: false }],
           ["plugin:event|emit", { event: "notify:reply", payload: {} }], ["plugin:event|listen", { event: "buddy:state", target: { kind: "Any" }, handler: 1 }],
           ["plugin:shell|open", { path: "about:blank" }], ["plugin:window|close", { label: "main" }], ["plugin:webview|create_webview_window", { options: { label: "chat-x", url: "index.html" } }]]) {
           const r = await Promise.race([t.invoke(c, a).then(() => "ALLOWED", (e) => "refused: " + e), new Promise((r) => setTimeout(() => r("no answer"), 4000))]);
@@ -964,7 +964,7 @@ async function webChat() {
       await list.evaluate(() => { window.gaps = 0; new MutationObserver(() => { if (!document.body.innerText.includes("carl (Discord)")) window.gaps++; }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
       await row("carl (Discord)").click();
       await until(() => web.url().endsWith(CARL), "the page went to carl's chat");
-      await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats"))).people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
+      await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats")))[0].people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
       if (await list.evaluate(() => window.gaps)) throw new Error("the row was away for a moment");
       const n = await row("carl (Discord)").count(); if (n !== 1) throw new Error(n + " rows for carl");
       await row("carl (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });

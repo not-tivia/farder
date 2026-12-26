@@ -44,8 +44,8 @@ export interface BuddyEntry {
   /** Not in the list as it stands, only found by its search. */
   hidden?: boolean;
   encrypted: boolean;
-  /** Not a Farder conversation: a click opens Discord's website, at this saved person or (null) at its start. */
-  web?: { person: string | null };
+  /** Not a Farder conversation: a click opens a chat service's website, at this saved person or (null) at its start. */
+  web?: { service: string; person: string | null };
 }
 
 export interface BuddyState {
@@ -122,19 +122,19 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
 
 export const WEB_CHATS_EVENT = "web-chats:changed";
 
-/** Discord and the people saved from it (web_chats.rs), as rows. Only Discord's total is known, so only its row
+/** A chat service and the people from it (web_chats/mod.rs), as rows. Only the service's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
+export function webEntries(w: { service: string; service_name: string; enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
-    server_id: "web:discord", channel_id: n, label, kind: "person", server_name: "Discord", unread, encrypted: false, web: { person },
+    server_id: `web:${w.service}`, channel_id: n, label, kind: "person", server_name: w.service_name, unread, encrypted: false, web: { service: w.service, person },
   });
   return [
-    row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)),
+    row(0, w.service_name, null, Math.min(w.unread, UNREAD_CAP)),
     // Wrote just now, but their conversation was never opened here: a row until it is.
-    ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
+    ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
     // As Rust keeps them: the newest conversation first.
-    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
   ];
 }
 

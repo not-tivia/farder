@@ -4,43 +4,63 @@ import * as api from "../../lib/tauri-bridge";
 import type { WebChats } from "../../lib/tauri-bridge";
 import { WEB_CHATS_EVENT } from "../../lib/buddy";
 
-/** Discord in the buddy list: its own website in a Farder window, and the people saved from it. */
+/** What differs between the services, in the words of the settings. */
+const WORDS: Record<string, { official: string; silent: string }> = {
+    discord: {
+        official: "Discord does not officially support showing its site inside another app.",
+        silent: "open Discord, click the gear next to your name, then Notifications, and turn on Enable Desktop Notifications.",
+    },
+};
+
+/** Chat services in the buddy list: each one's own website in a Farder window, and the people from it. */
 export default function WebChatSettings() {
-    const [w, setW] = useState<WebChats | null>(null);
+    const [all, setAll] = useState<WebChats[]>([]);
     const [error, setError] = useState<string | null>(null);
 
     useEffect(() => {
-        const read = () => api.getWebChats().then(setW).catch((e) => setError(String(e)));
+        const read = () => api.getWebChats().then(setAll).catch((e) => setError(String(e)));
         void read();
         const un = listen(WEB_CHATS_EVENT, () => void read());
         return () => { void un.then((u) => u()); };
     }, []);
 
+    return (
+        <>
+            {all.map((w) => <Service key={w.service} w={w} onChange={(n) => setAll((l) => l.map((x) => (x.service === n.service ? n : x)))} />)}
+            {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
+        </>
+    );
+}
+
+function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void }) {
+    const [error, setError] = useState<string | null>(null);
+    const s = w.service, name = w.service_name, words = WORDS[s];
+
     async function run(p: Promise<WebChats>) {
         setError(null);
-        try { setW(await p); } catch (e) { setError(String(e)); }
+        try { onChange(await p); } catch (e) { setError(String(e)); }
     }
 
     return (
         <div className="connect-section" style={{ marginTop: 18 }}>
-            <div className="connect-section-title">Discord</div>
+            <div className="connect-section-title">{name}</div>
             <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
-                Opens Discord's own website in a Farder window. You sign in there, and Farder never sees your password.
-                While this is on, Discord stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
-                Unless you say otherwise below, Farder reads only the window's title and address and shows the notifications Discord raises; it does not keep them. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
-                support showing its site inside another app.
+                Opens {name}'s own website in a Farder window. You sign in there, and Farder never sees your password.
+                While this is on, {name} stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
+                Unless you say otherwise below, Farder reads only the window's title and address and shows the notifications {name} raises; it does not keep them.
+                These chats go through {name}, so Farder's encryption does not protect them. {words.official}
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                <input type="checkbox" checked={w?.enabled ?? false} disabled={!w} onChange={(e) => void run(api.setWebChatsEnabled(e.target.checked))} />
-                <span>Show Discord in the buddy list</span>
+                <input type="checkbox" checked={w.enabled} onChange={(e) => void run(api.setWebChatsEnabled(s, e.target.checked))} />
+                <span>Show {name} in the buddy list</span>
             </label>
-            {w?.enabled && (
+            {w.enabled && (
                 <>
-                    <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(null).catch((e) => setError(String(e))); }}>
-                        Open Discord
+                    <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(s, null).catch((e) => setError(String(e))); }}>
+                        Open {name}
                     </button>
                     <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
-                        <input type="checkbox" checked={w.show_all} onChange={(e) => void run(api.setWebChatsShowAll(e.target.checked))} />
+                        <input type="checkbox" checked={w.show_all} onChange={(e) => void run(api.setWebChatsShowAll(s, e.target.checked))} />
                         <span>Show everybody</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
@@ -49,35 +69,34 @@ export default function WebChatSettings() {
                     {!w.show_all && (
                         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                             <span>Most recent people to show:</span>
-                            <select className="connect-input" style={{ width: "auto" }} value={w.recent} onChange={(e) => void run(api.setWebChatsRecent(Number(e.target.value)))}>
+                            <select className="connect-input" style={{ width: "auto" }} value={w.recent} onChange={(e) => void run(api.setWebChatsRecent(s, Number(e.target.value)))}>
                                 {[...new Set([0, 1, 3, 5, 10, 15, 20, w.recent])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? "None" : n}</option>)}
                             </select>
                         </label>
                     )}
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
-                        <input type="checkbox" checked={w.small} onChange={(e) => void run(api.setWebChatsSmall(e.target.checked))} />
+                        <input type="checkbox" checked={w.small} onChange={(e) => void run(api.setWebChatsSmall(s, e.target.checked))} />
                         <span>Open people in a small chat window</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        Only the conversation, in Farder's colours; one at a time. "Show full Discord" at the top of it brings back the rest. It is
-                        still Discord's page with parts put out of sight, which Discord's rules do not allow either.
+                        Only the conversation, in Farder's colours; one at a time. "Show full {name}" at the top of it brings back the rest. It is
+                        still {name}'s page with parts put out of sight, which {name}'s rules do not allow either.
                     </div>
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
-                        <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(e.target.checked))} />
-                        <span>Look at Discord's page for who wrote and who you chat with (works on Do Not Disturb too)</span>
+                        <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(s, e.target.checked))} />
+                        <span>Look at {name}'s page for who wrote and who you chat with (works on Do Not Disturb too)</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        Discord's rules do not allow this. Your Discord account could be suspended for it. Farder only looks at the names and
+                        {name}'s rules do not allow this. Your {name} account could be suspended for it. Farder only looks at the names and
                         unread marks in your message list, and scrolls through it once at the start; it sends and clicks nothing.
                     </div>
                     <div style={{ marginTop: 10 }}>
-                        To see who writes to you, Discord's own switch must be on: open Discord, click the gear next to your name, then Notifications, and
-                        turn on Enable Desktop Notifications.
+                        To see who writes to you, {name}'s own switch must be on: {words.silent}
                     </div>
                     <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
-                            ? "Open Discord and open your chat with somebody: they then get their own row in the buddy list."
-                            : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out. Tick Always to keep somebody in the list."}
+                            ? `Open ${name} and open your chat with somebody: they then get their own row in the buddy list.`
+                            : `People from ${name} in your buddy list. Anybody whose chat you open in Farder's ${name} window is added; somebody you remove stays out. Tick Always to keep somebody in the list.`}
                     </div>
                     <div style={{ maxHeight: 280, overflowY: "auto", marginTop: 4 }}>
                     {w.people.map((p) => (
@@ -92,15 +111,15 @@ export default function WebChatSettings() {
                                 onBlur={(e) => {
                                     const name = e.target.value.trim();
                                     if (!name) e.target.value = p.name;
-                                    else if (name !== p.name) void run(api.renameWebPerson(p.id, name));
+                                    else if (name !== p.name) void run(api.renameWebPerson(s, p.id, name));
                                 }}
                                 onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
                             />
                             <label style={{ display: "flex", alignItems: "center", gap: 4 }}>
-                                <input type="checkbox" checked={p.always} aria-label={`Always show ${p.name}`} onChange={(e) => void run(api.setWebPersonAlways(p.id, e.target.checked))} />
+                                <input type="checkbox" checked={p.always} aria-label={`Always show ${p.name}`} onChange={(e) => void run(api.setWebPersonAlways(s, p.id, e.target.checked))} />
                                 Always
                             </label>
-                            <button className="connect-btn" onClick={() => void run(api.removeWebPerson(p.id))}>Remove</button>
+                            <button className="connect-btn" onClick={() => void run(api.removeWebPerson(s, p.id))}>Remove</button>
                         </div>
                     ))}
                     </div>

@@ -9,7 +9,7 @@ Names can be changed and people removed in the settings, or with **Remove ... fr
 stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
 
-**Files:** `client/src-tauri/src/web_chats.rs` (windows, menu, list, its commands), `web_read.js` / `web_sweep.js` / `web_small.js` (all that depends on how Discord builds its page),, `components/settings/WebChatSettings.tsx`,
+**Files:** `client/src-tauri/src/web_chats/mod.rs` (shared by all chat services: windows, menu, list, commands), `web_chats/discord.rs` with `discord/read.js`, `sweep.js`, `small.js` (all that is particular to Discord and its page),, `components/settings/WebChatSettings.tsx`,
 `webEntries` in `client/src/lib/buddy.ts`, `useSmallWindows.ts` (puts the rows in the list).
 
 ## Why this way
@@ -32,7 +32,7 @@ Friends without a conversation on Discord are not known to Farder.
   Settings -> Notifications (`popupStyle`, `popupContent`). Only `web-discord` counts: each open window gets the same notification.
   At most 6 cards in 10 s; no reply box; the page's pictures and links are not fetched; the text is not saved.
 - The permission to notify is given beforehand, to Discord's address only.
-- Whose message it is: the one saved person whose Discord name (`discord_name`, kept apart from the name the user gave) is exactly the
+- Whose message it is: the one saved person whose Discord name (`their_name`, kept apart from the name the user gave) is exactly the
   notification's title. Two saved people of the same name, a group or a server: a card, but no **new**.
 - Somebody without a row who writes directly gets one at once, marked **new** (`waiting`, not saved; not for servers or for people who were
   removed). Only the name is known then. A click on the row or the card opens Discord's window and tells the page its notification was
@@ -44,13 +44,13 @@ Friends without a conversation on Discord are not known to Farder.
 
 ## Looking at the page (`read`, off by default)
 
-Discord raises no notifications on Do Not Disturb. With the second switch on, `web_read.js` looks at Discord's own window every 3 s: the
+Discord raises no notifications on Do Not Disturb. With the second switch on, `read.js` looks at Discord's own window every 3 s: the
 conversations in the message list and the unread ones above the servers (id, name, unread number). So who wrote gets a pop-up ("New
 message", without the words) and **new**, people of the message list (the part Discord has drawn, the newest) get rows, and **new** goes away once read anywhere.
 The rows follow the order of Discord's list (newest first; only when
 its top is drawn, otherwise whoever wrote moves to the front). A notification that does come is told once, with its words. The first look tells nobody anything.
 
-Once per start, while the window is out of sight, `web_sweep.js` scrolls that list to its end and back, so that people further down are known too.
+Once per start, while the window is out of sight, `sweep.js` scrolls that list to its end and back, so that people further down are known too.
 
 **This is against Discord's rules** (software reading its pages); the user's account could be suspended. The settings say so, and it must
 stay off by default. The scripts only look, and scroll once: they click, send and change nothing, read no messages, tokens or storage, and the answer is
@@ -60,8 +60,8 @@ checked (`read_answer`). It depends on Discord's page (`data-list-item-id`, `hre
 
 With this switch on, a person opens as an AIM-like window: only their conversation, in the colours of Farder's theme (`look_of`: plain colours and
 fonts only), titled with their name. It is Discord's own window, the one that is always there, so it costs no second copy of the site;
-one chat at a time, and going to another person does not load the page again. **Show full Discord** / **Small chat** in its menu goes back and forth. `web_small.js` puts the
-server list, the message list and the bars out of sight with a style sheet (they stay in the page: `web_read.js` needs them) and changes the address the way the page's own links do.
+one chat at a time, and going to another person does not load the page again. **Show full Discord** / **Small chat** in its menu goes back and forth. `small.js` puts the
+server list, the message list and the bars out of sight with a style sheet (they stay in the page: `read.js` needs them) and changes the address the way the page's own links do.
 The other person's messages stand on the left, one's own on the right in another tint
 (`mark`: the account's number in the address of the pictures; it stays in the page). No times; the window's own bar is dark with a dark skin. To see a change on the real layout, render a copy of
 Discord's page with its words replaced, not only the stand-in page. Farder types and sends nothing: that is Discord's own box. Closed, the window goes to the friends page, so that Discord does not take that person's next message for read.
@@ -95,6 +95,6 @@ a row comes from what Farder may see: the address and title of a conversation th
 ## Tested
 
 `cargo test --lib web_chats` (addresses, titles, the saved list) and the self-test's `web-chat` scenario, with a stand-in page on
-the PC (`FARDER_TEST_WEB_CHAT`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row), the small chat,
+the PC (`FARDER_TEST_WEB_DISCORD`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row), the small chat,
 and nine tries of the page to reach Farder, all refused. The self-test's apps keep all web data in one folder, so the separate cookie folder
 is not covered by it.
