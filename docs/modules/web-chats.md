@@ -2,7 +2,7 @@
 
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
 website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
-a row of their own (up to 300), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
+a row of their own (up to 1000), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
 Names can be changed and people removed in the settings, or with **Remove ... from buddy list** in the window's menu; somebody removed
 stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
@@ -15,6 +15,12 @@ person's window) and their row says **new** until their conversation is looked a
 Discord's Social SDK terms forbid using it in a product that could compete with Discord, and automating a user account or
 reading the page with software is against its terms too. So Farder shows the unchanged website and does nothing in it. Discord does not
 officially support showing its site inside another app; the settings say so.
+
+## Who is in the list
+
+By default a person is in the buddy list only while they have something new (`hidden` in `webEntries`). "Show everybody" and, per person, "Always" change
+that. The search at the top of the buddy list (`findEntries`; Farder's people and channels too) finds everybody; accents and fancy letters do not matter, Enter opens the first.
+Friends without a conversation on Discord are not known to Farder.
 
 ## How messages are noticed
 
@@ -31,7 +37,22 @@ officially support showing its site inside another app; the settings say so.
   clicked, so Discord itself goes to the conversation, which gives the row its address and saves it.
 - Discord's own switch must be on: User Settings -> Notifications -> Enable Desktop Notifications. Farder cannot see or set it. If the total
   goes up and no notification comes within 3 s, a card says so, once each time Farder runs.
+- Whoever writes moves to the front of the Discord rows.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
+
+## Looking at the page (`read`, off by default)
+
+Discord raises no notifications on Do Not Disturb. With the second switch on, `web_read.js` looks at Discord's own window every 3 s: the
+conversations in the message list and the unread ones above the servers (id, name, unread number). So who wrote gets a pop-up ("New
+message", without the words) and **new**, people of the message list (the part Discord has drawn, the newest) get rows, and **new** goes away once read anywhere.
+The rows follow the order of Discord's list (newest first; only when
+its top is drawn, otherwise whoever wrote moves to the front). A notification that does come is told once, with its words. The first look tells nobody anything.
+
+Once per start, while the window is out of sight, `web_sweep.js` scrolls that list to its end and back, so that people further down are known too.
+
+**This is against Discord's rules** (software reading its pages); the user's account could be suspended. The settings say so, and it must
+stay off by default. The scripts only look, and scroll once: they click, send and change nothing, read no messages, tokens or storage, and the answer is
+checked (`read_answer`). It depends on Discord's page (`data-list-item-id`, `href`, `aria-label`): if the names stop coming, look there first.
 
 ## Why not the whole friend list
 
@@ -43,7 +64,7 @@ a row comes from what Farder may see: the address and title of a conversation th
 
 - The windows are labelled `web-discord` / `web-discord-<id>`: no capability names them, and Tauri refuses all commands, Farder's own
   too, to a page that is not Farder's. **Never add `web-*` to `capabilities/default.json` or give a capability a `remote` address.**
-- Farder runs no script in the page. It reads the address (is this a direct conversation, and its number) and the window title (the
+- Farder runs no script in the page, except the look above when that switch is on. It reads the address (is this a direct conversation, and its number) and the window title (the
   name, the unread number), and is handed the notifications the page raises (title and text), nothing else. It saves the number and the name, per Farder account, in the settings.
 - Only `https://discord.com` and its subdomains open inside. Other addresses, and links meant for a new window, go to the normal browser.
 - Own cookie folder: `<Farder's data folder of the account>/web-discord`. Another Farder account has another login.

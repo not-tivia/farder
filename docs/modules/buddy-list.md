@@ -59,3 +59,5 @@ parts only; see `docs/testing/2026-11-07-features-checklist.md` Part 11. Checked
 apps: the selftest `buddy` and `dm` scenarios (the server on screen), and
 `ubuntu-suite.sh chatother` (a second server that is NOT on screen: unread count, opening,
 sending, live lines, and read lines not coming back as unread).
+
+**Search:** the box at the top finds people and channels by name (`findEntries` in `lib/buddy.ts`), also Discord people the list does not show.

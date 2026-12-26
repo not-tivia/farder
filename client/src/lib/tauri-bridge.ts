@@ -1001,8 +1001,8 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 }
 
 /** A person from Discord in the buddy list: the number of their conversation and a name. */
-export interface WebPerson { id: string; name: string }
-export interface WebChats { enabled: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: (WebPerson & { news: boolean })[] }
+export interface WebPerson { id: string; name: string; always: boolean }
+export interface WebChats { enabled: boolean; read: boolean; show_all: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
 /** Discord's website in a Farder window (see web_chats.rs). */
 export async function getWebChats(): Promise<WebChats> {
@@ -1011,6 +1011,21 @@ export async function getWebChats(): Promise<WebChats> {
 
 export async function setWebChatsEnabled(enabled: boolean): Promise<WebChats> {
   return invoke<WebChats>("set_web_chats_enabled", { enabled });
+}
+
+/** Also look at Discord's page for who wrote (off by default; against Discord's rules). */
+export async function setWebChatsRead(on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_read", { on });
+}
+
+/** Everybody from Discord in the buddy list, or only who wrote something new. */
+export async function setWebChatsShowAll(on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_show_all", { on });
+}
+
+/** This person stays in the buddy list also with nothing new. */
+export async function setWebPersonAlways(id: string, on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_person_always", { id, on });
 }
 
 export async function renameWebPerson(id: string, name: string): Promise<WebChats> {
