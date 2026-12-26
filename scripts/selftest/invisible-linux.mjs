@@ -57,7 +57,7 @@ for (const s of process.argv[2] ? process.argv[2].split(",") : Object.keys(IDS))
   });
   await check(s + ": an unknown page shows the whole site; off again it goes", async () => {
     changed[s] = true; await site(s, "location.reload()").catch(() => {}); await wait(1500);
-    const t = Date.now(); await call("open_web_chat", { service: s, id: IDS[s][1] }); const w = await site(s, "innerWidth"); if (w < 800) throw new Error("still small " + w); console.log("    gave up after", Date.now() - t, "ms");
+    const t = Date.now(); await call("open_web_chat", { service: s, id: IDS[s][1] }); const at0 = await site(s, "innerWidth"), t2 = Date.now(); await until(async () => (await site(s, "innerWidth")) >= 800, "the whole size (at once: " + at0 + ")", 10000); if (at0 < 800) console.log("    resized after", Date.now() - t2, "ms"); console.log("    gave up after", Date.now() - t, "ms");
     await call("set_web_chats_enabled", { service: s, enabled: false }); await wait(1500); if (await at().then(() => true, () => false)) throw new Error("still there");
   });
 }

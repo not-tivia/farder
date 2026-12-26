@@ -11,7 +11,8 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_messenger",
     home: "https://www.facebook.com/",
     hosts: &["facebook.com"],
-    start: "messages/",
+    // Not `messages/`, which may open the newest conversation by itself and so mark it as seen.
+    start: "messages/new/",
     is_id,
     conversation,
     address: |id| match id.strip_prefix('e') { Some(id) => format!("messages/e2ee/t/{id}/"), None => format!("messages/t/{id}/") },
@@ -56,7 +57,7 @@ mod tests {
 
     #[test]
     fn addresses_there_and_back() {
-        for (a, id) in [("messages/t/123/", Some("123")), ("messages/e2ee/t/123/", Some("e123")), ("messages/t/123", Some("123")), ("messages/", None), ("messages/t/ann", None),
+        for (a, id) in [("messages/t/123/", Some("123")), ("messages/e2ee/t/123/", Some("e123")), ("messages/t/123", Some("123")), ("messages/", None), ("messages/new/", None), ("messages/t/ann", None),
             ("messages/x/123", None), ("messages/e2ee/123", None), ("groups/t/123", None), ("", None)] {
             let u = Url::parse(SERVICE.home).unwrap().join(a).unwrap();
             assert_eq!(conversation(&u).as_deref(), id, "{a}");

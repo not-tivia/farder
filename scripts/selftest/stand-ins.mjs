@@ -8,7 +8,7 @@ export const PORTS = { discord: 8391, messenger: 8392, telegram: 8393, twitter: 
 export const IDS = { messenger: ["701", "e702", "703"], telegram: ["501", "502", "-1009"], twitter: ["11-21", "11-22", "g1833"], snapchat: [U(1), U(2), U(3)] };
 export const NAMES = ["ann smith", "ben & co", "carl group"];
 export const PATHS = {
-  messenger: (id) => (id ? (id[0] === "e" ? `/messages/e2ee/t/${id.slice(1)}/` : `/messages/t/${id}/`) : "/messages/"),
+  messenger: (id) => (id ? (id[0] === "e" ? `/messages/e2ee/t/${id.slice(1)}/` : `/messages/t/${id}/`) : "/messages/new/"),
   telegram: (id) => (id ? `/k/#${id}` : "/k/"), twitter: (id) => (id ? `/i/chat/${id}` : "/i/chat"), snapchat: (id) => (id ? `/web/${id}` : "/web/"),
 };
 const esc = (s) => s.replace(/&/g, "&amp;");

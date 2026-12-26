@@ -235,12 +235,14 @@ struct Live {
     /// To the running program; none while it does not run.
     say: Mutex<Option<mpsc::UnboundedSender<String>>>,
     waiting: Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>,
+    /// The newest code on screen: an older one that runs out must not take it away.
+    code: Mutex<String>,
     running: AtomicBool,
     /// Ends the program that runs now; it starts again if Signal is still switched on.
     stop: tokio::sync::Notify,
 }
 static LIVE: std::sync::LazyLock<Live> = std::sync::LazyLock::new(|| Live {
-    state: Default::default(), book: Default::default(), say: Default::default(), waiting: Default::default(), running: AtomicBool::new(false), stop: tokio::sync::Notify::new(),
+    state: Default::default(), book: Default::default(), say: Default::default(), waiting: Default::default(), code: Default::default(), running: AtomicBool::new(false), stop: tokio::sync::Notify::new(),
 });
 
 fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> { m.lock().unwrap_or_else(|e| e.into_inner()) }
@@ -526,14 +528,14 @@ pub async fn signal_link(app: AppHandle) -> Result<(), String> {
     let uri = text(&got, "deviceLinkUri").to_string();
     if !uri.starts_with("sgnl://linkdevice?") { return Err("Signal gave no code to scan.".into()); }
     let qr = crate::account_backup::qr(&uri)?;
+    *held(&LIVE.code) = uri.clone();
     phase(&app, "linking", |s| s.qr = Some(qr));
     tauri::async_runtime::spawn(async move {
-        match ask("finishLink", json!({ "deviceLinkUri": uri, "deviceName": "Farder" }), 600).await {
+        match ask("finishLink", json!({ "deviceLinkUri": &uri, "deviceName": "Farder" }), 600).await {
             // From the start again: only then does it receive for the new account.
             Ok(_) => { phase(&app, "starting", |_| {}); LIVE.stop.notify_waiters(); tokio::time::sleep(Duration::from_secs(1)).await; LIVE.stop.notify_waiters(); }
             Err(e) => {
-                // A newer code may already be on screen.
-                if held(&LIVE.state).phase != "linking" { return; }
+                if held(&LIVE.state).phase != "linking" || *held(&LIVE.code) != uri { return; }
                 eprintln!("[signal] not linked: {e}");
                 phase(&app, "unlinked", |s| s.error = Some("The code was not scanned in time, or your phone said no. Try again.".into()));
             }

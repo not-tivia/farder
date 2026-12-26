@@ -43,7 +43,7 @@ export default function SignalSettings() {
                     {s.phase === "linking" && s.qr && (
                         <>
                             <SquareCode rows={s.qr} label="Square code for Signal on your phone" />
-                            <div style={{ marginTop: 6 }}>On your phone: Signal, Settings, Linked devices, Link new device, then point the camera here. If it asks about your old messages, choose not to transfer them.</div>
+                            <div style={{ marginTop: 6 }}>On your phone: Signal, Settings, Linked devices, Link new device, then point the camera here within two minutes. If it asks about your old messages, choose not to transfer them.</div>
                             <button className="connect-btn" style={{ marginTop: 6 }} onClick={() => run(api.signalLink())}>New code</button>
                         </>
                     )}
