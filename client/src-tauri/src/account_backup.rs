@@ -158,7 +158,7 @@ fn otpauth(name: &str, secret: &[u8], server_name: &str) -> String {
     format!("otpauth://totp/Farder:{}?secret={}&issuer=Farder", urlencoding::encode(&format!("{} on {short}", shown_name(name))), base32(secret))
 }
 
-fn qr(text: &str) -> Result<Vec<String>, String> {
+pub(crate) fn qr(text: &str) -> Result<Vec<String>, String> {
     let q = qrcodegen::QrCode::encode_text(text, qrcodegen::QrCodeEcc::Medium).map_err(|e| e.to_string())?;
     Ok((0..q.size()).map(|y| (0..q.size()).map(|x| if q.get_module(x, y) { '1' } else { '0' }).collect()).collect())
 }

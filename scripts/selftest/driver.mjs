@@ -1140,6 +1140,29 @@ async function webChat() {
         });
       } finally { stop(); }
     }
+    // Signal has no website: Farder's own chat windows, and signal-stand-in.mjs in place of the program that talks to Signal.
+    await check("A: Signal: off by default; switched on it shows a code to scan, then its people, and a message as a pop-up", async () => {
+      const part = A.page.locator(".connect-section", { hasText: "Signal has no website" }), b = part.getByLabel("Show Signal in the buddy list");
+      if (await b.isChecked()) throw new Error("on by default");
+      await b.click(); await part.getByRole("button", { name: "Link your phone" }).click({ timeout: 30000 });
+      await part.getByRole("img", { name: /Square code for Signal/ }).waitFor(); await shot(A.page, "A-signal-link");
+      await part.getByText("Linked (+15550009)").waitFor({ timeout: 30000 });
+      await row("Ann Signal (Signal)").locator(".buddy-unread", { hasText: "1" }).waitFor({ timeout: 20000 }); await cards("Ann Signal (Signal)").waitFor({ timeout: 10000 });
+      if (await row("Lily Quiet").count()) throw new Error("somebody who never wrote stands in the list");
+      const find = list.getByLabel("Find a person or channel"); await find.fill("lily"); await row("Lily Quiet (Signal)").waitFor({ timeout: 5000 }); await find.fill("");
+    });
+    await check("A: Signal: a chat in Farder's own window, answered, own words on the right; unlinked, the keys are gone", async () => {
+      await row("Ann Signal (Signal)").click(); const chat = await chatWithHead(A, "Ann Signal (Signal)");
+      await chat.locator(".mini-chat-input").fill("hi there"); await chat.locator(".mini-chat-input").press("Enter");
+      await chat.locator(".mini-chat-text", { hasText: "you said hi there" }).waitFor({ timeout: 15000 });
+      const side = await chat.evaluate(() => [...document.querySelectorAll(".mini-chat-line")].map((e) => { const r = e.getBoundingClientRect(); return (r.left - 10 < innerWidth - r.right - 10 ? "left" : "right") + (e.classList.contains("mine") ? "-me" : ""); }).join());
+      if (side !== "left,right-me,left") throw new Error(side);
+      await shot(chat, "A-signal-chat"); await chat.close();
+      const part = A.page.locator(".connect-section", { hasText: "Signal has no website" });
+      await part.getByRole("button", { name: "Unlink", exact: true }).click(); await part.getByRole("button", { name: "Yes, unlink" }).click();
+      await row("(Signal)").first().waitFor({ state: "detached", timeout: 20000 });
+      if (fs.existsSync(`${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\a\\signal\\account`)) throw new Error("the keys are still there");
+    });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();
       await web.evaluate(() => { document.title = "Discord | Friends"; });

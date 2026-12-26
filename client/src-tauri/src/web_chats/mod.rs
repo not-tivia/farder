@@ -297,12 +297,12 @@ fn sender<'a>(people: &'a [WebPerson], title: &str) -> Option<&'a WebPerson> {
 
 /// The two lines of the card, as much as the person lets a pop-up say.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn card_text(s: S, content: &str, title: &str, body: &str) -> (String, String) {
+pub(crate) fn card_text(service: &str, content: &str, title: &str, body: &str) -> (String, String) {
     let body: String = body.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect();
     let who = clean_name(title);
-    let who = if who.is_empty() { s.name.to_string() } else { format!("{who} ({})", s.name) };
+    let who = if who.is_empty() { service.to_string() } else { format!("{who} ({service})") };
     match content {
-        "hidden" => (s.name.into(), "New message".into()),
+        "hidden" => (service.into(), "New message".into()),
         "sender" => (who, "New message".into()),
         _ => (who, body.trim().to_string()),
     }
@@ -473,6 +473,8 @@ pub fn start(app: &AppHandle) {
 /// Open (or bring forward) the service, or with `id` the window of one saved person. (async on purpose: see `buddy.rs`.)
 #[tauri::command]
 pub async fn open_web_chat(app: AppHandle, service: String, id: Option<String>) -> Result<(), String> {
+    // Not a website: its chats open in Farder's own chat windows, which the main window opens.
+    if service == "signal" { crate::signal::open(&app, id); return Ok(()); }
     let s = self::service(&service)?;
     #[cfg(any(target_os = "android", target_os = "ios"))]
     { let _ = (app, id); Err("not available on this platform".into()) }
@@ -668,7 +670,7 @@ mod window {
         set_chat(s, Some(p.clone()));
         let to = format!("/{}", (s.address)(&p.id));
         let (mut ok, mut gone) = (false, false);
-        for i in 0..if s.reloads { 120 } else { 40 } {
+        for i in 0..if s.reloads { 80 } else { 40 } {
             // Somebody else was clicked in the meantime, or the whole site was asked for.
             if chat(s).map(|c| c.id) != Some(p.id.clone()) { return Ok(()); }
             let said = shape(s, &w, true, Some(&to), !gone).await;
@@ -828,7 +830,7 @@ mod window {
             if l.len() >= 6 { return; }
             l.push(Instant::now());
         }
-        let (t, b) = card_text(s, &crate::commands::notification_popup_content(), name, body);
+        let (t, b) = card_text(s.name, &crate::commands::notification_popup_content(), name, body);
         let web = crate::notify_popup::WebTarget { service: s.key.into(), person: Some(target) };
         if let Err(e) = crate::commands::deliver_notification(app, t, b, None, None, Some(web)) { eprintln!("[web-chat] no pop-up: {e}"); }
     }
@@ -1265,10 +1267,10 @@ mod tests {
 
     #[test]
     fn a_card_says_no_more_than_the_person_allows() {
-        assert_eq!(card_text(D, "full", "ann", "hi\nthere"), ("ann (Discord)".into(), "hi there".into()));
-        assert_eq!(card_text(D, "sender", "ann", "hi"), ("ann (Discord)".into(), "New message".into()));
-        assert_eq!(card_text(D, "hidden", "ann", "hi"), ("Discord".into(), "New message".into()));
-        assert_eq!(card_text(D, "full", "", &"x".repeat(900)).1.len(), 300);
+        assert_eq!(card_text("Discord", "full", "ann", "hi\nthere"), ("ann (Discord)".into(), "hi there".into()));
+        assert_eq!(card_text("Discord", "sender", "ann", "hi"), ("ann (Discord)".into(), "New message".into()));
+        assert_eq!(card_text("Discord", "hidden", "ann", "hi"), ("Discord".into(), "New message".into()));
+        assert_eq!(card_text("Discord", "full", "", &"x".repeat(900)).1.len(), 300);
     }
 
     #[test]

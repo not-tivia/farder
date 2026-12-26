@@ -3700,6 +3700,12 @@ body {
 .mini-chat-author { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: bold; color: var(--xp-blue); }
 .mini-chat-line.mine .mini-chat-author { color: var(--xp-text-muted); }
 .mini-chat-text { min-width: 0; color: var(--xp-text-normal); }
+/* A chat from another service: they left, oneself right in another tint, as in the small windows of the websites. */
+.mini-chat.outside .mini-chat-line { display: block; width: fit-content; max-width: 84%; box-sizing: border-box; margin: 3px 0; padding: 4px 9px; border-radius: 10px; background: var(--xp-panel-bg); }
+.mini-chat.outside .mini-chat-line.mine { margin-left: auto; background: color-mix(in srgb, var(--xp-blue) 26%, var(--xp-window-bg)); }
+.mini-chat.outside .mini-chat-line.mine .mini-chat-author, .mini-chat.outside .mini-chat-time { display: none; }
+.mini-chat.outside .mini-chat-author { display: inline; max-width: none; white-space: normal; margin-right: 6px; }
+.mini-chat.outside .mini-chat-text { white-space: pre-wrap; }
 .mini-chat-foot { flex: none; padding: 6px 8px; border-top: 1px solid var(--xp-border); background: var(--xp-panel-bg); }
 .mini-chat-input { width: 100%; box-sizing: border-box; }
 .mini-chat-note { color: var(--xp-text-muted); padding: 2px 0; }

@@ -13,12 +13,13 @@ const WORDS: Record<string, { official: string; signIn?: string; silent: string;
     },
     messenger: {
         official: "Messenger needs a Facebook account and lives on facebook.com/messages. Facebook does not officially support showing its site inside another app.",
+        signIn: "Sign in with your password, or with the square code Facebook shows: point your phone's camera at it.",
         silent: "open Messenger and look in its settings for notifications.",
         rules: "Facebook's rules do not allow this. Your whole Facebook account could be suspended or closed for it.",
     },
     telegram: {
         official: "It is Telegram's own web version.",
-        signIn: "The easiest way in is the square code: on your phone, Telegram, Settings, Devices, Link Desktop Device.",
+        signIn: "The easiest way in is the square code: on your phone, Telegram, Settings, Devices, Add Device.",
         silent: "open Telegram, then its menu, Settings, Notifications.",
         rules: "Telegram's rules forbid programs that collect things from it. Your Telegram account could be limited or banned for it.",
     },
@@ -30,7 +31,7 @@ const WORDS: Record<string, { official: string; signIn?: string; silent: string;
     },
     snapchat: {
         official: "Snapchat's rules forbid other apps that work with Snapchat without its written permission, and it is strict about it. Use an account you can afford to lose.",
-        signIn: "Snapchat may ask you to confirm on your phone.",
+        signIn: "Sign in with your user name and password; Snapchat may ask you to confirm on your phone.",
         silent: "open Snapchat, click your picture and look for notifications.",
         rules: "Snapchat's rules forbid this in so many words. Your account could be locked or closed for it: only do this with one you can afford to lose.",
     },

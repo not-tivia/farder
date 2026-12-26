@@ -35,6 +35,8 @@ export function createHub() {
     return chat ? { connector: r.connector, chat } : null;
   }
 
+  const seenOf = (serverId: string, chat: ExternalChat) => Math.max(read.get(key(serverId, chat.id)) ?? 0, chat.read ?? 0);
+
   return {
     add(connector: Connector): void {
       const serverId = PREFIX + connector.id;
@@ -66,7 +68,7 @@ export function createHub() {
       const rows: (BuddyEntry & { last: number })[] = [];
       for (const [serverId, { connector }] of running) {
         for (const chat of connector.chats()) {
-          const seen = read.get(key(serverId, chat.id)) ?? 0;
+          const seen = seenOf(serverId, chat);
           rows.push({
             server_id: serverId,
             channel_id: channelId(serverId, chat.id),
@@ -75,12 +77,20 @@ export function createHub() {
             server_name: connector.name,
             unread: Math.min(chat.messages.filter((m) => !m.mine && m.id > seen).length, UNREAD_CAP),
             encrypted: false,
-            last: chat.messages[chat.messages.length - 1]?.time ?? 0,
+            ...(chat.quiet ? { hidden: true } : {}),
+            last: chat.last ?? chat.messages[chat.messages.length - 1]?.time ?? 0,
           });
         }
       }
       rows.sort((a, b) => b.last - a.last);
       return rows.map(({ last: _l, ...e }) => e);
+    },
+
+    /** How to open this chat's window: its place in the list and its title. */
+    locate(connectorId: string, chatId: string): { serverId: string; channelId: number; title: string } | null {
+      const serverId = PREFIX + connectorId;
+      const r = running.get(serverId), chat = r?.connector.chats().find((c) => c.id === chatId);
+      return r && chat ? { serverId, channelId: channelId(serverId, chatId), title: `${chat.title} (${r.connector.name})` } : null;
     },
 
     chatState(serverId: string, channel: number): ChatState | null {
@@ -104,8 +114,9 @@ export function createHub() {
       const f = find(serverId, channel);
       if (!f) return;
       const k = key(serverId, f.chat.id);
-      if (lastId <= (read.get(k) ?? 0)) return;
+      if (lastId <= seenOf(serverId, f.chat)) return;
       read.set(k, lastId);
+      f.connector.markRead?.(f.chat.id, lastId);
       notify();
     },
 
