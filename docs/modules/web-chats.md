@@ -60,7 +60,8 @@ With this switch on, a person opens as an AIM-like window: only their conversati
 fonts only), titled with their name. It is Discord's own window, the one that is always there, so it costs no second copy of the site;
 one chat at a time, and going to another person does not load the page again. **Show full Discord** / **Small chat** in its menu goes back and forth. `web_small.js` puts the
 server list, the message list and the bars out of sight with a style sheet (they stay in the page: `web_read.js` needs them) and changes the address the way the page's own links do.
-One line per message, without faces and times; the window's own bar is dark with a dark skin. To see a change on the real layout, render a copy of
+The other person's messages stand on the left, one's own on the right in another tint
+(`mark`: the account's number in the address of the pictures; it stays in the page). No times; the window's own bar is dark with a dark skin. To see a change on the real layout, render a copy of
 Discord's page with its words replaced, not only the stand-in page. Farder types and sends nothing: that is Discord's own box. Closed, the window goes to the friends page, so that Discord does not take that person's next message for read.
 The whole site comes up when the page is not built as expected (within 10 s) or goes to something else by itself.
 
