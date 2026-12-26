@@ -41,8 +41,8 @@ export default function WebChatSettings() {
                     </button>
                     <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
-                            ? "To give somebody their own row: open Discord, open your chat with them, and click \"Add to buddy list\" at the top of that window."
-                            : "People from Discord in your buddy list:"}
+                            ? "Open Discord and open your chat with somebody: they then get their own row in the buddy list."
+                            : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out."}
                     </div>
                     {w.people.map((p) => (
                         <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>

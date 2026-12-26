@@ -1,9 +1,10 @@
 # Discord in a Farder window
 
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
-website in a Farder window; the person signs in there. In somebody's chat, **Add ... to buddy list** in that window's menu gives them
-a row of their own, which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
-Names can be changed and people removed in the settings. When somebody writes, Farder's own pop-up shows it (a click opens that
+website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
+a row of their own (up to 300), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
+Names can be changed and people removed in the settings, or with **Remove ... from buddy list** in the window's menu; somebody removed
+stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
 
 **Files:** `client/src-tauri/src/web_chats.rs` (windows, menu, list, 5 commands), `components/settings/WebChatSettings.tsx`,
@@ -26,6 +27,12 @@ officially support showing its site inside another app; the settings say so.
 - Whose message it is: the one saved person whose Discord name (`discord_name`, kept apart from the name the user gave) is exactly the
   notification's title. Two saved people of the same name, a group or a server: a card, but no **new**.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
+
+## Why not the whole friend list
+
+Discord gives it to no other app without its approval, and taking it from the page or with the user's login is against its terms. So
+a row comes from what Farder may see: the address and title of a conversation the person opened, 1.5 s after both stop changing
+(the address changes before the title, and a wrong name must not be saved).
 
 ## The wall
 

@@ -873,14 +873,23 @@ async function webChat() {
       const bad = got.filter((x) => !/refused|no bridge/.test(x)); if (bad.length) throw new Error(bad.join(" ; "));
       return got.length + " tries refused, e.g. " + got[0].slice(0, 90);
     });
-    await check("A: in somebody's chat the window's menu adds them, and they get a row of their own", async () => {
+    await check("A: opening somebody's chat gives them a row; the address changing before the title gives nobody a wrong name", async () => {
       await web.goto(`http://127.0.0.1:8391/channels/@me/${ANN}`);
-      await until(() => /^on: Add ann to buddy list/.test(menu("(3) Discord | @ann")), "the menu offers ann");
-      menu("(3) Discord | @ann", true);
       await row("ann (Discord)").waitFor({ timeout: 20000 });
       await until(() => /^on: Remove ann from buddy list/.test(menu("(3) Discord | @ann")), "the menu offers to remove ann");
+      // As Discord does it: no new page, first the address, a little later the title. In between the number changes.
+      await web.evaluate((id) => { history.pushState({}, "", "/channels/@me/" + id); document.title = "(4) Discord | @ann"; setTimeout(() => { document.title = "(3) Discord | @ben & co"; }, 600); }, BEN);
+      await row("ben & co (Discord)").waitFor({ timeout: 20000 });
+      const n = await list.locator(".channel-item", { hasText: "(Discord)" }).count(); if (n !== 2) throw new Error(n + " rows");
+    });
+    await check("A: somebody taken out stays out when their chat is opened again, until the menu adds them", async () => {
+      menu("(3) Discord | @ben", true);
+      await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
+      await web.goto(`http://127.0.0.1:8391/channels/@me/${ANN}`); await until(() => /^on: Remove ann/.test(menu("(3) Discord | @ann")), "ann on screen");
       await web.goto(`http://127.0.0.1:8391/channels/@me/${BEN}`);
       await until(() => /^on: Add ben && co to buddy list/.test(menu("(3) Discord | @ben")), "the menu offers ben");
+      await new Promise((r) => setTimeout(r, 3000));
+      if (await row("ben & co (Discord)").count()) throw new Error("ben came back by himself");
       menu("(3) Discord | @ben", true);
       await row("ben & co (Discord)").waitFor({ timeout: 20000 });
     });

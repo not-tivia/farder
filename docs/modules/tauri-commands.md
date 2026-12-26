@@ -2110,7 +2110,7 @@ refused.
 
 ### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name, discord_name}], unread, news}` under the
+**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name, discord_name}], removed, unread, news}` under the
 `web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switch, and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `renameWebPerson()`, `removeWebPerson()`.

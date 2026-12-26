@@ -17,7 +17,9 @@ const SETTINGS_KEY: &str = "web_chats";
 /// Tells Farder's own windows that the list, or the unread number, changed.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 const CHANGED: &str = "web-chats:changed";
-const MAX_PEOPLE: usize = 100;
+const MAX_PEOPLE: usize = 300;
+/// How many removed people are remembered, so that opening their chat does not bring them back.
+const MAX_REMOVED: usize = 1000;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct WebPerson {
@@ -35,6 +37,8 @@ pub struct WebChats {
     /// Show Discord in the buddy list. Off until the person turns it on.
     pub enabled: bool,
     pub people: Vec<WebPerson>,
+    /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
+    pub removed: Vec<String>,
     /// Unread, as the page's title counts it; 0 while no Discord window is open. Never saved.
     #[serde(skip_deserializing)]
     pub unread: u32,
@@ -107,6 +111,31 @@ fn read_title(title: &str) -> (u32, String) {
     (unread.min(999), clean_name(name.trim_start_matches('@')))
 }
 
+fn take_out(c: &mut WebChats, id: &str) {
+    let before = c.people.len();
+    c.people.retain(|p| p.id != id);
+    if c.people.len() == before { return; }
+    c.removed.retain(|x| x != id);
+    c.removed.push(id.to_string());
+    let extra = c.removed.len().saturating_sub(MAX_REMOVED);
+    c.removed.drain(..extra);
+}
+
+/// The person opened this conversation: it gets a row, unless it was taken out before or the list is full. Somebody who
+/// has a row and changed their name on Discord gets the new one, but a name the user gave stays. Says whether anything changed.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn met(c: &mut WebChats, id: &str, name: &str) -> bool {
+    if let Some(p) = c.people.iter_mut().find(|p| p.id == id) {
+        if p.discord_name == name { return false; }
+        if p.name == p.discord_name { p.name = name.to_string(); }
+        p.discord_name = name.to_string();
+        return true;
+    }
+    if c.people.len() >= MAX_PEOPLE || c.removed.iter().any(|x| x == id) { return false; }
+    c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), discord_name: name.to_string() });
+    true
+}
+
 /// Whose conversation a notification is about: the one saved person of exactly this name. Two of the same name: nobody.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 fn sender<'a>(people: &'a [WebPerson], title: &str) -> Option<&'a WebPerson> {
@@ -167,7 +196,7 @@ pub fn rename_web_person(app: AppHandle, id: String, name: String) -> Result<Web
 
 #[tauri::command]
 pub fn remove_web_person(app: AppHandle, id: String) -> Result<WebChats, String> {
-    let c = change(|c| { c.people.retain(|p| p.id != id); Ok(()) })?;
+    let c = change(|c| { take_out(c, &id); Ok(()) })?;
     told(&app);
     Ok(c)
 }
@@ -385,12 +414,33 @@ mod window {
         let _ = item.set_enabled(on);
     }
 
+    /// A conversation that is on screen, and stays there, gets its row.
+    async fn meet(w: WebviewWindow) {
+        let named = |w: &WebviewWindow| {
+            let id = conversation(&w.url().ok()?, &home())?;
+            let name = read_title(&w.title().unwrap_or_default()).1;
+            (!name.is_empty() && w.is_visible().unwrap_or(false)).then_some((id, name))
+        };
+        let Some(first) = named(&w) else { return };
+        // The address changes before the title does: for a moment the new conversation carries the old one's name.
+        tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        if named(&w).as_ref() != Some(&first) { return; }
+        let (id, name) = first;
+        // Asked twice: most of the time nothing changes, and then nothing is written.
+        if !load().enabled || !met(&mut load(), &id, &name) { return; }
+        match change(|c| { met(c, &id, &name); Ok(()) }) {
+            Ok(_) => super::told(w.app_handle()),
+            Err(e) => eprintln!("[web-chat] could not save: {e}"),
+        }
+    }
+
     fn save_or_remove(w: &WebviewWindow) {
         let Some((id, name)) = shown(w) else { return };
         let done = change(|c| {
             let before = c.people.len();
-            c.people.retain(|p| p.id != id);
+            take_out(c, &id);
             if c.people.len() == before {
+                c.removed.retain(|x| *x != id);
                 if before >= MAX_PEOPLE { return Err(format!("The buddy list holds at most {MAX_PEOPLE} people from Discord.")); }
                 c.people.push(WebPerson { id, discord_name: name.clone(), name });
             }
@@ -415,6 +465,7 @@ mod window {
         let _ = w.unminimize();
         w.show().map_err(|e| e.to_string())?;
         if let Some(id) = id { forget_news(app, Some(&id)); } else { looked_at(&w); }
+        tauri::async_runtime::spawn(meet(w.clone()));
         crate::test_window::focus(&w)
     }
 
@@ -469,6 +520,7 @@ mod window {
                 tauri::async_runtime::spawn(async move {
                     redraw(&w);
                     if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) { looked_at(&w); }
+                    meet(w).await;
                 });
             })
             .build()
@@ -554,6 +606,21 @@ mod tests {
         let all = [p("1", "Annie", "ann"), p("2", "ben", "ben"), p("3", "x", "twin"), p("4", "y", "twin")];
         assert_eq!(sender(&all, "ann").map(|p| p.id.as_str()), Some("1"), "by Discord's name, not the changed one");
         for no in ["Annie", "twin", "ann (#general, My server)", ""] { assert_eq!(sender(&all, no), None, "{no}"); }
+    }
+
+    #[test]
+    fn who_is_opened_gets_a_row_and_who_is_removed_stays_out() {
+        let mut c = WebChats::default();
+        assert!(met(&mut c, "1", "ann") && met(&mut c, "2", "ben") && !met(&mut c, "1", "ann"));
+        c.people[1].name = "Benny".into();
+        assert!(met(&mut c, "1", "ann2") && met(&mut c, "2", "ben2"));
+        assert_eq!((c.people[0].name.as_str(), c.people[1].name.as_str(), c.people[1].discord_name.as_str()), ("ann2", "Benny", "ben2"));
+        take_out(&mut c, "1");
+        take_out(&mut c, "77");
+        assert!(!met(&mut c, "1", "ann"), "taken out: opening the chat does not bring them back");
+        assert_eq!((c.people.len(), c.removed.clone()), (1, vec!["1".to_string()]));
+        for i in 100..100 + MAX_PEOPLE { met(&mut c, &i.to_string(), "x"); }
+        assert_eq!(c.people.len(), MAX_PEOPLE);
     }
 
     #[test]
