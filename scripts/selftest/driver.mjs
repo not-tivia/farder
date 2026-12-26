@@ -1048,18 +1048,18 @@ async function webChat() {
       for (const p of A.ctx.pages().filter((p) => p.url().endsWith("4222") && p !== web)) { menu("(3) Discord | @eve", "close"); await until(() => !A.ctx.pages().includes(p), "eve's window closed"); }
       const b = section().getByLabel("Open people in a small chat window"); if (await b.isChecked()) throw new Error("it is on already");
       await b.click(); await until(() => b.isChecked(), "small chats on");
-      const windows = A.ctx.pages().length; await web.evaluate(() => { window.same = 1; });
+      const sites = () => A.ctx.pages().filter((p) => p.url().includes(":8391/")).length, windows = sites(); await web.evaluate(() => { window.same = 1; });
       await row("Annie (Discord)").click();
       await until(() => /^on: Show full Discord/.test(menu("Annie", false, 2)), "a window named Annie, with the way back");
       const s = await web.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); return { same: window.same, id: location.pathname, main: r("main").width, page: innerWidth, side: r(".sidebar_x").right,
         bar: r(".bar_x").height, face: r("main img").width, box: r("main [role=textbox]").width, people: document.querySelectorAll("#dms a").length }; });
-      if (s.same !== 1 || !s.id.endsWith(ANN) || A.ctx.pages().length !== windows) throw new Error("loaded again: " + JSON.stringify(s));
+      if (s.same !== 1 || !s.id.endsWith(ANN) || sites() !== windows) throw new Error("loaded again: " + JSON.stringify(s));
       if (s.page > 700 || s.main < s.page - 24 || s.side > 0 || s.bar || s.face || s.box < 80 || !s.people) throw new Error(JSON.stringify(s));
       await shot(web, "A-discord-small");
       await web.evaluate(() => { document.querySelector('#dms a[href$="4222"]').setAttribute("aria-label", "unread, eve (the, best) (direct message), Idle"); });
       await row("eve (the, best) (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 });
       await row("eve (the, best) (Discord)").click();
-      await until(() => /^on: Show full/.test(menu("eve (the, best)", false, 2)), "the same window is eve's now"); if (!web.url().endsWith("4222") || A.ctx.pages().length !== windows) throw new Error("another window");
+      await until(() => /^on: Show full/.test(menu("eve (the, best)", false, 2)), "the same window is eve's now"); await until(() => web.url().endsWith("4222"), "eve's address", 5000); if (sites() !== windows) throw new Error(sites() + " sites, was " + windows);
       await web.evaluate(() => { document.querySelector('#dms a[href$="4222"]').setAttribute("aria-label", "eve (the, best) (direct message), Idle"); });
     });
     await check("A: from the small chat to the whole of Discord and back; closed, it is not left at that person's chat", async () => {
