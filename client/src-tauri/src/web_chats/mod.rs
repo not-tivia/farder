@@ -14,6 +14,9 @@
 
 mod discord;
 mod messenger;
+mod snapchat;
+mod telegram;
+mod twitter;
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicU32;
@@ -21,7 +24,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Url};
 
 /// All services, in the order shown.
-static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE];
+static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE, &telegram::SERVICE, &twitter::SERVICE, &snapchat::SERVICE];
 
 /// What one service has to tell. The functions get only addresses of the service itself (`allowed`).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -52,8 +55,13 @@ struct Service {
     /// Who wrote; the walk through the list; the small chat. What they answer: see Discord's.
     /// None: not possible with this service (yet), and the settings do not offer it.
     read_js: Option<&'static str>,
+    /// Empty: the page is never scrolled.
     sweep_js: &'static str,
     small_js: Option<&'static str>,
+    /// Does the address always say which conversation is open? Otherwise `small_js` is asked now and then.
+    address_tells: bool,
+    /// The site loads anew to get to a conversation, which takes longer than a change within its page.
+    reloads: bool,
     live: Live,
 }
 type S = &'static Service;
@@ -121,6 +129,9 @@ pub struct WebChats {
     pub can_read: bool,
     #[serde(skip_deserializing)]
     pub can_small: bool,
+    /// Does looking at the page also scroll through its list once? Never saved.
+    #[serde(skip_deserializing)]
+    pub scrolls: bool,
     /// Show the service in the buddy list. Off until the person turns it on.
     pub enabled: bool,
     /// Also look at the page for who wrote. Off until the person turns it on, after a warning.
@@ -166,7 +177,7 @@ fn load(s: S) -> WebChats {
     for p in &mut c.people { if p.their_name.is_empty() { p.their_name = p.name.clone(); } }
     c.news = held(&s.live.news).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
     c.waiting = held(&s.live.waiting).iter().filter(|w| sender(&c.people, &w.name).is_none()).cloned().collect();
-    (c.service, c.service_name, c.can_read, c.can_small) = (s.key, s.name, s.read_js.is_some(), s.small_js.is_some());
+    (c.service, c.service_name, c.can_read, c.can_small, c.scrolls) = (s.key, s.name, s.read_js.is_some(), s.small_js.is_some(), !s.sweep_js.is_empty());
     c.read &= c.can_read;
     c.small &= c.can_small;
     c.unread = s.live.unread.load(std::sync::atomic::Ordering::Relaxed);
@@ -178,7 +189,7 @@ fn change(s: S, f: impl FnOnce(&mut WebChats) -> Result<(), String>) -> Result<W
     let mut c = load(s);
     f(&mut c)?;
     let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-    if let Some(o) = v.as_object_mut() { for live in ["service", "service_name", "can_read", "can_small", "unread", "news", "waiting"] { o.remove(live); } }
+    if let Some(o) = v.as_object_mut() { for live in ["service", "service_name", "can_read", "can_small", "scrolls", "unread", "news", "waiting"] { o.remove(live); } }
     crate::commands::settings_set(s.settings_key, v)?;
     Ok(c)
 }
@@ -545,7 +556,7 @@ mod window {
                     if let Some(all) = look(s, &w).await {
                         let listed = all.iter().any(|l| l.place > 0);
                         tauri::async_runtime::spawn({ let app = app.clone(); async move { looked(s, &app, all).await } });
-                        if listed && !swept && !w.is_visible().unwrap_or(true) { swept = true; sweep(s, &w).await; }
+                        if listed && !swept && !s.sweep_js.is_empty() && !w.is_visible().unwrap_or(true) { swept = true; sweep(s, &w).await; }
                     }
                 }
                 tokio::time::sleep(std::time::Duration::from_secs(3)).await;
@@ -637,11 +648,12 @@ mod window {
     }
 
     /// `small_js`: the small look on or off, and `to` a conversation without loading the page again (a call goes on).
-    async fn shape(s: S, w: &WebviewWindow, on: bool, to: Option<&str>) -> Option<String> {
+    /// `go`: this is the first try, the page may start on its way there. `id`: whose conversation it has to be.
+    async fn shape(s: S, w: &WebviewWindow, on: bool, to: Option<&str>, go: bool) -> Option<String> {
         let look = look_of(&crate::themes::get_active_theme().map(|t| t.css).unwrap_or_default());
         let bar = if on { look["paper"].as_str().and_then(is_dark) } else { None };
         let _ = w.set_theme(bar.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
-        let args = serde_json::json!({ "on": on, "to": to, "look": look }).to_string();
+        let args = serde_json::json!({ "on": on, "to": to, "go": go, "id": if on { chat(s).map(|p| p.id) } else { None }, "look": look }).to_string();
         ask(s, w, s.small_js?.replace("(ARGS)", &format!("({args})"))).await
     }
 
@@ -655,11 +667,13 @@ mod window {
         s.live.window.settled.store(false, Ordering::Relaxed);
         set_chat(s, Some(p.clone()));
         let to = format!("/{}", (s.address)(&p.id));
-        let mut ok = false;
-        for i in 0..40 {
+        let (mut ok, mut gone) = (false, false);
+        for i in 0..if s.reloads { 120 } else { 40 } {
             // Somebody else was clicked in the meantime, or the whole site was asked for.
             if chat(s).map(|c| c.id) != Some(p.id.clone()) { return Ok(()); }
-            ok = shape(s, &w, true, Some(&to)).await.as_deref() == Some("\"ok\"");
+            let said = shape(s, &w, true, Some(&to), !gone).await;
+            gone |= said.as_deref().is_some_and(|a| a != "null");
+            ok = said.as_deref() == Some("\"ok\"");
             if i == 0 && !was_small {
                 let _ = w.set_min_size(Some(tauri::LogicalSize::new(300.0, 260.0)));
                 let _ = w.set_size(tauri::LogicalSize::new(SMALL.0, SMALL.1));
@@ -676,8 +690,20 @@ mod window {
         if !ok { eprintln!("[web-chat] no small chat from this page, showing the whole site"); whole(s, app).await; open(s, app, None)?; }
         forget_news(s, app, Some(&p.id));
         super::told(s, app);
+        if ok && !s.address_tells { tauri::async_runtime::spawn(keep_watch(s, w.clone(), p.id)); }
         tauri::async_runtime::spawn(meet(s, w));
         Ok(())
+    }
+
+    /// For a site whose address does not say who is open: the page itself is asked, as long as this small chat lasts.
+    async fn keep_watch(s: S, w: WebviewWindow, id: String) {
+        let mut away = 0;
+        while chat(s).is_some_and(|c| c.id == id) {
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+            if !w.is_visible().unwrap_or(false) || !s.live.window.settled.load(Ordering::Relaxed) || chat(s).map(|c| c.id) != Some(id.clone()) { continue; }
+            away = if shape(s, &w, true, None, false).await.as_deref() == Some("\"away\"") { away + 1 } else { 0 };
+            if away == 2 { whole(s, w.app_handle()).await; }
+        }
     }
 
     /// The whole site again, at whatever it shows.
@@ -685,7 +711,7 @@ mod window {
         if chat(s).is_none() { return; }
         set_chat(s, None);
         let Some(w) = app.get_webview_window(s.label) else { return };
-        shape(s, &w, false, None).await;
+        shape(s, &w, false, None, false).await;
         let _ = w.set_min_size(Some(tauri::LogicalSize::new(420.0, 360.0)));
         let _ = w.set_size(tauri::LogicalSize::new(WHOLE.0, WHOLE.1));
         let _ = w.set_title(&page_title(s, &w));
@@ -695,6 +721,7 @@ mod window {
     /// The page went somewhere else by itself (a link in a message, a click on its notification): the window must not
     /// keep the name of the person before.
     async fn still_there(s: S, w: &WebviewWindow) {
+        if !s.address_tells { return; }
         let Some(p) = chat(s) else { return };
         let away = |w: &WebviewWindow| s.live.window.settled.load(Ordering::Relaxed) && chat(s).is_some_and(|c| c.id == p.id)
             && w.url().ok().and_then(|u| conversation(s, &u, &home(s))).as_deref() != Some(p.id.as_str());
@@ -921,6 +948,9 @@ mod window {
 
     /// The conversation on screen, and the name its title gives.
     fn shown(s: S, w: &WebviewWindow) -> Option<(String, String)> {
+        if !s.address_tells && w.label() == s.label && s.live.window.settled.load(Ordering::Relaxed) {
+            if let Some(p) = chat(s) { return Some((p.id, p.their_name)); }
+        }
         let id = conversation(s, &w.url().ok()?, &home(s))?;
         let name = (s.read_title)(&page_title(s, w)).1;
         Some((id, if name.is_empty() { format!("{} chat", s.name) } else { name }))
@@ -1069,7 +1099,7 @@ mod window {
                 }
                 tauri::async_runtime::spawn(async move {
                     // After a reload the page has its own look again.
-                    if small.is_some() && chat(s).is_some() { shape(s, &w, true, None).await; still_there(s, &w).await; }
+                    if small.is_some() && chat(s).is_some() { shape(s, &w, true, None, false).await; still_there(s, &w).await; }
                     redraw(s, &w);
                     if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) { looked_at(s, &w); }
                     meet(s, w).await;
@@ -1096,7 +1126,7 @@ mod window {
                 let w = win.clone();
                 tauri::async_runtime::spawn(async move {
                     // Not left at the person's chat: the service could take what they write next for read.
-                    if chat(s).is_some() { whole(s, w.app_handle()).await; shape(s, &w, false, Some(&format!("/{}", s.start))).await; }
+                    if chat(s).is_some() { whole(s, w.app_handle()).await; shape(s, &w, false, Some(&format!("/{}", s.start)), true).await; }
                     if !w.is_visible().unwrap_or(true) { thrifty(&w, true); }
                 });
               }

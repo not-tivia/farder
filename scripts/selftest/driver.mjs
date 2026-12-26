@@ -1094,25 +1094,52 @@ async function webChat() {
       await until(() => /^off: Small chat/.test(menu("(3) Discord | @ann", false, 2)), "the menu does not offer it");
       menu("(3) Discord | @ann", "close");
     });
-    await check("A: Messenger next to Discord: off by default, offers only what it can, own window, own rows, and off again without touching Discord", async () => {
-      const two = http.createServer((req, res) => { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(`<title>${/\/t\/77/.test(req.url) ? "(2) Ann Smith | Messenger" : "(2) Messenger | Facebook"}</title><h1>${/^[\w/]+$/.test(req.url) ? req.url : ""}</h1>`); });
-      await new Promise((ok, no) => { two.once("error", no); two.listen(8392, "127.0.0.1", ok); });
+    // The other services, on their own stand-in pages next to Discord (stand-ins.mjs).
+    const { standIn, PORTS, IDS, NAMES, PATHS } = await import("./stand-ins.mjs");
+    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"]]) {
+      const state = {}, stop = await standIn(key, state), at = `:${PORTS[key]}/`, part = A.page.locator(".connect-section", { hasText: `Opens ${name}'s own website` });
+      const who = (i) => row(`${NAMES[i]} (${name})`), sites = () => A.ctx.pages().filter((p) => p.url().includes(at));
+      const tick = async (label) => { const b = part.getByLabel(label); if (await b.isChecked()) throw new Error("on by default: " + label); await b.click(); await until(() => b.isChecked(), label + " is on"); };
+      let discord;
       try {
-        const part = A.page.locator(".connect-section", { hasText: "Opens Messenger's own website" }), b = part.getByLabel("Show Messenger in the buddy list");
-        if (await b.isChecked()) throw new Error("on by default");
-        const discord = await row("(Discord)").count();
-        await b.click(); await row("Messenger").first().locator(".buddy-unread", { hasText: "2" }).waitFor({ timeout: 20000 });
-        if (await part.getByLabel(/Look at Messenger's page|small chat window/).count()) throw new Error("offers what it cannot do");
-        await row("Messenger").first().click();
-        const site = await pageMatching(A, /8392\/messages\/$/); await site.goto("http://127.0.0.1:8392/messages/e2ee/t/77/");
-        await row("Ann Smith (Messenger)").waitFor({ timeout: 20000 });
-        if (await row("(Discord)").count() !== discord) throw new Error("Discord's rows changed");
-        await shot(list, "A-messenger-rows");
-        await b.click(); await row("Messenger").first().waitFor({ state: "detached", timeout: 20000 });
-        await until(() => !A.ctx.pages().some((p) => p.url().includes(":8392/")), "Messenger is gone");
-        if (!A.ctx.pages().includes(web) || await row("(Discord)").count() !== discord) throw new Error("Discord went with it");
-      } finally { two.close(); }
-    });
+        await check(`A: ${name}: off by default with a warning; switched on it opens out of sight, and looking at its page gives its people in its order, without scrolling`, async () => {
+          discord = await row("(Discord)").count();
+          await tick(`Show ${name} in the buddy list`);
+          await until(() => sites().length === 1, name + "'s page", 30000); await row(name).first().waitFor({ timeout: 20000 });
+          if (await row(`(${name})`).count()) throw new Error("people without looking");
+          if (!/suspend|closed|banned/.test(await part.innerText()) || /scrolls through it/.test(await part.innerText())) throw new Error("the warning");
+          await tick(new RegExp(`Look at ${name}'s page`));
+          await who(2).waitFor({ timeout: 20000 });
+          const names = (await list.locator(".channel-item", { hasText: `(${name})` }).allInnerTexts()).map((t) => NAMES.findIndex((n) => t.includes(n))).join();
+          if (names !== "0,1,2") throw new Error("order " + names);
+          if (await who(0).locator(".buddy-unread").count() || await who(2).locator(".buddy-unread").count()) throw new Error("something new already");
+        });
+        await check(`A: ${name}: who writes gets a pop-up and new, without the page's own notification`, async () => {
+          await new Promise((r) => setTimeout(r, 3500)); await sites()[0].evaluate(() => window.wrote(1));
+          await who(1).locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 }); await cards(`${NAMES[1]} (${name})`).waitFor({ timeout: 10000 });
+        });
+        await check(`A: ${name}: people open in one small chat window, in the skin's colours; closed, it rests at its start page`, async () => {
+          await tick("Open people in a small chat window");
+          for (const i of [0, 1]) {
+            await who(i).click(); await until(() => /^on: Show full/.test(menu(NAMES[i], false, 2)), `the small chat of ${NAMES[i]}`, 40000);
+            const s = await sites()[0].evaluate(() => { let n = 0, w = 0, own = 0; const walk = (r) => r.querySelectorAll("*").forEach((e) => { if (e.hasAttribute("data-farder-pane")) { n++; w = e.getBoundingClientRect().width; n += getComputedStyle(e).backgroundColor === "rgb(236, 233, 216)" ? 10 : 0; } if (e.getAttribute("data-farder-bubble") === "own") own++; if (e.shadowRoot) walk(e.shadowRoot); }); walk(document); return { n, own, full: w >= innerWidth - 2, page: innerWidth }; });
+            if (s.n !== 11 || !s.own || !s.full || s.page > 700) throw new Error(JSON.stringify(s));
+          }
+          await who(1).locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
+          if (sites().length !== 1) throw new Error(sites().length + " copies of the site");
+          await shot(sites()[0], `A-${key}-small`);
+          menu(NAMES[1], "close"); await until(() => { const u = new URL(sites()[0].url()); return u.pathname + u.hash === PATHS[key](); }, "back at the start page");
+        });
+        await check(`A: ${name}: a page nobody knows shows the whole site; switched off, it goes and Discord stays`, async () => {
+          state.changed = true; await sites()[0].reload();
+          await who(0).click(); await until(async () => (await sites()[0].evaluate(() => innerWidth)) > 800, "the whole site", 60000);
+          await shot(list, `A-${key}-rows`);
+          await part.getByLabel(`Show ${name} in the buddy list`).click(); await row(name).first().waitFor({ state: "detached", timeout: 20000 });
+          await until(() => !sites().length, name + " is gone");
+          if (!A.ctx.pages().includes(web) || await row("(Discord)").count() !== discord) throw new Error("Discord went with it");
+        });
+      } finally { stop(); }
+    }
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();
       await web.evaluate(() => { document.title = "Discord | Friends"; });

@@ -4,15 +4,35 @@ import * as api from "../../lib/tauri-bridge";
 import type { WebChats } from "../../lib/tauri-bridge";
 import { WEB_CHATS_EVENT } from "../../lib/buddy";
 
-/** What differs between the services, in the words of the settings. */
-const WORDS: Record<string, { official: string; silent: string }> = {
+/** What differs between the services, in the words of the settings. `rules`: what looking at or restyling the page may lead to. */
+const WORDS: Record<string, { official: string; signIn?: string; silent: string; rules: string }> = {
     discord: {
         official: "Discord does not officially support showing its site inside another app.",
         silent: "open Discord, click the gear next to your name, then Notifications, and turn on Enable Desktop Notifications.",
+        rules: "Discord's rules do not allow this. Your Discord account could be suspended for it.",
     },
     messenger: {
         official: "Messenger needs a Facebook account and lives on facebook.com/messages. Facebook does not officially support showing its site inside another app.",
         silent: "open Messenger and look in its settings for notifications.",
+        rules: "Facebook's rules do not allow this. Your whole Facebook account could be suspended or closed for it.",
+    },
+    telegram: {
+        official: "It is Telegram's own web version.",
+        signIn: "The easiest way in is the square code: on your phone, Telegram, Settings, Devices, Link Desktop Device.",
+        silent: "open Telegram, then its menu, Settings, Notifications.",
+        rules: "Telegram's rules forbid programs that collect things from it. Your Telegram account could be limited or banned for it.",
+    },
+    twitter: {
+        official: "These are the direct messages of Twitter, now called X. X does not officially support showing its site inside another app.",
+        signIn: "Sign in with your user name and password: the Google and Apple buttons do not work here. X may ask for the passcode of your messages.",
+        silent: "open Twitter and look in its settings for notifications.",
+        rules: "Farder's makers could not check X's rules on this. Expect that X does not allow it and could suspend your account for it.",
+    },
+    snapchat: {
+        official: "Snapchat's rules forbid other apps that work with Snapchat without its written permission, and it is strict about it. Use an account you can afford to lose.",
+        signIn: "Snapchat may ask you to confirm on your phone.",
+        silent: "open Snapchat, click your picture and look for notifications.",
+        rules: "Snapchat's rules forbid this in so many words. Your account could be locked or closed for it: only do this with one you can afford to lose.",
     },
 };
 
@@ -52,7 +72,7 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                 Opens {name}'s own website in a Farder window. You sign in there, and Farder never sees your password.
                 While this is on, {name} stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
                 Unless you say otherwise below, Farder reads only the window's title and address and shows the notifications {name} raises; it does not keep them.
-                These chats go through {name}, so Farder's encryption does not protect them. {words.official}
+                These chats go through {name}, so Farder's encryption does not protect them. {words.official} {words.signIn}
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input type="checkbox" checked={w.enabled} onChange={(e) => void run(api.setWebChatsEnabled(s, e.target.checked))} />
@@ -85,7 +105,7 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
                         Only the conversation, in Farder's colours; one at a time. "Show full {name}" at the top of it brings back the rest. It is
-                        still {name}'s page with parts put out of sight, which {name}'s rules do not allow either.
+                        still {name}'s page with parts put out of sight. {words.rules}
                     </div>
                     </>}
                     {w.can_read && <>
@@ -94,8 +114,8 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                         <span>Look at {name}'s page for who wrote and who you chat with (works on Do Not Disturb too)</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        {name}'s rules do not allow this. Your {name} account could be suspended for it. Farder only looks at the names and
-                        unread marks in your message list, and scrolls through it once at the start; it sends and clicks nothing.
+                        {words.rules} Farder only looks at the names and
+                        unread marks in your message list{w.scrolls ? ", and scrolls through it once at the start" : ""}; it sends and clicks nothing.
                     </div>
                     </>}
                     <div style={{ marginTop: 10 }}>
@@ -103,7 +123,7 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                     </div>
                     <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
-                            ? `Open ${name} and open your chat with somebody: they then get their own row in the buddy list.`
+                            ? (w.can_read && !w.scrolls ? `Switch on looking at ${name}'s page above: the people you chat with then get their own rows. Without it, only people who write to you do.` : `Open ${name} and open your chat with somebody: they then get their own row in the buddy list.`)
                             : `People from ${name} in your buddy list. Anybody whose chat you open in Farder's ${name} window is added; somebody you remove stays out. Tick Always to keep somebody in the list.`}
                     </div>
                     <div style={{ maxHeight: 280, overflowY: "auto", marginTop: 4 }}>
