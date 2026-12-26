@@ -48,6 +48,9 @@ pub struct WebChats {
     pub show_all: bool,
     /// How many of the newest conversations are listed also with nothing new. `load` fills in the default.
     pub recent: Option<u8>,
+    /// A person opens as a small chat window made of Discord's own window, instead of the whole site in a window of their own.
+    /// It restyles Discord's page (`web_small.js`), so it is off until the person turns it on, after a warning.
+    pub small: bool,
     /// In the order shown: who wrote or was written to last comes first, as far as Farder knows.
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
@@ -183,6 +186,22 @@ fn wait_for(list: &mut Vec<Waiting>, c: &WebChats, title: &str, note: &str) -> b
     true
 }
 
+/// The colours of Farder's theme for the small chat window: the values of its `--xp-` variables, as JSON for `web_small.js`.
+/// A theme file may come from anybody, and the values end up in a style sheet: anything but a plain colour or font is left out.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn look_of(css: &str) -> serde_json::Value {
+    let var = |name: &str, or: &str| {
+        let key = format!("--xp-{name}:");
+        css.split(key.as_str()).nth(1).and_then(|r| r.split([';', '}']).next()).map(str::trim)
+            .filter(|v| !v.is_empty() && v.len() < 200 && !v.contains("url") && v.chars().all(|c| c.is_ascii_alphanumeric() || "#(),.%\"'- ".contains(c)))
+            .unwrap_or(or).to_string()
+    };
+    serde_json::json!({
+        "paper": var("white", "#ffffff"), "ink": var("text-normal", "#111111"), "name": var("blue", "#0058e6"), "frame": var("window-bg", "#ece9d8"),
+        "line": var("input-border", "#7f9db9"), "hover": var("panel-bg", "#f1efe2"), "font": var("font", "Tahoma, sans-serif"),
+    })
+}
+
 /// Whose conversation a notification is about: the one saved person of exactly this name. Two of the same name: nobody.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 fn sender<'a>(people: &'a [WebPerson], title: &str) -> Option<&'a WebPerson> {
@@ -310,6 +329,15 @@ pub fn set_web_chats_recent(app: AppHandle, count: u8) -> Result<WebChats, Strin
 }
 
 #[tauri::command]
+pub fn set_web_chats_small(app: AppHandle, on: bool) -> Result<WebChats, String> {
+    let c = change(|c| { c.small = on; Ok(()) })?;
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if !on { let app = app.clone(); tauri::async_runtime::spawn(async move { window::whole(&app).await }); }
+    told(&app);
+    Ok(c)
+}
+
+#[tauri::command]
 pub fn set_web_person_always(app: AppHandle, id: String, on: bool) -> Result<WebChats, String> {
     let c = change(|c| {
         c.people.iter_mut().find(|p| p.id == id).ok_or("That person is not in the list any more.")?.always = on;
@@ -359,8 +387,13 @@ pub async fn open_web_chat(app: AppHandle, id: Option<String>) -> Result<(), Str
         if let Some(note) = id.as_deref().filter(|i| i.starts_with('n')) { return window::open_note(&app, note); }
         let person = match id {
             None => None,
-            Some(id) => Some(c.people.into_iter().find(|p| p.id == id).ok_or("That person is not in the list any more.")?),
+            Some(id) => Some(c.people.iter().cloned().find(|p| p.id == id).ok_or("That person is not in the list any more.")?),
         };
+        if c.small {
+            if let Some(p) = person { return window::open_small(&app, p).await; }
+            window::whole(&app).await;
+            return window::open(&app, None);
+        }
         window::open(&app, person)
     }
 }
@@ -472,9 +505,104 @@ mod window {
 
     const SAVE: &str = "web-save";
     const RELOAD: &str = "web-reload";
+    const SIZE: &str = "web-size";
+    const WHOLE: (f64, f64) = (1100.0, 760.0);
+    const SMALL: (f64, f64) = (420.0, 520.0);
+
+    /// Whose small chat Discord's own window is right now; none while it shows the whole site.
+    static CHAT: std::sync::Mutex<Option<WebPerson>> = std::sync::Mutex::new(None);
+    /// The small chat is on screen the way it should be, not still on its way there.
+    static SETTLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// The titles the pages gave themselves, by window. A small chat carries only the person's name.
+    static TITLES: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+    fn chat() -> Option<WebPerson> { CHAT.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+    fn set_chat(p: Option<WebPerson>) { *CHAT.lock().unwrap_or_else(|e| e.into_inner()) = p; }
+
+    fn page_title(w: &WebviewWindow) -> String {
+        TITLES.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(l, _)| l == w.label()).map(|(_, t)| t.clone())
+            .unwrap_or_else(|| w.title().unwrap_or_default())
+    }
+
+    /// `web_small.js`: the small look on or off, and `to` a conversation without loading the page again (a call goes on).
+    async fn shape(w: &WebviewWindow, on: bool, to: Option<&str>) -> Option<String> {
+        let look = look_of(&crate::themes::get_active_theme().map(|t| t.css).unwrap_or_default());
+        let args = serde_json::json!({ "on": on, "to": to, "look": look }).to_string();
+        ask(w, include_str!("web_small.js").replace("(ARGS)", &format!("({args})"))).await
+    }
+
+    /// Discord's own window as the small chat with this person. If its page is not built the way Farder knows, or nobody
+    /// is signed in, the whole site is shown instead.
+    pub async fn open_small(app: &AppHandle, p: WebPerson) -> Result<(), String> {
+        let w = { let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner()); make(app, None, true)? };
+        let was_small = chat().is_some();
+        let hidden = !w.is_visible().unwrap_or(false);
+        thrifty(&w, false);
+        SETTLED.store(false, Ordering::Relaxed);
+        set_chat(Some(p.clone()));
+        let to = format!("/channels/@me/{}", p.id);
+        let mut ok = false;
+        for i in 0..40 {
+            // Somebody else was clicked in the meantime, or the whole site was asked for.
+            if chat().map(|c| c.id) != Some(p.id.clone()) { return Ok(()); }
+            ok = shape(&w, true, Some(&to)).await.as_deref() == Some("\"ok\"");
+            if i == 0 && !was_small {
+                let _ = w.set_min_size(Some(tauri::LogicalSize::new(300.0, 260.0)));
+                let _ = w.set_size(tauri::LogicalSize::new(SMALL.0, SMALL.1));
+            }
+            let _ = w.set_title(&p.name);
+            if ok || (i == 8 && hidden) {
+                let _ = w.unminimize();
+                w.show().map_err(|e| e.to_string())?;
+                let _ = crate::test_window::focus(&w);
+            }
+            if ok { SETTLED.store(true, Ordering::Relaxed); break; }
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+        }
+        if !ok { eprintln!("[web-chat] no small chat from this page, showing the whole site"); whole(app).await; open(app, None)?; }
+        forget_news(app, Some(&p.id));
+        super::told(app);
+        tauri::async_runtime::spawn(meet(w));
+        Ok(())
+    }
+
+    /// The whole site again, at whatever it shows.
+    pub async fn whole(app: &AppHandle) {
+        if chat().is_none() { return; }
+        set_chat(None);
+        let Some(w) = app.get_webview_window(LABEL) else { return };
+        shape(&w, false, None).await;
+        let _ = w.set_min_size(Some(tauri::LogicalSize::new(420.0, 360.0)));
+        let _ = w.set_size(tauri::LogicalSize::new(WHOLE.0, WHOLE.1));
+        let _ = w.set_title(&page_title(&w));
+        super::told(app);
+    }
+
+    /// The page went somewhere else by itself (a link in a message, a click on Discord's notification): the window must not
+    /// keep the name of the person before.
+    async fn still_there(w: &WebviewWindow) {
+        let Some(p) = chat() else { return };
+        let away = |w: &WebviewWindow| SETTLED.load(Ordering::Relaxed) && chat().is_some_and(|c| c.id == p.id)
+            && w.url().ok().and_then(|u| conversation(&u, &home())).as_deref() != Some(p.id.as_str());
+        if !away(w) { return; }
+        tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+        if away(w) { whole(w.app_handle()).await; }
+    }
+
+    /// The size item of the menu: from the small chat to the whole site, or back.
+    async fn other_size(w: WebviewWindow) {
+        let app = w.app_handle().clone();
+        if chat().is_some() { whole(&app).await; return; }
+        let Some((id, name)) = shown(&w) else { return };
+        let p = load().people.into_iter().find(|p| p.id == id).unwrap_or(WebPerson { id, name: name.clone(), discord_name: name, always: false });
+        if let Err(e) = open_small(&app, p).await { eprintln!("[web-chat] {e}"); }
+    }
 
     /// The "Add to buddy list" item of each Discord window, so every one can be redrawn when the list changes.
     static ITEMS: std::sync::Mutex<Vec<(String, MenuItem<Wry>)>> = std::sync::Mutex::new(Vec::new());
+
+    /// The size item of Discord's own window.
+    static SIZES: std::sync::Mutex<Option<MenuItem<Wry>>> = std::sync::Mutex::new(None);
 
     /// One window is made at a time: the hidden one at start and a click may come together.
     static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -688,11 +816,18 @@ mod window {
     /// The conversation on screen, and the name its title gives.
     fn shown(w: &WebviewWindow) -> Option<(String, String)> {
         let id = conversation(&w.url().ok()?, &home())?;
-        let name = read_title(&w.title().unwrap_or_default()).1;
+        let name = read_title(&page_title(w)).1;
         Some((id, if name.is_empty() { "Discord chat".into() } else { name }))
     }
 
     fn redraw(w: &WebviewWindow) {
+        if w.label() == LABEL {
+            if let Some(i) = SIZES.lock().unwrap_or_else(|e| e.into_inner()).clone() {
+                let small = chat().is_some();
+                let _ = i.set_text(if small { "Show full Discord" } else { "Small chat" });
+                let _ = i.set_enabled(small || (load().small && shown(w).is_some()));
+            }
+        }
         let item = ITEMS.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(l, _)| l == w.label()).map(|(_, i)| i.clone());
         let Some(item) = item else { return };
         let (text, on) = match shown(w) {
@@ -710,7 +845,7 @@ mod window {
     async fn meet(w: WebviewWindow) {
         let named = |w: &WebviewWindow| {
             let id = conversation(&w.url().ok()?, &home())?;
-            let name = read_title(&w.title().unwrap_or_default()).1;
+            let name = read_title(&page_title(w)).1;
             (!name.is_empty() && w.is_visible().unwrap_or(false)).then_some((id, name))
         };
         let Some(first) = named(&w) else { return };
@@ -771,14 +906,20 @@ mod window {
         let url = home.join(&path).map_err(|e| e.to_string())?;
         let item = MenuItemBuilder::with_id(SAVE, "Add to buddy list (open a direct message first)").enabled(false).build(app).map_err(|e| e.to_string())?;
         let reload = MenuItemBuilder::with_id(RELOAD, "Reload").build(app).map_err(|e| e.to_string())?;
-        let menu = MenuBuilder::new(app).items(&[&item, &reload]).build().map_err(|e| e.to_string())?;
+        let menu = if person.is_none() {
+            let size = MenuItemBuilder::with_id(SIZE, "Small chat").enabled(false).build(app).map_err(|e| e.to_string())?;
+            *SIZES.lock().unwrap_or_else(|e| e.into_inner()) = Some(size.clone());
+            MenuBuilder::new(app).items(&[&item, &reload, &size]).build()
+        } else {
+            MenuBuilder::new(app).items(&[&item, &reload]).build()
+        }.map_err(|e| e.to_string())?;
         {
             let mut items = ITEMS.lock().unwrap_or_else(|e| e.into_inner());
             items.retain(|(l, _)| *l != label);
             items.push((label.clone(), item));
         }
         let (h1, a1, a2) = (home.clone(), app.clone(), app.clone());
-        let size = if person.is_some() { (820.0, 640.0) } else { (1100.0, 760.0) };
+        let size = if person.is_some() { (820.0, 640.0) } else { WHOLE };
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?))
             .title(person.as_ref().map_or("Discord".into(), |p| format!("{} (Discord)", p.name)))
             .inner_size(size.0, size.1)
@@ -796,7 +937,13 @@ mod window {
             })
             .on_document_title_changed(|w, title| {
                 if title.is_empty() || title == "about:blank" { return; }
-                let _ = w.set_title(&title);
+                {
+                    let mut t = TITLES.lock().unwrap_or_else(|e| e.into_inner());
+                    t.retain(|(l, _)| l != w.label());
+                    t.push((w.label().to_string(), title.clone()));
+                }
+                let small = if w.label() == LABEL { chat() } else { None };
+                let _ = w.set_title(small.as_ref().map_or(title.as_str(), |p| p.name.as_str()));
                 let n = read_title(&title).0;
                 // Only the window that is always there counts: another one starts at 0 each time it is opened.
                 let before = if w.label() == LABEL { UNREAD.swap(n, Ordering::Relaxed) } else { n };
@@ -816,6 +963,8 @@ mod window {
                     }
                 }
                 tauri::async_runtime::spawn(async move {
+                    // After a reload the page has its own look again.
+                    if small.is_some() && chat().is_some() { shape(&w, true, None).await; still_there(&w).await; }
                     redraw(&w);
                     if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) { looked_at(&w); }
                     meet(w).await;
@@ -828,7 +977,7 @@ mod window {
             move |_, e| {
                 let (w, id) = (w.clone(), e.id().0.clone());
                 tauri::async_runtime::spawn(async move {
-                    match id.as_str() { SAVE => save_or_remove(&w), RELOAD => { let _ = w.reload(); } _ => {} }
+                    match id.as_str() { SAVE => save_or_remove(&w), RELOAD => { let _ = w.reload(); } SIZE => other_size(w).await, _ => {} }
                 });
             }
         });
@@ -839,10 +988,17 @@ mod window {
               WindowEvent::CloseRequested { api, .. } if label == LABEL => {
                 api.prevent_close();
                 let _ = win.hide();
-                thrifty(&win, true);
+                let w = win.clone();
+                tauri::async_runtime::spawn(async move {
+                    // Not left at the person's chat: Discord could take what they write next for read.
+                    if chat().is_some() { whole(w.app_handle()).await; shape(&w, false, Some("/channels/@me")).await; }
+                    if !w.is_visible().unwrap_or(true) { thrifty(&w, true); }
+                });
               }
               WindowEvent::Focused(true) => { let w = win.clone(); tauri::async_runtime::spawn(async move { looked_at(&w) }); }
               WindowEvent::Destroyed => {
+                TITLES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(l, _)| *l != label);
+                if label == LABEL { set_chat(None); }
                 ITEMS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(l, _)| *l != label);
                 // With that window gone nobody counts the unread messages any more: show none, not an old number.
                 if label == LABEL {
@@ -950,6 +1106,14 @@ mod tests {
         assert!(who_wrote(None, &now).is_empty(), "the first look tells nobody anything");
         let before = [("1".to_string(), 1), ("4".to_string(), 999)].into();
         assert_eq!(who_wrote(Some(&before), &now), ["1"]);
+    }
+
+    #[test]
+    fn a_theme_gives_colours_and_nothing_else() {
+        let l = look_of(":root { --xp-white: #1a2942; --xp-font: \"Segoe UI\", Arial; --xp-blue: red} body{x:url(http://e.example)}; --xp-window-bg: url(http://e.example); --xp-border:1; }");
+        assert_eq!((l["paper"].as_str(), l["font"].as_str(), l["name"].as_str()), (Some("#1a2942"), Some("\"Segoe UI\", Arial"), Some("red")));
+        assert_eq!(l["frame"], "#ece9d8", "an address is not a colour");
+        assert_eq!(look_of("")["ink"], "#111111");
     }
 
     #[test]

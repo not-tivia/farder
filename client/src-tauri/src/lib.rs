@@ -407,6 +407,7 @@ pub fn run() {
             web_chats::set_web_chats_read,
             web_chats::set_web_chats_show_all,
             web_chats::set_web_chats_recent,
+            web_chats::set_web_chats_small,
             web_chats::set_web_person_always,
             web_chats::rename_web_person,
             web_chats::remove_web_person,

@@ -1002,7 +1002,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 
 /** A person from Discord in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string; always: boolean }
-export interface WebChats { enabled: boolean; read: boolean; show_all: boolean; recent: number; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
+export interface WebChats { enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
 /** Discord's website in a Farder window (see web_chats.rs). */
 export async function getWebChats(): Promise<WebChats> {
@@ -1026,6 +1026,11 @@ export async function setWebChatsShowAll(on: boolean): Promise<WebChats> {
 /** How many of the newest Discord conversations are listed also with nothing new. */
 export async function setWebChatsRecent(count: number): Promise<WebChats> {
   return invoke<WebChats>("set_web_chats_recent", { count });
+}
+
+/** A Discord person opens as a small chat window (off by default; it restyles Discord's page, against Discord's rules). */
+export async function setWebChatsSmall(on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_small", { on });
 }
 
 /** This person stays in the buddy list also with nothing new. */
