@@ -28,6 +28,16 @@ Before marking work complete:
    never receives plaintext or the real client IP. Trace the *real* send path and
    confirm the security step is on it.
 
+## Past bugs: look them up first, write them down after (REQUIRED)
+
+- **Something is broken?** Before forming a theory, search `docs/solutions.md` by symptom
+  then the fix commits (`git log -i --grep=<word>`).
+  Say what you found, even if it is nothing. If it was fixed before, check whether that fix is still in place before writing
+  a new one. (A hook, `.claude/hooks/recall-solutions.py`, suggests matches; they are keyword hits, not answers.)
+- **Every bug fix adds an entry to `docs/solutions.md` in the same commit:** symptom, cause (or "cause not proven"), fix with
+  file. If the bug came back, say why the first fix did not hold. That file is public: no personal
+  details and no weakness that is not fixed yet.
+
 ## Known failure mode: the untyped frontend↔backend seam
 
 `invoke("some_command")` in the client is a **plain string**. Nothing checks at
