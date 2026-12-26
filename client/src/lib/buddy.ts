@@ -122,12 +122,14 @@ export const WEB_CHATS_EVENT = "web-chats:changed";
 
 /** Discord and the people saved from it (web_chats.rs), as rows. Only Discord's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { enabled: boolean; people: { id: string; name: string }[]; unread: number; news: string[] }): BuddyEntry[] {
+export function webEntries(w: { enabled: boolean; people: { id: string; name: string }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: "web:discord", channel_id: n, label, kind: "person", server_name: "Discord", unread, encrypted: false, web: { person },
   });
-  return [row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)), ...w.people.map((p, i) => row(i + 1, `${p.name} (Discord)`, p.id, 0)).map((r) => ({ ...r, news: w.news.includes(r.web!.person!) }))];
+  return [row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)), ...w.people.map((p, i) => row(i + 1, `${p.name} (Discord)`, p.id, 0)).map((r) => ({ ...r, news: w.news.includes(r.web!.person!) })),
+    // Wrote, but their conversation was never opened here: a row until it is.
+    ...w.waiting.map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news }))];
 }
 
 // --- chat windows -----------------------------------------------------------

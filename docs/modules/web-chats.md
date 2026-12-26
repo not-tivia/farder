@@ -26,6 +26,11 @@ officially support showing its site inside another app; the settings say so.
 - The permission to notify is given beforehand, to Discord's address only.
 - Whose message it is: the one saved person whose Discord name (`discord_name`, kept apart from the name the user gave) is exactly the
   notification's title. Two saved people of the same name, a group or a server: a card, but no **new**.
+- Somebody without a row who writes directly gets one at once, marked **new** (`waiting`, not saved; not for servers or for people who were
+  removed). Only the name is known then. A click on the row or the card opens Discord's window and tells the page its notification was
+  clicked, so Discord itself goes to the conversation, which gives the row its address and saves it.
+- Discord's own switch must be on: User Settings -> Notifications -> Enable Desktop Notifications. Farder cannot see or set it. If the total
+  goes up and no notification comes within 3 s, a card says so, once each time Farder runs.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
 
 ## Why not the whole friend list
