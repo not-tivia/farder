@@ -74,6 +74,7 @@ Last updated: 2026-11-26.
 | Chat window opens, shows messages | VERIFIED (by chris, screenshot 2026-11-09) | for the server that opened; others fixed in 28fe65f, chris reports "they work visually" |
 | Chat window: sending updates the window, live lines from others appear | VERIFIED | selftest buddy: typed line shows in the window and reaches B; B's line appears live. `ubuntu-suite.sh chatother` (7/7, 2026-11-27): the same for a server that is NOT the one on screen, and its line does not land in the channel on screen |
 | Chat window: typing box visible | VERIFIED | selftest buddy (box inside the window) |
+| Outside chats (connectors): the pretend service in the buddy list and a chat window; nothing reaches the Farder server | VERIFIED | selftest connectors 4/4 (2026-12-25), `connectors.test.mjs` 4/4. No real service yet |
 | Chat window: DMs | VERIFIED | selftest dm |
 | Live messages / unread for channels not on screen | VERIFIED | selftest buddy (was broken: app only subscribed to the viewed channel; fixed by useSubscriptions). Unread BADGE: the buddy list's count is asserted by `ubuntu-suite.sh chatother`; the main sidebar's by selftest unread |
 | Display name shows right after joining | VERIFIED | selftest dm (was "Anonymous" until reconnect; fixed) |

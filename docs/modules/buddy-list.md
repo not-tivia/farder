@@ -15,6 +15,9 @@ request parsers), `client/src/hooks/useSmallWindows.ts` (main window: feeds them
 `components/settings/BuddySettings.tsx`, `.buddy-unread` / `.mini-chat*` in every theme.
 The list itself reuses the sidebar classes (`channel-sidebar`, `channel-item`...).
 
+**Outside chats:** rows and windows can also come from a connector (`ext:<id>`
+server ids) instead of a Farder server. See `connectors.md`.
+
 ## How the pieces talk (events)
 
 | Event | From -> to | Payload |

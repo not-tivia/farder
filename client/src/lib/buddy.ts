@@ -133,6 +133,8 @@ export interface ChatState {
   /** False for a conversation that cannot be answered from here (with `reason`). */
   can_send: boolean;
   reason: string | null;
+  /** A standing note about the conversation, shown above the message box. */
+  notice?: string;
   lines: ChatLine[];
   /** Highest message id in the conversation (the window asks to mark up to it as read). */
   last_id: number;

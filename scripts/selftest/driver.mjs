@@ -767,6 +767,59 @@ async function buddy() {
   await B.browser.close().catch(() => {});
 }
 
+// A chat from an outside service (docs/modules/connectors.md), with the pretend one: switched on in the settings,
+// it is a row in the buddy list and a normal chat window, and nothing of it reaches the Farder server. After `core`.
+async function connectors() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+  }
+  const box = () => A.page.locator("label", { hasText: "Show the test chat" }).locator("input");
+  const settings = async () => {
+    await A.page.getByRole("button", { name: "Your settings" }).click();
+    await A.page.locator(".settings-nav-item", { hasText: "Buddy list" }).click();
+    await box().waitFor();
+  };
+  const close = () => A.page.locator(".modal-dialog:visible .modal-close").first().click();
+  await B.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
+  let list, chat;
+  const row = () => list.locator(".channel-item", { hasText: "Echo Bot (Test)" }).first();
+  if (!(await check("A: the test chat, switched on in the settings, shows in the buddy list with an unread mark", async () => {
+    await settings(); await box().check(); await close();
+    await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
+    list = await pageMatching(A, /[?&]buddy=1/);
+    await row().locator(".buddy-unread").waitFor({ timeout: 30000 });
+  }))) { if (list) await shot(list, "A-outside-list-fail"); await A.browser.close(); await B.browser.close(); return; }
+  await shot(list, "A-outside-list");
+  await check("A: it opens in a chat window that says it is not protected by Farder's encryption", async () => {
+    await row().click();
+    chat = await chatWithHead(A, "Echo Bot (Test)");
+    await chat.locator(".mini-chat-note", { hasText: "not protected by Farder" }).waitFor();
+    await chat.locator(".mini-chat-text", { hasText: "Send me something" }).waitFor();
+  });
+  await check("A: a line sent there is answered, and never reaches the Farder server (B sees nothing)", async () => {
+    const line = "outside only " + stamp;
+    await chat.locator(".mini-chat-input").fill(line); await chat.locator(".mini-chat-input").press("Enter");
+    await chat.locator(".mini-chat-text", { hasText: "You said: " + line }).waitFor({ timeout: 15000 });
+    // A line to the server afterwards: when B has it, the first one would have been there too.
+    await sendText(A, "after the outside line " + stamp);
+    await seesText(B, "after the outside line " + stamp, 60000);
+    if (await B.page.getByText(line).count()) throw new Error("B sees the line meant for the outside chat");
+  });
+  if (chat) await shot(chat, "A-outside-chat");
+  await check("A: switched off, the row goes and its window says so; on again, it is back and unread", async () => {
+    await settings(); await box().uncheck();
+    await row().waitFor({ state: "detached", timeout: 15000 });
+    await chat.locator(".mini-chat-head", { hasText: "Conversation not found" }).waitFor({ timeout: 15000 });
+    await chat.close();   // an open window would mark the new greeting as read
+    await box().check();
+    await row().locator(".buddy-unread").waitFor({ timeout: 15000 });
+    await box().uncheck(); await close();
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 // The buddy list and a chat window for a server that is NOT the one on screen in the
 // main window. Run after `ubuntu` twice: once for "Ubuntu Server", then for a second
 // server named UBU_NAME (both A and B are members of both).
@@ -3806,6 +3859,7 @@ try {
   else if (scenario === "web-link") await webLink();
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();
+  else if (scenario === "connectors") await connectors();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();
   else if (scenario === "edit") await edit();

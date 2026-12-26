@@ -86,6 +86,7 @@ export default function ChatWindow() {
       </div>
       <div className="mini-chat-foot">
         {chat && !chat.can_send && <div className="mini-chat-note">{chat.reason}</div>}
+        {chat?.notice && <div className="mini-chat-note">{chat.notice}</div>}
         <input
           className="connect-input mini-chat-input"
           maxLength={MAX_REPLY_CHARS}
