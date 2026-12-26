@@ -1,6 +1,6 @@
 use anyhow::{bail, Result};
 use clap::Parser;
-use farder_gateway::{serve, GatewayConfig, RelayRoute, Route};
+use farder_gateway::{serve, GatewayConfig, Network, RelayRoute, Route};
 use std::net::SocketAddr;
 
 /// Browser gateway for guest links. Put a TLS-terminating web server (Caddy) in front of it so
@@ -21,6 +21,10 @@ struct Args {
     /// Simultaneous connections allowed per client address.
     #[arg(long, default_value_t = 8)]
     max_per_ip: usize,
+    /// The web server in front when it is not on localhost, e.g. Caddy in its own container: its network, such as
+    /// 172.18.0.0/16. It is then believed about who the visitor is (X-Forwarded-For), so --max-per-ip counts visitors.
+    #[arg(long)]
+    trust_proxy: Option<Network>,
     /// Voice datagrams per second one browser connection may send; more are dropped.
     #[arg(long, default_value_t = 100)]
     datagram_rate: u32,
@@ -30,7 +34,7 @@ struct Args {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into())).init();
     let args = Args::parse();
-    let mut cfg = GatewayConfig { max_per_ip: args.max_per_ip, datagram_rate: args.datagram_rate, ..Default::default() };
+    let mut cfg = GatewayConfig { max_per_ip: args.max_per_ip, trust_proxy: args.trust_proxy, datagram_rate: args.datagram_rate, ..Default::default() };
     for r in &args.routes {
         let (name, rest) = r.split_once('=').ok_or_else(|| anyhow::anyhow!("route must look like name=host:port[,fp=hex]"))?;
         let mut parts = rest.split(',');

@@ -26,6 +26,8 @@ services:
     restart: unless-stopped
     environment:
       FARDER_SITE_DOMAIN: ${FARDER_SITE_DOMAIN:-farder.xyz}
+      # Where Caddy finds the browser gateway (deploy/gateway), if one runs.
+      FARDER_GATEWAY: ${FARDER_GATEWAY:-gateway:8480}
     ports:
       - "80:80"
       - "443:443"

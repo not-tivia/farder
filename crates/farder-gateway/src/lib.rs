@@ -69,6 +69,9 @@ pub struct GatewayConfig {
     pub routes: HashMap<String, Route>,
     /// Simultaneous connections allowed from one client address.
     pub max_per_ip: usize,
+    /// The web server in front, when it is not on this machine's localhost (Caddy in its own container): peers in this
+    /// network are believed about who the visitor is, as localhost always is. Never a network visitors can come from.
+    pub trust_proxy: Option<Network>,
     /// A connection with no traffic either way for this long is closed.
     pub idle: Duration,
     /// Largest frame a browser may send (the server accepts more; a guest has no need).
@@ -92,6 +95,7 @@ impl Default for GatewayConfig {
         Self {
             routes: HashMap::new(),
             max_per_ip: 8,
+            trust_proxy: None,
             idle: Duration::from_secs(300),
             max_frame: 1024 * 1024,
             relay: None,
@@ -177,6 +181,9 @@ pub async fn serve(listener: TcpListener, cfg: GatewayConfig) -> Result<()> {
     let limiter = Arc::new(Limiter::default());
     loop {
         let (tcp, peer) = listener.accept().await?;
+        // Voice is many tiny messages: without this the system holds each back until the last one is confirmed, which over
+        // the internet arrives late and in bunches.
+        let _ = tcp.set_nodelay(true);
         let (cfg, limiter) = (cfg.clone(), limiter.clone());
         tokio::spawn(async move {
             if let Err(e) = handle(tcp, peer.ip(), cfg, limiter).await {
@@ -301,10 +308,38 @@ fn carried(d: &[u8]) -> bool {
     d.len() <= MAX_DATAGRAM && matches!(OuterHeader::parse(d), Ok((h, _)) if h.track_kind == TrackKind::Audio)
 }
 
-/// Whose connection this is. A web server on this machine passes everybody on from 127.0.0.1 and names the visitor in
-/// the LAST `X-Forwarded-For` entry (earlier ones are whatever the visitor sent). From anywhere else it is not believed.
-fn visitor(peer: IpAddr, req: &Request) -> IpAddr {
-    if !peer.is_loopback() { return peer; }
+/// An address range, written `172.18.0.0/16` (or one address).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Network { addr: IpAddr, prefix: u32 }
+
+impl std::str::FromStr for Network {
+    type Err = anyhow::Error;
+    fn from_str(s: &str) -> Result<Self> {
+        let (a, p) = s.split_once('/').map_or((s, None), |(a, p)| (a, Some(p)));
+        let addr: IpAddr = a.parse().context("not an address or a range such as 172.18.0.0/16")?;
+        let max = if addr.is_ipv4() { 32 } else { 128 };
+        let prefix = p.map_or(Ok(max), str::parse::<u32>)?;
+        // A /0 would believe every visitor about who they are.
+        anyhow::ensure!((1..=max).contains(&prefix), "the length after / must be 1 to {max}");
+        Ok(Self { addr, prefix })
+    }
+}
+
+impl Network {
+    fn contains(&self, ip: IpAddr) -> bool {
+        match (self.addr, ip.to_canonical()) {
+            (IpAddr::V4(n), IpAddr::V4(i)) => (u32::from(n) ^ u32::from(i)) >> (32 - self.prefix) == 0,
+            (IpAddr::V6(n), IpAddr::V6(i)) => (u128::from(n) ^ u128::from(i)) >> (128 - self.prefix) == 0,
+            _ => false,
+        }
+    }
+}
+
+/// Whose connection this is. A web server on this machine (or in `trust_proxy`) passes everybody on from its own address and
+/// names the visitor in the LAST `X-Forwarded-For` entry (earlier ones are whatever the visitor sent). From anywhere else it is
+/// not believed.
+fn visitor(peer: IpAddr, trust: Option<Network>, req: &Request) -> IpAddr {
+    if !peer.is_loopback() && !trust.is_some_and(|n| n.contains(peer)) { return peer; }
     req.headers().get_all("x-forwarded-for").iter().last().and_then(|v| v.to_str().ok())
         .and_then(|v| v.rsplit(',').next()).and_then(|v| v.trim().parse().ok()).unwrap_or(peer)
 }
@@ -318,7 +353,7 @@ async fn handle(tcp: TcpStream, peer: IpAddr, cfg: Arc<GatewayConfig>, limiter: 
     let mut ws = tokio_tungstenite::accept_hdr_async_with_config(
         tcp,
         |req: &Request, mut resp: Response| -> std::result::Result<Response, ErrorResponse> {
-            ip = visitor(peer, req);
+            ip = visitor(peer, cfg.trust_proxy, req);
             let name = req.uri().path().strip_prefix("/ws/").unwrap_or("");
             if let Some(r) = routes.get(name) {
                 chosen = Some(Target::Server(r.clone()));
@@ -472,5 +507,25 @@ async fn handle(tcp: TcpStream, peer: IpAddr, cfg: Arc<GatewayConfig>, limiter: 
         r = writer => r,
         r = from_browser => r,
         _ = idle_watch => { tracing::debug!("idle timeout"); Ok(()) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_web_server_in_another_container_is_believed_only_when_its_network_is_trusted() {
+        let req = Request::builder().uri("/ws/t").header("x-forwarded-for", "198.51.100.9, 203.0.113.1").body(()).unwrap();
+        let ip = |s: &str| s.parse::<IpAddr>().unwrap();
+        let net = Some("172.18.0.0/16".parse::<Network>().unwrap());
+        let named = ip("203.0.113.1");
+        assert_eq!(visitor(ip("172.18.0.5"), net, &req), named, "the trusted web server names the visitor");
+        assert_eq!(visitor(ip("172.18.0.5"), None, &req), ip("172.18.0.5"), "not without the option");
+        assert_eq!(visitor(ip("172.19.0.5"), net, &req), ip("172.19.0.5"), "not from another network");
+        assert_eq!(visitor(ip("127.0.0.1"), net, &req), named, "localhost still is");
+        for bad in ["0.0.0.0/0", "172.18.0.0/33", "web", "172.18.0.0/x"] { assert!(bad.parse::<Network>().is_err(), "{bad}"); }
+        assert!("10.0.0.7".parse::<Network>().unwrap().contains(ip("10.0.0.7")));
+        assert!(!"10.0.0.7".parse::<Network>().unwrap().contains(ip("10.0.0.8")));
     }
 }

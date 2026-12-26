@@ -1,6 +1,6 @@
 # Hosting the invite website
 
-`website/` is four static files. Its job is one URL:
+`website/` is static files. Its first job is one URL:
 `https://<your-domain>/join/<code>` — the link people paste to their friends. The
 page decodes the token and hands it to the Farder app.
 
@@ -36,6 +36,29 @@ FARDER_SITE_DOMAIN=farder.xyz bash deploy/relay/bootstrap.sh
 Caddy obtains and renews a Let's Encrypt certificate by itself. For that to
 work, **DNS must already point at this box and TCP 80 must be reachable** —
 port 80 is how the certificate is issued, even though the site ends up on 443.
+
+## Chat and calls in the browser (the guest page)
+
+`https://<your-domain>/<server>/t#<code>` opens `website/guest/`, which reaches Farder servers through a small program,
+the gateway (`docs/modules/gateway.md`). It is a compose project of its own, next to the relay and the site:
+
+```bash
+docker build -f deploy/gateway/Dockerfile -t farder-gateway .     # on a small VPS: build elsewhere, docker save | ssh ... docker load
+cd deploy/gateway
+cat > .env <<EOF
+FARDER_RELAY=<relay ip>:4433,fp=<the relay certificate's SHA-256, as in default_relay.rs>
+FARDER_PROXY_NET=$(docker network inspect relay_default --format '{{(index .IPAM.Config 0).Subnet}}')
+EOF
+docker compose up -d
+```
+
+- **Never publish its port.** Only Caddy reaches it, on their shared Docker network, as `gateway:8480` (`FARDER_GATEWAY`).
+- `FARDER_PROXY_NET` makes it believe Caddy about who the visitor is. Without it everybody looks like one visitor, and the limit of
+  8 connections per visitor becomes 8 for the whole site.
+- The Caddyfile is mounted as ONE file: write into it (`cat new > Caddyfile`), because `mv` and `sed -i` make a new file the
+  container does not see. Then `caddy validate` and `caddy reload` in the container; no restart.
+- Check the whole path from another machine with `bash scripts/selftest/guest-live.sh`: a throwaway server registers at the public relay,
+  and invisible browsers chat and call on the real site.
 
 ## DNS records
 
