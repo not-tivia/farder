@@ -27,7 +27,7 @@ export default function WebChatSettings() {
             <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
                 Opens Discord's own website in a Farder window. You sign in there, and Farder never sees your password.
                 While this is on, Discord stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
-                Farder reads the window's title and address and shows the notifications Discord raises; it does not keep them. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
+                Unless you say otherwise below, Farder reads only the window's title and address and shows the notifications Discord raises; it does not keep them. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
                 support showing its site inside another app.
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -39,6 +39,14 @@ export default function WebChatSettings() {
                     <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(null).catch((e) => setError(String(e))); }}>
                         Open Discord
                     </button>
+                    <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
+                        <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(e.target.checked))} />
+                        <span>Look at Discord's page for who wrote and who you chat with (works on Do Not Disturb too)</span>
+                    </label>
+                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
+                        Discord's rules do not allow this. Your Discord account could be suspended for it. Farder only looks at the names and
+                        unread marks in your message list; it sends and clicks nothing.
+                    </div>
                     <div style={{ marginTop: 10 }}>
                         To see who writes to you, Discord's own switch must be on: open Discord, click the gear next to your name, then Notifications, and
                         turn on Enable Desktop Notifications.

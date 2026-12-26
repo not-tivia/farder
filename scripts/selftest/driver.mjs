@@ -830,7 +830,10 @@ async function webChat() {
   const site = http.createServer((req, res) => {
     const id = (req.url.match(/^\/channels\/@me\/(\d+)$/) || [])[1];
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(`<title>(${unread}) Discord | ${id ? "@" + (names[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>`);
+    res.end(`<title>(${unread}) Discord | ${id ? "@" + (names[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>
+      <nav><div role="treeitem" data-list-item-id="guildsnav___home"><span class="hiddenVisually_x">Direct Messages</span></div><p id="rail"></p>
+      <div data-dnd-name="My server"><div role="treeitem" data-list-item-id="guildsnav___1586241689083975555" aria-setsize="1"><span class="hiddenVisually_x">2 mentions, My server</span></div></div></nav>
+      <ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n]) => `<li><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul>`);
   });
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
@@ -971,6 +974,34 @@ async function webChat() {
       await section().locator("div", { has: A.page.getByLabel("Name for ben & co") }).getByRole("button", { name: "Remove" }).last().click();
       await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
       await row("Annie (Discord)").waitFor();
+    });
+    await check("A: looking at the page is off by default; switched on, the people of the message list come by themselves, but nobody who was removed", async () => {
+      if (await row("eve").count()) throw new Error("eve is there with the switch off");
+      const b = section().getByLabel(/Look at Discord's page/); if (await b.isChecked()) throw new Error("it is on already");
+      await b.click(); await until(() => b.isChecked(), "the switch is on");
+      await row("eve (the, best) (Discord)").waitFor({ timeout: 15000 });
+      await new Promise((r) => setTimeout(r, 1000));
+      if (await row("ben & co").count()) throw new Error("ben came back"); if (await row("My server").count()) throw new Error("a server is a person");
+      await shot(A.page, "A-discord-read-setting");
+    });
+    await check("A: Do Not Disturb (no notification at all): who wrote gets a pop-up and new, also somebody never seen; read elsewhere, new goes away", async () => {
+      await new Promise((r) => setTimeout(r, 3500)); // one quiet look first
+      await web.evaluate(() => {
+        document.querySelector('#dms a[href$="4222"]').setAttribute("aria-label", "unread, eve (the, best) (direct message), Do Not Disturb");
+        document.querySelector("#rail").innerHTML = '<span role="treeitem" data-list-item-id="guildsnav___1586241689083976666"><span class="hiddenVisually_x">1 mention, bape</span></span>';
+      });
+      await row("bape (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 });
+      await row("eve (the, best) (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 5000 });
+      await cards("bape (Discord)").waitFor({ timeout: 10000 }); await cards("eve (the, best) (Discord)").waitFor({ timeout: 5000 });
+      await shot(list, "A-discord-dnd"); await shot(pop, "A-discord-dnd-popup");
+      // The next one from bape: with a notification this time. One card, not two.
+      await web.evaluate(() => { document.querySelector("#rail .hiddenVisually_x").textContent = "2 mentions, bape"; new Notification("bape", { body: "with words", silent: true }); });
+      await cards("with words").waitFor({ timeout: 10000 }); await new Promise((r) => setTimeout(r, 7000));
+      if (await cards("New message").count()) throw new Error("told twice");
+      await web.evaluate(() => { document.querySelector("#rail").innerHTML = ""; const a = document.querySelector('#dms a[href$="4222"]'); a.setAttribute("aria-label", "eve (the, best) (direct message), Offline");
+        a.closest("ul").insertAdjacentHTML("beforeend", '<li><a href="/channels/@me/1586241689083976666" aria-label="bape (direct message), Online">x</a></li>'); });
+      await row("bape (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 15000 });
+      await row("eve (the, best) (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 5000 });
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

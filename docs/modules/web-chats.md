@@ -33,6 +33,17 @@ officially support showing its site inside another app; the settings say so.
   goes up and no notification comes within 3 s, a card says so, once each time Farder runs.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
 
+## Looking at the page (`read`, off by default)
+
+Discord raises no notifications on Do Not Disturb. With the second switch on, `web_read.js` looks at Discord's own window every 3 s: the
+conversations in the message list and the unread ones above the servers (id, name, unread number). So who wrote gets a pop-up ("New
+message", without the words) and **new**, people of the message list (the part Discord has drawn, the newest) get rows, and **new** goes away once read anywhere.
+A notification that does come is told once, with its words. The first look tells nobody anything.
+
+**This is against Discord's rules** (software reading its pages); the user's account could be suspended. The settings say so, and it must
+stay off by default. The script only looks: it clicks, sends and changes nothing, reads no messages, tokens or storage, and its answer is
+checked (`read_answer`). It depends on Discord's page (`data-list-item-id`, `href`, `aria-label`): if the names stop coming, look there first.
+
 ## Why not the whole friend list
 
 Discord gives it to no other app without its approval, and taking it from the page or with the user's login is against its terms. So
@@ -43,7 +54,7 @@ a row comes from what Farder may see: the address and title of a conversation th
 
 - The windows are labelled `web-discord` / `web-discord-<id>`: no capability names them, and Tauri refuses all commands, Farder's own
   too, to a page that is not Farder's. **Never add `web-*` to `capabilities/default.json` or give a capability a `remote` address.**
-- Farder runs no script in the page. It reads the address (is this a direct conversation, and its number) and the window title (the
+- Farder runs no script in the page, except the look above when that switch is on. It reads the address (is this a direct conversation, and its number) and the window title (the
   name, the unread number), and is handed the notifications the page raises (title and text), nothing else. It saves the number and the name, per Farder account, in the settings.
 - Only `https://discord.com` and its subdomains open inside. Other addresses, and links meant for a new window, go to the normal browser.
 - Own cookie folder: `<Farder's data folder of the account>/web-discord`. Another Farder account has another login.

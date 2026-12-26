@@ -1002,7 +1002,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 
 /** A person from Discord in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string }
-export interface WebChats { enabled: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: (WebPerson & { news: boolean })[] }
+export interface WebChats { enabled: boolean; read: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: (WebPerson & { news: boolean })[] }
 
 /** Discord's website in a Farder window (see web_chats.rs). */
 export async function getWebChats(): Promise<WebChats> {
@@ -1011,6 +1011,11 @@ export async function getWebChats(): Promise<WebChats> {
 
 export async function setWebChatsEnabled(enabled: boolean): Promise<WebChats> {
   return invoke<WebChats>("set_web_chats_enabled", { enabled });
+}
+
+/** Also look at Discord's page for who wrote (off by default; against Discord's rules). */
+export async function setWebChatsRead(on: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_read", { on });
 }
 
 export async function renameWebPerson(id: string, name: string): Promise<WebChats> {

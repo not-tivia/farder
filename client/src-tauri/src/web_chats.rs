@@ -1,7 +1,8 @@
 //! Discord's own website in a Farder window, and the people the user put in the buddy list from it.
 //!
 //! The page is a stranger: its windows are labelled `web-...`, which matches nothing in `capabilities/default.json`, and
-//! Tauri refuses every command to a page that is not Farder's own. The other way round Farder runs no script in the page and
+//! Tauri refuses every command to a page that is not Farder's own. The other way round Farder, unless the person switched
+//! `read` on (`web_read.js`: a look at who wrote, against Discord's rules, off by default), runs no script in the page and
 //! reads nothing from it but what any browser shows: the address, the window title, and the notifications the page raises.
 //! A saved person is the address of their conversation plus a name.
 //!
@@ -36,6 +37,8 @@ pub struct WebPerson {
 pub struct WebChats {
     /// Show Discord in the buddy list. Off until the person turns it on.
     pub enabled: bool,
+    /// Also look at the page for who wrote. Off until the person turns it on, after a warning.
+    pub read: bool,
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
     pub removed: Vec<String>,
@@ -216,6 +219,29 @@ pub fn set_web_chats_enabled(app: AppHandle, enabled: bool) -> Result<WebChats, 
 }
 
 #[tauri::command]
+pub fn set_web_chats_read(app: AppHandle, on: bool) -> Result<WebChats, String> {
+    let c = change(|c| { c.read = on; Ok(()) })?;
+    told(&app);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    window::look_now(&app);
+    Ok(c)
+}
+
+/// What `web_read.js` answered: id, name and unread number of each conversation. The page is a stranger, so everything is checked.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn read_answer(json: &str) -> Option<Vec<(String, String, u32)>> {
+    let all: Vec<(String, String, u32)> = serde_json::from_str(json).ok()?;
+    Some(all.into_iter().take(200).map(|(id, name, n)| (id, clean_name(&name), n.min(999))).filter(|(id, name, _)| is_id(id) && !name.is_empty()).collect())
+}
+
+/// Whose number went up since the last look. The first look (`None`) only says how things are.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn who_wrote(before: Option<&std::collections::HashMap<String, u32>>, now: &[(String, String, u32)]) -> Vec<String> {
+    let Some(before) = before else { return Vec::new() };
+    now.iter().filter(|(id, _, n)| *n > before.get(id).copied().unwrap_or(0)).map(|(id, _, _)| id.clone()).collect()
+}
+
+#[tauri::command]
 pub fn rename_web_person(app: AppHandle, id: String, name: String) -> Result<WebChats, String> {
     let name = clean_name(&name);
     if name.is_empty() { return Err("Give a name.".into()); }
@@ -282,6 +308,69 @@ mod window {
     use tauri::{Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent, Wry};
     use tauri_plugin_shell::ShellExt;
 
+    /// The unread numbers of the last look at the page; none before the first.
+    static SEEN: std::sync::Mutex<Option<std::collections::HashMap<String, u32>>> = std::sync::Mutex::new(None);
+    /// When a notification with this name last came, so that the look at the page does not tell it again.
+    static NOTED: std::sync::Mutex<Vec<(String, std::time::Instant)>> = std::sync::Mutex::new(Vec::new());
+
+    /// Looks at Discord's own window every 3 seconds for as long as the switch is on. One loop at most.
+    pub fn look_now(app: &AppHandle) {
+        static LOOKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let wanted = || { let c = load(); c.enabled && c.read };
+        *SEEN.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        if !wanted() || LOOKING.swap(true, Ordering::AcqRel) { return; }
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            while wanted() {
+                if let Some(w) = app.get_webview_window(LABEL) {
+                    if w.url().is_ok_and(|u| u.scheme() != "about" && allowed(&u, &home())) {
+                        let a = app.clone();
+                        let _ = w.eval_with_callback(include_str!("web_read.js"), move |s| {
+                            let a = a.clone();
+                            // Not here: this is the main thread.
+                            if let Some(all) = read_answer(&s) { tauri::async_runtime::spawn(async move { looked(&a, all).await }); }
+                        });
+                    }
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            }
+            LOOKING.store(false, Ordering::Release);
+        });
+    }
+
+    async fn looked(app: &AppHandle, all: Vec<(String, String, u32)>) {
+        let c = load();
+        if !(c.enabled && c.read) { return; }
+        if all.iter().fold(false, { let mut c = c.clone(); move |any, (id, name, _)| met(&mut c, id, name) | any }) {
+            if let Err(e) = change(|c| { for (id, name, _) in &all { met(c, id, name); } Ok(()) }) { eprintln!("[web-chat] could not save: {e}"); }
+            super::told(app);
+        }
+        let (wrote, first) = {
+            let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+            let wrote = who_wrote(seen.as_ref(), &all);
+            let first = seen.is_none();
+            *seen = Some(all.iter().map(|(id, _, n)| (id.clone(), *n)).collect());
+            (wrote, first)
+        };
+        let changed = {
+            let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
+            let before = n.clone();
+            // Read anywhere, also on the phone: not news any more.
+            n.retain(|id| !all.iter().any(|(i, _, u)| i == id && *u == 0));
+            for (id, _, u) in &all { if (wrote.contains(id) || (first && *u > 0)) && !n.contains(id) { n.push(id.clone()); } }
+            *n != before
+        };
+        if changed { let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ()); }
+        if wrote.is_empty() { return; }
+        // Discord's own notification, which has the words too, may still be on its way.
+        tokio::time::sleep(std::time::Duration::from_secs(2)).await;
+        for id in wrote {
+            let Some(p) = load().people.into_iter().find(|p| p.id == id) else { continue };
+            let told = NOTED.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(n, t)| *n == p.discord_name && t.elapsed().as_secs() < 12);
+            if !told && !reading(app, &id) { card(app, &p.name, "New message", id); }
+        }
+    }
+
     const SAVE: &str = "web-save";
     const RELOAD: &str = "web-reload";
 
@@ -305,6 +394,7 @@ mod window {
     /// Switched on: Discord's window is there, hidden. Off: all of them go.
     pub fn follow_switch(app: &AppHandle) {
         let app = app.clone();
+        look_now(&app);
         std::thread::spawn(move || {
             let made = { let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner()); if load().enabled { make(&app, None, false).err() } else { None } };
             if let Some(e) = made { eprintln!("[web-chat] could not start Discord: {e}"); }
@@ -336,14 +426,16 @@ mod window {
     /// The page of Discord's own window raised a notification.
     #[cfg_attr(not(windows), allow(dead_code))]
     fn arrived(app: &AppHandle, title: String, body: String, note: String) {
-        static LAST: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
         let c = load();
         if !c.enabled { return; }
+        {
+            let mut n = NOTED.lock().unwrap_or_else(|e| e.into_inner());
+            n.retain(|(_, t)| t.elapsed().as_secs() < 60);
+            n.push((clean_name(&title), std::time::Instant::now()));
+        }
         let person = sender(&c.people, &title).cloned();
         if let Some(p) = &person {
-            let reading = app.webview_windows().into_iter().any(|(l, w)| ours(&l) && w.is_visible().unwrap_or(false)
-                && w.is_focused().unwrap_or(false) && shown(&w).is_some_and(|(id, _)| id == p.id));
-            if reading { return; }
+            if reading(app, &p.id) { return; }
             let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
             if !n.contains(&p.id) { n.push(p.id.clone()); }
             drop(n);
@@ -351,6 +443,19 @@ mod window {
         } else if wait_for(&mut WAITING.lock().unwrap_or_else(|e| e.into_inner()), &c, &title, &note) {
             let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
         }
+        let name = person.as_ref().map_or(title, |p| p.name.clone());
+        card(app, &name, &body, person.map_or(note, |p| p.id));
+    }
+
+    /// Is the person looking at this conversation right now?
+    fn reading(app: &AppHandle, id: &str) -> bool {
+        app.webview_windows().into_iter().any(|(l, w)| ours(&l) && w.is_visible().unwrap_or(false)
+            && w.is_focused().unwrap_or(false) && shown(&w).is_some_and(|(i, _)| i == id))
+    }
+
+    /// Farder's pop-up; a click opens `target` (`open_web_chat`).
+    fn card(app: &AppHandle, name: &str, body: &str, target: String) {
+        static LAST: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
         {
             // A page gone wild must not bury the screen: at most 6 cards in 10 seconds.
             let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
@@ -358,9 +463,8 @@ mod window {
             if l.len() >= 6 { return; }
             l.push(std::time::Instant::now());
         }
-        let shown_name = person.as_ref().map_or(title, |p| p.name.clone());
-        let (t, b) = card_text(&crate::commands::notification_popup_content(), &shown_name, &body);
-        let web = crate::notify_popup::WebTarget { person: Some(person.map_or(note, |p| p.id)) };
+        let (t, b) = card_text(&crate::commands::notification_popup_content(), name, body);
+        let web = crate::notify_popup::WebTarget { person: Some(target) };
         if let Err(e) = crate::commands::deliver_notification(app, t, b, None, None, Some(web)) { eprintln!("[web-chat] no pop-up: {e}"); }
     }
 
@@ -396,7 +500,7 @@ mod window {
         tauri::async_runtime::spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             let heard = LAST_NOTE.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed().as_secs() < 8);
-            if heard || !load().enabled || app.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(false)) { return; }
+            if heard || !load().enabled || load().read || app.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(false)) { return; }
             if SAID.swap(true, Ordering::Relaxed) { return; }
             let web = crate::notify_popup::WebTarget { person: None };
             let _ = crate::commands::deliver_notification(&app, "New message on Discord".into(),
@@ -724,6 +828,17 @@ mod tests {
         assert!(wait_for(&mut l, &c, "bape", "n1") && wait_for(&mut l, &c, "carl", "n2") && wait_for(&mut l, &c, "bape", "n3"));
         assert_eq!(l.iter().map(|w| (w.id.as_str(), w.name.as_str())).collect::<Vec<_>>(), [("n2", "carl"), ("n3", "bape")], "one row each, with the newest message");
         for no in ["ann", "gone", "", "dave (#general, My server)"] { assert!(!wait_for(&mut l, &c, no, "n4"), "{no}"); }
+    }
+
+    #[test]
+    fn what_the_page_answers_is_checked_and_compared() {
+        assert_eq!(read_answer("null"), None);
+        assert_eq!(read_answer(r#"{"a":1}"#), None);
+        let now = read_answer(r#"[["1","ann",2],["../x","evil",1],["2","ben\n",0],["3"," ",4],["4","carl",5000]]"#).unwrap();
+        assert_eq!(now, [("1".to_string(), "ann".to_string(), 2), ("2".into(), "ben".into(), 0), ("4".into(), "carl".into(), 999)]);
+        assert!(who_wrote(None, &now).is_empty(), "the first look tells nobody anything");
+        let before = [("1".to_string(), 1), ("4".to_string(), 999)].into();
+        assert_eq!(who_wrote(Some(&before), &now), ["1"]);
     }
 
     #[test]
