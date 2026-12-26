@@ -51,6 +51,8 @@ export function createHub() {
       if (!r) return;
       r.stop();
       running.delete(serverId);
+      // A connector that is started again numbers its messages afresh: an old mark would hide the new ones.
+      for (const k of [...read.keys()]) if (k.startsWith(`${serverId}\n`)) read.delete(k);
       notify();
     },
 

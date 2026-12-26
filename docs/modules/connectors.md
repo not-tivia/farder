@@ -26,6 +26,11 @@ computer. Every chat window says the chat is not protected by Farder's encryptio
 A connector that loads a service's web page must do so in a window whose label
 matches nothing in `capabilities/default.json`, so the page gets no Tauri commands.
 
+## Tested
+
+`node --test scripts/selftest/connectors.test.mjs` (the hub, no window) and the window self-test's `connectors` scenario
+(settings, list, chat window, and that a line sent there never reaches the Farder server).
+
 ## Limits
 
 - Outside chats show only in the buddy list and chat windows, not the main window,
