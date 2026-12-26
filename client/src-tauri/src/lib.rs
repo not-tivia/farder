@@ -189,6 +189,8 @@ pub fn run() {
                     eprintln!("[buddy] could not open the buddy list: {e}");
                 }
             }
+            // Discord, when the person turned it on: hidden, so its messages are noticed.
+            web_chats::start(app.handle());
             let tray_ok = match tray::setup_tray(&app.handle()) {
                 Ok(()) => true,
                 Err(e) => {

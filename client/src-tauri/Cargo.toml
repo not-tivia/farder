@@ -67,6 +67,9 @@ wasapi = "0.23.0"
 # for rich presence.  Cfg-gated; not compiled on Linux/macOS.
 windows = { version = "0.58", features = ["Media_Control", "Foundation", "Win32_Foundation", "Win32_Graphics_Dwm"] }
 tauri-plugin-single-instance = "2"
+# The notification event of the Discord window (web_chats.rs). The versions wry uses, so there is one copy.
+webview2-com = "0.38.2"
+windows-core-061 = { package = "windows-core", version = "0.61" }
 
 [dev-dependencies]
 tempfile = "3"

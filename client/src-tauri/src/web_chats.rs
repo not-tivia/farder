@@ -2,8 +2,11 @@
 //!
 //! The page is a stranger: its windows are labelled `web-...`, which matches nothing in `capabilities/default.json`, and
 //! Tauri refuses every command to a page that is not Farder's own. The other way round Farder runs no script in the page and
-//! reads nothing from it but two things any browser shows: the address and the window title. A saved person is the address
-//! of their conversation plus a name.
+//! reads nothing from it but what any browser shows: the address, the window title, and the notifications the page raises.
+//! A saved person is the address of their conversation plus a name.
+//!
+//! Discord's own window (`web-discord`) stays open, hidden, while Discord is switched on: with no page open there is
+//! nobody to notice a message.
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Url};
@@ -21,6 +24,9 @@ pub struct WebPerson {
     /// Discord's number for the conversation. Text, because it does not fit a JavaScript number.
     pub id: String,
     pub name: String,
+    /// The name Discord gives them, which its notifications carry. `name` may have been changed by the person.
+    #[serde(default)]
+    pub discord_name: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -32,15 +38,21 @@ pub struct WebChats {
     /// Unread, as the page's title counts it; 0 while no Discord window is open. Never saved.
     #[serde(skip_deserializing)]
     pub unread: u32,
+    /// Ids of the people who wrote since their conversation was last looked at. Never saved.
+    #[serde(skip_deserializing)]
+    pub news: Vec<String>,
 }
 
 static UNREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+static NEWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
 /// Reading, changing and saving the list is one step: two windows may add somebody at once.
 static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 fn load() -> WebChats {
     let mut c: WebChats = crate::commands::settings_get(SETTINGS_KEY).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     c.people.retain(|p| is_id(&p.id));
+    for p in &mut c.people { if p.discord_name.is_empty() { p.discord_name = p.name.clone(); } }
+    c.news = NEWS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
     c.unread = UNREAD.load(std::sync::atomic::Ordering::Relaxed);
     c
 }
@@ -50,7 +62,7 @@ fn change(f: impl FnOnce(&mut WebChats) -> Result<(), String>) -> Result<WebChat
     let mut c = load();
     f(&mut c)?;
     let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-    if let Some(o) = v.as_object_mut() { o.remove("unread"); }
+    if let Some(o) = v.as_object_mut() { o.remove("unread"); o.remove("news"); }
     crate::commands::settings_set(SETTINGS_KEY, v)?;
     Ok(c)
 }
@@ -95,6 +107,27 @@ fn read_title(title: &str) -> (u32, String) {
     (unread.min(999), clean_name(name.trim_start_matches('@')))
 }
 
+/// Whose conversation a notification is about: the one saved person of exactly this name. Two of the same name: nobody.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn sender<'a>(people: &'a [WebPerson], title: &str) -> Option<&'a WebPerson> {
+    let title = clean_name(title);
+    let mut hits = people.iter().filter(|p| !title.is_empty() && p.discord_name == title);
+    match (hits.next(), hits.next()) { (Some(p), None) => Some(p), _ => None }
+}
+
+/// The two lines of the card, as much as the person lets a pop-up say.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn card_text(content: &str, title: &str, body: &str) -> (String, String) {
+    let body: String = body.chars().map(|c| if c.is_control() { ' ' } else { c }).take(300).collect();
+    let who = clean_name(title);
+    let who = if who.is_empty() { "Discord".to_string() } else { format!("{who} (Discord)") };
+    match content {
+        "hidden" => ("Discord".into(), "New message".into()),
+        "sender" => (who, "New message".into()),
+        _ => (who, body.trim().to_string()),
+    }
+}
+
 fn home() -> Url {
     #[cfg(debug_assertions)]
     if crate::test_window::on() {
@@ -115,6 +148,8 @@ pub fn get_web_chats() -> WebChats {
 pub fn set_web_chats_enabled(app: AppHandle, enabled: bool) -> Result<WebChats, String> {
     let c = change(|c| { c.enabled = enabled; Ok(()) })?;
     told(&app);
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    window::follow_switch(&app);
     Ok(c)
 }
 
@@ -140,6 +175,20 @@ pub fn remove_web_person(app: AppHandle, id: String) -> Result<WebChats, String>
 fn told(app: &AppHandle) {
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     window::told(app);
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = app;
+}
+
+/// At start: Discord's window, hidden, when it is switched on. A little later, so it does not slow Farder's own start.
+pub fn start(app: &AppHandle) {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+            if load().enabled { window::follow_switch(&app); }
+        });
+    }
     #[cfg(any(target_os = "android", target_os = "ios"))]
     let _ = app;
 }
@@ -176,6 +225,9 @@ mod window {
     /// The "Add to buddy list" item of each Discord window, so every one can be redrawn when the list changes.
     static ITEMS: std::sync::Mutex<Vec<(String, MenuItem<Wry>)>> = std::sync::Mutex::new(Vec::new());
 
+    /// One window is made at a time: the hidden one at start and a click may come together.
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
     fn ours(label: &str) -> bool { label == LABEL || label.starts_with("web-discord-") }
 
     pub fn told(app: &AppHandle) {
@@ -185,6 +237,131 @@ mod window {
         tauri::async_runtime::spawn(async move {
             for (label, w) in app.webview_windows() { if ours(&label) { redraw(&w); } }
         });
+    }
+
+    /// Switched on: Discord's window is there, hidden. Off: all of them go.
+    pub fn follow_switch(app: &AppHandle) {
+        let app = app.clone();
+        std::thread::spawn(move || {
+            let made = { let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner()); if load().enabled { make(&app, None, false).err() } else { None } };
+            if let Some(e) = made { eprintln!("[web-chat] could not start Discord: {e}"); }
+            if !load().enabled {
+                for (label, w) in app.webview_windows() { if ours(&label) { let _ = w.destroy(); } }
+            }
+        });
+    }
+
+    fn forget_news(app: &AppHandle, id: Option<&str>) {
+        let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
+        let before = n.len();
+        n.retain(|x| id.is_some_and(|id| x != id));
+        let changed = n.len() != before;
+        drop(n);
+        if changed { let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ()); }
+    }
+
+    /// The person is looking at this window: its conversation is not news any more.
+    fn looked_at(w: &WebviewWindow) {
+        if let Some((id, _)) = shown(w) { forget_news(w.app_handle(), Some(&id)); }
+    }
+
+    /// The page of Discord's own window raised a notification.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn arrived(app: &AppHandle, title: String, body: String) {
+        static LAST: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
+        let c = load();
+        if !c.enabled { return; }
+        let person = sender(&c.people, &title).cloned();
+        if let Some(p) = &person {
+            let reading = app.webview_windows().into_iter().any(|(l, w)| ours(&l) && w.is_visible().unwrap_or(false)
+                && w.is_focused().unwrap_or(false) && shown(&w).is_some_and(|(id, _)| id == p.id));
+            if reading { return; }
+            let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
+            if !n.contains(&p.id) { n.push(p.id.clone()); }
+            drop(n);
+            let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
+        }
+        {
+            // A page gone wild must not bury the screen: at most 6 cards in 10 seconds.
+            let mut l = LAST.lock().unwrap_or_else(|e| e.into_inner());
+            l.retain(|t| t.elapsed().as_secs() < 10);
+            if l.len() >= 6 { return; }
+            l.push(std::time::Instant::now());
+        }
+        let shown_name = person.as_ref().map_or(title, |p| p.name.clone());
+        let (t, b) = card_text(&crate::commands::notification_popup_content(), &shown_name, &body);
+        let web = crate::notify_popup::WebTarget { person: person.map(|p| p.id) };
+        if let Err(e) = crate::commands::deliver_notification(app, t, b, None, None, Some(web)) { eprintln!("[web-chat] no pop-up: {e}"); }
+    }
+
+    /// Farder shows the page's notifications itself: the page's own would not appear at all, or once per window. The one
+    /// permission given beforehand is this one, to Discord's address only; for the microphone and camera the browser asks.
+    /// `then` is opened once the permission is there, because the page looks for it when it starts.
+    #[cfg(windows)]
+    fn hear(w: &WebviewWindow, main_one: bool, then: Url) {
+        use webview2_com::Microsoft::Web::WebView2::Win32::*;
+        use webview2_com::{take_pwstr, NotificationReceivedEventHandler, SetPermissionStateCompletedHandler};
+        use windows_core_061::{Interface, HSTRING, PWSTR};
+        let win = w.clone();
+        let go = { let w = w.clone(); let then = then.clone(); move || {
+            let (w, then) = (w.clone(), then.clone());
+            tauri::async_runtime::spawn(async move { if let Err(e) = w.navigate(then) { eprintln!("[web-chat] could not open the page: {e}"); } });
+        } };
+        let late = go.clone();
+        let asked = w.with_webview(move |view| {
+            let set = || -> windows_core_061::Result<()> { unsafe {
+                let core = view.controller().CoreWebView2()?;
+                let app = win.app_handle().clone();
+                let mut token = 0i64;
+                core.cast::<ICoreWebView2_24>()?.add_NotificationReceived(&NotificationReceivedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else { return Ok(()) };
+                    args.SetHandled(true)?;
+                    // Every open Discord window is told of the same message; only the one that is always there counts.
+                    if !main_one { return Ok(()); }
+                    let mut from = PWSTR::null();
+                    args.SenderOrigin(&mut from)?;
+                    let from = take_pwstr(from);
+                    if !Url::parse(&from).is_ok_and(|u| u.scheme() != "about" && allowed(&u, &home())) { return Ok(()); }
+                    let n = args.Notification()?;
+                    let (mut t, mut b) = (PWSTR::null(), PWSTR::null());
+                    n.Title(&mut t)?;
+                    let t = take_pwstr(t);
+                    n.Body(&mut b)?;
+                    let b = take_pwstr(b);
+                    let app = app.clone();
+                    // Not here: asking a window for its address waits for this thread.
+                    tauri::async_runtime::spawn(async move { arrived(&app, t, b) });
+                    Ok(())
+                })), &mut token)?;
+                let profile = core.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile4>()?;
+                let origin = HSTRING::from(home().origin().ascii_serialization());
+                let go = go.clone();
+                profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS, &origin, COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    &SetPermissionStateCompletedHandler::create(Box::new(move |_| { go(); Ok(()) })))
+            } };
+            // An older WebView2 without this: the page still opens, only without pop-ups.
+            if let Err(e) = set() { eprintln!("[web-chat] no notifications from this WebView2: {e}"); go(); }
+        });
+        if let Err(e) = asked { eprintln!("[web-chat] could not reach the page: {e}"); late(); }
+    }
+
+    #[cfg(not(windows))]
+    fn hear(w: &WebviewWindow, _main_one: bool, then: Url) {
+        let _ = w.navigate(then);
+    }
+
+    /// Hidden, the page may give memory back; it keeps running.
+    fn thrifty(w: &WebviewWindow, on: bool) {
+        #[cfg(windows)]
+        let _ = w.with_webview(move |view| unsafe {
+            use webview2_com::Microsoft::Web::WebView2::Win32::*;
+            use windows_core_061::Interface;
+            if let Ok(c) = view.controller().CoreWebView2().and_then(|c| c.cast::<ICoreWebView2_19>()) {
+                let _ = c.SetMemoryUsageTargetLevel(if on { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW } else { COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL });
+            }
+        });
+        #[cfg(not(windows))]
+        let _ = (w, on);
     }
 
     /// The conversation on screen, and the name its title gives.
@@ -215,7 +392,7 @@ mod window {
             c.people.retain(|p| p.id != id);
             if c.people.len() == before {
                 if before >= MAX_PEOPLE { return Err(format!("The buddy list holds at most {MAX_PEOPLE} people from Discord.")); }
-                c.people.push(WebPerson { id, name });
+                c.people.push(WebPerson { id, discord_name: name.clone(), name });
             }
             Ok(())
         });
@@ -231,12 +408,20 @@ mod window {
     }
 
     pub fn open(app: &AppHandle, person: Option<WebPerson>) -> Result<(), String> {
+        let _one = MAKING.lock().unwrap_or_else(|e| e.into_inner());
+        let id = person.as_ref().map(|p| p.id.clone());
+        let w = make(app, person, true)?;
+        thrifty(&w, false);
+        let _ = w.unminimize();
+        w.show().map_err(|e| e.to_string())?;
+        if let Some(id) = id { forget_news(app, Some(&id)); } else { looked_at(&w); }
+        crate::test_window::focus(&w)
+    }
+
+    /// The window, made if it is not there yet. It is not shown here.
+    fn make(app: &AppHandle, person: Option<WebPerson>, soon_shown: bool) -> Result<WebviewWindow, String> {
         let label = person.as_ref().map_or(LABEL.to_string(), |p| format!("{LABEL}-{}", p.id));
-        if let Some(w) = app.get_webview_window(&label) {
-            let _ = w.unminimize();
-            let _ = w.show();
-            return crate::test_window::focus(&w);
-        }
+        if let Some(w) = app.get_webview_window(&label) { return Ok(w); }
         let home = home();
         let path = person.as_ref().map_or("channels/@me".to_string(), |p| format!("channels/@me/{}", p.id));
         let url = home.join(&path).map_err(|e| e.to_string())?;
@@ -250,15 +435,15 @@ mod window {
         }
         let (h1, a1, a2) = (home.clone(), app.clone(), app.clone());
         let size = if person.is_some() { (820.0, 640.0) } else { (1100.0, 760.0) };
-        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(url))
+        let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?))
             .title(person.as_ref().map_or("Discord".into(), |p| format!("{} (Discord)", p.name)))
             .inner_size(size.0, size.1)
             .min_inner_size(420.0, 360.0)
             // Its own cookies and storage, one login per Farder account, away from Farder's own pages.
             .data_directory(crate::commands::farder_data_dir().join("web-discord"))
             .menu(menu)
-            .visible(!crate::test_window::on())
-            .focused(!crate::test_window::on())
+            .visible(false)
+            .focused(false)
             .on_navigation(move |u| { let ok = allowed(u, &h1); if !ok { outside(&a1, u); } ok })
             .on_new_window(move |u, _| {
                 // The page opens no windows of its own: links meant for a new one go to the normal browser.
@@ -266,11 +451,25 @@ mod window {
                 NewWindowResponse::Deny
             })
             .on_document_title_changed(|w, title| {
+                if title.is_empty() || title == "about:blank" { return; }
                 let _ = w.set_title(&title);
-                if UNREAD.swap(read_title(&title).0, Ordering::Relaxed) != read_title(&title).0 {
+                let n = read_title(&title).0;
+                // Only the window that is always there counts: another one starts at 0 each time it is opened.
+                if w.label() == LABEL && UNREAD.swap(n, Ordering::Relaxed) != n {
                     let _ = w.app_handle().emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
+                    if n == 0 {
+                        // All read, maybe on the phone. Not at once: a page that reloads says 0 for a moment too.
+                        let app = w.app_handle().clone();
+                        tauri::async_runtime::spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                            if UNREAD.load(Ordering::Relaxed) == 0 { forget_news(&app, None); }
+                        });
+                    }
                 }
-                tauri::async_runtime::spawn(async move { redraw(&w) });
+                tauri::async_runtime::spawn(async move {
+                    redraw(&w);
+                    if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) { looked_at(&w); }
+                });
             })
             .build()
             .map_err(|e| e.to_string())?;
@@ -284,17 +483,30 @@ mod window {
             }
         });
         win.on_window_event({
-            let (app, label) = (app.clone(), label.clone());
-            move |e| if let WindowEvent::Destroyed = e {
+            let (app, label, win) = (app.clone(), label.clone(), win.clone());
+            move |e| match e {
+              // Discord's own window only hides, so that its messages are still noticed. Its switch in the settings ends it.
+              WindowEvent::CloseRequested { api, .. } if label == LABEL => {
+                api.prevent_close();
+                let _ = win.hide();
+                thrifty(&win, true);
+              }
+              WindowEvent::Focused(true) => { let w = win.clone(); tauri::async_runtime::spawn(async move { looked_at(&w) }); }
+              WindowEvent::Destroyed => {
                 ITEMS.lock().unwrap_or_else(|e| e.into_inner()).retain(|(l, _)| *l != label);
-                // With the last window gone nobody counts the unread messages any more: show none, not an old number.
-                if !app.webview_windows().keys().any(|l| ours(l) && *l != label) && UNREAD.swap(0, Ordering::Relaxed) != 0 {
+                // With that window gone nobody counts the unread messages any more: show none, not an old number.
+                if label == LABEL {
+                    UNREAD.store(0, Ordering::Relaxed);
+                    NEWS.lock().unwrap_or_else(|e| e.into_inner()).clear();
                     let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
                 }
+              }
+              _ => {}
             }
         });
-        if crate::test_window::on() { win.show().map_err(|e| e.to_string())?; }
-        Ok(())
+        hear(&win, label == LABEL, url);
+        if !soon_shown { thrifty(&win, true); }
+        Ok(win)
     }
 }
 
@@ -337,9 +549,27 @@ mod tests {
     }
 
     #[test]
+    fn a_notification_finds_its_person_only_when_the_name_is_certain() {
+        let p = |id: &str, name: &str, d: &str| WebPerson { id: id.into(), name: name.into(), discord_name: d.into() };
+        let all = [p("1", "Annie", "ann"), p("2", "ben", "ben"), p("3", "x", "twin"), p("4", "y", "twin")];
+        assert_eq!(sender(&all, "ann").map(|p| p.id.as_str()), Some("1"), "by Discord's name, not the changed one");
+        for no in ["Annie", "twin", "ann (#general, My server)", ""] { assert_eq!(sender(&all, no), None, "{no}"); }
+    }
+
+    #[test]
+    fn a_card_says_no_more_than_the_person_allows() {
+        assert_eq!(card_text("full", "ann", "hi\nthere"), ("ann (Discord)".into(), "hi there".into()));
+        assert_eq!(card_text("sender", "ann", "hi"), ("ann (Discord)".into(), "New message".into()));
+        assert_eq!(card_text("hidden", "ann", "hi"), ("Discord".into(), "New message".into()));
+        assert_eq!(card_text("full", "", &"x".repeat(900)).1.len(), 300);
+    }
+
+    #[test]
     fn a_saved_list_from_a_changed_file_is_checked() {
         assert!(is_id("1") && !is_id("") && !is_id("../x") && !is_id("１２"));
         let c: WebChats = serde_json::from_str(r#"{"enabled":true,"unread":7}"#).unwrap();
         assert_eq!((c.enabled, c.people.len(), c.unread), (true, 0, 0), "an unread number in the file is ignored");
+        let p: WebPerson = serde_json::from_str(r#"{"id":"1","name":"ann"}"#).unwrap();
+        assert_eq!(p.discord_name, "", "saved before Discord's own name was kept: load() uses the name");
     }
 }

@@ -896,6 +896,41 @@ async function webChat() {
       menu("(3) Discord | @ann", "close");
       await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
     });
+    // What Discord's page does when a message arrives.
+    const say = (page, who, body) => page.evaluate(([who, body]) => { new Notification(who, { body, silent: true }); return Notification.permission; }, [who, body]);
+    const pop = await pageMatching(A, /[?&]notify=1/, 30000);
+    const cards = (t) => pop.locator(".notify-popup-card", { hasText: t });
+    await check("A: the site may notify without asking, only it, and the microphone still has to be asked for", async () => {
+      const got = await web.evaluate(async () => [Notification.permission, (await navigator.permissions.query({ name: "microphone" })).state, (await navigator.permissions.query({ name: "camera" })).state]);
+      if (got.join() !== "granted,prompt,prompt") throw new Error(got.join());
+      const own = await A.page.evaluate(() => Notification.permission); if (own === "granted") throw new Error("Farder's own page was given it too");
+    });
+    await check("A: Discord's window closed: a message there still gives Farder's pop-up, and its person says new", async () => {
+      if (menu("(3) Discord | @ben", "close") !== "closed") throw new Error("no window to close");
+      await until(() => menu("(3) Discord | @ben") === "NO WINDOW", "the window is out of sight");
+      await say(web, "ann", "hello from the site");
+      await cards("hello from the site").waitFor({ timeout: 10000 });
+      const t = await cards("hello from the site").locator(".notify-popup-title").textContent(); if (t !== "ann (Discord)") throw new Error("title: " + t);
+      if (await cards("hello from the site").locator(".notify-popup-reply-btn").count()) throw new Error("it offers a reply");
+      await row("ann (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 10000 });
+      await shot(pop, "A-discord-popup"); await shot(list, "A-discord-new");
+    });
+    await check("A: a click on the pop-up opens that person's window, and new goes away", async () => {
+      await cards("hello from the site").click();
+      const ann = await until(() => A.ctx.pages().find((p) => p.url().endsWith(ANN)), "ann's window");
+      await row("ann (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
+      // Both windows are Discord pages, and both raise the same notification.
+      await Promise.all([say(web, "ann", "only once"), say(ann, "ann", "only once")]);
+      await cards("only once").first().waitFor({ timeout: 10000 }); await new Promise((r) => setTimeout(r, 1500));
+      const n = await cards("only once").count(); if (n !== 1) throw new Error(n + " pop-ups for one message");
+      menu("(3) Discord | @ann", "close");
+      await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
+    });
+    await check("A: somebody without a row gives a pop-up, and nobody else's row says new", async () => {
+      await say(web, "carl", "who is this");
+      await cards("who is this").waitFor({ timeout: 10000 });
+      if (await row("ben & co (Discord)").locator(".buddy-unread").count()) throw new Error("ben's row says new");
+    });
     await check("A: a person can be renamed and removed in the settings; the list follows", async () => {
       const name = section().getByLabel("Name for ann"); await name.fill("Annie"); await name.press("Enter");
       await row("Annie (Discord)").waitFor({ timeout: 20000 });
@@ -904,10 +939,13 @@ async function webChat() {
       await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
       await row("Annie (Discord)").waitFor();
     });
-    await check("A: with Discord's window closed no old unread number stays; switched off, all its rows go", async () => {
-      if (menu("(3) Discord | @ben", "close") !== "closed") throw new Error("no window to close");
+    await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
+      await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();
+      await web.evaluate(() => { document.title = "Discord | Friends"; });
       await row("Discord").first().locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
+      await row("Annie (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
       await flip(false);
+      await until(() => !A.ctx.pages().some((p) => p.url().includes(":8391/")), "the site is gone");
       await row("Discord").first().waitFor({ state: "detached", timeout: 20000 });
       await A.page.locator(".modal-dialog:visible .modal-close").first().click();
     });
