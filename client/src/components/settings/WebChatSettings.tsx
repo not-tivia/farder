@@ -40,6 +40,10 @@ export default function WebChatSettings() {
                         Open Discord
                     </button>
                     <div style={{ marginTop: 10 }}>
+                        To see who writes to you, Discord's own switch must be on: open Discord, click the gear next to your name, then Notifications, and
+                        turn on Enable Desktop Notifications.
+                    </div>
+                    <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
                             ? "Open Discord and open your chat with somebody: they then get their own row in the buddy list."
                             : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out."}

@@ -1002,7 +1002,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 
 /** A person from Discord in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string }
-export interface WebChats { enabled: boolean; people: WebPerson[]; unread: number; news: string[] }
+export interface WebChats { enabled: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: WebPerson[] }
 
 /** Discord's website in a Farder window (see web_chats.rs). */
 export async function getWebChats(): Promise<WebChats> {

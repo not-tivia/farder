@@ -935,10 +935,32 @@ async function webChat() {
       menu("(3) Discord | @ann", "close");
       await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
     });
-    await check("A: somebody without a row gives a pop-up, and nobody else's row says new", async () => {
-      await say(web, "carl", "who is this");
+    const CARL = "1586241689083974111";
+    await check("A: somebody without a row writes: a pop-up and a row that says new; a click goes to their chat, and the row stays", async () => {
+      // As Discord does it: a click on the notification makes the page go to the conversation.
+      await web.evaluate((id) => { const n = new Notification("carl", { body: "who is this", silent: true }); window.keep = n;
+        n.onclick = () => { history.pushState({}, "", "/channels/@me/" + id); setTimeout(() => { document.title = "(3) Discord | @carl"; }, 300); }; }, CARL);
       await cards("who is this").waitFor({ timeout: 10000 });
+      await row("carl (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 10000 });
       if (await row("ben & co (Discord)").locator(".buddy-unread").count()) throw new Error("ben's row says new");
+      await shot(list, "A-discord-waiting");
+      await row("carl (Discord)").click();
+      await until(() => web.url().endsWith(CARL), "the page went to carl's chat");
+      await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats"))).people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
+      const n = await row("carl (Discord)").count(); if (n !== 1) throw new Error(n + " rows for carl");
+      await row("carl (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
+    });
+    await check("A: a message in a server gives a pop-up but no row", async () => {
+      await say(web, "dave (#general, My server)", "in a server");
+      await cards("in a server").waitFor({ timeout: 10000 }); await new Promise((r) => setTimeout(r, 1000));
+      if (await row("dave").count()) throw new Error("dave has a row");
+    });
+    await check("A: the number goes up without a notification: a pop-up says which switch in Discord is off", async () => {
+      await new Promise((r) => setTimeout(r, 8500)); // longer than the last notification counts
+      await web.evaluate(() => { document.title = "(4) Discord | @carl"; });
+      await cards("New message on Discord").waitFor({ timeout: 12000 });
+      await shot(pop, "A-discord-hint");
+      await web.evaluate(() => { document.title = "(3) Discord | @carl"; });
     });
     await check("A: a person can be renamed and removed in the settings; the list follows", async () => {
       const name = section().getByLabel("Name for ann"); await name.fill("Annie"); await name.press("Enter");

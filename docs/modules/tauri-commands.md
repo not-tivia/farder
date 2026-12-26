@@ -2110,7 +2110,7 @@ refused.
 
 ### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name, discord_name}], removed, unread, news}` under the
+**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name, discord_name}], removed, removed_names, unread, news, waiting}` under the
 `web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switch, and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `renameWebPerson()`, `removeWebPerson()`.
@@ -2119,7 +2119,8 @@ refused.
 
 ### `open_web_chat(id) -> Result<(), String>`
 
-**What it does:** opens (or brings forward) Discord's website in the window `web-discord` (there but hidden while Discord is on), or with `id` that saved person's
+**What it does:** opens (or brings forward) Discord's website in the window `web-discord` (there but hidden while Discord is on), with an id from `waiting` at that
+message, or with `id` that saved person's
 conversation in `web-discord-<id>`. Refused while Discord is off and for an id that is not in the list.
 **invoke name:** `"open_web_chat"` -> `openWebChat()`.
 

@@ -39,13 +39,27 @@ pub struct WebChats {
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
     pub removed: Vec<String>,
+    /// Their names on Discord: a message from them gets a pop-up but no row either.
+    pub removed_names: Vec<String>,
     /// Unread, as the page's title counts it; 0 while no Discord window is open. Never saved.
     #[serde(skip_deserializing)]
     pub unread: u32,
     /// Ids of the people who wrote since their conversation was last looked at. Never saved.
     #[serde(skip_deserializing)]
     pub news: Vec<String>,
+    /// Who wrote and has no row yet. Farder knows only their name, not their conversation, until it is opened. Never saved.
+    #[serde(skip_deserializing)]
+    pub waiting: Vec<Waiting>,
 }
+
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct Waiting {
+    /// `n` and the number of their newest notification: opening it lets Discord's page go to the conversation itself.
+    pub id: String,
+    pub name: String,
+}
+const MAX_WAITING: usize = 20;
+static WAITING: std::sync::Mutex<Vec<Waiting>> = std::sync::Mutex::new(Vec::new());
 
 static UNREAD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 static NEWS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
@@ -57,6 +71,7 @@ fn load() -> WebChats {
     c.people.retain(|p| is_id(&p.id));
     for p in &mut c.people { if p.discord_name.is_empty() { p.discord_name = p.name.clone(); } }
     c.news = NEWS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
+    c.waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|w| sender(&c.people, &w.name).is_none()).cloned().collect();
     c.unread = UNREAD.load(std::sync::atomic::Ordering::Relaxed);
     c
 }
@@ -66,7 +81,7 @@ fn change(f: impl FnOnce(&mut WebChats) -> Result<(), String>) -> Result<WebChat
     let mut c = load();
     f(&mut c)?;
     let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-    if let Some(o) = v.as_object_mut() { o.remove("unread"); o.remove("news"); }
+    if let Some(o) = v.as_object_mut() { o.remove("unread"); o.remove("news"); o.remove("waiting"); }
     crate::commands::settings_set(SETTINGS_KEY, v)?;
     Ok(c)
 }
@@ -112,9 +127,12 @@ fn read_title(title: &str) -> (u32, String) {
 }
 
 fn take_out(c: &mut WebChats, id: &str) {
-    let before = c.people.len();
-    c.people.retain(|p| p.id != id);
-    if c.people.len() == before { return; }
+    let Some(at) = c.people.iter().position(|p| p.id == id) else { return };
+    let name = c.people.remove(at).discord_name;
+    c.removed_names.retain(|x| *x != name);
+    c.removed_names.push(name);
+    let extra = c.removed_names.len().saturating_sub(MAX_REMOVED);
+    c.removed_names.drain(..extra);
     c.removed.retain(|x| x != id);
     c.removed.push(id.to_string());
     let extra = c.removed.len().saturating_sub(MAX_REMOVED);
@@ -133,6 +151,19 @@ fn met(c: &mut WebChats, id: &str, name: &str) -> bool {
     }
     if c.people.len() >= MAX_PEOPLE || c.removed.iter().any(|x| x == id) { return false; }
     c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), discord_name: name.to_string() });
+    true
+}
+
+/// A notification from somebody without a row: do they get one until their chat is opened? Direct messages only: Discord's
+/// title for a message in a server is `ann (#general, My server)`.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn wait_for(list: &mut Vec<Waiting>, c: &WebChats, title: &str, note: &str) -> bool {
+    let name = clean_name(title);
+    if name.is_empty() || title.contains("(#") || c.removed_names.contains(&name) || c.people.iter().any(|p| p.discord_name == name) { return false; }
+    list.retain(|w| w.name != name);
+    list.push(Waiting { id: note.to_string(), name });
+    let extra = list.len().saturating_sub(MAX_WAITING);
+    list.drain(..extra);
     true
 }
 
@@ -231,6 +262,7 @@ pub async fn open_web_chat(app: AppHandle, id: Option<String>) -> Result<(), Str
     {
         let c = load();
         if !c.enabled { return Err("Turn Discord on first: Settings, Buddy list.".into()); }
+        if let Some(note) = id.as_deref().filter(|i| i.starts_with('n')) { return window::open_note(&app, note); }
         let person = match id {
             None => None,
             Some(id) => Some(c.people.into_iter().find(|p| p.id == id).ok_or("That person is not in the list any more.")?),
@@ -284,8 +316,13 @@ mod window {
         let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
         let before = n.len();
         n.retain(|x| id.is_some_and(|id| x != id));
-        let changed = n.len() != before;
+        let mut changed = n.len() != before;
         drop(n);
+        if id.is_none() {
+            let mut w = WAITING.lock().unwrap_or_else(|e| e.into_inner());
+            changed |= !w.is_empty();
+            w.clear();
+        }
         if changed { let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ()); }
     }
 
@@ -296,7 +333,7 @@ mod window {
 
     /// The page of Discord's own window raised a notification.
     #[cfg_attr(not(windows), allow(dead_code))]
-    fn arrived(app: &AppHandle, title: String, body: String) {
+    fn arrived(app: &AppHandle, title: String, body: String, note: String) {
         static LAST: std::sync::Mutex<Vec<std::time::Instant>> = std::sync::Mutex::new(Vec::new());
         let c = load();
         if !c.enabled { return; }
@@ -309,6 +346,8 @@ mod window {
             if !n.contains(&p.id) { n.push(p.id.clone()); }
             drop(n);
             let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
+        } else if wait_for(&mut WAITING.lock().unwrap_or_else(|e| e.into_inner()), &c, &title, &note) {
+            let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
         }
         {
             // A page gone wild must not bury the screen: at most 6 cards in 10 seconds.
@@ -319,8 +358,47 @@ mod window {
         }
         let shown_name = person.as_ref().map_or(title, |p| p.name.clone());
         let (t, b) = card_text(&crate::commands::notification_popup_content(), &shown_name, &body);
-        let web = crate::notify_popup::WebTarget { person: person.map(|p| p.id) };
+        let web = crate::notify_popup::WebTarget { person: Some(person.map_or(note, |p| p.id)) };
         if let Err(e) = crate::commands::deliver_notification(app, t, b, None, None, Some(web)) { eprintln!("[web-chat] no pop-up: {e}"); }
+    }
+
+    #[cfg(windows)]
+    thread_local! {
+        /// The newest notifications, on the main thread, where they live. A click tells the page, which then goes to the message.
+        static NOTES: std::cell::RefCell<Vec<(String, webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Notification)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+    static LAST_NOTE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+
+    /// Discord's own window, at the message of this notification. If the page has forgotten it: at whatever it shows.
+    pub fn open_note(app: &AppHandle, note: &str) -> Result<(), String> {
+        open(app, None)?;
+        WAITING.lock().unwrap_or_else(|e| e.into_inner()).retain(|w| w.id != note);
+        let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
+        #[cfg(windows)]
+        {
+            let note = note.to_string();
+            app.run_on_main_thread(move || {
+                let found = NOTES.with(|n| { let mut n = n.borrow_mut(); n.iter().position(|(i, _)| *i == note).map(|at| n.remove(at).1) });
+                if let Some(n) = found { if let Err(e) = unsafe { n.ReportClicked() } { eprintln!("[web-chat] the page did not take the click: {e}"); } }
+            }).map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Discord's total went up by a little. If the page raises no notification with it, its own switch for them is
+    /// probably off, and only the person can turn it on: said once each time Farder runs.
+    fn count_rose(app: &AppHandle) {
+        static SAID: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            let heard = LAST_NOTE.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|t| t.elapsed().as_secs() < 8);
+            if heard || !load().enabled || app.get_webview_window(LABEL).is_some_and(|w| w.is_focused().unwrap_or(false)) { return; }
+            if SAID.swap(true, Ordering::Relaxed) { return; }
+            let web = crate::notify_popup::WebTarget { person: None };
+            let _ = crate::commands::deliver_notification(&app, "New message on Discord".into(),
+                "Discord did not say who wrote. To see names here, click this, then the gear, Notifications, and turn on Enable Desktop Notifications.".into(), None, None, Some(web));
+        });
     }
 
     /// Farder shows the page's notifications itself: the page's own would not appear at all, or once per window. The one
@@ -357,9 +435,14 @@ mod window {
                     let t = take_pwstr(t);
                     n.Body(&mut b)?;
                     let b = take_pwstr(b);
+                    let _ = n.ReportShown();
+                    static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                    let note = format!("n{}", NUMBER.fetch_add(1, Ordering::Relaxed));
+                    NOTES.with(|l| { let mut l = l.borrow_mut(); l.push((note.clone(), n)); if l.len() > 60 { l.remove(0); } });
+                    *LAST_NOTE.lock().unwrap_or_else(|e| e.into_inner()) = Some(std::time::Instant::now());
                     let app = app.clone();
                     // Not here: asking a window for its address waits for this thread.
-                    tauri::async_runtime::spawn(async move { arrived(&app, t, b) });
+                    tauri::async_runtime::spawn(async move { arrived(&app, t, b, note) });
                     Ok(())
                 })), &mut token)?;
                 let profile = core.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile4>()?;
@@ -441,6 +524,7 @@ mod window {
             take_out(c, &id);
             if c.people.len() == before {
                 c.removed.retain(|x| *x != id);
+                c.removed_names.retain(|x| *x != name);
                 if before >= MAX_PEOPLE { return Err(format!("The buddy list holds at most {MAX_PEOPLE} people from Discord.")); }
                 c.people.push(WebPerson { id, discord_name: name.clone(), name });
             }
@@ -506,7 +590,12 @@ mod window {
                 let _ = w.set_title(&title);
                 let n = read_title(&title).0;
                 // Only the window that is always there counts: another one starts at 0 each time it is opened.
-                if w.label() == LABEL && UNREAD.swap(n, Ordering::Relaxed) != n {
+                let before = if w.label() == LABEL { UNREAD.swap(n, Ordering::Relaxed) } else { n };
+                if before != n {
+                    static SINCE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+                    // Not the jump of a page that is only just loading.
+                    let steady = SINCE.lock().unwrap_or_else(|e| e.into_inner()).replace(std::time::Instant::now()).is_some_and(|t| t.elapsed().as_secs() >= 5);
+                    if steady && n > before && n - before <= 5 { count_rose(w.app_handle()); }
                     let _ = w.app_handle().emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
                     if n == 0 {
                         // All read, maybe on the phone. Not at once: a page that reloads says 0 for a moment too.
@@ -617,10 +706,21 @@ mod tests {
         assert_eq!((c.people[0].name.as_str(), c.people[1].name.as_str(), c.people[1].discord_name.as_str()), ("ann2", "Benny", "ben2"));
         take_out(&mut c, "1");
         take_out(&mut c, "77");
+        assert_eq!(c.removed_names, ["ann2"]);
         assert!(!met(&mut c, "1", "ann"), "taken out: opening the chat does not bring them back");
         assert_eq!((c.people.len(), c.removed.clone()), (1, vec!["1".to_string()]));
         for i in 100..100 + MAX_PEOPLE { met(&mut c, &i.to_string(), "x"); }
         assert_eq!(c.people.len(), MAX_PEOPLE);
+    }
+
+    #[test]
+    fn who_writes_without_a_row_waits_for_one() {
+        let mut c = WebChats { removed_names: vec!["gone".into()], ..Default::default() };
+        met(&mut c, "1", "ann");
+        let mut l = Vec::new();
+        assert!(wait_for(&mut l, &c, "bape", "n1") && wait_for(&mut l, &c, "carl", "n2") && wait_for(&mut l, &c, "bape", "n3"));
+        assert_eq!(l.iter().map(|w| (w.id.as_str(), w.name.as_str())).collect::<Vec<_>>(), [("n2", "carl"), ("n3", "bape")], "one row each, with the newest message");
+        for no in ["ann", "gone", "", "dave (#general, My server)"] { assert!(!wait_for(&mut l, &c, no, "n4"), "{no}"); }
     }
 
     #[test]
