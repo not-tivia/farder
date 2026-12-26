@@ -10,6 +10,18 @@ How it works: `web-chats.md`. Shared: `client/src-tauri/src/web_chats/mod.rs`. *
 3. Its words in `WORDS` (`components/settings/WebChatSettings.tsx`). Its section in the settings, its rows, search and pop-ups come by themselves.
 4. A stand-in page (`FARDER_TEST_WEB_<KEY>` in `scripts/selftest/start-pair.ps1`) and a scenario in `driver.mjs`.
 
+## The list (decided 2026-12-26)
+
+Discord (done), Messenger (next), Snapchat, Telegram, Signal, Twitter/X direct messages. The way in, to be checked before each one is started:
+
+| Service | Way in | Known so far |
+|---|---|---|
+| Messenger | website, `facebook.com/messages` | `messenger.com` closed in April 2026; needs a Facebook account |
+| Snapchat | website | an experiment, with a spare account |
+| Telegram | website, or its own library for other apps | to check: the library would need no page reading |
+| Signal | **no website** | cannot use `web_chats`; to check: being a linked device, as its desktop app is |
+| Twitter/X | website | to check: how encrypted messages behave there |
+
 ## What people want (decided with Discord; the starting point for every service)
 
 | Decision | Why |
