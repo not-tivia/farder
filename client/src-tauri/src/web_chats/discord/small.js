@@ -1,4 +1,4 @@
-// Shows only the open conversation of Discord's page, as a small chat window (web_chats.rs, `small`): the server list, the
+// Shows only the open conversation of Discord's page, as a small chat window (web_chats/mod.rs, `small`): the server list, the
 // message list and the bars are put out of sight, not removed, and nothing is clicked. ARGS = {on, to, look}.
 // Answer: "ok", "wait" (the conversation is not there yet) or "off". Everything that depends on how Discord builds its page
 // for this window is in this one file.

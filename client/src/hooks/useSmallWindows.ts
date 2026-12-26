@@ -110,7 +110,7 @@ export function useSmallWindows(): void {
     let cancelled = false;
     const keep = (p: Promise<() => void>) => p.then((u) => { if (cancelled) u(); else un.push(u); });
     // Discord's rows: read once, and again whenever they changed.
-    const readWeb = () => api.getWebChats().then((w) => { web.current = webEntries(w); schedule(); }).catch((e) => console.warn("[buddy] could not read the Discord rows:", e));
+    const readWeb = () => api.getWebChats().then((w) => { web.current = w.flatMap(webEntries); schedule(); }).catch((e) => console.warn("[buddy] could not read the rows of chat services:", e));
     void readWeb();
     keep(listen(WEB_CHATS_EVENT, () => void readWeb()));
     keep(listen(BUDDY_READY_EVENT, () => { console.log("[buddy] list asked for its state"); lastSent.current.delete("buddy"); schedule(); }));

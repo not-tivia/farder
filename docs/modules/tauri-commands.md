@@ -2108,16 +2108,16 @@ refused.
 
 ---
 
-### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `set_web_chats_read(on)` / `set_web_chats_show_all(on)` / `set_web_chats_recent(count)` / `set_web_chats_small(on)` / `set_web_person_always(id, on)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
+### `get_web_chats() -> Vec<WebChats>` / `set_web_chats_enabled(service, enabled)` / `set_web_chats_read(service, on)` / `set_web_chats_show_all(service, on)` / `set_web_chats_recent(service, count)` / `set_web_chats_small(service, on)` / `set_web_person_always(service, id, on)` / `rename_web_person(service, id, name)` / `remove_web_person(service, id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, read, show_all, recent, small, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
+**What they do:** Discord in the buddy list (`web-chats.md`): one entry per chat service (`service` is its key, e.g. `discord`): the saved state `{service, service_name, can_read, can_small, enabled, read, show_all, recent, small, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
 `web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switches (`read`: also look at the page for who wrote; `show_all`: everybody, not only the `recent` newest and people with news; `always`: this one stays; `small`: people open as a small chat window), and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `setWebChatsRead()`, `setWebChatsShowAll()`, `setWebChatsRecent()`, `setWebChatsSmall()`, `setWebPersonAlways()`, `renameWebPerson()`, `removeWebPerson()`.
 
 ---
 
-### `open_web_chat(id) -> Result<(), String>`
+### `open_web_chat(service, id) -> Result<(), String>`
 
 **What it does:** opens (or brings forward) Discord's website in the window `web-discord` (there but hidden while Discord is on), with an id from `waiting` at that
 message, or with `id` that saved person's

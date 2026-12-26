@@ -58,7 +58,7 @@ Data crosses several hard boundaries; each is a place bugs hide.
 **Outside chats:** connectors in `client/src/lib/connectors/` bring other services'
 chats into the buddy list and chat windows. They run in the client only; nothing
 of theirs reaches a Farder server (`docs/modules/connectors.md`). Discord is its own website in a
-walled-off window (`client/src-tauri/src/web_chats.rs`, `docs/modules/web-chats.md`).
+walled-off window (`client/src-tauri/src/web_chats/`, `docs/modules/web-chats.md`).
 
 ## Two end-to-end flows (the ones worth knowing)
 

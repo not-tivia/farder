@@ -100,10 +100,12 @@ pub struct ReplyTarget {
     pub channel_id: u64,
 }
 
-/// The card is about a message on Discord's website (`web_chats.rs`): a click opens that window, not Farder's.
+/// The card is about a message on a chat service's website (`web_chats/mod.rs`): a click opens that window, not Farder's.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct WebTarget {
-    /// The saved person, or none for Discord's own window.
+    /// Which service (`discord`).
+    pub service: String,
+    /// The saved person, or none for the service's own window.
     pub person: Option<String>,
 }
 

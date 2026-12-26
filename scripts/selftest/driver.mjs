@@ -879,7 +879,7 @@ async function webChat() {
       const got = await web.evaluate(async () => {
         const t = window.__TAURI_INTERNALS__; if (!t) return ["no bridge at all"];
         const out = [];
-        for (const [c, a] of [["get_web_chats", {}], ["get_buddy_settings", {}], ["get_active_theme", {}], ["set_web_chats_enabled", { enabled: false }],
+        for (const [c, a] of [["get_web_chats", {}], ["get_buddy_settings", {}], ["get_active_theme", {}], ["set_web_chats_enabled", { service: "discord", enabled: false }],
           ["plugin:event|emit", { event: "notify:reply", payload: {} }], ["plugin:event|listen", { event: "buddy:state", target: { kind: "Any" }, handler: 1 }],
           ["plugin:shell|open", { path: "about:blank" }], ["plugin:window|close", { label: "main" }], ["plugin:webview|create_webview_window", { options: { label: "chat-x", url: "index.html" } }]]) {
           const r = await Promise.race([t.invoke(c, a).then(() => "ALLOWED", (e) => "refused: " + e), new Promise((r) => setTimeout(() => r("no answer"), 4000))]);
@@ -964,7 +964,7 @@ async function webChat() {
       await list.evaluate(() => { window.gaps = 0; new MutationObserver(() => { if (!document.body.innerText.includes("carl (Discord)")) window.gaps++; }).observe(document.body, { subtree: true, childList: true, characterData: true }); });
       await row("carl (Discord)").click();
       await until(() => web.url().endsWith(CARL), "the page went to carl's chat");
-      await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats"))).people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
+      await until(async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_web_chats")))[0].people.some((p) => p.id === "1586241689083974111"), "carl has a row of his own");
       if (await list.evaluate(() => window.gaps)) throw new Error("the row was away for a moment");
       const n = await row("carl (Discord)").count(); if (n !== 1) throw new Error(n + " rows for carl");
       await row("carl (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
@@ -1093,6 +1093,25 @@ async function webChat() {
       const b = section().getByLabel("Open people in a small chat window"); await b.click(); await until(async () => !(await b.isChecked()), "off");
       await until(() => /^off: Small chat/.test(menu("(3) Discord | @ann", false, 2)), "the menu does not offer it");
       menu("(3) Discord | @ann", "close");
+    });
+    await check("A: Messenger next to Discord: off by default, offers only what it can, own window, own rows, and off again without touching Discord", async () => {
+      const two = http.createServer((req, res) => { res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }); res.end(`<title>${/\/t\/77/.test(req.url) ? "(2) Ann Smith | Messenger" : "(2) Messenger | Facebook"}</title><h1>${/^[\w/]+$/.test(req.url) ? req.url : ""}</h1>`); });
+      await new Promise((ok, no) => { two.once("error", no); two.listen(8392, "127.0.0.1", ok); });
+      try {
+        const part = A.page.locator(".connect-section", { hasText: "Opens Messenger's own website" }), b = part.getByLabel("Show Messenger in the buddy list");
+        if (await b.isChecked()) throw new Error("on by default");
+        const discord = await row("(Discord)").count();
+        await b.click(); await row("Messenger").first().locator(".buddy-unread", { hasText: "2" }).waitFor({ timeout: 20000 });
+        if (await part.getByLabel(/Look at Messenger's page|small chat window/).count()) throw new Error("offers what it cannot do");
+        await row("Messenger").first().click();
+        const site = await pageMatching(A, /8392\/messages\/$/); await site.goto("http://127.0.0.1:8392/messages/e2ee/t/77/");
+        await row("Ann Smith (Messenger)").waitFor({ timeout: 20000 });
+        if (await row("(Discord)").count() !== discord) throw new Error("Discord's rows changed");
+        await shot(list, "A-messenger-rows");
+        await b.click(); await row("Messenger").first().waitFor({ state: "detached", timeout: 20000 });
+        await until(() => !A.ctx.pages().some((p) => p.url().includes(":8392/")), "Messenger is gone");
+        if (!A.ctx.pages().includes(web) || await row("(Discord)").count() !== discord) throw new Error("Discord went with it");
+      } finally { two.close(); }
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

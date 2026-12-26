@@ -1,4 +1,4 @@
-// Run in Discord's own window every few seconds, only while the person switched "look at the page" on (web_chats.rs).
+// Run in Discord's own window every few seconds, only while the person switched "look at the page" on (web_chats/mod.rs).
 // It only looks: nothing is clicked, sent, changed or left behind. Answer: the conversations on the page,
 // [[id, name, unread, place in the message list or 0], ...], or null while the page is not ready.
 (() => {

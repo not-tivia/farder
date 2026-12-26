@@ -1,7 +1,26 @@
 # Adding another chat service (Messenger, Snapchat, ...)
 
 What we learned building Discord in Farder (December 2026), so that the next service does not go through it again.
-How Discord works now: `web-chats.md`. **Plan: before the second service, split `web_chats.rs` into the shared part and one small part per service.**
+How it works: `web-chats.md`. Shared: `client/src-tauri/src/web_chats/mod.rs`. **A service is one file next to it** (`discord.rs`) that fills in `Service`, with up to three scripts for its page.
+
+## Adding one
+
+1. `web_chats/<name>.rs` with a `static SERVICE: Service`, and its line in `SERVICES` (`mod.rs`). `key`, `label` (`web-...`) and `settings_key` never change afterwards.
+2. `<name>/read.js`, `sweep.js`, `small.js`: they answer what Discord's do. The shared code checks and uses the answers.
+3. Its words in `WORDS` (`components/settings/WebChatSettings.tsx`). Its section in the settings, its rows, search and pop-ups come by themselves.
+4. A stand-in page (`FARDER_TEST_WEB_<KEY>` in `scripts/selftest/start-pair.ps1`) and a scenario in `driver.mjs`.
+
+## The list (decided 2026-12-26)
+
+Discord (done), Messenger (next), Snapchat, Telegram, Signal, Twitter/X direct messages. The way in, to be checked before each one is started:
+
+| Service | Way in | Known so far |
+|---|---|---|
+| Messenger | website, `facebook.com/messages` | started: signing in, window, rows, pop-ups (`messenger.rs`). `messenger.com` closed in April 2026; needs a Facebook account. Facebook's terms (3.2.3) forbid reading its pages with software, also when signed in; the account may be suspended or disabled for good (4.2) and no new one made (3.1) |
+| Snapchat | website | an experiment, with a spare account |
+| Telegram | website, or its own library for other apps | to check: the library would need no page reading |
+| Signal | **no website** | cannot use `web_chats`; to check: being a linked device, as its desktop app is |
+| Twitter/X | website | to check: how encrypted messages behave there |
 
 ## What people want (decided with Discord; the starting point for every service)
 
@@ -32,9 +51,9 @@ How Discord works now: `web-chats.md`. **Plan: before the second service, split 
 |---|---|
 | the hidden window, cookies per Farder account, allowed addresses, the wall (`web-chats.md`, "The wall") | home address, which addresses belong to it, the address of a conversation |
 | the list, removing, renaming, Always, recent, search, settings | how the title gives a name and an unread number |
-| pop-ups, **new**, telling a message once, never twice | whose message a notification is; what it raises on Do Not Disturb (`web_read.js`) |
-| the small window, its menu, going back to the whole site | where the list is and how it scrolls (`web_sweep.js`) |
-| skin colours, bubbles, sides | which parts to hide, and how to tell one's own messages (`web_small.js`) |
+| pop-ups, **new**, telling a message once, never twice | whose message a notification is; what it raises on Do Not Disturb (`read.js`) |
+| the small window, its menu, going back to the whole site | where the list is and how it scrolls (`sweep.js`) |
+| skin colours, bubbles, sides | which parts to hide, and how to tell one's own messages (`small.js`) |
 
 ## Order of work
 
