@@ -62,7 +62,7 @@ answer within `connect_timeout` (10 s), ends it with a reason too (never a hang)
 ## Running it
 
 ```
-farder-gateway --listen 127.0.0.1:8480 --route main=127.0.0.1:4435 [--route other=host:port,fp=<sha256 hex of its certificate>] [--relay <ip:port>,fp=<hex>]
+farder-gateway --listen 127.0.0.1:8480 --route main=127.0.0.1:4435 [--route other=host:port,fp=<sha256 hex of its certificate>] [--relay <ip:port>,fp=<hex>] [--trust-proxy <network>]
 ```
 
 A browser connects to `ws://<gateway>/ws/<route name>`. Put Caddy in front so browsers use
@@ -71,13 +71,16 @@ with `fp=` pins the server's certificate (SHA-256 of the DER); a route without i
 certificate and is for a server on the same machine or LAN only (the server makes a fresh certificate
 each start).
 
+As a container next to Caddy (`deploy/gateway/`, steps in `docs/deploy/website.md`) it listens on `0.0.0.0:8480` inside Docker with no
+published port, and needs `--trust-proxy` with the range of the network it shares with Caddy.
+
 ## Guardrails (all tested)
 
 | Guardrail | Behaviour |
 |---|---|
 | Route table | Only servers the host listed with `--route`; an unlisted name is refused (404) |
 | Certificate pin | A server whose certificate is not the pinned one never gets a frame through |
-| Per-address cap | `--max-per-ip` (default 8) simultaneous connections; behind a web server on the same machine the visitor is the last `X-Forwarded-For` entry (believed only from localhost); a slot frees when one closes |
+| Per-address cap | `--max-per-ip` (default 8) simultaneous connections; behind a web server on the same machine the visitor is the last `X-Forwarded-For` entry (believed only from localhost, and from `--trust-proxy <address or range>` for a web server in its own container; a range of /0 is refused); a slot frees when one closes |
 | Frame size | Browser frames over `max_frame` (1 MB) close the connection |
 | Text messages | Not part of the protocol; close the connection |
 | Connect time | Reaching the server or relay (handshake, relay hand-over, main stream) has 10 s (`connect_timeout`) |
@@ -105,6 +108,11 @@ expired" instead of "connection lost".
 
 ## Not done
 
-The page uses voice since step 4 (`web-guest.md`, "Calls in the browser"); a browser that is refused the subprotocol by an older gateway retries without it. A Caddy install of the routes in `deploy/website/Caddyfile` (written, not run: no Caddy here), TLS
-(`wss://`) end to end, and a certificate pin for a server on another machine (tested only with the
-fake server and on one machine).
+The page uses voice since step 4 (`web-guest.md`, "Calls in the browser"); a browser that is refused the subprotocol by an older gateway retries without it. A certificate pin for a
+`--route` server on another machine is tested only with the fake server and on one machine.
+
+## On the public site
+
+Runs on farder.xyz since 2026-12-25 (`deploy/gateway`, `--relay` only, no routes): browsers reach any server registered at the
+default relay whose link they hold. Checked there: `scripts/selftest/guest-live.sh`; the ninth connection from one address is dropped while
+another address still gets in; an unknown id closes with 4404. Connections use `TCP_NODELAY` (voice is many tiny messages).

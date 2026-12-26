@@ -6,6 +6,7 @@
 //!
 //! `GUEST_RELAY=1` (needs `cargo build -p farder-relay`): the server listens on no port and registers at a real relay;
 //! the gateway reaches it there under its 64-hex id, which is then the printed `server=`.
+//! `GUEST_RELAY_AT=<ip:port>,fp=<hex>`: the same at a relay that already runs, such as the public one (`guest-live.sh`).
 use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload};
 use farder_crypto::identity::Keypair;
 use farder_gateway::{serve, GatewayConfig, Route};
@@ -48,7 +49,10 @@ async fn main() {
     let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-server");
     let log = dir.join("server.log");
     let out = std::fs::File::create(&log).unwrap();
-    let relay = if std::env::var("GUEST_RELAY").is_ok() { Some(start_relay(&dir).await) } else { None };
+    let relay = if let Ok(at) = std::env::var("GUEST_RELAY_AT") {
+        let (addr, fp) = at.split_once(",fp=").expect("GUEST_RELAY_AT=<ip:port>,fp=<hex>");
+        Some((None, farder_gateway::RelayRoute { addr: addr.parse().unwrap(), cert_fp: hex::decode(fp).unwrap() }))
+    } else if std::env::var("GUEST_RELAY").is_ok() { let (c, r) = start_relay(&dir).await; Some((Some(c), r)) } else { None };
     let mut cmd = std::process::Command::new(&bin);
     if let Some((_, r)) = &relay { cmd.arg("--relay").arg(r.addr.to_string()); }
     let ready = if relay.is_some() { "registered with relay" } else { "Server listening" };
@@ -67,7 +71,7 @@ async fn main() {
     let mut cfg = GatewayConfig::default();
     let name = if relay.is_some() { hex::encode(std::fs::read(dir.join("sd/server_id")).unwrap()) } else { "friends".to_string() };
     let mut relay_child = None;
-    if let Some((c, r)) = relay { relay_child = Some(c); cfg.relay = Some(r); }
+    if let Some((c, r)) = relay { relay_child = c; cfg.relay = Some(r); }
     else { cfg.routes.insert(name.clone(), Route { addr: format!("127.0.0.1:{port}").parse().unwrap(), cert_fp: None }); }
     let l = tokio::net::TcpListener::bind("127.0.0.1:8480").await.unwrap();
     tokio::spawn(async move { let _ = serve(l, cfg).await; });

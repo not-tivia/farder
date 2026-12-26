@@ -1,0 +1,27 @@
+# The browser gateway next to the relay and the site (Caddy) of deploy/relay/docker-compose.yml.
+# In its own project on purpose: starting or updating it never touches the relay or the site.
+# It has NO published port: only Caddy, on the same Docker network, reaches it, at gateway:8480.
+#
+#   FARDER_RELAY=<ip:port>,fp=<the relay certificate's SHA-256>   (in .env next to this file)
+#   FARDER_PROXY_NET=<that network's range, e.g. 172.18.0.0/16>
+#     docker network inspect relay_default --format '{{(index .IPAM.Config 0).Subnet}}'
+services:
+  gateway:
+    image: farder-gateway
+    build:
+      context: ../..
+      dockerfile: deploy/gateway/Dockerfile
+    restart: unless-stopped
+    command: ["--listen", "0.0.0.0:8480", "--relay", "${FARDER_RELAY:?}", "--trust-proxy", "${FARDER_PROXY_NET:?}"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 192m
+    networks: [site]
+    logging:
+      options: { max-size: "5m", max-file: "2" }
+
+networks:
+  site:
+    name: relay_default
+    external: true
