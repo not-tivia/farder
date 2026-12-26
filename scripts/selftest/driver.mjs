@@ -836,7 +836,7 @@ async function webChat() {
       <div id="pane" style="height:150px;overflow-y:auto"><ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul><p style="height:900px"></p></div></div>
       <div class="page_x"><div class="chat_x"><div class="subtitleContainer_x"><h1 id="where">${id || "friends"}</h1></div><div id="talk"></div></div></div></div></div>
       <script>{ const draw = () => { // the conversation, built the way Discord's is
-          const id = (location.pathname.match(/@me\/(\d+)$/) || [])[1]; document.querySelector("#where").textContent = id || "friends";
+          const id = (location.pathname.match(/@me\\/(\\d+)$/) || [])[1]; document.querySelector("#where").textContent = id || "friends";
           document.querySelector("#talk").innerHTML = id && !window.changed ? '<main class="chatContent_x"><ol data-list-id="chat-messages"><li><div class="message_x"><div class="contents_x"><img class="avatar_x" width="40" height="40"><h3 class="header_x"><span class="username_x">them</span><span class="timestamp_x">12:00</span></h3><div id="message-content-1">hello there</div></div></div></li></ol><form><div class="channelTextArea_x"><div role="textbox" contenteditable="true">write</div></div></form></main>' : "";
           return id; };
         draw(); addEventListener("popstate", () => { const id = draw(); setTimeout(() => { document.title = "(3) Discord | " + (id ? "@" + (${JSON.stringify({ ...names, "1586241689083974222": "eve (the, best)" })}[id] || "?") : "Friends"); }, 300); }); }
