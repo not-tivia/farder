@@ -13,7 +13,7 @@ Get-CimInstance Win32_Process -Filter "Name='farder-client.exe'" -ErrorAction Si
     Where-Object { $_.ExecutablePath -like "$repo\*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 # Servers the app started from the self-test folders (they can outlive the app).
-Get-CimInstance Win32_Process -Filter "Name='farder-server.exe'" -ErrorAction SilentlyContinue |
+Get-CimInstance Win32_Process -Filter "Name like 'farder-server%'" -ErrorAction SilentlyContinue |
     Where-Object { $_.CommandLine -like "*$DataRoot*" } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 # Their web views (they hold files in the data folder open, so a -Fresh start could not clear it).

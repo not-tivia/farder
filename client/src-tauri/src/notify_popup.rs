@@ -100,6 +100,13 @@ pub struct ReplyTarget {
     pub channel_id: u64,
 }
 
+/// The card is about a message on Discord's website (`web_chats.rs`): a click opens that window, not Farder's.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+pub struct WebTarget {
+    /// The saved person, or none for Discord's own window.
+    pub person: Option<String>,
+}
+
 #[derive(Serialize, Clone)]
 struct PushPayload {
     title: String,
@@ -108,6 +115,7 @@ struct PushPayload {
     /// sender the person trusts -- decided in the client, not here).
     media_url: Option<String>,
     reply: Option<ReplyTarget>,
+    web: Option<WebTarget>,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -183,10 +191,11 @@ pub fn push(
     body: String,
     media_url: Option<String>,
     reply: Option<ReplyTarget>,
+    web: Option<WebTarget>,
 ) -> Result<(), String> {
     let freshly_built = ensure_window(app)?;
     let app = app.clone();
-    let payload = PushPayload { title, body, media_url, reply };
+    let payload = PushPayload { title, body, media_url, reply, web };
     if freshly_built {
         // Its page has not loaded yet; an event sent now would be lost. Only
         // happens if startup creation failed, so a short wait is enough.

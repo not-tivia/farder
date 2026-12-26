@@ -158,6 +158,7 @@ fn tell_once_it_is_still_running(app: &AppHandle) {
         "It lives in the tray so messages still reach you. Click the tray icon to open it, or choose Quit there. You can change this in Settings.".to_string(),
         None,
         None,
+        None,
     )
     .is_ok()
     {

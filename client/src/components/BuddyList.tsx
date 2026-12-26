@@ -100,7 +100,7 @@ function BuddyRow({ entry, onOpen }: { entry: BuddyEntry; onOpen: (e: BuddyEntry
   const person = entry.kind === "person";
   return (
     <div
-      className={`channel-item${person ? " dm-item" : ""}${entry.unread > 0 ? " unread" : ""}`}
+      className={`channel-item${person ? " dm-item" : ""}${entry.unread > 0 || entry.news ? " unread" : ""}`}
       role="button"
       tabIndex={0}
       title={entry.web ? "Click to open it on Discord's website, in a window of its own" : "Click to open a chat window"}
@@ -112,6 +112,7 @@ function BuddyRow({ entry, onOpen }: { entry: BuddyEntry; onOpen: (e: BuddyEntry
         : <span className="channel-prefix">{entry.encrypted ? "🔒" : "#"}</span>}
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.label}</span>
       {entry.unread > 0 && <span className="buddy-unread">{badge(entry.unread)}</span>}
+      {entry.unread === 0 && entry.news && <span className="buddy-unread">new</span>}
     </div>
   );
 }

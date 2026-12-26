@@ -10,6 +10,7 @@ $env:SHOTS = Join-Path $DataRoot "shots"
 $env:STATE = Join-Path $DataRoot "state.json"
 Set-Location $root
 $bad = 0
+$began = Get-Date
 # A screen that goes off ends the test apps (watch-monitor.ps1); nothing after that means anything.
 function Assert-Screens {
     $l = Join-Path $DataRoot "watch-monitor.log"
@@ -62,4 +63,8 @@ else {
     else { Write-Host "PASS  no test window touched the main monitor" }
     Select-String -Path $log -Pattern "^(FOCUS|SEEN)" | ForEach-Object { Write-Host "      $($_.Line)" }
 }
+# A crash while the app ends goes unnoticed by every scenario above, but Windows writes it down.
+$crash = @(Get-WinEvent -FilterHashtable @{ LogName = "Application"; ProviderName = "Application Error"; StartTime = $began } -ErrorAction SilentlyContinue | Where-Object { $_.Message.Contains("$root\") })
+if ($crash) { $crash | ForEach-Object { Write-Host "FAIL  a test app crashed at $($_.TimeCreated): $(($_.Message -split "`n")[1].Trim())" }; $bad++ }
+else { Write-Host "PASS  no test app crashed" }
 if ($bad) { Write-Host "SELF-TEST FAILED ($bad scenario(s))"; exit 1 } else { Write-Host "SELF-TEST PASSED" }

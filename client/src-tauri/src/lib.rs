@@ -189,6 +189,8 @@ pub fn run() {
                     eprintln!("[buddy] could not open the buddy list: {e}");
                 }
             }
+            // Discord, when the person turned it on: hidden, so its messages are noticed.
+            web_chats::start(app.handle());
             let tray_ok = match tray::setup_tray(&app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
@@ -537,5 +539,26 @@ pub fn run() {
                 let procs = app_handle.state::<server_manager::ServerProcesses>();
                 procs.stop_all();
             }
+            #[cfg(windows)]
+            match event {
+                tauri::RunEvent::ExitRequested { code, .. } => EXIT_CODE.store(code.unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
+                tauri::RunEvent::Exit => end_now(app_handle),
+                _ => {}
+            }
         });
+}
+
+#[cfg(windows)]
+static EXIT_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);
+
+/// The last thing this process does on Windows. The menu library (muda) frees the colours of a dark menu bar while the
+/// process is already being taken down, which crashes it: Windows then logs a crash at every quit once a Discord window
+/// was open. So: everything Tauri cleans up itself, then end without that last round.
+#[cfg(windows)]
+fn end_now(app: &tauri::AppHandle) {
+    use windows::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+    let code = EXIT_CODE.load(std::sync::atomic::Ordering::Relaxed);
+    if code == tauri::RESTART_EXIT_CODE { return; } // Tauri starts the next copy after this event
+    app.cleanup_before_exit();
+    unsafe { let _ = TerminateProcess(GetCurrentProcess(), code as u32); }
 }

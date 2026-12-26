@@ -25,8 +25,9 @@ export default function WebChatSettings() {
         <div className="connect-section" style={{ marginTop: 18 }}>
             <div className="connect-section-title">Discord</div>
             <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
-                Opens Discord's own website in a Farder window. You sign in there. Farder reads only that window's title and
-                address, never your password or messages. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
+                Opens Discord's own website in a Farder window. You sign in there, and Farder never sees your password.
+                While this is on, Discord stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
+                Farder reads the window's title and address and shows the notifications Discord raises; it does not keep them. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
                 support showing its site inside another app.
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -40,8 +41,8 @@ export default function WebChatSettings() {
                     </button>
                     <div style={{ marginTop: 10 }}>
                         {w.people.length === 0
-                            ? "To give somebody their own row: open Discord, open your chat with them, and click \"Add to buddy list\" at the top of that window."
-                            : "People from Discord in your buddy list:"}
+                            ? "Open Discord and open your chat with somebody: they then get their own row in the buddy list."
+                            : "People from Discord in your buddy list. Anybody whose chat you open in Farder's Discord window is added; somebody you remove stays out."}
                     </div>
                     {w.people.map((p) => (
                         <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>

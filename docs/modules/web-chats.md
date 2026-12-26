@@ -1,9 +1,11 @@
 # Discord in a Farder window
 
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
-website in a Farder window; the person signs in there. In somebody's chat, **Add ... to buddy list** in that window's menu gives them
-a row of their own, which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
-Names can be changed and people removed in the settings.
+website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
+a row of their own (up to 300), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
+Names can be changed and people removed in the settings, or with **Remove ... from buddy list** in the window's menu; somebody removed
+stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
+person's window) and their row says **new** until their conversation is looked at.
 
 **Files:** `client/src-tauri/src/web_chats.rs` (windows, menu, list, 5 commands), `components/settings/WebChatSettings.tsx`,
 `webEntries` in `client/src/lib/buddy.ts`, `useSmallWindows.ts` (puts the rows in the list).
@@ -14,24 +16,44 @@ Discord's Social SDK terms forbid using it in a product that could compete with 
 reading the page with software is against its terms too. So Farder shows the unchanged website and does nothing in it. Discord does not
 officially support showing its site inside another app; the settings say so.
 
+## How messages are noticed
+
+- While the switch is on, Discord's own window `web-discord` stays open: made hidden 4 s after start, and closing it only hides it (with
+  WebView2's low memory target). So the person shows as online on Discord while Farder runs. Switched off, all Discord windows end.
+- WebView2 hands every notification a page raises to its host (`hear`). Farder marks it handled and shows its own card, following
+  Settings -> Notifications (`popupStyle`, `popupContent`). Only `web-discord` counts: each open window gets the same notification.
+  At most 6 cards in 10 s; no reply box; the page's pictures and links are not fetched; the text is not saved.
+- The permission to notify is given beforehand, to Discord's address only.
+- Whose message it is: the one saved person whose Discord name (`discord_name`, kept apart from the name the user gave) is exactly the
+  notification's title. Two saved people of the same name, a group or a server: a card, but no **new**.
+- **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
+
+## Why not the whole friend list
+
+Discord gives it to no other app without its approval, and taking it from the page or with the user's login is against its terms. So
+a row comes from what Farder may see: the address and title of a conversation the person opened, 1.5 s after both stop changing
+(the address changes before the title, and a wrong name must not be saved).
+
 ## The wall
 
 - The windows are labelled `web-discord` / `web-discord-<id>`: no capability names them, and Tauri refuses all commands, Farder's own
   too, to a page that is not Farder's. **Never add `web-*` to `capabilities/default.json` or give a capability a `remote` address.**
 - Farder runs no script in the page. It reads the address (is this a direct conversation, and its number) and the window title (the
-  name, the unread number), nothing else. It saves the number and the name, per Farder account, in the settings.
+  name, the unread number), and is handed the notifications the page raises (title and text), nothing else. It saves the number and the name, per Farder account, in the settings.
 - Only `https://discord.com` and its subdomains open inside. Other addresses, and links meant for a new window, go to the normal browser.
 - Own cookie folder: `<Farder's data folder of the account>/web-discord`. Another Farder account has another login.
 - The browser asks before the page may use the microphone or camera.
 
 ## Limits
 
-- The unread number is Discord's total, only while one of its windows is open. There is none per person.
+- The unread number is Discord's total. Per person only **new** is known, not how many.
+- Whether Discord raises a notification is its decision: its own settings (Notifications -> Desktop Notifications), muted chats, Do Not Disturb.
+- Pop-ups and **new** exist on Windows only (WebView2 1.0.2849 or newer).
 - Not on phones.
 
 ## Tested
 
 `cargo test --lib web_chats` (addresses, titles, the saved list) and the self-test's `web-chat` scenario, with a stand-in page on
-the PC (`FARDER_TEST_WEB_CHAT`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing,
+the PC (`FARDER_TEST_WEB_CHAT`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row),
 and nine tries of the page to reach Farder, all refused. The self-test's apps keep all web data in one folder, so the separate cookie folder
 is not covered by it.

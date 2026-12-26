@@ -19,6 +19,8 @@ interface Card {
   mediaUrl: string | null;
   /** Where a typed reply goes; absent when replying is not allowed for this card. */
   reply: ReplyTarget | null;
+  /** From Discord's website: a click opens that window (at this saved person), not Farder's. */
+  web: { person: string | null } | null;
 }
 
 // Most cards on screen: 4 plain ones, but 3 when any carries a media preview, so
@@ -67,7 +69,7 @@ export default function NotifyPopup() {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    listen<{ title: string; body: string; media_url?: string | null; reply?: ReplyTarget | null }>("notify:push", async (e) => {
+    listen<{ title: string; body: string; media_url?: string | null; reply?: ReplyTarget | null; web?: { person: string | null } | null }>("notify:push", async (e) => {
       try {
         const { id: themeId, css } = await api.getActiveTheme();
         const style = document.getElementById("active-theme");
@@ -76,7 +78,7 @@ export default function NotifyPopup() {
           document.documentElement.dataset.theme = themeId;
         }
       } catch { /* keep the current look */ }
-      const card: Card = { id: nextId++, title: e.payload.title, body: e.payload.body, mediaUrl: e.payload.media_url ?? null, reply: e.payload.reply ?? null };
+      const card: Card = { id: nextId++, title: e.payload.title, body: e.payload.body, mediaUrl: e.payload.media_url ?? null, reply: e.payload.reply ?? null, web: e.payload.web ?? null };
       setCards((cs) => {
         const next = [...cs, card];
         // Drop the oldest beyond the cap so the window never outgrows itself.
@@ -134,7 +136,7 @@ export default function NotifyPopup() {
           }}
           onMouseLeave={() => { if (replyingId !== c.id) arm(c.id); }}
           onClick={() => {
-            api.notifyActivate().catch(() => {});
+            (c.web ? api.openWebChat(c.web.person) : api.notifyActivate()).catch((e) => console.warn("[notify] could not open it:", e));
             remove(c.id);
           }}
         >

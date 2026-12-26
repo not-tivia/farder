@@ -1980,7 +1980,7 @@ notification window (`notify_popup.rs`, see below) and emits `notify:push` to it
 With `popupStyle: "system"`, or if the window cannot be reached, it spawns a
 native OS notification instead: `notify-send` on Linux, a PowerShell toast on
 Windows, `osascript` on macOS (fire-and-forget; spawn errors discarded). The OS
-route copies the text into the OS notification history, which is why the skinned
+route gets title and body as data (arguments or environment), never as part of a script. It copies the text into the OS notification history, which is why the skinned
 window is the default.
 `reply` (optional `{server_id, channel_id}`) gives the card a Reply button: the
 client sets it only with the themed pop-up, when the pop-up shows who it is from
@@ -2110,8 +2110,8 @@ refused.
 
 ### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name}], unread}` under the
-`web_chats` settings key (`unread` is live, not saved), its switch, and changing or removing a person. Every change emits
+**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name, discord_name}], removed, unread, news}` under the
+`web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switch, and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `renameWebPerson()`, `removeWebPerson()`.
 
@@ -2119,7 +2119,7 @@ refused.
 
 ### `open_web_chat(id) -> Result<(), String>`
 
-**What it does:** opens (or brings forward) Discord's website in the window `web-discord`, or with `id` that saved person's
+**What it does:** opens (or brings forward) Discord's website in the window `web-discord` (there but hidden while Discord is on), or with `id` that saved person's
 conversation in `web-discord-<id>`. Refused while Discord is off and for an id that is not in the list.
 **invoke name:** `"open_web_chat"` -> `openWebChat()`.
 

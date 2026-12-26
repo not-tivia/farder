@@ -4453,54 +4453,94 @@ pub async fn show_notification(
     media_url: Option<String>,
     reply: Option<crate::notify_popup::ReplyTarget>,
 ) -> Result<(), String> {
+    deliver_notification(&app, title, body, media_url, reply, None)
+}
+
+/// Show one notification the way the person chose. Also used for Discord's (`web_chats.rs`).
+pub(crate) fn deliver_notification(
+    app: &tauri::AppHandle,
+    title: String,
+    body: String,
+    media_url: Option<String>,
+    reply: Option<crate::notify_popup::ReplyTarget>,
+    web: Option<crate::notify_popup::WebTarget>,
+) -> Result<(), String> {
     // "off": no pop-ups of any kind. Nothing is built, spawned or sent.
-    if notification_popup_style() == "off" {
+    let style = notification_popup_style();
+    if style == "off" {
         return Ok(());
     }
     // Default: Farder's own skinned pop-up window (drawn locally, themed, never
     // copied into the OS notification history). `popupStyle: "system"` in the
     // notification prefs opts back into the OS toast below.
-    if notification_popup_style() != "system" {
-        match crate::notify_popup::push(&app, title.clone(), body.clone(), media_url, reply) {
+    if style != "system" {
+        match crate::notify_popup::push(app, title.clone(), body.clone(), media_url, reply, web) {
             Ok(()) => return Ok(()),
             Err(e) => eprintln!("[notify] pop-up window unavailable, using the OS toast: {e}"),
         }
     }
+    if let Some(mut c) = toast_command(&title, &body) {
+        let _ = c.spawn();
+    }
+    Ok(())
+}
+
+/// The program that shows a system notification. Title and body are always handed over as DATA (environment or
+/// arguments), never made part of the script text.
+fn toast_command(title: &str, body: &str) -> Option<std::process::Command> {
+    let plain = |s: &str| s.replace('\0', "");
+    let (title, body) = (plain(title), plain(body));
     #[cfg(target_os = "linux")]
     {
-        let _ = std::process::Command::new("notify-send")
-            .arg(&title)
-            .arg(&body)
-            .spawn();
+        let mut c = std::process::Command::new("notify-send");
+        c.arg("--").arg(title).arg(body);
+        Some(c)
     }
     #[cfg(target_os = "windows")]
     {
-        // On Windows, use PowerShell to show a toast notification.
-        let script = format!(
-            "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
+        const SCRIPT: &str = "[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null; \
              $template = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent([Windows.UI.Notifications.ToastTemplateType]::ToastText02); \
-             $template.SelectSingleNode('//text[@id=1]').InnerText = '{}'; \
-             $template.SelectSingleNode('//text[@id=2]').InnerText = '{}'; \
-             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Farder').Show([Windows.UI.Notifications.ToastNotification]::new($template));",
-            title.replace('\'', "''"),
-            body.replace('\'', "''")
-        );
-        let _ = std::process::Command::new("powershell")
-            .args(["-WindowStyle", "Hidden", "-Command", &script])
-            .spawn();
+             $template.SelectSingleNode('//text[@id=1]').InnerText = $env:FARDER_TOAST_TITLE; \
+             $template.SelectSingleNode('//text[@id=2]').InnerText = $env:FARDER_TOAST_BODY; \
+             [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('Farder').Show([Windows.UI.Notifications.ToastNotification]::new($template));";
+        let short = |s: String| s.chars().take(1000).collect::<String>();
+        let mut c = std::process::Command::new("powershell");
+        c.args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", SCRIPT])
+            .env("FARDER_TOAST_TITLE", short(title))
+            .env("FARDER_TOAST_BODY", short(body));
+        Some(c)
     }
     #[cfg(target_os = "macos")]
     {
-        let script = format!(
-            "display notification \"{}\" with title \"{}\"",
-            body.replace('"', "\\\""),
-            title.replace('"', "\\\"")
-        );
-        let _ = std::process::Command::new("osascript")
-            .args(["-e", &script])
-            .spawn();
+        let mut c = std::process::Command::new("osascript");
+        c.args(["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run", "--"])
+            .arg(title).arg(body);
+        Some(c)
     }
-    Ok(())
+    #[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+    { let _ = (title, body); None }
+}
+
+/// What a pop-up may say (`popupContent`): "full", "sender" or "hidden".
+pub(crate) fn notification_popup_content() -> String {
+    std::fs::read_to_string(farder_data_dir().join("notifications.json")).ok()
+        .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
+        .and_then(|v| v.get("popupContent").and_then(|c| c.as_str()).map(str::to_string))
+        .unwrap_or_else(|| "full".to_string())
+}
+
+#[cfg(test)]
+mod toast_tests {
+    #[test]
+    fn text_is_never_part_of_the_script() {
+        let evil = "\u{2019}); Start-Process calc; (\u{2018}' \" \\ $(x)";
+        let c = super::toast_command(evil, evil).expect("a desktop");
+        #[cfg(target_os = "linux")]
+        assert_eq!(c.get_args().collect::<Vec<_>>(), ["--", evil, evil]);
+        #[cfg(target_os = "windows")]
+        assert!(c.get_args().all(|a| !a.to_string_lossy().contains("calc")));
+        let _ = c;
+    }
 }
 
 // ---------------------------------------------------------------------------
