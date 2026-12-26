@@ -21,6 +21,8 @@ const CHANGED: &str = "web-chats:changed";
 const MAX_PEOPLE: usize = 1000;
 /// How many removed people are remembered, so that opening their chat does not bring them back.
 const MAX_REMOVED: usize = 1000;
+const RECENT: u8 = 5;
+const MAX_RECENT: u8 = 50;
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 pub struct WebPerson {
@@ -44,6 +46,8 @@ pub struct WebChats {
     pub read: bool,
     /// Everybody in the buddy list, not only who wrote something new. (The list's search finds everybody either way.)
     pub show_all: bool,
+    /// How many of the newest conversations are listed also with nothing new. `load` fills in the default.
+    pub recent: Option<u8>,
     /// In the order shown: who wrote or was written to last comes first, as far as Farder knows.
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
@@ -80,6 +84,7 @@ static SAVING: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn load() -> WebChats {
     let mut c: WebChats = crate::commands::settings_get(SETTINGS_KEY).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
     c.people.retain(|p| is_id(&p.id));
+    c.recent = Some(c.recent.unwrap_or(RECENT).min(MAX_RECENT));
     for p in &mut c.people { if p.discord_name.is_empty() { p.discord_name = p.name.clone(); } }
     c.news = NEWS.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
     c.waiting = WAITING.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|w| sender(&c.people, &w.name).is_none()).cloned().collect();
@@ -293,6 +298,13 @@ pub fn rename_web_person(app: AppHandle, id: String, name: String) -> Result<Web
 #[tauri::command]
 pub fn set_web_chats_show_all(app: AppHandle, on: bool) -> Result<WebChats, String> {
     let c = change(|c| { c.show_all = on; Ok(()) })?;
+    told(&app);
+    Ok(c)
+}
+
+#[tauri::command]
+pub fn set_web_chats_recent(app: AppHandle, count: u8) -> Result<WebChats, String> {
+    let c = change(|c| { c.recent = Some(count.min(MAX_RECENT)); Ok(()) })?;
     told(&app);
     Ok(c)
 }

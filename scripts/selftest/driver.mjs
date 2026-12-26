@@ -886,7 +886,7 @@ async function webChat() {
       await row("ann (Discord)").waitFor({ timeout: 20000 });
       await until(() => /^on: Remove ann from buddy list/.test(menu("(3) Discord | @ann")), "the menu offers to remove ann");
       // As Discord does it: no new page, first the address, a little later the title. In between the number changes.
-      await web.evaluate((id) => { history.pushState({}, "", "/channels/@me/" + id); document.title = "(4) Discord | @ann"; setTimeout(() => { document.title = "(3) Discord | @ben & co"; }, 600); }, BEN);
+      await web.evaluate((id) => { history.pushState({}, "", "/channels/@me/" + id); document.title = "(2) Discord | @ann"; setTimeout(() => { document.title = "(3) Discord | @ben & co"; }, 600); }, BEN);
       await row("ben & co (Discord)").waitFor({ timeout: 20000 });
       const n = await list.locator(".channel-item", { hasText: "(Discord)" }).count(); if (n !== 2) throw new Error(n + " rows");
     });
@@ -1016,9 +1016,14 @@ async function webChat() {
       await put([ANN, BAPE, EVE, BEN]); await until(async () => (await order()) === "Annie > bape > eve (the, best)", "ann first");
       await new Promise((r) => setTimeout(r, 4000)); const o = await order(); if (o !== "Annie > bape > eve (the, best)") throw new Error(o);
     });
-    await check("A: only who has something new, except who is ticked Always; the search finds everybody, also far down Discord's list", async () => {
+    await check("A: the five newest and who has something new (the number can be changed), and who is ticked Always; the search finds everybody, also far down Discord's list", async () => {
       const all = section().getByLabel(/Show everybody/); await all.click(); await until(async () => !(await all.isChecked()), "only news");
-      await row("eve").waitFor({ state: "detached", timeout: 10000 }); if (await row("(Discord)").count()) throw new Error("somebody read is still there");
+      // The five newest stay by default: here that is everybody. Then one, then none.
+      const recent = section().getByLabel("Most recent people to show:"); if ((await recent.inputValue()) !== "5") throw new Error("default: " + await recent.inputValue());
+      await new Promise((r) => setTimeout(r, 1500)); const n = await row("(Discord)").count(); if (n < 4 || n > 5) throw new Error(n + " recent people");
+      await recent.selectOption("1"); await until(async () => (await row("(Discord)").count()) === 1 && (await row("Annie (Discord)").count()) === 1, "only the newest, Annie");
+      await recent.selectOption("0"); await until(async () => (await row("(Discord)").count()) === 0, "nobody who was read");
+     
       await section().getByLabel("Always show Annie").click(); await row("Annie (Discord)").waitFor({ timeout: 10000 });
       const find = list.getByLabel("Find a person or channel");
       await find.fill("EVE"); await row("eve (the, best)").waitFor({ timeout: 5000 }); if (await row("Annie").count()) throw new Error("Annie fits eve");
