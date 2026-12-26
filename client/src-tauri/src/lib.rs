@@ -55,6 +55,7 @@ mod audio_limit;
 mod autostart;
 mod edge_strip;
 mod buddy;
+mod web_chats;
 mod notify_popup;
 mod screenshare;
 mod video_encoder;
@@ -399,6 +400,11 @@ pub fn run() {
             buddy::set_buddy_settings,
             buddy::open_buddy_list,
             buddy::chat_open,
+            web_chats::get_web_chats,
+            web_chats::set_web_chats_enabled,
+            web_chats::rename_web_person,
+            web_chats::remove_web_person,
+            web_chats::open_web_chat,
             notify_popup::notify_layout,
             notify_popup::notify_activate,
             notify_popup::notify_focus,

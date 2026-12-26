@@ -820,6 +820,96 @@ async function connectors() {
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
+// Discord's website in a Farder window (docs/modules/web-chats.md), with a stand-in page on this computer. After `core`.
+async function webChat() {
+  const http = await import("node:http");
+  const { execFileSync } = await import("node:child_process");
+  const ANN = "1586241689083973735", BEN = "1586241689083973999";
+  const names = { [ANN]: "ann", [BEN]: "ben & co" };
+  let unread = 3;
+  const site = http.createServer((req, res) => {
+    const id = (req.url.match(/^\/channels\/@me\/(\d+)$/) || [])[1];
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    res.end(`<title>(${unread}) Discord | ${id ? "@" + (names[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>`);
+  });
+  await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
+  const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
+    "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click ? ["-Click"] : [])], { encoding: "utf8" }).trim();
+  const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
+  const A = await attach(PORT_A, "A");
+  try {
+    if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+    const section = () => A.page.locator(".connect-section", { hasText: "Opens Discord's own website" });
+    let list, web;
+    const row = (t) => list.locator(".channel-item", { hasText: t });
+    if (!(await check("A: Discord, switched on in the settings, is a row in the buddy list", async () => {
+      await A.page.getByRole("button", { name: "Your settings" }).click();
+      await A.page.locator(".settings-nav-item", { hasText: "Buddy list" }).click();
+      await section().getByLabel("Show Discord in the buddy list").check();
+      await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
+      list = await pageMatching(A, /[?&]buddy=1/);
+      await row("Discord").first().waitFor({ timeout: 20000 });
+    }))) return;
+    await check("A: a click opens the site in its own window, and the row shows how much is unread there", async () => {
+      await row("Discord").first().click();
+      web = await pageMatching(A, /8391\/channels\/@me$/);
+      await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor({ timeout: 20000 });
+      const m = menu("(3) Discord"); if (!/^off: Add to buddy list/.test(m)) throw new Error("menu: " + m);
+    });
+    await check("the site cannot reach anything of Farder's", async () => {
+      const got = await web.evaluate(async () => {
+        const t = window.__TAURI_INTERNALS__; if (!t) return ["no bridge at all"];
+        const out = [];
+        for (const [c, a] of [["get_web_chats", {}], ["get_buddy_settings", {}], ["get_active_theme", {}], ["set_web_chats_enabled", { enabled: false }],
+          ["plugin:event|emit", { event: "notify:reply", payload: {} }], ["plugin:event|listen", { event: "buddy:state", target: { kind: "Any" }, handler: 1 }],
+          ["plugin:shell|open", { path: "about:blank" }], ["plugin:window|close", { label: "main" }], ["plugin:webview|create_webview_window", { options: { label: "chat-x", url: "index.html" } }]]) {
+          const r = await Promise.race([t.invoke(c, a).then(() => "ALLOWED", (e) => "refused: " + e), new Promise((r) => setTimeout(() => r("no answer"), 4000))]);
+          out.push(`${c}: ${r}`);
+        }
+        return out;
+      });
+      const bad = got.filter((x) => !/refused|no bridge/.test(x)); if (bad.length) throw new Error(bad.join(" ; "));
+      return got.length + " tries refused, e.g. " + got[0].slice(0, 90);
+    });
+    await check("A: in somebody's chat the window's menu adds them, and they get a row of their own", async () => {
+      await web.goto(`http://127.0.0.1:8391/channels/@me/${ANN}`);
+      await until(() => /^on: Add ann to buddy list/.test(menu("(3) Discord | @ann")), "the menu offers ann");
+      menu("(3) Discord | @ann", true);
+      await row("ann (Discord)").waitFor({ timeout: 20000 });
+      await until(() => /^on: Remove ann from buddy list/.test(menu("(3) Discord | @ann")), "the menu offers to remove ann");
+      await web.goto(`http://127.0.0.1:8391/channels/@me/${BEN}`);
+      await until(() => /^on: Add ben && co to buddy list/.test(menu("(3) Discord | @ben")), "the menu offers ben");
+      menu("(3) Discord | @ben", true);
+      await row("ben & co (Discord)").waitFor({ timeout: 20000 });
+    });
+    await shot(list, "A-discord-rows");
+    await check("A: a click on a person opens their own window at their chat, and Discord's window stays where it was", async () => {
+      await row("ann (Discord)").click();
+      const ann = await until(() => A.ctx.pages().find((p) => p.url().endsWith(ANN)), "ann's window");
+      await ann.locator("#where", { hasText: ANN }).waitFor();
+      if (!web.url().endsWith(BEN)) throw new Error("Discord's window moved to " + web.url());
+      await row("ann (Discord)").click(); await new Promise((r) => setTimeout(r, 1500));
+      const n = A.ctx.pages().filter((p) => p.url().endsWith(ANN)).length; if (n !== 1) throw new Error(n + " windows for ann");
+      await ann.close();
+    });
+    await check("A: a person can be renamed and removed in the settings; the list follows", async () => {
+      const name = section().getByLabel("Name for ann"); await name.fill("Annie"); await name.press("Enter");
+      await row("Annie (Discord)").waitFor({ timeout: 20000 });
+      await shot(A.page, "A-discord-settings");
+      await section().locator("div", { has: A.page.getByLabel("Name for ben & co") }).getByRole("button", { name: "Remove" }).last().click();
+      await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
+      await row("Annie (Discord)").waitFor();
+    });
+    await check("A: with Discord's window closed no old unread number stays; switched off, all its rows go", async () => {
+      await web.close();
+      await row("Discord").first().locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
+      await section().getByLabel("Show Discord in the buddy list").uncheck();
+      await row("Discord").first().waitFor({ state: "detached", timeout: 20000 });
+      await A.page.locator(".modal-dialog:visible .modal-close").first().click();
+    });
+  } finally { site.close(); await A.browser.close().catch(() => {}); }
+}
+
 // The buddy list and a chat window for a server that is NOT the one on screen in the
 // main window. Run after `ubuntu` twice: once for "Ubuntu Server", then for a second
 // server named UBU_NAME (both A and B are members of both).
@@ -3860,6 +3950,7 @@ try {
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();
   else if (scenario === "connectors") await connectors();
+  else if (scenario === "web-chat") await webChat();
   else if (scenario === "chat-other") await chatOther();
   else if (scenario === "dm") await dm();
   else if (scenario === "edit") await edit();

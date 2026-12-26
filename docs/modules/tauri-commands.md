@@ -2108,6 +2108,23 @@ refused.
 
 ---
 
+### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
+
+**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, people: [{id, name}], unread}` under the
+`web_chats` settings key (`unread` is live, not saved), its switch, and changing or removing a person. Every change emits
+`web-chats:changed` to the main window.
+**invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `renameWebPerson()`, `removeWebPerson()`.
+
+---
+
+### `open_web_chat(id) -> Result<(), String>`
+
+**What it does:** opens (or brings forward) Discord's website in the window `web-discord`, or with `id` that saved person's
+conversation in `web-discord-<id>`. Refused while Discord is off and for an id that is not in the list.
+**invoke name:** `"open_web_chat"` -> `openWebChat()`.
+
+---
+
 ### `get_notification_prefs() -> Result<Value, String>` / `save_notification_prefs(prefs) -> Result<(), String>`
 
 **What it does:** reads/writes `~/.farder/notifications.json`. Default prefs

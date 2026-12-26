@@ -1000,6 +1000,32 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
   return invoke<void>("chat_open", { serverId, channelId, title });
 }
 
+/** A person from Discord in the buddy list: the number of their conversation and a name. */
+export interface WebPerson { id: string; name: string }
+export interface WebChats { enabled: boolean; people: WebPerson[]; unread: number }
+
+/** Discord's website in a Farder window (see web_chats.rs). */
+export async function getWebChats(): Promise<WebChats> {
+  return invoke<WebChats>("get_web_chats");
+}
+
+export async function setWebChatsEnabled(enabled: boolean): Promise<WebChats> {
+  return invoke<WebChats>("set_web_chats_enabled", { enabled });
+}
+
+export async function renameWebPerson(id: string, name: string): Promise<WebChats> {
+  return invoke<WebChats>("rename_web_person", { id, name });
+}
+
+export async function removeWebPerson(id: string): Promise<WebChats> {
+  return invoke<WebChats>("remove_web_person", { id });
+}
+
+/** Open Discord, or with `id` the window of one saved person. */
+export async function openWebChat(id: string | null): Promise<void> {
+  return invoke<void>("open_web_chat", { id });
+}
+
 export interface NotificationPrefs {
   dmNotifications: "all" | "specific" | "none";
   dmAllowedUsers: string[];

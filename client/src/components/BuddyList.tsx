@@ -51,7 +51,8 @@ export default function BuddyList() {
     const title = en.kind === "person" ? en.label : `#${en.label}`;
     setStatus(`Opening ${title}...`);
     window.setTimeout(() => setStatus(null), 2500);
-    api.chatOpen(en.server_id, en.channel_id, title).catch((e) => { setStatus(null); setError(`Could not open the chat window: ${e}`); });
+    const opening = en.web ? api.openWebChat(en.web.person) : api.chatOpen(en.server_id, en.channel_id, title);
+    opening.catch((e) => { setStatus(null); setError(`Could not open the chat window: ${e}`); });
   }
 
   const people = (entries ?? []).filter((e) => e.kind === "person");
@@ -78,7 +79,7 @@ export default function BuddyList() {
         )}
         {people.length > 0 && <div className="channel-category">PEOPLE ({people.length})</div>}
         {people.map((p) => (
-          <BuddyRow key={`${p.server_id}:${p.channel_id}`} entry={p} onOpen={open} />
+          <BuddyRow key={`${p.server_id}:${p.web?.person ?? p.channel_id}`} entry={p} onOpen={open} />
         ))}
         {servers.map((name) => (
           <div key={name}>
@@ -102,7 +103,7 @@ function BuddyRow({ entry, onOpen }: { entry: BuddyEntry; onOpen: (e: BuddyEntry
       className={`channel-item${person ? " dm-item" : ""}${entry.unread > 0 ? " unread" : ""}`}
       role="button"
       tabIndex={0}
-      title="Click to open a chat window"
+      title={entry.web ? "Click to open it on Discord's website, in a window of its own" : "Click to open a chat window"}
       onClick={() => onOpen(entry)}
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(entry); } }}
     >
