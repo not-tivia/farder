@@ -1,5 +1,7 @@
 # Discord in a Farder window
 
+Another service (Messenger, Snapchat, ...)? Read `adding-a-chat-service.md` first.
+
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
 website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
 a row of their own (up to 1000), which opens their conversation in a window of its own (so opening somebody never ends a call in another window).
