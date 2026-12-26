@@ -41,11 +41,19 @@ export default function WebChatSettings() {
                     </button>
                     <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.show_all} onChange={(e) => void run(api.setWebChatsShowAll(e.target.checked))} />
-                        <span>Show everybody, not only people with something new</span>
+                        <span>Show everybody</span>
                     </label>
                     <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        Off, somebody leaves the buddy list once you have read them. The search at the top of the buddy list finds everybody.
+                        Off, the buddy list has people with something new and your most recent ones. Its search finds everybody.
                     </div>
+                    {!w.show_all && (
+                        <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
+                            <span>Most recent people to show:</span>
+                            <select className="connect-input" style={{ width: "auto" }} value={w.recent} onChange={(e) => void run(api.setWebChatsRecent(Number(e.target.value)))}>
+                                {[...new Set([0, 1, 3, 5, 10, 15, 20, w.recent])].sort((a, b) => a - b).map((n) => <option key={n} value={n}>{n === 0 ? "None" : n}</option>)}
+                            </select>
+                        </label>
+                    )}
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(e.target.checked))} />
                         <span>Look at Discord's page for who wrote and who you chat with (works on Do Not Disturb too)</span>

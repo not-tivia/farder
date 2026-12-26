@@ -124,7 +124,7 @@ export const WEB_CHATS_EVENT = "web-chats:changed";
 
 /** Discord and the people saved from it (web_chats.rs), as rows. Only Discord's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { enabled: boolean; show_all: boolean; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
+export function webEntries(w: { enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: "web:discord", channel_id: n, label, kind: "person", server_name: "Discord", unread, encrypted: false, web: { person },
@@ -134,7 +134,7 @@ export function webEntries(w: { enabled: boolean; show_all: boolean; people: { i
     // Wrote just now, but their conversation was never opened here: a row until it is.
     ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
     // As Rust keeps them: the newest conversation first.
-    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && !p.always && !w.news.includes(p.id) })),
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
   ];
 }
 

@@ -18,7 +18,7 @@ officially support showing its site inside another app; the settings say so.
 
 ## Who is in the list
 
-By default a person is in the buddy list only while they have something new (`hidden` in `webEntries`). "Show everybody" and, per person, "Always" change
+By default a person is in the buddy list while they have something new or are among the 5 newest conversations (`recent`, 0 to 50; `hidden` in `webEntries`). "Show everybody" and, per person, "Always" change
 that. The search at the top of the buddy list (`findEntries`; Farder's people and channels too) finds everybody; accents and fancy letters do not matter, Enter opens the first.
 Friends without a conversation on Discord are not known to Farder.
 
