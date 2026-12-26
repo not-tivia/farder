@@ -834,7 +834,7 @@ async function webChat() {
   });
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
-    "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click ? ["-Click"] : [])], { encoding: "utf8" }).trim();
+    "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : [])], { encoding: "utf8" }).trim();
   const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
   const A = await attach(PORT_A, "A");
   try {
@@ -842,10 +842,12 @@ async function webChat() {
     const section = () => A.page.locator(".connect-section", { hasText: "Opens Discord's own website" });
     let list, web;
     const row = (t) => list.locator(".channel-item", { hasText: t });
+    // The box follows the saved setting, a moment after the click.
+    const flip = async (on) => { const b = section().getByLabel("Show Discord in the buddy list"); await until(() => b.isEnabled(), "settings read"); await b.click(); await until(async () => (await b.isChecked()) === on, "the switch is " + on); };
     if (!(await check("A: Discord, switched on in the settings, is a row in the buddy list", async () => {
       await A.page.getByRole("button", { name: "Your settings" }).click();
       await A.page.locator(".settings-nav-item", { hasText: "Buddy list" }).click();
-      await section().getByLabel("Show Discord in the buddy list").check();
+      await flip(true);
       await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
       list = await pageMatching(A, /[?&]buddy=1/);
       await row("Discord").first().waitFor({ timeout: 20000 });
@@ -890,7 +892,9 @@ async function webChat() {
       if (!web.url().endsWith(BEN)) throw new Error("Discord's window moved to " + web.url());
       await row("ann (Discord)").click(); await new Promise((r) => setTimeout(r, 1500));
       const n = A.ctx.pages().filter((p) => p.url().endsWith(ANN)).length; if (n !== 1) throw new Error(n + " windows for ann");
-      await ann.close();
+      // The window behind a page closes only the way a person closes it: page.close() leaves an empty window.
+      menu("(3) Discord | @ann", "close");
+      await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
     });
     await check("A: a person can be renamed and removed in the settings; the list follows", async () => {
       const name = section().getByLabel("Name for ann"); await name.fill("Annie"); await name.press("Enter");
@@ -901,9 +905,9 @@ async function webChat() {
       await row("Annie (Discord)").waitFor();
     });
     await check("A: with Discord's window closed no old unread number stays; switched off, all its rows go", async () => {
-      await web.close();
+      if (menu("(3) Discord | @ben", "close") !== "closed") throw new Error("no window to close");
       await row("Discord").first().locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
-      await section().getByLabel("Show Discord in the buddy list").uncheck();
+      await flip(false);
       await row("Discord").first().waitFor({ state: "detached", timeout: 20000 });
       await A.page.locator(".modal-dialog:visible .modal-close").first().click();
     });

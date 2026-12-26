@@ -22,11 +22,11 @@ export default function WebChatSettings() {
     }
 
     return (
-        <div className="connect-section">
+        <div className="connect-section" style={{ marginTop: 18 }}>
             <div className="connect-section-title">Discord</div>
             <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
-                Opens Discord's own website in a Farder window. You sign in there, and Farder never sees your password or
-                messages. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
+                Opens Discord's own website in a Farder window. You sign in there. Farder reads only that window's title and
+                address, never your password or messages. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
                 support showing its site inside another app.
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
