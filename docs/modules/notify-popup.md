@@ -24,7 +24,8 @@ keeps it in memory only, and makes no network request.
    A card may carry `media_url`: a muted, looping preview of a direct video/image
    link, fetched through the relay-proxied path. The client sets it ONLY for a
    sender on the person's Autoplay list with pop-up previews on (`lib/autoplay.ts`).
-4. Clicking a card calls `notify_activate`, which focuses the `main` window.
+4. Clicking a card calls `notify_activate`, which focuses the `main` window. A card with `web` (a message on Discord's website, `web-chats.md`)
+   calls `open_web_chat` instead.
 
 ## Replying from the pop-up
 
