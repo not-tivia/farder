@@ -2108,12 +2108,12 @@ refused.
 
 ---
 
-### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `set_web_chats_read(on)` / `set_web_chats_show_all(on)` / `set_web_chats_recent(count)` / `set_web_person_always(id, on)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
+### `get_web_chats() -> WebChats` / `set_web_chats_enabled(enabled)` / `set_web_chats_read(on)` / `set_web_chats_show_all(on)` / `set_web_chats_recent(count)` / `set_web_chats_small(on)` / `set_web_person_always(id, on)` / `rename_web_person(id, name)` / `remove_web_person(id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, read, show_all, recent, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
-`web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switches (`read`: also look at the page for who wrote; `show_all`: everybody, not only the `recent` newest and people with news; `always`: this one stays), and changing or removing a person. Every change emits
+**What they do:** Discord in the buddy list (`web-chats.md`): the saved state `{enabled, read, show_all, recent, small, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
+`web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switches (`read`: also look at the page for who wrote; `show_all`: everybody, not only the `recent` newest and people with news; `always`: this one stays; `small`: people open as a small chat window), and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
-**invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `setWebChatsRead()`, `setWebChatsShowAll()`, `setWebChatsRecent()`, `setWebPersonAlways()`, `renameWebPerson()`, `removeWebPerson()`.
+**invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `setWebChatsRead()`, `setWebChatsShowAll()`, `setWebChatsRecent()`, `setWebChatsSmall()`, `setWebPersonAlways()`, `renameWebPerson()`, `removeWebPerson()`.
 
 ---
 

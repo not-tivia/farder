@@ -7,13 +7,13 @@ Names can be changed and people removed in the settings, or with **Remove ... fr
 stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
 
-**Files:** `client/src-tauri/src/web_chats.rs` (windows, menu, list, 5 commands), `components/settings/WebChatSettings.tsx`,
+**Files:** `client/src-tauri/src/web_chats.rs` (windows, menu, list, its commands), `web_read.js` / `web_sweep.js` / `web_small.js` (all that depends on how Discord builds its page),, `components/settings/WebChatSettings.tsx`,
 `webEntries` in `client/src/lib/buddy.ts`, `useSmallWindows.ts` (puts the rows in the list).
 
 ## Why this way
 
 Discord's Social SDK terms forbid using it in a product that could compete with Discord, and automating a user account or
-reading the page with software is against its terms too. So Farder shows the unchanged website and does nothing in it. Discord does not
+reading the page with software is against its terms too. So unless the person switches on one of the two things below, Farder shows the unchanged website and does nothing in it. Discord does not
 officially support showing its site inside another app; the settings say so.
 
 ## Who is in the list
@@ -54,6 +54,17 @@ Once per start, while the window is out of sight, `web_sweep.js` scrolls that li
 stay off by default. The scripts only look, and scroll once: they click, send and change nothing, read no messages, tokens or storage, and the answer is
 checked (`read_answer`). It depends on Discord's page (`data-list-item-id`, `href`, `aria-label`): if the names stop coming, look there first.
 
+## Small chat window (`small`, off by default)
+
+With this switch on, a person opens as an AIM-like window: only their conversation, in the colours of Farder's theme (`look_of`: plain colours and
+fonts only), titled with their name. It is Discord's own window, the one that is always there, so it costs no second copy of the site;
+one chat at a time, and going to another person does not load the page again. **Show full Discord** / **Small chat** in its menu goes back and forth. `web_small.js` puts the
+server list, the message list and the bars out of sight with a style sheet (they stay in the page: `web_read.js` needs them) and changes the address the way the page's own links do.
+Farder types and sends nothing: that is Discord's own box. Closed, the window goes to the friends page, so that Discord does not take that person's next message for read.
+The whole site comes up when the page is not built as expected (within 10 s) or goes to something else by itself.
+
+**This is against Discord's rules** too (changing its client); the settings say so, and it must stay off by default.
+
 ## Why not the whole friend list
 
 Discord gives it to no other app without its approval, and taking it from the page or with the user's login is against its terms. So
@@ -64,7 +75,7 @@ a row comes from what Farder may see: the address and title of a conversation th
 
 - The windows are labelled `web-discord` / `web-discord-<id>`: no capability names them, and Tauri refuses all commands, Farder's own
   too, to a page that is not Farder's. **Never add `web-*` to `capabilities/default.json` or give a capability a `remote` address.**
-- Farder runs no script in the page, except the look above when that switch is on. It reads the address (is this a direct conversation, and its number) and the window title (the
+- Farder runs no script in the page, except the look and the small chat above when their switches are on. It reads the address (is this a direct conversation, and its number) and the window title (the
   name, the unread number), and is handed the notifications the page raises (title and text), nothing else. It saves the number and the name, per Farder account, in the settings.
 - Only `https://discord.com` and its subdomains open inside. Other addresses, and links meant for a new window, go to the normal browser.
 - Own cookie folder: `<Farder's data folder of the account>/web-discord`. Another Farder account has another login.
@@ -80,6 +91,6 @@ a row comes from what Farder may see: the address and title of a conversation th
 ## Tested
 
 `cargo test --lib web_chats` (addresses, titles, the saved list) and the self-test's `web-chat` scenario, with a stand-in page on
-the PC (`FARDER_TEST_WEB_CHAT`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row),
+the PC (`FARDER_TEST_WEB_CHAT`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row), the small chat,
 and nine tries of the page to reach Farder, all refused. The self-test's apps keep all web data in one folder, so the separate cookie folder
 is not covered by it.

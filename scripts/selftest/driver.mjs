@@ -830,16 +830,22 @@ async function webChat() {
   const site = http.createServer((req, res) => {
     const id = (req.url.match(/^\/channels\/@me\/(\d+)$/) || [])[1];
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
-    res.end(`<title>(${unread}) Discord | ${id ? "@" + ({ ...names, "1586241689083974222": "eve (the, best)" }[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>
-      <nav><div role="treeitem" data-list-item-id="guildsnav___home"><span class="hiddenVisually_x">Direct Messages</span></div><p id="rail"></p>
+    res.end(`<title>(${unread}) Discord | ${id ? "@" + ({ ...names, "1586241689083974222": "eve (the, best)" }[id] || "?").replace("&", "&amp;") : "Friends"}</title><style>body { margin: 0 } .base_x { display: flex; flex-direction: column; height: 700px } .bar_x { height: 32px } .content_x { display: flex; flex: 1 } .sidebar_x { width: 375px } .page_x { flex: 1 }</style>
+      <div class="base_x"><div class="bar_x">bar</div><div class="content_x"><div class="sidebar_x"><nav><div role="treeitem" data-list-item-id="guildsnav___home"><span class="hiddenVisually_x">Direct Messages</span></div><p id="rail"></p>
       <div data-dnd-name="My server"><div role="treeitem" data-list-item-id="guildsnav___1586241689083975555" aria-setsize="1"><span class="hiddenVisually_x">2 mentions, My server</span></div></div></nav>
-      <div id="pane" style="height:150px;overflow-y:auto"><ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul><p style="height:900px"></p></div>
-      <script>{ let done = 0; document.querySelector("#pane").addEventListener("scroll", (e) => { // draws only what is scrolled to, as Discord does
+      <div id="pane" style="height:150px;overflow-y:auto"><ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul><p style="height:900px"></p></div></div>
+      <div class="page_x"><div class="chat_x"><div class="subtitleContainer_x"><h1 id="where">${id || "friends"}</h1></div><div id="talk"></div></div></div></div></div>
+      <script>{ const draw = () => { // the conversation, built the way Discord's is
+          const id = (location.pathname.match(/@me\/(\d+)$/) || [])[1]; document.querySelector("#where").textContent = id || "friends";
+          document.querySelector("#talk").innerHTML = id && !window.changed ? '<main class="chatContent_x"><ol data-list-id="chat-messages"><li><div class="message_x"><div class="contents_x"><img class="avatar_x" width="40" height="40"><h3 class="header_x"><span class="username_x">them</span><span class="timestamp_x">12:00</span></h3><div id="message-content-1">hello there</div></div></div></li></ol><form><div class="channelTextArea_x"><div role="textbox" contenteditable="true">write</div></div></form></main>' : "";
+          return id; };
+        draw(); addEventListener("popstate", () => { const id = draw(); setTimeout(() => { document.title = "(3) Discord | " + (id ? "@" + (${JSON.stringify({ ...names, "1586241689083974222": "eve (the, best)" })}[id] || "?") : "Friends"); }, 300); }); }
+      { let done = 0; document.querySelector("#pane").addEventListener("scroll", (e) => { // draws only what is scrolled to, as Discord does
         if (e.target.scrollTop > 500 && !done++) document.querySelector("#dms").insertAdjacentHTML("beforeend", '<li aria-posinset="90"><a href="/channels/@me/1586241689083970090" aria-label="\u{1D50F}\u{1D526}\u{1D529}\u{1D536} deep down (direct message), Offline">x</a></li>'); }); }</script>`);
   });
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
-  const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
-    "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : [])], { encoding: "utf8" }).trim();
+  const menu = (title, click, item = 0) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
+    "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : []), "-Item", String(item)], { encoding: "utf8" }).trim();
   const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
   const A = await attach(PORT_A, "A");
   try {
@@ -1037,6 +1043,46 @@ async function webChat() {
       if ((await find.inputValue()) !== "") throw new Error("the search is not cleared");
       await row("eve").waitFor({ state: "detached", timeout: 10000 });
       if (await web.evaluate(() => document.querySelector("#pane").scrollTop) !== 0) throw new Error("the list was not put back to the top");
+    });
+    await check("A: a small chat is off by default; on, a click turns Discord's one window into it, without loading the page again", async () => {
+      for (const p of A.ctx.pages().filter((p) => p.url().endsWith("4222") && p !== web)) { menu("(3) Discord | @eve", "close"); await until(() => !A.ctx.pages().includes(p), "eve's window closed"); }
+      const b = section().getByLabel("Open people in a small chat window"); if (await b.isChecked()) throw new Error("it is on already");
+      await b.click(); await until(() => b.isChecked(), "small chats on");
+      const windows = A.ctx.pages().length; await web.evaluate(() => { window.same = 1; });
+      await row("Annie (Discord)").click();
+      await until(() => /^on: Show full Discord/.test(menu("Annie", false, 2)), "a window named Annie, with the way back");
+      const s = await web.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); return { same: window.same, id: location.pathname, main: r("main").width, page: innerWidth, side: r(".sidebar_x").right,
+        bar: r(".bar_x").height, face: r("main img").width, box: r("main [role=textbox]").width, people: document.querySelectorAll("#dms a").length }; });
+      if (s.same !== 1 || !s.id.endsWith(ANN) || A.ctx.pages().length !== windows) throw new Error("loaded again: " + JSON.stringify(s));
+      if (s.page > 700 || s.main < s.page - 24 || s.side > 0 || s.bar || s.face || s.box < 80 || !s.people) throw new Error(JSON.stringify(s));
+      await shot(web, "A-discord-small");
+      await web.evaluate(() => { document.querySelector('#dms a[href$="4222"]').setAttribute("aria-label", "unread, eve (the, best) (direct message), Idle"); });
+      await row("eve (the, best) (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 });
+      await row("eve (the, best) (Discord)").click();
+      await until(() => /^on: Show full/.test(menu("eve (the, best)", false, 2)), "the same window is eve's now"); if (!web.url().endsWith("4222") || A.ctx.pages().length !== windows) throw new Error("another window");
+      await web.evaluate(() => { document.querySelector('#dms a[href$="4222"]').setAttribute("aria-label", "eve (the, best) (direct message), Idle"); });
+    });
+    await check("A: from the small chat to the whole of Discord and back; closed, it is not left at that person's chat", async () => {
+      const side = () => web.evaluate(() => [document.documentElement.hasAttribute("data-farder-small"), Math.round(document.querySelector(".sidebar_x").getBoundingClientRect().left), innerWidth > 800].join());
+      menu("eve (the, best)", true, 2); await until(() => /^on: Small chat/.test(menu("(3) Discord | @eve", false, 2)), "the whole site, by its own title");
+      await until(async () => (await side()) === "false,0,true", "the list is back");
+      menu("(3) Discord | @eve", true, 2); await until(() => /^on: Show full/.test(menu("eve (the, best)", false, 2)), "small again");
+      // The page goes elsewhere by itself: the window does not keep eve's name.
+      await new Promise((r) => setTimeout(r, 500));
+      await web.evaluate((id) => { history.pushState({}, "", "/channels/" + id + "/" + id); document.title = "(3) Discord | #general"; }, BEN);
+      await until(() => /^off: Small chat/.test(menu("(3) Discord | #general", false, 2)), "the whole site for a server");
+      await row("Annie (Discord)").click(); await until(() => /^on: Show full/.test(menu("Annie", false, 2)), "Annie again");
+      menu("Annie", "close"); await until(() => /channels\/@me$/.test(web.url()), "back at the friends page");
+      if (menu("Annie") !== "NO WINDOW" || (await side()).startsWith("true")) throw new Error("not closed or still small");
+    });
+    await check("A: Discord changed its page: the whole site opens instead of a broken small chat; switched off, windows as before", async () => {
+      await web.evaluate(() => { window.changed = 1; });
+      await row("Annie (Discord)").click(); await until(() => /^on: Small chat/.test(menu("(3) Discord | @ann", false, 2)), "the whole site", 30000);
+      if (await web.evaluate(() => document.documentElement.hasAttribute("data-farder-small"))) throw new Error("still the small look");
+      await web.evaluate(() => { window.changed = 0; });
+      const b = section().getByLabel("Open people in a small chat window"); await b.click(); await until(async () => !(await b.isChecked()), "off");
+      await until(() => /^off: Small chat/.test(menu("(3) Discord | @ann", false, 2)), "the menu does not offer it");
+      menu("(3) Discord | @ann", "close");
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

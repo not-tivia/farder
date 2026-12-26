@@ -55,6 +55,14 @@ export default function WebChatSettings() {
                         </label>
                     )}
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
+                        <input type="checkbox" checked={w.small} onChange={(e) => void run(api.setWebChatsSmall(e.target.checked))} />
+                        <span>Open people in a small chat window</span>
+                    </label>
+                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
+                        Only the conversation, in Farder's colours; one at a time. "Show full Discord" at the top of it brings back the rest. It is
+                        still Discord's page with parts put out of sight, which Discord's rules do not allow either.
+                    </div>
+                    <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(e.target.checked))} />
                         <span>Look at Discord's page for who wrote and who you chat with (works on Do Not Disturb too)</span>
                     </label>
