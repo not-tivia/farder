@@ -15,7 +15,8 @@ ${p}${c("content")} > ${c("sidebar")} { position: fixed !important; left: -3000p
 ${p}${c("base")} > ${c("bar")}, ${p}${c("chat")} > ${c("subtitleContainer")}, ${p}${c("channelBottomBarArea")} ~ ${c("announcer")} { display: none !important; }
 ${p}${c("chat")} :is(aside, ${c("membersWrap")}, ${c("profilePanel")}, ${c("chatGradient")}) { display: none !important; }
 ${p}${c("base")} { display: block !important; }
-${p}${c("base")} > ${c("content")} { position: absolute !important; inset: 0 !important; }
+${p}${c("base")} > ${c("content")} { display: block !important; position: absolute !important; inset: 0 !important; }
+${p}${c("content")} > ${c("page")} { position: absolute !important; inset: 0 !important; }
 ${p}${c("page")}, ${p}${c("chat")}, ${p}${c("chatContent")} { background: ${l.paper} !important; border: 0 !important; border-radius: 0 !important; min-width: 0 !important; }
 ${p}${c("bg")}, ${p}${c("app")} { background: ${l.paper} !important; }
 ${p}[data-list-id="chat-messages"] li ${c("message")} { padding: 1px 8px !important; margin: 0 !important; min-height: 0 !important; background: none !important; }
@@ -24,6 +25,7 @@ ${p}[data-list-id="chat-messages"] ${c("contents")} > ${c("avatar")}, ${p}[data-
 ${p}[data-list-id="chat-messages"] ${c("contents")} { padding: 0 !important; margin: 0 !important; }
 ${p}[data-list-id="chat-messages"] ${c("header")} { display: inline !important; margin: 0 !important; }
 ${p}[data-list-id="chat-messages"] ${c("header")} ${c("username")} { color: ${l.name} !important; font: bold 13px ${l.font} !important; }
+${p}[data-list-id="chat-messages"] ${c("username")} { color: ${l.name} !important; }
 ${p}[data-list-id="chat-messages"] ${c("header")} ${c("username")}::after { content: ": "; }
 ${p}[data-list-id="chat-messages"] ${c("header")} + [id^="message-content-"] { display: inline !important; }
 ${p}[data-list-id="chat-messages"] [id^="message-content-"] { color: ${l.ink} !important; font: 13px/1.35 ${l.font} !important; padding: 0 !important; }
