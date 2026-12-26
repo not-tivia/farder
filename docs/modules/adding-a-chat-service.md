@@ -16,7 +16,7 @@ Discord (done), Messenger (next), Snapchat, Telegram, Signal, Twitter/X direct m
 
 | Service | Way in | Known so far |
 |---|---|---|
-| Messenger | website, `facebook.com/messages` | `messenger.com` closed in April 2026; needs a Facebook account |
+| Messenger | website, `facebook.com/messages` | started: signing in, window, rows, pop-ups (`messenger.rs`). `messenger.com` closed in April 2026; needs a Facebook account. Facebook's terms (3.2.3) forbid reading its pages with software, also when signed in; the account may be suspended or disabled for good (4.2) and no new one made (3.1) |
 | Snapchat | website | an experiment, with a spare account |
 | Telegram | website, or its own library for other apps | to check: the library would need no page reading |
 | Signal | **no website** | cannot use `web_chats`; to check: being a linked device, as its desktop app is |

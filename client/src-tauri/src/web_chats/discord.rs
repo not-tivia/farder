@@ -18,9 +18,9 @@ pub static SERVICE: Service = Service {
     // Its title for a message in a server is `ann (#general, My server)`.
     is_direct: |title| !title.contains("(#"),
     silent: "To see who: click here, then the gear, Notifications, Enable Desktop Notifications.",
-    read_js: include_str!("discord/read.js"),
+    read_js: Some(include_str!("discord/read.js")),
     sweep_js: include_str!("discord/sweep.js"),
-    small_js: include_str!("discord/small.js"),
+    small_js: Some(include_str!("discord/small.js")),
     live: Live::new(),
 };
 

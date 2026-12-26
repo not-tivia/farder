@@ -1002,7 +1002,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 
 /** A person from a chat service (Discord, ...) in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string; always: boolean }
-export interface WebChats { service: string; service_name: string; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
+export interface WebChats { service: string; service_name: string; can_read: boolean; can_small: boolean; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
 /** The websites of chat services in Farder windows, one entry each (see web_chats/mod.rs). `service` below is the entry's. */
 export async function getWebChats(): Promise<WebChats[]> {

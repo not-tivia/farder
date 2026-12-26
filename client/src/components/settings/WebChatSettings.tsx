@@ -10,6 +10,10 @@ const WORDS: Record<string, { official: string; silent: string }> = {
         official: "Discord does not officially support showing its site inside another app.",
         silent: "open Discord, click the gear next to your name, then Notifications, and turn on Enable Desktop Notifications.",
     },
+    messenger: {
+        official: "Messenger needs a Facebook account and lives on facebook.com/messages. Facebook does not officially support showing its site inside another app.",
+        silent: "open Messenger and look in its settings for notifications.",
+    },
 };
 
 /** Chat services in the buddy list: each one's own website in a Farder window, and the people from it. */
@@ -74,6 +78,7 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                             </select>
                         </label>
                     )}
+                    {w.can_small && <>
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.small} onChange={(e) => void run(api.setWebChatsSmall(s, e.target.checked))} />
                         <span>Open people in a small chat window</span>
@@ -82,6 +87,8 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                         Only the conversation, in Farder's colours; one at a time. "Show full {name}" at the top of it brings back the rest. It is
                         still {name}'s page with parts put out of sight, which {name}'s rules do not allow either.
                     </div>
+                    </>}
+                    {w.can_read && <>
                     <label style={{ display: "flex", alignItems: "flex-start", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(s, e.target.checked))} />
                         <span>Look at {name}'s page for who wrote and who you chat with (works on Do Not Disturb too)</span>
@@ -90,6 +97,7 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                         {name}'s rules do not allow this. Your {name} account could be suspended for it. Farder only looks at the names and
                         unread marks in your message list, and scrolls through it once at the start; it sends and clicks nothing.
                     </div>
+                    </>}
                     <div style={{ marginTop: 10 }}>
                         To see who writes to you, {name}'s own switch must be on: {words.silent}
                     </div>

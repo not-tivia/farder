@@ -2110,7 +2110,7 @@ refused.
 
 ### `get_web_chats() -> Vec<WebChats>` / `set_web_chats_enabled(service, enabled)` / `set_web_chats_read(service, on)` / `set_web_chats_show_all(service, on)` / `set_web_chats_recent(service, count)` / `set_web_chats_small(service, on)` / `set_web_person_always(service, id, on)` / `rename_web_person(service, id, name)` / `remove_web_person(service, id) -> Result<WebChats, String>`
 
-**What they do:** Discord in the buddy list (`web-chats.md`): one entry per chat service (`service` is its key, e.g. `discord`): the saved state `{service, service_name, enabled, read, show_all, recent, small, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
+**What they do:** Discord in the buddy list (`web-chats.md`): one entry per chat service (`service` is its key, e.g. `discord`): the saved state `{service, service_name, can_read, can_small, enabled, read, show_all, recent, small, people: [{id, name, discord_name, always}], removed, removed_names, unread, news, waiting}` under the
 `web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switches (`read`: also look at the page for who wrote; `show_all`: everybody, not only the `recent` newest and people with news; `always`: this one stays; `small`: people open as a small chat window), and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `setWebChatsRead()`, `setWebChatsShowAll()`, `setWebChatsRecent()`, `setWebChatsSmall()`, `setWebPersonAlways()`, `renameWebPerson()`, `removeWebPerson()`.

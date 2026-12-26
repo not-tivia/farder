@@ -13,6 +13,7 @@
 //! nobody to notice a message.
 
 mod discord;
+mod messenger;
 
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::AtomicU32;
@@ -20,7 +21,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Url};
 
 /// All services, in the order shown.
-static SERVICES: &[&Service] = &[&discord::SERVICE];
+static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE];
 
 /// What one service has to tell. The functions get only addresses of the service itself (`allowed`).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -49,9 +50,10 @@ struct Service {
     /// Said when the number of unread messages rises without a notification: how to switch them on there.
     silent: &'static str,
     /// Who wrote; the walk through the list; the small chat. What they answer: see Discord's.
-    read_js: &'static str,
+    /// None: not possible with this service (yet), and the settings do not offer it.
+    read_js: Option<&'static str>,
     sweep_js: &'static str,
-    small_js: &'static str,
+    small_js: Option<&'static str>,
     live: Live,
 }
 type S = &'static Service;
@@ -114,6 +116,11 @@ pub struct WebChats {
     pub service: &'static str,
     #[serde(skip_deserializing)]
     pub service_name: &'static str,
+    /// Does Farder know its page well enough for `read` and `small`? Never saved.
+    #[serde(skip_deserializing)]
+    pub can_read: bool,
+    #[serde(skip_deserializing)]
+    pub can_small: bool,
     /// Show the service in the buddy list. Off until the person turns it on.
     pub enabled: bool,
     /// Also look at the page for who wrote. Off until the person turns it on, after a warning.
@@ -159,7 +166,9 @@ fn load(s: S) -> WebChats {
     for p in &mut c.people { if p.their_name.is_empty() { p.their_name = p.name.clone(); } }
     c.news = held(&s.live.news).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
     c.waiting = held(&s.live.waiting).iter().filter(|w| sender(&c.people, &w.name).is_none()).cloned().collect();
-    (c.service, c.service_name) = (s.key, s.name);
+    (c.service, c.service_name, c.can_read, c.can_small) = (s.key, s.name, s.read_js.is_some(), s.small_js.is_some());
+    c.read &= c.can_read;
+    c.small &= c.can_small;
     c.unread = s.live.unread.load(std::sync::atomic::Ordering::Relaxed);
     c
 }
@@ -169,7 +178,7 @@ fn change(s: S, f: impl FnOnce(&mut WebChats) -> Result<(), String>) -> Result<W
     let mut c = load(s);
     f(&mut c)?;
     let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
-    if let Some(o) = v.as_object_mut() { for live in ["service", "service_name", "unread", "news", "waiting"] { o.remove(live); } }
+    if let Some(o) = v.as_object_mut() { for live in ["service", "service_name", "can_read", "can_small", "unread", "news", "waiting"] { o.remove(live); } }
     crate::commands::settings_set(s.settings_key, v)?;
     Ok(c)
 }
@@ -554,7 +563,7 @@ mod window {
     }
 
     async fn look(s: S, w: &WebviewWindow) -> Option<Vec<Line>> {
-        read_answer(s, &ask(s, w, s.read_js.to_string()).await?)
+        read_answer(s, &ask(s, w, s.read_js?.to_string()).await?)
     }
 
     /// Once: down the whole message list and back up, to know the people further down too. Stops when the window is opened.
@@ -633,7 +642,7 @@ mod window {
         let bar = if on { look["paper"].as_str().and_then(is_dark) } else { None };
         let _ = w.set_theme(bar.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
         let args = serde_json::json!({ "on": on, "to": to, "look": look }).to_string();
-        ask(s, w, s.small_js.replace("(ARGS)", &format!("({args})"))).await
+        ask(s, w, s.small_js?.replace("(ARGS)", &format!("({args})"))).await
     }
 
     /// The service's own window as the small chat with this person. If its page is not built the way Farder knows, or nobody
