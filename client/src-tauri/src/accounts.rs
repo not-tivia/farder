@@ -89,7 +89,7 @@ fn new_id(base: &Path, settings: serde_json::Value) -> Result<String, String> {
 
 /// First thing in `run`, before anything reads a file or opens a window.
 pub fn begin() {
-    if std::env::var_os(TAKEOVER).is_some() {
+    if let Some(old) = std::env::var_os(TAKEOVER) {
         std::env::remove_var(TAKEOVER);
         // The old copy holds the other end of our stdin, and never writes to it: it closes when that process is gone.
         let (tx, rx) = std::sync::mpsc::channel();
@@ -98,6 +98,10 @@ pub fn begin() {
             let _ = tx.send(());
         });
         let _ = rx.recv_timeout(Duration::from_secs(20));
+        #[cfg(windows)]
+        if let Some(pid) = old.to_str().and_then(|s| s.parse().ok()) { wait_for_browser_of(pid); }
+        #[cfg(not(windows))]
+        let _ = old;
     }
     let _ = WEBVIEW_WAS.set(std::env::var_os(WEBVIEW_DATA));
     let base = crate::commands::shared_data_dir();
@@ -107,6 +111,33 @@ pub fn begin() {
         if let Some(d) = dir_of(&base, &id) { std::env::set_var(WEBVIEW_DATA, d.join("webview")); }
     }
     let _ = SELECTED.set(id);
+}
+
+/// The browser (WebView2) of a copy that ended takes up to a second to end too. Until then it holds its folder, and a
+/// new one started on the same folder ("log out" opens the same account again) can come up without a window.
+#[cfg(windows)]
+fn wait_for_browser_of(pid: u32) {
+    let end = std::time::Instant::now() + Duration::from_secs(10);
+    while browser_of(pid) && std::time::Instant::now() < end { std::thread::sleep(Duration::from_millis(50)); }
+}
+
+#[cfg(windows)]
+fn browser_of(pid: u32) -> bool {
+    use windows::Win32::Foundation::CloseHandle;
+    use windows::Win32::System::Diagnostics::ToolHelp::*;
+    unsafe {
+        let Ok(all) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return false };
+        let mut p = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut found = false;
+        let mut more = Process32FirstW(all, &mut p).is_ok();
+        while more && !found {
+            let n = p.szExeFile.iter().position(|c| *c == 0).unwrap_or(p.szExeFile.len());
+            found = p.th32ParentProcessID == pid && String::from_utf16_lossy(&p.szExeFile[..n]).eq_ignore_ascii_case("msedgewebview2.exe");
+            more = Process32NextW(all, &mut p).is_ok();
+        }
+        let _ = CloseHandle(all);
+        found
+    }
 }
 
 /// The open account's folder. `base` when `begin` never ran (unit tests).
@@ -185,7 +216,7 @@ fn take_over(_app: &AppHandle) -> Result<(), String> {
 fn take_over(app: &AppHandle) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);
-    cmd.stdin(std::process::Stdio::piped()).env(TAKEOVER, "1");
+    cmd.stdin(std::process::Stdio::piped()).env(TAKEOVER, std::process::id().to_string());
     match WEBVIEW_WAS.get().cloned().flatten() {
         Some(v) => cmd.env(WEBVIEW_DATA, v),
         None => cmd.env_remove(WEBVIEW_DATA),
