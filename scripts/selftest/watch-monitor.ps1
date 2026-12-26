@@ -37,8 +37,10 @@ public static class FarderWatch {
     EnumWindows((h, _) => {
       uint p; GetWindowThreadProcessId(h, out p);
       R w; if (Array.IndexOf(pids, p) < 0 || !IsWindowVisible(h) || IsIconic(h) || !GetWindowRect(h, out w) || w.r - w.l < 2 || w.b - w.t < 2) return true;
-      // The window framework's own helper: created see-through and click-through at 0,0, nobody can see it.
-      var c = new StringBuilder(200); GetClassName(h, c, 200); if (c.ToString() == "Tao Thread Event Target") return true;
+      // Two helpers without a picture, see-through and click-through at 0,0: the window framework's own, and the one of the
+      // "only one Farder" lock (tauri-plugin-single-instance; the self-test's A has the lock). Nobody can see them.
+      var c = new StringBuilder(200); GetClassName(h, c, 200); string cn = c.ToString();
+      if (cn == "Tao Thread Event Target" || cn == "com.farder.app-sic") return true;
       var s = new StringBuilder(200); GetWindowText(h, s, 200);
       string at = "|" + s + "|" + w.l + "," + w.t + " " + (w.r - w.l) + "x" + (w.b - w.t);
       o.Add("SEEN" + at);
