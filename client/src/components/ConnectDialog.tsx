@@ -1,4 +1,5 @@
 import AccountPicker from "./AccountPicker";
+import SettingsModal from "./settings/SettingsModal";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
@@ -25,6 +26,7 @@ export default function ConnectDialog() {
   const [pubKey, setPubKey] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
 
   // Create server state
   const [serverName, setServerName] = useState("");
@@ -249,10 +251,15 @@ export default function ConnectDialog() {
               <button className="connect-link" onClick={handleChangeName}>
                 Change display name
               </button>
+              {/* The buddy list and its chat services work without any server. */}
+              <button className="connect-link" onClick={() => setShowSettings(true)}>
+                Your settings and chat services
+              </button>
             </div>
             <AccountPicker canAdd />
           </div>
         </div>
+        {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       </div>
     );
   }
