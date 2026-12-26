@@ -976,7 +976,7 @@ async function webChat() {
       const name = section().getByLabel("Name for ann"); await name.fill("Annie"); await name.press("Enter");
       await row("Annie (Discord)").waitFor({ timeout: 20000 });
       await shot(A.page, "A-discord-settings");
-      await section().locator("div", { has: A.page.getByLabel("Name for ben & co") }).getByRole("button", { name: "Remove" }).last().click();
+      await section().locator('input[aria-label="Name for ben & co"] ~ button').click();
       await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
       await row("Annie (Discord)").waitFor();
     });
