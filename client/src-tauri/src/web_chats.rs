@@ -197,9 +197,16 @@ fn look_of(css: &str) -> serde_json::Value {
             .unwrap_or(or).to_string()
     };
     serde_json::json!({
-        "paper": var("white", "#ffffff"), "ink": var("text-normal", "#111111"), "name": var("blue", "#0058e6"), "frame": var("window-bg", "#ece9d8"),
+        "paper": var("window-bg", "#ece9d8"), "ink": var("text-normal", "#111111"), "name": var("blue", "#0058e6"), "frame": var("panel-bg", "#f1efe2"), "box": var("window-bg", "#ece9d8"),
         "line": var("input-border", "#7f9db9"), "hover": var("panel-bg", "#f1efe2"), "font": var("font", "Tahoma, sans-serif"),
     })
+}
+
+/// Is this `#rrggbb` a dark colour? The bar and menu of the small chat window follow it.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn is_dark(colour: &str) -> Option<bool> {
+    let n = u32::from_str_radix(colour.strip_prefix('#').filter(|h| h.len() == 6)?, 16).ok()?;
+    Some(299 * (n >> 16) + 587 * (n >> 8 & 255) + 114 * (n & 255) < 128_000)
 }
 
 /// Whose conversation a notification is about: the one saved person of exactly this name. Two of the same name: nobody.
@@ -527,6 +534,8 @@ mod window {
     /// `web_small.js`: the small look on or off, and `to` a conversation without loading the page again (a call goes on).
     async fn shape(w: &WebviewWindow, on: bool, to: Option<&str>) -> Option<String> {
         let look = look_of(&crate::themes::get_active_theme().map(|t| t.css).unwrap_or_default());
+        let bar = if on { look["paper"].as_str().and_then(is_dark) } else { None };
+        let _ = w.set_theme(bar.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
         let args = serde_json::json!({ "on": on, "to": to, "look": look }).to_string();
         ask(w, include_str!("web_small.js").replace("(ARGS)", &format!("({args})"))).await
     }
@@ -1110,10 +1119,11 @@ mod tests {
 
     #[test]
     fn a_theme_gives_colours_and_nothing_else() {
-        let l = look_of(":root { --xp-white: #1a2942; --xp-font: \"Segoe UI\", Arial; --xp-blue: red} body{x:url(http://e.example)}; --xp-window-bg: url(http://e.example); --xp-border:1; }");
-        assert_eq!((l["paper"].as_str(), l["font"].as_str(), l["name"].as_str()), (Some("#1a2942"), Some("\"Segoe UI\", Arial"), Some("red")));
-        assert_eq!(l["frame"], "#ece9d8", "an address is not a colour");
+        let l = look_of(":root { --xp-input-border: #1a2942; --xp-font: \"Segoe UI\", Arial; --xp-blue: red} body{x:url(http://e.example)}; --xp-window-bg: url(http://e.example); --xp-border:1; }");
+        assert_eq!((l["line"].as_str(), l["font"].as_str(), l["name"].as_str()), (Some("#1a2942"), Some("\"Segoe UI\", Arial"), Some("red")));
+        assert_eq!(l["paper"], "#ece9d8", "an address is not a colour");
         assert_eq!(look_of("")["ink"], "#111111");
+        assert_eq!((is_dark("#2e1a45"), is_dark("#ECE9D8"), is_dark("red")), (Some(true), Some(false), None));
     }
 
     #[test]
