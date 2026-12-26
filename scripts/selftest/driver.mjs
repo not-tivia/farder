@@ -833,7 +833,7 @@ async function webChat() {
     res.end(`<title>(${unread}) Discord | ${id ? "@" + (names[id] || "?").replace("&", "&amp;") : "Friends"}</title><h1 id="where">${id || "friends"}</h1>
       <nav><div role="treeitem" data-list-item-id="guildsnav___home"><span class="hiddenVisually_x">Direct Messages</span></div><p id="rail"></p>
       <div data-dnd-name="My server"><div role="treeitem" data-list-item-id="guildsnav___1586241689083975555" aria-setsize="1"><span class="hiddenVisually_x">2 mentions, My server</span></div></div></nav>
-      <ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n]) => `<li><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul>`);
+      <ul id="dms">${Object.entries({ ...names, "1586241689083974222": "eve (the, best)" }).map(([i, n], k) => `<li aria-posinset="${k + 6}"><a href="/channels/@me/${i}" aria-label="${n.replace("&", "&amp;")} (direct message), Offline">x</a></li>`).join("")}</ul>`);
   });
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
@@ -1002,6 +1002,14 @@ async function webChat() {
         a.closest("ul").insertAdjacentHTML("beforeend", '<li><a href="/channels/@me/1586241689083976666" aria-label="bape (direct message), Online">x</a></li>'); });
       await row("bape (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 15000 });
       await row("eve (the, best) (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 5000 });
+    });
+    await check("A: the rows stand in Discord's order, newest first, and stay so once a message is read", async () => {
+      const order = async () => (await list.locator(".channel-item", { hasText: "(Discord)" }).allInnerTexts()).map((t) => t.split("\n").find((x) => x.includes("(Discord)")).replace(" (Discord)", "")).filter((n) => /^(eve|bape|Annie)/.test(n)).join(" > ");
+      const put = (ids) => web.evaluate((ids) => { const ul = document.querySelector("#dms"); ids.forEach((id, k) => { const li = ul.querySelector(`a[href$="${id}"]`).closest("li"); li.setAttribute("aria-posinset", k + 6); ul.append(li); }); }, ids);
+      const EVE = "1586241689083974222", BAPE = "1586241689083976666";
+      await put([BAPE, EVE, ANN, BEN]); await until(async () => (await order()) === "bape > eve (the, best) > Annie", "bape first");
+      await put([ANN, BAPE, EVE, BEN]); await until(async () => (await order()) === "Annie > bape > eve (the, best)", "ann first");
+      await new Promise((r) => setTimeout(r, 4000)); const o = await order(); if (o !== "Annie > bape > eve (the, best)") throw new Error(o);
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

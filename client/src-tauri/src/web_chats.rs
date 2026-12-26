@@ -39,6 +39,7 @@ pub struct WebChats {
     pub enabled: bool,
     /// Also look at the page for who wrote. Off until the person turns it on, after a warning.
     pub read: bool,
+    /// In the order shown: who wrote or was written to last comes first, as far as Farder knows.
     pub people: Vec<WebPerson>,
     /// Ids of people taken out of the list. Opening their chat does not add them again; the window's menu does.
     pub removed: Vec<String>,
@@ -229,16 +230,47 @@ pub fn set_web_chats_read(app: AppHandle, on: bool) -> Result<WebChats, String> 
 
 /// What `web_read.js` answered: id, name and unread number of each conversation. The page is a stranger, so everything is checked.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn read_answer(json: &str) -> Option<Vec<(String, String, u32)>> {
-    let all: Vec<(String, String, u32)> = serde_json::from_str(json).ok()?;
-    Some(all.into_iter().take(200).map(|(id, name, n)| (id, clean_name(&name), n.min(999))).filter(|(id, name, _)| is_id(id) && !name.is_empty()).collect())
+fn read_answer(json: &str) -> Option<Vec<Line>> {
+    let all: Vec<(String, String, u32, u32)> = serde_json::from_str(json).ok()?;
+    Some(all.into_iter().take(200).map(|(id, name, n, place)| Line { id, name: clean_name(&name), unread: n.min(999), place })
+        .filter(|l| is_id(&l.id) && !l.name.is_empty()).collect())
+}
+
+/// One conversation on Discord's page.
+#[derive(Clone, Debug, PartialEq)]
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+struct Line {
+    id: String,
+    name: String,
+    unread: u32,
+    /// Its place in the message list, counted from the top; 0 when it only stands above the servers.
+    place: u32,
+}
+
+/// These to the front, in this order; the others keep theirs. Says whether anything moved.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn to_front(people: &mut [WebPerson], ids: &[String]) -> bool {
+    let before: Vec<String> = people.iter().map(|p| p.id.clone()).collect();
+    people.sort_by_key(|p| ids.iter().position(|i| *i == p.id).unwrap_or(usize::MAX));
+    people.iter().zip(&before).any(|(p, b)| p.id != *b)
+}
+
+/// Discord's order, newest first, if the page shows the TOP of its list (it draws only the part that is scrolled to).
+/// `top` is the lowest place ever seen: the entries above the conversations count too, so it is not 1. Otherwise: who just wrote.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn new_order(now: &[Line], wrote: &[String], top: &mut u32) -> Vec<String> {
+    let mut listed: Vec<&Line> = now.iter().filter(|l| l.place > 0).collect();
+    listed.sort_by_key(|l| l.place);
+    let Some(first) = listed.first().map(|l| l.place) else { return wrote.to_vec() };
+    *top = first.min(*top);
+    if first == *top { listed.iter().map(|l| l.id.clone()).collect() } else { wrote.to_vec() }
 }
 
 /// Whose number went up since the last look. The first look (`None`) only says how things are.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
-fn who_wrote(before: Option<&std::collections::HashMap<String, u32>>, now: &[(String, String, u32)]) -> Vec<String> {
+fn who_wrote(before: Option<&std::collections::HashMap<String, u32>>, now: &[Line]) -> Vec<String> {
     let Some(before) = before else { return Vec::new() };
-    now.iter().filter(|(id, _, n)| *n > before.get(id).copied().unwrap_or(0)).map(|(id, _, _)| id.clone()).collect()
+    now.iter().filter(|l| l.unread > before.get(&l.id).copied().unwrap_or(0)).map(|l| l.id.clone()).collect()
 }
 
 #[tauri::command]
@@ -338,26 +370,30 @@ mod window {
         });
     }
 
-    async fn looked(app: &AppHandle, all: Vec<(String, String, u32)>) {
-        let c = load();
+    async fn looked(app: &AppHandle, all: Vec<Line>) {
+        static TOP: std::sync::Mutex<u32> = std::sync::Mutex::new(u32::MAX);
+        let mut c = load();
         if !(c.enabled && c.read) { return; }
-        if all.iter().fold(false, { let mut c = c.clone(); move |any, (id, name, _)| met(&mut c, id, name) | any }) {
-            if let Err(e) = change(|c| { for (id, name, _) in &all { met(c, id, name); } Ok(()) }) { eprintln!("[web-chat] could not save: {e}"); }
-            super::told(app);
-        }
         let (wrote, first) = {
             let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
             let wrote = who_wrote(seen.as_ref(), &all);
             let first = seen.is_none();
-            *seen = Some(all.iter().map(|(id, _, n)| (id.clone(), *n)).collect());
+            *seen = Some(all.iter().map(|l| (l.id.clone(), l.unread)).collect());
             (wrote, first)
         };
+        let order = new_order(&all, &wrote, &mut TOP.lock().unwrap_or_else(|e| e.into_inner()));
+        let put = |c: &mut WebChats| all.iter().fold(false, |any, l| met(c, &l.id, &l.name) | any) | to_front(&mut c.people, &order);
+        // Tried on a copy: most looks change nothing, and then nothing is written.
+        if put(&mut c) {
+            if let Err(e) = change(|c| { put(c); Ok(()) }) { eprintln!("[web-chat] could not save: {e}"); }
+            super::told(app);
+        }
         let changed = {
             let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
             let before = n.clone();
             // Read anywhere, also on the phone: not news any more.
-            n.retain(|id| !all.iter().any(|(i, _, u)| i == id && *u == 0));
-            for (id, _, u) in &all { if (wrote.contains(id) || (first && *u > 0)) && !n.contains(id) { n.push(id.clone()); } }
+            n.retain(|id| !all.iter().any(|l| l.id == *id && l.unread == 0));
+            for l in &all { if (wrote.contains(&l.id) || (first && l.unread > 0)) && !n.contains(&l.id) { n.push(l.id.clone()); } }
             *n != before
         };
         if changed { let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ()); }
@@ -439,6 +475,9 @@ mod window {
             let mut n = NEWS.lock().unwrap_or_else(|e| e.into_inner());
             if !n.contains(&p.id) { n.push(p.id.clone()); }
             drop(n);
+            if c.people.first().is_some_and(|f| f.id != p.id) {
+                let _ = change(|c| { to_front(&mut c.people, std::slice::from_ref(&p.id)); Ok(()) });
+            }
             let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
         } else if wait_for(&mut WAITING.lock().unwrap_or_else(|e| e.into_inner()), &c, &title, &note) {
             let _ = app.emit_to(tauri::EventTarget::webview_window("main"), CHANGED, ());
@@ -834,8 +873,17 @@ mod tests {
     fn what_the_page_answers_is_checked_and_compared() {
         assert_eq!(read_answer("null"), None);
         assert_eq!(read_answer(r#"{"a":1}"#), None);
-        let now = read_answer(r#"[["1","ann",2],["../x","evil",1],["2","ben\n",0],["3"," ",4],["4","carl",5000]]"#).unwrap();
-        assert_eq!(now, [("1".to_string(), "ann".to_string(), 2), ("2".into(), "ben".into(), 0), ("4".into(), "carl".into(), 999)]);
+        let now = read_answer(r#"[["1","ann",2,8],["../x","evil",1,1],["2","ben\n",0,7],["3"," ",4,9],["4","carl",5000,0]]"#).unwrap();
+        let l = |id: &str, name: &str, unread, place| Line { id: id.into(), name: name.into(), unread, place };
+        assert_eq!(now, [l("1", "ann", 2, 8), l("2", "ben", 0, 7), l("4", "carl", 999, 0)]);
+        let mut top = u32::MAX;
+        assert_eq!(new_order(&now, &["4".into()], &mut top), ["2", "1"], "by Discord's places");
+        assert_eq!(new_order(&[l("9", "x", 0, 40)], &["4".into()], &mut top), ["4"], "scrolled down: only who wrote moves");
+        assert_eq!(new_order(&[l("4", "carl", 1, 0)], &["4".into()], &mut top), ["4"], "no list on the page");
+        let mut c = WebChats::default();
+        for i in ["1", "2", "3", "4"] { met(&mut c, i, i); }
+        assert!(to_front(&mut c.people, &["4".into(), "2".into()]) && !to_front(&mut c.people, &["4".into()]) && !to_front(&mut c.people, &[]));
+        assert_eq!(c.people.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["4", "2", "1", "3"]);
         assert!(who_wrote(None, &now).is_empty(), "the first look tells nobody anything");
         let before = [("1".to_string(), 1), ("4".to_string(), 999)].into();
         assert_eq!(who_wrote(Some(&before), &now), ["1"]);

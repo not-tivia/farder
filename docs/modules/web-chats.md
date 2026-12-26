@@ -31,6 +31,7 @@ officially support showing its site inside another app; the settings say so.
   clicked, so Discord itself goes to the conversation, which gives the row its address and saves it.
 - Discord's own switch must be on: User Settings -> Notifications -> Enable Desktop Notifications. Farder cannot see or set it. If the total
   goes up and no notification comes within 3 s, a card says so, once each time Farder runs.
+- Whoever writes moves to the front of the Discord rows.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
 
 ## Looking at the page (`read`, off by default)
@@ -38,7 +39,8 @@ officially support showing its site inside another app; the settings say so.
 Discord raises no notifications on Do Not Disturb. With the second switch on, `web_read.js` looks at Discord's own window every 3 s: the
 conversations in the message list and the unread ones above the servers (id, name, unread number). So who wrote gets a pop-up ("New
 message", without the words) and **new**, people of the message list (the part Discord has drawn, the newest) get rows, and **new** goes away once read anywhere.
-A notification that does come is told once, with its words. The first look tells nobody anything.
+The rows follow the order of Discord's list (newest first; only when
+its top is drawn, otherwise whoever wrote moves to the front). A notification that does come is told once, with its words. The first look tells nobody anything.
 
 **This is against Discord's rules** (software reading its pages); the user's account could be suspended. The settings say so, and it must
 stay off by default. The script only looks: it clicks, sends and changes nothing, reads no messages, tokens or storage, and its answer is

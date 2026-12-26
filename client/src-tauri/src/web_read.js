@@ -1,6 +1,6 @@
 // Run in Discord's own window every few seconds, only while the person switched "look at the page" on (web_chats.rs).
 // It only looks: nothing is clicked, sent, changed or left behind. Answer: the conversations on the page,
-// [[id, name, unread], ...], or null while the page is not ready.
+// [[id, name, unread, place in the message list or 0], ...], or null while the page is not ready.
 (() => {
   const num = (s) => { const m = /\d+/.exec(s || ""); return m ? Math.min(+m[0], 999) : 0; };
   const nav = document.querySelectorAll('[data-list-item-id^="guildsnav___"]');
@@ -15,7 +15,8 @@
     if (flag) { unread = num(flag[1]) || 1; label = label.slice(flag[0].length); }
     const end = Math.max(label.lastIndexOf(" (direct message)"), label.lastIndexOf(" (group message)"));
     const own = a.querySelector('[class*="nameAndDecorators"] [class*="name_"]');
-    all.set(id, [id, end > 0 ? label.slice(0, end) : (own ? own.textContent : ""), unread]);
+    all.set(id, [id, end > 0 ? label.slice(0, end) : (own ? own.textContent : ""), unread,
+      num((a.closest("[aria-posinset]") || a).getAttribute("aria-posinset"))]);
   }
   // Unread conversations also stand above the servers. A server or folder has a place in a set, a conversation has not.
   for (const e of nav) {
@@ -24,7 +25,7 @@
     const said = ((e.querySelector('[class*="hiddenVisually"]') || {}).textContent || e.getAttribute("aria-label") || "").trim();
     const m = /^(\d+)[^,]*,\s*(.+)$/.exec(said);
     const known = all.get(id);
-    all.set(id, [id, known && known[1] ? known[1] : m ? m[2] : said.replace(/^unread,\s*/i, ""), Math.max(known ? known[2] : 0, m ? num(m[1]) : 1)]);
+    all.set(id, [id, known && known[1] ? known[1] : m ? m[2] : said.replace(/^unread,\s*/i, ""), Math.max(known ? known[2] : 0, m ? num(m[1]) : 1), known ? known[3] : 0]);
   }
-  return [...all.values()].slice(0, 200).map(([i, n, u]) => [i, String(n).slice(0, 200), u]);
+  return [...all.values()].slice(0, 200).map(([i, n, u, p]) => [i, String(n).slice(0, 200), u, p]);
 })()

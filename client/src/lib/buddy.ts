@@ -127,11 +127,13 @@ export function webEntries(w: { enabled: boolean; people: { id: string; name: st
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: "web:discord", channel_id: n, label, kind: "person", server_name: "Discord", unread, encrypted: false, web: { person },
   });
-  return [row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)), ...w.people.map((p, i) => row(i + 1, `${p.name} (Discord)`, p.id, 0)).map((r) => ({ ...r, news: w.news.includes(r.web!.person!) }))
-      // Whoever wrote stands first; the rest keep their order.
-      .sort((a, b) => Number(b.news) - Number(a.news)),
-    // Wrote, but their conversation was never opened here: a row until it is.
-    ...w.waiting.map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news }))];
+  return [
+    row(0, "Discord", null, Math.min(w.unread, UNREAD_CAP)),
+    // Wrote just now, but their conversation was never opened here: a row until it is.
+    ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (Discord)`, p.id, 0), news: p.news })),
+    // As Rust keeps them: the newest conversation first.
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (Discord)`, p.id, 0), news: w.news.includes(p.id) })),
+  ];
 }
 
 // --- chat windows -----------------------------------------------------------
