@@ -64,6 +64,8 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $env:FARDER_ONE_COPY = if ($name -eq "a" -and $lock) { "1" } else { $null }
     # Test windows never use the real microphone or speakers: the app's mock audio (a tone in, nothing out).
     $env:FARDER_AUDIO_BACKEND = "mock"
+    # "Discord" is a page of the driver on this computer (scenario web-chat), never the real site.
+    $env:FARDER_TEST_WEB_CHAT = "http://127.0.0.1:8391/"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
     # -Logs keeps the app's own log (the [voice], [bridge] ... lines) next to its data, for diagnosing a failure.
@@ -75,7 +77,8 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
         $id = [FarderStart]::Run($Exe, (Split-Path $Exe))
     }
     $pids += $id
-    $pids | Set-Content (Join-Path $DataRoot "pids.txt")   # at once: the watcher follows this file
+    # At once: the watcher follows this file. It reads it ten times a second, and Windows refuses to write during a read.
+    for ($t = 1; ; $t++) { try { $pids | Set-Content (Join-Path $DataRoot "pids.txt") -ErrorAction Stop; break } catch { if ($t -ge 20) { throw }; Start-Sleep -Milliseconds 50 } }
     Write-Host "identity $name : pid $id, data $dir, debug port $port"
 }
 

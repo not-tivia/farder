@@ -8,10 +8,11 @@ import { setWatched } from "../lib/watchedChannels";
 import { publicKeyToString } from "../lib/types";
 import {
   BUDDY_READY_EVENT, BUDDY_STATE_EVENT, CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT,
-  buildBuddyState, buildChatState, parseChatRead, parseChatRef,
-  type ChatRef,
+  WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
+  type BuddyEntry, type ChatRef,
 } from "../lib/buddy";
 import { connectorHub, isExternal } from "../lib/connectors";
+import * as api from "../lib/tauri-bridge";
 
 /**
  * Feeds the buddy list and the chat windows (see lib/buddy.ts, buddy.rs).
@@ -29,6 +30,7 @@ export function useSmallWindows(): void {
   const chats = useRef(new Map<string, ChatRef>());
   const lastSent = useRef(new Map<string, string>());
   const timer = useRef<number | null>(null);
+  const web = useRef<BuddyEntry[]>([]);
 
   async function exists(label: string): Promise<boolean> {
     // If the lookup itself fails we cannot tell, so assume the window is there
@@ -53,7 +55,7 @@ export function useSmallWindows(): void {
     if (await exists("buddy")) {
       const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, st.activeServerId);
       // Outside chats (connectors) go above the Farder ones.
-      const bs = { entries: [...connectorHub.buddyEntries(), ...farder.entries] };
+      const bs = { entries: [...web.current, ...connectorHub.buddyEntries(), ...farder.entries] };
       const json = JSON.stringify(bs);
       if (lastSent.current.get("buddy") !== json) {
         lastSent.current.set("buddy", json);
@@ -107,6 +109,10 @@ export function useSmallWindows(): void {
     const un: (() => void)[] = [];
     let cancelled = false;
     const keep = (p: Promise<() => void>) => p.then((u) => { if (cancelled) u(); else un.push(u); });
+    // Discord's rows: read once, and again whenever they changed.
+    const readWeb = () => api.getWebChats().then((w) => { web.current = webEntries(w); schedule(); }).catch((e) => console.warn("[buddy] could not read the Discord rows:", e));
+    void readWeb();
+    keep(listen(WEB_CHATS_EVENT, () => void readWeb()));
     keep(listen(BUDDY_READY_EVENT, () => { console.log("[buddy] list asked for its state"); lastSent.current.delete("buddy"); schedule(); }));
     keep(listen(CHAT_READY_EVENT, (e) => {
       const ref = parseChatRef(e.payload);

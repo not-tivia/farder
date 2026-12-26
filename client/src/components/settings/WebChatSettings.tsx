@@ -1,0 +1,70 @@
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import * as api from "../../lib/tauri-bridge";
+import type { WebChats } from "../../lib/tauri-bridge";
+import { WEB_CHATS_EVENT } from "../../lib/buddy";
+
+/** Discord in the buddy list: its own website in a Farder window, and the people saved from it. */
+export default function WebChatSettings() {
+    const [w, setW] = useState<WebChats | null>(null);
+    const [error, setError] = useState<string | null>(null);
+
+    useEffect(() => {
+        const read = () => api.getWebChats().then(setW).catch((e) => setError(String(e)));
+        void read();
+        const un = listen(WEB_CHATS_EVENT, () => void read());
+        return () => { void un.then((u) => u()); };
+    }, []);
+
+    async function run(p: Promise<WebChats>) {
+        setError(null);
+        try { setW(await p); } catch (e) { setError(String(e)); }
+    }
+
+    return (
+        <div className="connect-section" style={{ marginTop: 18 }}>
+            <div className="connect-section-title">Discord</div>
+            <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
+                Opens Discord's own website in a Farder window. You sign in there. Farder reads only that window's title and
+                address, never your password or messages. These chats go through Discord, so Farder's encryption does not protect them. Discord does not officially
+                support showing its site inside another app.
+            </div>
+            <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                <input type="checkbox" checked={w?.enabled ?? false} disabled={!w} onChange={(e) => void run(api.setWebChatsEnabled(e.target.checked))} />
+                <span>Show Discord in the buddy list</span>
+            </label>
+            {w?.enabled && (
+                <>
+                    <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(null).catch((e) => setError(String(e))); }}>
+                        Open Discord
+                    </button>
+                    <div style={{ marginTop: 10 }}>
+                        {w.people.length === 0
+                            ? "To give somebody their own row: open Discord, open your chat with them, and click \"Add to buddy list\" at the top of that window."
+                            : "People from Discord in your buddy list:"}
+                    </div>
+                    {w.people.map((p) => (
+                        <div key={p.id} style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 6 }}>
+                            <input
+                                key={p.name}
+                                className="connect-input"
+                                style={{ flex: 1, minWidth: 0 }}
+                                aria-label={`Name for ${p.name}`}
+                                maxLength={60}
+                                defaultValue={p.name}
+                                onBlur={(e) => {
+                                    const name = e.target.value.trim();
+                                    if (!name) e.target.value = p.name;
+                                    else if (name !== p.name) void run(api.renameWebPerson(p.id, name));
+                                }}
+                                onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }}
+                            />
+                            <button className="connect-btn" onClick={() => void run(api.removeWebPerson(p.id))}>Remove</button>
+                        </div>
+                    ))}
+                </>
+            )}
+            {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
+        </div>
+    );
+}
