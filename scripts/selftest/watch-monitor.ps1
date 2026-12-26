@@ -40,6 +40,8 @@ public static class FarderWatch {
       // Two helpers without a picture, see-through and click-through at 0,0: the window framework's own, and the one of the
       // "only one Farder" lock (tauri-plugin-single-instance; the self-test's A has the lock). Nobody can see them.
       var c = new StringBuilder(200); GetClassName(h, c, 200); string cn = c.ToString();
+      // No class at all: the window ended between two of these questions, so there is nothing left to look at.
+      if (cn.Length == 0) return true;
       if (cn == "Tao Thread Event Target" || cn == "com.farder.app-sic") return true;
       var s = new StringBuilder(200); GetWindowText(h, s, 200);
       string at = "|" + s + "|" + w.l + "," + w.t + " " + (w.r - w.l) + "x" + (w.b - w.t);

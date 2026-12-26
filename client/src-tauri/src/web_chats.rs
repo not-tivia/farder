@@ -400,7 +400,7 @@ mod window {
             if SAID.swap(true, Ordering::Relaxed) { return; }
             let web = crate::notify_popup::WebTarget { person: None };
             let _ = crate::commands::deliver_notification(&app, "New message on Discord".into(),
-                "Discord did not say who wrote. To see names here, click this, then the gear, Notifications, and turn on Enable Desktop Notifications.".into(), None, None, Some(web));
+                "To see who: click here, then the gear, Notifications, Enable Desktop Notifications.".into(), None, None, Some(web));
         });
     }
 
