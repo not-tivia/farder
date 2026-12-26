@@ -24,9 +24,9 @@
 	@guestlink path_regexp guestlink ^/[A-Za-z0-9_-]+/t/?$
 	rewrite @guestlink /guest/index.html
 
-	# The WebSocket the guest page talks to. The gateway (farder-gateway) listens on localhost only
-	# and only reaches the servers the host listed with --route.
-	reverse_proxy /ws/* 127.0.0.1:8480
+	# The WebSocket the guest page talks to (farder-gateway, deploy/gateway). FARDER_GATEWAY is where it is as seen
+	# from Caddy: gateway:8480 when both are containers on one Docker network, else localhost. Never publish its port.
+	reverse_proxy /ws/* {$FARDER_GATEWAY:127.0.0.1:8480}
 
 	file_server
 

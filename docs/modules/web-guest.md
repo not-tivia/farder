@@ -100,7 +100,7 @@ the worklet, which mixes. Silence between frames costs nothing.
 
 **Headers (`deploy/website/Caddyfile`):** no change needed. The site sets no CSP and no `Permissions-Policy`, so nothing blocks the microphone, the worklet (same origin
 module) or WebAssembly. If a CSP is added one day it needs `script-src 'self' 'wasm-unsafe-eval'`, `worker-src 'self'` (worklets) and no `Permissions-Policy: microphone=()`.
-Nothing was deployed.
+Deployed on farder.xyz since 2026-12-25 (`docs/deploy/website.md`).
 
 **Verified** (2026-12-25, `bash scripts/selftest/guest-voice.sh`, headless Chromium 159 on Linux against the REAL `farder-server` and gateway; Windows: `BROWSER_CHANNEL=msedge`, `SHORT=1` skips the 60 s wait):
 17 checks, each measuring what a page PLAYS (an `AnalyserNode` on its output, Hann-windowed Goertzel), not what it received. Four browsers each with its own
@@ -117,7 +117,12 @@ the send gate, the jitter buffer (order, loss, duplicate, late, bounded delay wi
 **Mutation checks** (a piece removed, the test that failed): late frames played -> "a late one is dropped and never played"; catch-up removed -> "a sender that is faster than our clock cannot make the delay grow"; mute not gating -> "SendGate: muted never sends"; tag check removed -> "tag/untag"; and in the browser run: microphone not released on stop -> 4 of 17 failed ("Leave releases the microphone", the lost-connection and session-ended checks, and the app-path check); no retry without the subprotocol -> "a gateway WITHOUT the voice subprotocol"; key not offered to a newcomer -> 7 of 17 failed, the first being "A PLAYS B's tone ... and B PLAYS A's" (whoever joins second hears nobody).
 
 **Not tested:** real microphones and speakers (the fake device plays a file), phones and mobile browsers (only a phone-sized viewport in desktop Chromium), Firefox, Safari, acoustic echo (the fake device has none), long calls beyond about 70 s, poor networks (no loss or jitter was injected into the browser test; the jitter buffer's behaviour for those is covered by the Node tests only), being kicked from the call
-by the server (the page ends the call on `StreamLeft` for its own session or `MediaLeft` for itself, but no test triggers it), `wss://` through the real Caddy, and servers behind a real relay.
+by the server (the page ends the call on `StreamLeft` for its own session or `MediaLeft` for itself, but no test triggers it).
+
+**On the public site** (`bash scripts/selftest/guest-live.sh`, 2026-12-25): a throwaway server on a home connection, registered at the public relay, opened at
+`https://farder.xyz/<64 hex>/t#<code>` in headless Chrome: 10 chat checks and 16 call checks. Voice delay about 0.3 s
+(medians 299 to 324 ms in two runs, no growth over the call); before the gateway set `TCP_NODELAY` it was 0.42 s with four times as many late frames.
+The lost-connection and old-gateway checks need the local stand-in and are not run there.
 
 ## Safety on the server side
 
@@ -153,6 +158,5 @@ the host really has the server on a gateway, so it says so next to the link. Ver
 
 ## Not done
 
-Running behind Caddy over real TLS; phones'
-browsers (layout is responsive but untested); voice in the browser beyond the crypto above and the gateway's carrying of it (microphone, playback, codec); encrypted channels; an expired link shown nicely
+A real phone's browser and a real microphone; encrypted channels; an expired link shown nicely
 while already connected.

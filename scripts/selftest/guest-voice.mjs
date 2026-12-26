@@ -16,6 +16,9 @@ const log = fs.readFileSync(process.env.FIXTURE_LOG, "utf8");
 const SESSION_CODE = (log.match(/ session=([A-Za-z0-9]+)/) || [])[1];
 const GUEST_CODE = (log.match(/ code=([A-Za-z0-9]+)/) || [])[1];
 if (!SESSION_CODE) { console.log("no fixture output"); process.exit(2); }
+// GUEST_SITE=https://farder.xyz (guest-live.sh): the pages come from the real site, its web server and its gateway. The two checks
+// that must break or alter the gateway's connection need the local stand-in and are left out (and said so).
+const SITE = process.env.GUEST_SITE || "";
 const GATEWAY = { host: "127.0.0.1", port: 8480 };
 const NAME = (log.match(/ server=([A-Za-z0-9_-]+)/) || [])[1];      // "friends", or the server's 64-hex id behind a relay
 const HEX64 = NAME.length === 64 ? NAME : "ab".repeat(32);
@@ -123,7 +126,7 @@ async function joinCall(p) {
 const A = await launch(F.a, "a"), B = await launch(F.b, "b"), C = await launch(F.c, "c"), D = await launch(0, "d", { mic: false });
 const main = await site({ stripProtocol: false });
 const old = await site({ stripProtocol: true });
-const base = `http://127.0.0.1:${main.port}`;
+const base = SITE || `http://127.0.0.1:${main.port}`;
 let pa, pb, pc, pd;
 try {
   await check("nothing touches the microphone or audio, and no permission is asked, before 'Join call' is clicked", async () => {
@@ -246,14 +249,15 @@ try {
     if (Number(m[1]) < 0.03 || Number(m[1]) < 10 * Number(m[2])) throw new Error("the Rust peer did not hear the page's 440 Hz tone: " + m[0]);
     return `the page played 700 Hz from the app's encoder; the app's decoder heard the page's 440 Hz at amplitude ${m[1]} against ${m[2]} at a frequency nobody plays (${m[3]} frames from ${m[5]} speakers)`;
   });
-  await check("a lost connection stops the microphone at once and says why", async () => {
+  if (SITE) console.log("SKIP a lost connection; a gateway without the voice subprotocol  -- need the local stand-in");
+  if (!SITE) await check("a lost connection stops the microphone at once and says why", async () => {
     await pb.page.evaluate(() => { window.__trk = window.__farderVoice.track; });
     for (const s of [...main.sockets]) s.destroy();     // the gateway connections of every page break
     await until(async () => (await pb.page.evaluate(() => window.__trk.readyState)) === "ended", 8000, "B's microphone ended");
     await until(async () => /connection .* lost/.test(await pb.page.locator("#call-message").innerText()), 8000, "reason shown");
   });
 
-  await check("a gateway WITHOUT the voice subprotocol: chat works as today, and there is no call button", async () => {
+  if (!SITE) await check("a gateway WITHOUT the voice subprotocol: chat works as today, and there is no call button", async () => {
     const po = await openPage(B, `http://127.0.0.1:${old.port}`, "Olga", { extra: "voicetest=1" });
     await enterChat(po);
     await po.page.locator("#text").fill("hello from behind an old gateway"); await po.page.locator("#composer button").click();
