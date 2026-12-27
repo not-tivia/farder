@@ -30,7 +30,7 @@ Stereo is limited together so the balance does not wobble.
 
 Farder limits what comes out of the speakers and leaves the page alone: it turns the window down in the Windows mixer (to 0.1%), catches its
 sound (process loopback, which is after that volume), makes it as loud again as it was, runs it through the same `Limiter`, and plays it on the
-same output, in that output's own channel layout. Only while a volume or ceiling is set and the window plays. A volume the person
+same output, in that output's own channel layout and rate (a change of rate after the limiter goes a little over the ceiling). Only while a volume or ceiling is set and the window plays. A volume the person
 sets for the window in the Windows mixer is taken over.
 
 **Windows remembers that volume per program file, and all WebView2 apps are one file.** Left down, other apps would start silent. It is
@@ -69,7 +69,9 @@ fixed 2026-11-27).
   worklet told "no ceiling" the same check reads 1.0 and fails. A second run plays
   the message that was on screen before the ceiling was set (the bug above).
 
-- Other services: `cargo test site_sound` (the copy is as the page played it, stops at the ceiling, is never a bang). By hand on Windows, 2026-12-26,
-  with a stand-in page and an independent meter: bursts of 0.0515 came out at 0.0100 under a -40 dB ceiling; at 90% volume the copy was exact to 0.1%.
+- Other services: `cargo test site_sound` (the copy is as the page played it, stops at the ceiling, is never a bang), and on Windows
+  `scripts/selftest/site-sound/ways-to-end.ps1` with a stand-in page and an independent meter: bursts of 0.05 come out at 0.0100 under a -40 dB
+  ceiling, and the volume Windows remembers is normal after every way Farder can end.
 
-Still not checked: voice-call limiting by ear (the Rust side has its own tests).
+Still not checked: voice-call limiting by ear (the Rust side has its own tests); a real call in another service's window, and whether the others
+hear an echo when somebody uses speakers.
