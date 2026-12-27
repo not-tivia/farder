@@ -10,6 +10,7 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_snapchat",
     home: "https://www.snapchat.com/",
     hosts: &["snapchat.com"],
+    pictures: &["sc-cdn.net", "sdk.bitmoji.com"],
     start: "web/",
     is_id,
     conversation,

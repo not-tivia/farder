@@ -10,6 +10,7 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_twitter",
     home: "https://x.com/",
     hosts: &["x.com", "twitter.com"],
+    pictures: &["pbs.twimg.com", "abs.twimg.com"],
     start: "i/chat",
     is_id,
     conversation,

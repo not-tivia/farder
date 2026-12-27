@@ -11,6 +11,7 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_messenger",
     home: "https://www.facebook.com/",
     hosts: &["facebook.com"],
+    pictures: &["fbcdn.net"],
     // Not `messages/`, which may open the newest conversation by itself and so mark it as seen.
     start: "messages/new/",
     is_id,

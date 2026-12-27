@@ -38,6 +38,8 @@ struct Service {
     /// The site, and the domains (with their subdomains) that open inside the window.
     home: &'static str,
     hosts: &'static [&'static str],
+    /// Where the pictures of its people come from; `web_picture` asks nowhere else.
+    pictures: &'static [&'static str],
     /// The page to rest at, where no conversation is open.
     start: &'static str,
     /// Is this the id of a conversation? It ends up in addresses. Must not start with `n` (`Waiting::id`).
@@ -72,6 +74,8 @@ struct Live {
     unread: AtomicU32,
     news: Mutex<Vec<String>>,
     waiting: Mutex<Vec<Waiting>>,
+    /// Whose picture is where, as the page shows it: a conversation's id and an address (or the small picture itself).
+    pictures: Mutex<Vec<(String, String)>>,
     /// Reading, changing and saving the list is one step: two windows may add somebody at once.
     saving: Mutex<()>,
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -81,7 +85,7 @@ struct Live {
 impl Live {
     const fn new() -> Self {
         Live {
-            unread: AtomicU32::new(0), news: Mutex::new(Vec::new()), waiting: Mutex::new(Vec::new()), saving: Mutex::new(()),
+            unread: AtomicU32::new(0), news: Mutex::new(Vec::new()), waiting: Mutex::new(Vec::new()), pictures: Mutex::new(Vec::new()), saving: Mutex::new(()),
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             window: window::Live::new(),
         }
@@ -114,6 +118,9 @@ pub struct WebPerson {
     /// In the buddy list also with nothing new.
     #[serde(default)]
     pub always: bool,
+    /// Changes when their picture does; empty while Farder knows none (`web_picture`). Never saved.
+    #[serde(skip_deserializing)]
+    pub picture: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -175,6 +182,7 @@ fn load(s: S) -> WebChats {
     c.people.retain(|p| (s.is_id)(&p.id));
     c.recent = Some(c.recent.unwrap_or(RECENT).min(MAX_RECENT));
     for p in &mut c.people { if p.their_name.is_empty() { p.their_name = p.name.clone(); } }
+    { let known = held(&s.live.pictures); for p in &mut c.people { p.picture = known.iter().find(|(id, _)| *id == p.id).map(|(_, src)| mark(src)).unwrap_or_default(); } }
     c.news = held(&s.live.news).iter().filter(|id| c.people.iter().any(|p| p.id == **id)).cloned().collect();
     c.waiting = held(&s.live.waiting).iter().filter(|w| sender(&c.people, &w.name).is_none()).cloned().collect();
     (c.service, c.service_name, c.can_read, c.can_small, c.scrolls) = (s.key, s.name, s.read_js.is_some(), s.small_js.is_some(), !s.sweep_js.is_empty());
@@ -190,6 +198,7 @@ fn change(s: S, f: impl FnOnce(&mut WebChats) -> Result<(), String>) -> Result<W
     f(&mut c)?;
     let mut v = serde_json::to_value(&c).map_err(|e| e.to_string())?;
     if let Some(o) = v.as_object_mut() { for live in ["service", "service_name", "can_read", "can_small", "scrolls", "unread", "news", "waiting"] { o.remove(live); } }
+    if let Some(all) = v["people"].as_array_mut() { for p in all { if let Some(p) = p.as_object_mut() { p.remove("picture"); } } }
     crate::commands::settings_set(s.settings_key, v)?;
     Ok(c)
 }
@@ -248,7 +257,7 @@ fn met(c: &mut WebChats, id: &str, name: &str) -> bool {
         return true;
     }
     if c.people.len() >= MAX_PEOPLE || c.removed.iter().any(|x| x == id) { return false; }
-    c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), their_name: name.to_string(), always: false });
+    c.people.push(WebPerson { id: id.to_string(), name: name.to_string(), their_name: name.to_string(), always: false, picture: String::new() });
     true
 }
 
@@ -347,8 +356,8 @@ pub fn set_web_chats_read(app: AppHandle, service: String, on: bool) -> Result<W
 /// What `read_js` answered: id, name and unread number of each conversation. The page is a stranger, so everything is checked.
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
 fn read_answer(s: S, json: &str) -> Option<Vec<Line>> {
-    let all: Vec<(String, String, u32, u32)> = serde_json::from_str(json).ok()?;
-    Some(all.into_iter().take(200).map(|(id, name, n, place)| Line { id, name: clean_name(&name), unread: n.min(999), place })
+    let all: Vec<(String, String, u32, u32, String)> = serde_json::from_str(json).ok()?;
+    Some(all.into_iter().take(200).map(|(id, name, n, place, picture)| Line { id, name: clean_name(&name), unread: n.min(999), place, picture: if may_show(s, &picture) { picture } else { String::new() } })
         .filter(|l| (s.is_id)(&l.id) && !l.name.is_empty()).collect())
 }
 
@@ -361,6 +370,61 @@ struct Line {
     unread: u32,
     /// Its place in the message list, counted from the top; 0 when it only stands elsewhere (Discord: above the servers).
     place: u32,
+    /// The address of their picture, or a small one itself; empty if there is none Farder may use.
+    picture: String,
+}
+
+/// A picture from a page: only from the service's own picture hosts, or a small one the page drew itself.
+#[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
+fn may_show(s: S, src: &str) -> bool {
+    if let Some(d) = src.strip_prefix("data:image/") {
+        let Some((kind, body)) = d.split_once(";base64,") else { return false };
+        return src.len() <= 40_000 && matches!(kind, "png" | "jpeg" | "webp") && body.bytes().all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b));
+    }
+    let Ok(u) = Url::parse(src) else { return false };
+    if src.len() > 2000 { return false; }
+    let host = u.host_str().unwrap_or_default();
+    (u.scheme() == "https" && u.port().is_none() && s.pictures.iter().any(|h| host == *h || host.strip_suffix(h).is_some_and(|r| r.ends_with('.'))))
+        || (crate::test_window::on() && host == "127.0.0.1" && u.origin() == home(s).origin())
+}
+
+fn mark(src: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    src.hash(&mut h);
+    format!("{:x}", h.finish())
+}
+
+/// The picture of somebody in the list, as a `data:` address. It is asked for without cookies, from the place where the
+/// service's own page got it a moment ago, and kept only while Farder runs.
+#[tauri::command]
+pub async fn web_picture(service: String, id: String) -> Result<Option<String>, String> {
+    static KEPT: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+    let s = self::service(&service)?;
+    let Some(src) = held(&s.live.pictures).iter().find(|(i, _)| *i == id).map(|(_, p)| p.clone()) else { return Ok(None) };
+    if src.starts_with("data:") { return Ok(Some(src)); }
+    if let Some((_, d)) = held(&KEPT).iter().find(|(a, _)| *a == src) { return Ok(Some(d.clone())); }
+    let net = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(15)).build().map_err(|e| e.to_string())?;
+    let mut r = net.get(&src).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.without_url().to_string())?;
+    let mut all = Vec::new();
+    while let Some(part) = r.chunk().await.map_err(|e| e.without_url().to_string())? {
+        all.extend_from_slice(&part);
+        if all.len() > 600_000 { return Ok(None); }
+    }
+    // What it is, by its first bytes, not by what the server says.
+    let kind = match all.as_slice() {
+        [0x89, b'P', b'N', b'G', ..] => "png",
+        [0xff, 0xd8, 0xff, ..] => "jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "gif",
+        a if a.len() > 12 && &a[..4] == b"RIFF" && &a[8..12] == b"WEBP" => "webp",
+        _ => return Ok(None),
+    };
+    use base64::Engine;
+    let d = format!("data:image/{kind};base64,{}", base64::engine::general_purpose::STANDARD.encode(&all));
+    let mut kept = held(&KEPT);
+    if kept.len() >= 200 { kept.remove(0); }
+    kept.push((src, d.clone()));
+    Ok(Some(d))
 }
 
 /// These to the front, in this order; the others keep theirs. Says whether anything moved.
@@ -608,6 +672,21 @@ mod window {
             *seen = Some(all.iter().map(|l| (l.id.clone(), l.unread)).collect());
             (wrote, first)
         };
+        let faces = {
+            let mut known = held(&s.live.pictures);
+            let before = known.len();
+            let mut any = false;
+            for l in all.iter().filter(|l| !l.picture.is_empty()) {
+                match known.iter_mut().find(|(id, _)| *id == l.id) {
+                    Some((_, p)) => if *p != l.picture { p.clone_from(&l.picture); any = true; },
+                    None => known.push((l.id.clone(), l.picture.clone())),
+                }
+            }
+            let over = known.len().saturating_sub(MAX_PEOPLE);
+            known.drain(..over);
+            any || known.len() != before
+        };
+        if faces { super::told(s, app); }
         let order = new_order(&all, &wrote, &mut held(&s.live.window.top));
         let put = |c: &mut WebChats| all.iter().fold(false, |any, l| met(c, &l.id, &l.name) | any) | to_front(&mut c.people, &order);
         // Tried on a copy: most looks change nothing, and then nothing is written.
@@ -743,7 +822,7 @@ mod window {
         let app = w.app_handle().clone();
         if chat(s).is_some() { whole(s, &app).await; return; }
         let Some((id, name)) = shown(s, &w) else { return };
-        let p = load(s).people.into_iter().find(|p| p.id == id).unwrap_or(WebPerson { id, name: name.clone(), their_name: name, always: false });
+        let p = load(s).people.into_iter().find(|p| p.id == id).unwrap_or(WebPerson { id, name: name.clone(), their_name: name, always: false, picture: String::new() });
         if let Err(e) = open_small(s, &app, p).await { eprintln!("[web-chat] {e}"); }
     }
 
@@ -1014,7 +1093,7 @@ mod window {
                 c.removed.retain(|x| *x != id);
                 c.removed_names.retain(|x| *x != name);
                 if before >= MAX_PEOPLE { return Err(format!("The buddy list holds at most {MAX_PEOPLE} people from {}.", s.name)); }
-                c.people.push(WebPerson { id, their_name: name.clone(), name, always: false });
+                c.people.push(WebPerson { id, their_name: name.clone(), name, always: false, picture: String::new() });
             }
             Ok(())
         });
@@ -1210,7 +1289,7 @@ mod tests {
 
     #[test]
     fn a_notification_finds_its_person_only_when_the_name_is_certain() {
-        let p = |id: &str, name: &str, d: &str| WebPerson { id: id.into(), name: name.into(), their_name: d.into(), always: false };
+        let p = |id: &str, name: &str, d: &str| WebPerson { id: id.into(), name: name.into(), their_name: d.into(), always: false, picture: String::new() };
         let all = [p("1", "Annie", "ann"), p("2", "ben", "ben"), p("3", "x", "twin"), p("4", "y", "twin")];
         assert_eq!(sender(&all, "ann").map(|p| p.id.as_str()), Some("1"), "by Discord's name, not the changed one");
         for no in ["Annie", "twin", "ann (#general, My server)", ""] { assert_eq!(sender(&all, no), None, "{no}"); }
@@ -1246,8 +1325,8 @@ mod tests {
     fn what_the_page_answers_is_checked_and_compared() {
         assert_eq!(read_answer(D, "null"), None);
         assert_eq!(read_answer(D, r#"{"a":1}"#), None);
-        let now = read_answer(D, r#"[["1","ann",2,8],["../x","evil",1,1],["2","ben\n",0,7],["3"," ",4,9],["4","carl",5000,0]]"#).unwrap();
-        let l = |id: &str, name: &str, unread, place| Line { id: id.into(), name: name.into(), unread, place };
+        let now = read_answer(D, r#"[["1","ann",2,8,""],["../x","evil",1,1,""],["2","ben\n",0,7,"https://evil.example/a.png"],["3"," ",4,9,""],["4","carl",5000,0,""]]"#).unwrap();
+        let l = |id: &str, name: &str, unread, place| Line { id: id.into(), name: name.into(), unread, place, picture: String::new() };
         assert_eq!(now, [l("1", "ann", 2, 8), l("2", "ben", 0, 7), l("4", "carl", 999, 0)]);
         let mut top = u32::MAX;
         assert_eq!(new_order(&now, &["4".into()], &mut top), ["2", "1"], "by Discord's places");
@@ -1260,6 +1339,16 @@ mod tests {
         assert!(who_wrote(None, &now).is_empty(), "the first look tells nobody anything");
         let before = [("1".to_string(), 1), ("4".to_string(), 999)].into();
         assert_eq!(who_wrote(Some(&before), &now), ["1"]);
+    }
+
+    #[test]
+    fn pictures_come_only_from_the_service() {
+        for (src, ok) in [("https://cdn.discordapp.com/avatars/1/a.webp?size=40", true), ("http://cdn.discordapp.com/a", false), ("https://cdn.discordapp.com.evil.example/a", false),
+            ("https://evilcdn.discordapp.com/a", false), ("https://cdn.discordapp.com:8443/a", false), ("https://127.0.0.1/a", false), ("data:image/webp;base64,AAAA", true), ("data:image/svg+xml;base64,AAAA", false), ("data:image/png;base64,AA\"x", false), ("", false)] {
+            assert_eq!(may_show(D, src), ok, "{src}");
+        }
+        let m = service("messenger").unwrap();
+        assert!(may_show(m, "https://scontent-lax3-1.xx.fbcdn.net/v/1.jpg") && !may_show(m, "https://notfbcdn.net/1.jpg"));
     }
 
     #[test]
