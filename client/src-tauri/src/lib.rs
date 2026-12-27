@@ -78,6 +78,8 @@ use tauri::Manager;
 /// entry point that Tauri's generated project loads).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), tauri::mobile_entry_point)]
 pub fn run() {
+    // The small process that puts a volume back when Farder is killed (site_sound.rs), and nothing else.
+    if site_sound::guard() { return; }
     // Only in the update test's own builds (scripts/release/test-update.ps1): the installer starts the new version
     // itself, without this process's environment, and that copy must not open the person's real data.
     if let Some(dir) = option_env!("FARDER_BUILD_TEST_DATA") {
@@ -555,7 +557,7 @@ pub fn run() {
             commands::list_my_reminders,
             commands::cancel_reminder,
         ])
-        .build(test_window::quiet(tauri::generate_context!()))
+        .build(test_window::quiet(context()))
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             // Kill all locally-spawned farder-server children when the app exits,
@@ -567,11 +569,13 @@ pub fn run() {
             #[cfg(windows)]
             match event {
                 tauri::RunEvent::ExitRequested { code, .. } => EXIT_CODE.store(code.unwrap_or(0), std::sync::atomic::Ordering::Relaxed),
-                tauri::RunEvent::Exit => end_now(app_handle),
+                tauri::RunEvent::Exit => { site_sound::stop(); end_now(app_handle) }
                 _ => {}
             }
         });
 }
+
+fn context() -> tauri::Context { tauri::generate_context!() }
 
 #[cfg(windows)]
 static EXIT_CODE: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(0);

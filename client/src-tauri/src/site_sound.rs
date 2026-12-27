@@ -6,7 +6,13 @@
 //!
 //! The trap: Windows remembers the mixer volume per program FILE, and every app built on WebView2 is the same file. Left at
 //! 0.1%, other apps would start silent, also after a crash of Farder. So right after turning a window down, the normal volume
-//! is written once more through a session of Farder's own window: the last one written is the one remembered.
+//! is written once more through a session of Farder's own window: the last one written is the one remembered. And Windows writes the
+//! volume AGAIN when a program ends, so it must be back before that:
+//! - Farder ends or the limit goes off: `Hushed` puts it back (`stop` waits for that).
+//! - The window ends first (its service is switched off, it crashed): Farder writes the normal volume again afterwards.
+//! - Farder is killed: a second small process (`guard`) waits for exactly that and puts it back at once. If the window was
+//!   gone already it opens a WebView2 of its own, out of sight, whose session does it.
+//! - All of that was impossible (power cut, everything killed): `MARK` is still there, and the next start does it.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 /// The mixer volume of a window while its limited copy is played.
@@ -25,9 +31,12 @@ fn undo_hush(packet: &mut [f32], was: f32) {
     for s in packet.iter_mut() { *s *= gain; }
 }
 
+/// As good as silent: nobody chose that, an interrupted run left it behind.
+const LEFT_BEHIND: f32 = 0.0101;
+
 /// The volume to go back to. One that is as good as nothing is what an interrupted run left behind, not somebody's choice.
 fn chosen(volume: f32) -> f32 {
-    if volume.is_finite() && volume > 0.0101 { volume.min(1.0) } else { 1.0 }
+    if volume.is_finite() && volume > LEFT_BEHIND { volume.min(1.0) } else { 1.0 }
 }
 
 fn wanted((master, ceiling): (f32, Option<f32>)) -> bool { master != 1.0 || ceiling.is_some() }
@@ -46,8 +55,12 @@ fn root_of(pid: u32, roots: &[u32], parents: &[(u32, u32)]) -> Option<u32> {
 pub fn start(_app: &tauri::AppHandle) {}
 #[cfg(not(windows))]
 pub fn problem() -> Option<String> { None }
+#[cfg(not(windows))]
+pub fn stop() {}
+#[cfg(not(windows))]
+pub fn guard() -> bool { false }
 #[cfg(windows)]
-pub use win::{problem, site_opened, start};
+pub use win::{guard, problem, site_opened, start, stop};
 
 #[cfg(windows)]
 mod win {
@@ -61,6 +74,8 @@ mod win {
     use windows::Win32::Media::Audio::{
         eRender, AudioSessionStateActive, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator, ISimpleAudioVolume, MMDeviceEnumerator, DEVICE_STATE_ACTIVE,
     };
+    use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{OpenProcess, WaitForMultipleObjects, WaitForSingleObject, INFINITE, PROCESS_SYNCHRONIZE};
     use windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_ALL};
     use windows::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, Process32First, Process32Next, PROCESSENTRY32, TH32CS_SNAPPROCESS};
 
@@ -110,22 +125,41 @@ mod win {
             let mut p = PROCESSENTRY32 { dwSize: std::mem::size_of::<PROCESSENTRY32>() as u32, ..Default::default() };
             let mut more = Process32First(snap, &mut p).is_ok();
             while more { out.push((p.th32ProcessID, p.th32ParentProcessID)); more = Process32Next(snap, &mut p).is_ok(); }
-            let _ = windows::Win32::Foundation::CloseHandle(snap);
+            let _ = CloseHandle(snap);
         }
         out
     }
 
     struct Bridge { device: String, stop: Arc<AtomicBool>, thread: std::thread::JoinHandle<()>, began: Instant }
 
+    /// There from the first volume turned down until all are back.
+    fn mark() -> std::path::PathBuf { crate::commands::shared_data_dir().join("sound-hushed") }
+    static HUSHED: AtomicU32 = AtomicU32::new(0);
+    static ENDING: AtomicBool = AtomicBool::new(false);
+
+    /// Farder ends: every volume back first.
+    pub fn stop() {
+        ENDING.store(true, Ordering::Relaxed);
+        let from = Instant::now();
+        while HUSHED.load(Ordering::Relaxed) > 0 && from.elapsed() < Duration::from_secs(1) { std::thread::sleep(Duration::from_millis(5)); }
+    }
+
     pub fn start(app: &AppHandle) {
         let app = app.clone();
         let _ = std::thread::Builder::new().name("site-sound".into()).spawn(move || {
             if wasapi::initialize_mta().ok().is_err() { return; }
+            // An earlier run could not put everything back.
+            if let Ok(was) = std::fs::read_to_string(mark()) {
+                for _ in 0..5 {
+                    std::thread::sleep(Duration::from_secs(3));
+                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, was.trim().parse().unwrap_or(1.0)); let _ = std::fs::remove_file(mark()); break; }
+                }
+            }
             let mut bridges: HashMap<u32, Bridge> = HashMap::new();
             loop {
                 std::thread::sleep(Duration::from_millis(250));
                 let roots = SITES.lock().unwrap_or_else(|e| e.into_inner()).clone();
-                let on = wanted(crate::audio_limit::current()) && !roots.is_empty();
+                let on = wanted(crate::audio_limit::current()) && !roots.is_empty() && !ENDING.load(Ordering::Relaxed);
                 if !on && bridges.is_empty() { set_problem(None); continue; }
                 if OWN.load(Ordering::Relaxed) == 0 { find_own(&app); }
                 let Ok(all) = sessions() else { continue };
@@ -147,10 +181,12 @@ mod win {
                     let stop = Arc::new(AtomicBool::new(false));
                     let (pid, device, stop2, app) = (s.pid, s.device.clone(), stop.clone(), app.clone());
                     let t = std::thread::Builder::new().name("site-sound-copy".into()).spawn(move || {
-                        match copy(&app, pid, &device, &stop2) {
-                            Ok(()) => {}
-                            Err(e) => { eprintln!("[site-sound] {e}"); set_problem(Some(e)); }
+                        if let Err(e) = copy(&app, pid, &device, &stop2) { eprintln!("[site-sound] {e}"); set_problem(Some(e)); }
+                        // It ended with its volume down, and Windows took that down.
+                        if mark().exists() && !alive(pid) {
+                            if let Ok(s) = own_session(&app, Some(&device)) { rewrite(&s.volume); }
                         }
+                        if HUSHED.load(Ordering::Relaxed) == 0 { let _ = std::fs::remove_file(mark()); }
                     });
                     if let Ok(thread) = t { bridges.insert(s.pid, Bridge { device: s.device.clone(), stop, thread, began: Instant::now() }); }
                 }
@@ -169,33 +205,124 @@ mod win {
     /// Farder's own window plays next to nothing (far below what can be heard) for some seconds, so that it has a session.
     const FAINT: &str = "(()=>{try{const c=new AudioContext(),s=c.createConstantSource(),g=c.createGain();g.gain.value=1e-6;s.connect(g).connect(c.destination);s.start();setTimeout(()=>c.close(),5000)}catch(e){console.warn('[site-sound]',e)}})()";
 
-    /// Down to nearly nothing, without Windows remembering it (see the top). Err: not possible here, and then nothing was turned down.
-    fn hush(app: &AppHandle, volume: &ISimpleAudioVolume, device: &str) -> Result<(), String> {
-        let own = OWN.load(Ordering::Relaxed);
+    fn open(pid: u32) -> Option<HANDLE> { unsafe { OpenProcess(PROCESS_SYNCHRONIZE, false, pid).ok() } }
+    fn ended(h: HANDLE, ms: u32) -> bool { unsafe { WaitForSingleObject(h, ms) == WAIT_OBJECT_0 } }
+    fn alive(pid: u32) -> bool { open(pid).is_some_and(|h| { let e = ended(h, 0); unsafe { let _ = CloseHandle(h); } !e }) }
+
+    /// A session of Farder's own window, on this output (or any).
+    fn own_session(app: &AppHandle, device: Option<&str>) -> Result<Session, String> {
+        if OWN.load(Ordering::Relaxed) == 0 { find_own(app); }
         if let Some(w) = app.get_webview_window("main") { let _ = w.eval(FAINT); }
         let from = Instant::now();
-        let other = loop {
-            let found = sessions().ok().and_then(|l| { let up = parents(); l.into_iter().find(|s| s.device == device && root_of(s.pid, &[own], &up).is_some()) });
-            if let (Some(s), true) = (found, own != 0) { break s.volume; }
-            if from.elapsed() > Duration::from_secs(4) {
-                return Err("One of your chat apps plays on another output than Farder, so its loudness is not limited. Let both use the same output.".into());
+        while from.elapsed() < Duration::from_secs(4) {
+            let own = OWN.load(Ordering::Relaxed);
+            if own != 0 {
+                let up = parents();
+                let found = sessions().ok().and_then(|l| l.into_iter().find(|s| device.is_none_or(|d| s.device == d) && root_of(s.pid, &[own], &up).is_some()));
+                if let Some(s) = found { return Ok(s); }
             }
             std::thread::sleep(Duration::from_millis(60));
-        };
-        unsafe {
-            let normal = chosen(other.GetMasterVolume().map_err(|e| e.to_string())?);
-            volume.SetMasterVolume(HUSH, std::ptr::null()).map_err(|e| e.to_string())?;
-            // It has to change, or nothing is written.
-            let written = other.SetMasterVolume(normal - 0.01, std::ptr::null()).and_then(|_| other.SetMasterVolume(normal, std::ptr::null()));
-            if let Err(e) = written { let _ = volume.SetMasterVolume(normal, std::ptr::null()); return Err(e.to_string()); }
         }
-        Ok(())
+        Err("One of your chat apps plays on another output than Farder, so its loudness is not limited. Let both use the same output.".into())
+    }
+
+    /// Makes Windows remember the normal volume. It has to change, or nothing is written.
+    fn rewrite(own: &ISimpleAudioVolume) -> bool {
+        unsafe {
+            let normal = chosen(own.GetMasterVolume().unwrap_or(1.0));
+            own.SetMasterVolume(normal - 0.01, std::ptr::null()).and_then(|_| own.SetMasterVolume(normal, std::ptr::null())).is_ok()
+        }
+    }
+
+    /// Only a volume that was left behind is changed.
+    fn put_back(v: &ISimpleAudioVolume, was: f32) {
+        unsafe { if v.GetMasterVolume().is_ok_and(|x| x <= LEFT_BEHIND) { let _ = v.SetMasterVolume(chosen(was), std::ptr::null()); } }
+    }
+
+    const GUARD: &str = "--sound-guard";
+
+    /// Starts the process that puts things back when this one is killed. Through a second one that ends at once, so that it is
+    /// not among this one's children: those are often ended together.
+    fn set_guard(pid: u32, device: &str, was: f32) -> Result<(), String> {
+        use std::os::windows::process::CommandExt;
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        let null = std::process::Stdio::null;
+        std::process::Command::new(exe).args([GUARD, "start", &std::process::id().to_string(), &pid.to_string(), device, &was.to_string()])
+            .stdin(null()).stdout(null()).stderr(null()).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())
+            .and_then(|s| if s.success() { Ok(()) } else { Err("the guard did not start".into()) })
+    }
+
+    /// In `main`, before anything else: true when this process is the guard (or starts it), and is done.
+    pub fn guard() -> bool {
+        use std::os::windows::process::CommandExt;
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().map(String::as_str) != Some(GUARD) { return false; }
+        if args.get(1).map(String::as_str) == Some("start") {
+            let null = std::process::Stdio::null;
+            let ok = std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg(GUARD).args(&args[2..])
+                .stdin(null()).stdout(null()).stderr(null()).creation_flags(0x0800_0000).spawn());
+            std::process::exit(if ok.is_ok() { 0 } else { 1 });
+        }
+        let (Some(farder), Some(pid), Some(device), Some(was)) =
+            (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse::<u32>().ok()), args.get(3), args.get(4).and_then(|a| a.parse::<f32>().ok())) else { return true };
+        // Not found: ended already.
+        let (parent, window) = (open(farder), open(pid));
+        let _ = wasapi::initialize_mta();
+        let volume = sessions().ok().and_then(|l| l.into_iter().find(|s| s.pid == pid && s.device == *device)).map(|s| s.volume);
+        if let (Some(p), Some(w)) = (parent, window) {
+            unsafe { WaitForMultipleObjects(&[p, w], false, INFINITE); }
+            // The window alone: Farder is there to see to it.
+            if !ended(p, 3000) { return true; }
+        } else if parent.is_some_and(|p| !ended(p, 3000)) { return true; }
+        let in_time = window.is_some_and(|w| !ended(w, 0));
+        if let Some(v) = &volume { put_back(v, was); }
+        drop(volume);
+        if !mark().exists() { return true; }
+        // In time: Windows writes the volume that is there when the window ends, which is the normal one again.
+        if !in_time { repair(was); }
+        let _ = std::fs::remove_file(mark());
+        true
+    }
+
+    /// A WebView2 of its own, out of sight, for some seconds: a new session starts with the remembered volume, so it shows
+    /// whether that is wrong, and can write the right one.
+    fn repair(was: f32) {
+        for k in ["WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] { std::env::remove_var(k); }
+        let dir = std::env::temp_dir().join(format!("farder-sound-{}", std::process::id()));
+        let data = dir.clone();
+        let mut context = crate::context();
+        context.config_mut().app.windows.clear();
+        let built = tauri::Builder::default().setup(move |app| {
+            tauri::WebviewWindowBuilder::new(app, "main", tauri::WebviewUrl::External("about:blank".parse()?)).data_directory(data).visible(false).focused(false).skip_taskbar(true).build()?;
+            let app = app.handle().clone();
+            std::thread::spawn(move || {
+                let _ = wasapi::initialize_mta();
+                for _ in 0..3 {
+                    std::thread::sleep(Duration::from_secs(1));
+                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, was); rewrite(&s.volume); std::thread::sleep(Duration::from_millis(300)); break; }
+                }
+                app.exit(0);
+            });
+            Ok(())
+        }).build(context);
+        if let Ok(app) = built { app.run_return(|_, _| {}); }
+        for _ in 0..20 { if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() { break; } std::thread::sleep(Duration::from_millis(250)); }
+    }
+
+    /// Down to nearly nothing, without Windows remembering it (see the top). Err: not possible here, and then nothing was turned down.
+    fn hush(app: &AppHandle, volume: &ISimpleAudioVolume, device: &str) -> Result<(), String> {
+        let own = own_session(app, Some(device))?.volume;
+        unsafe { volume.SetMasterVolume(HUSH, std::ptr::null()).map_err(|e| e.to_string())?; }
+        if rewrite(&own) { Ok(()) } else { Err("Windows did not take the volume".into()) }
     }
 
     /// Goes back to the volume it had, whatever ends the copy.
     struct Hushed { volume: ISimpleAudioVolume, was: f32 }
     impl Drop for Hushed {
-        fn drop(&mut self) { unsafe { let _ = self.volume.SetMasterVolume(self.was, std::ptr::null()); } }
+        fn drop(&mut self) {
+            unsafe { let _ = self.volume.SetMasterVolume(self.was, std::ptr::null()); }
+            HUSHED.fetch_sub(1, Ordering::Relaxed);
+        }
     }
 
     /// Catch, limit, play, until `stop` or an error.
@@ -222,8 +349,12 @@ mod win {
         play.start_stream().map_err(e)?;
 
         let was = chosen(unsafe { volume.GetMasterVolume() }.map_err(|e| e.to_string())?);
-        hush(app, &volume, device)?;
+        // In this order: the way back is there before anything is turned down.
+        std::fs::write(mark(), was.to_string()).map_err(|e| e.to_string())?;
+        set_guard(pid, device, was)?;
+        HUSHED.fetch_add(1, Ordering::Relaxed);
         let mut hushed = Hushed { volume, was };
+        hush(app, &hushed.volume, device)?;
         set_problem(None);
         println!("[site-sound] a window's sound goes through the limiter ({ch} channels)");
 
@@ -233,7 +364,7 @@ mod win {
         // 20 ms wait before it starts, so that a late packet is not heard as a crackle; never more than 80 ms behind.
         let (frame, mut filling) = (ch * 4, true);
         let (least, most) = (rate / 50 * frame, rate / 1000 * 80 * frame);
-        while !stop.load(Ordering::Relaxed) {
+        while !stop.load(Ordering::Relaxed) && !ENDING.load(Ordering::Relaxed) {
             let _ = caught.wait_for_event(20);
             while mic.get_next_packet_size().map_err(e)?.unwrap_or(0) > 0 {
                 mic.read_from_device_to_deque(&mut raw).map_err(e)?;
