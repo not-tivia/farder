@@ -932,14 +932,14 @@ pub fn get_voice_mode() -> String {
     read_voice_mode()
 }
 
+/// Only the two known values; anything else is Open Mic.
+fn normal_voice_mode(mode: &str) -> &'static str {
+    if mode == "PushToTalk" { "PushToTalk" } else { "OpenMic" }
+}
+
 #[tauri::command]
 pub async fn set_voice_mode(voice: State<'_, Arc<crate::voice::VoiceController>>, mode: String) -> Result<(), String> {
-    // Accept only the two known values; default unknown to OpenMic.
-    let normalized = if mode == "PushToTalk" {
-        "PushToTalk"
-    } else {
-        "OpenMic"
-    };
+    let normalized = normal_voice_mode(&mode);
     settings_set("voice_mode", serde_json::Value::String(normalized.to_string()))?;
     voice.set_mode(if normalized == "PushToTalk" { crate::voice::VoiceMode::PushToTalk } else { crate::voice::VoiceMode::OpenMic }).await;
     Ok(())
@@ -984,14 +984,14 @@ pub fn set_voice_key(app: tauri::AppHandle, which: String, key: Option<String>) 
 
 /// The talk button in Farder is held down or let go.
 #[tauri::command]
-pub fn voice_hold_talk(on: bool) {
-    crate::voice::keys::hold_button(on);
+pub fn voice_hold_talk(window: tauri::WebviewWindow, on: bool) {
+    crate::voice::keys::hold_button(window.label(), on);
 }
 
 /// The cursor of this window is in a text box (or no longer): letters are then letters, not the talk key.
 #[tauri::command]
 pub fn voice_typing(window: tauri::WebviewWindow, on: bool) {
-    crate::voice::keys::typing(window.label().to_string(), on);
+    crate::voice::keys::typing(window.label(), on);
 }
 
 #[tauri::command]
@@ -8334,6 +8334,9 @@ mod voice_settings_tests {
         with_temp_config(|| {
             assert_eq!(read_voice_mode(), "OpenMic");
             assert_eq!(read_voice_keys().talk.as_deref(), Some("Backquote"));
+            assert_eq!((normal_voice_mode("PushToTalk"), normal_voice_mode("garbage")), ("PushToTalk", "OpenMic"));
+            settings_set("voice_mode", serde_json::json!(normal_voice_mode("PushToTalk"))).unwrap();
+            assert_eq!(read_voice_mode(), "PushToTalk");
             settings_set("ptt_key", serde_json::json!("KeyV")).unwrap();
             settings_set("mute_key", serde_json::json!("nonsense")).unwrap();
             assert_eq!(read_voice_keys(), crate::voice::keys::Keys { talk: Some("KeyV".into()), mute: None, deafen: None });

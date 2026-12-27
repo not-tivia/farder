@@ -12,7 +12,7 @@ Hold a key to talk, press one to mute, press one to deafen: also while a game is
 - **Every failure means "not down"**, so a failure closes the microphone. Talking follows the key as it is, not press and release messages: a missed release cannot leave it open.
 - **200 ms more** after letting go (`TAIL`), or the last word is cut off.
 - **Mute and deafen** act once per press and play two notes (`voice://key`, `useCalls.ts`): down is off, up is on. In a game nobody sees the button.
-- **Letters while typing:** with the cursor in a text box of Farder (`voice_typing`), keys that write something are ignored. In other programs they count; the settings say so.
+- **Letters while typing:** with the cursor in a text box of Farder (`voice_typing`), keys that write something are ignored while Farder is in front. In other programs they count; the settings say so.
 - **A combination** (`Ctrl+Shift+KeyM`) needs all its keys and does not mind others, so talking works while Shift is held to run.
 - **Names** are `KeyboardEvent.code` (a place on the keyboard) plus `Mouse3` to `Mouse5`. Places become key codes through the language in use (`MapVirtualKeyW`).
 - **The talk button** in the voice bar and the call bar can be held with the mouse; it goes the same way (`voice_hold_talk`).
@@ -22,7 +22,7 @@ Hold a key to talk, press one to mute, press one to deafen: also while a game is
 ## Programs that run as administrator
 
 Windows hides the keyboard from ordinary programs while such a program is in front. Farder looks once a second; after four times in a row the bar names the program
-(`VoiceState.keys_blocked`) until the call ends. If Windows will not say anything about a program, nothing is shown.
+(`VoiceState.keys_blocked`) until a chosen key is seen after all or the call ends. If Windows will not say anything about a program, nothing is shown.
 
 ## Outside Windows
 
@@ -30,5 +30,5 @@ Windows hides the keyboard from ordinary programs while such a program is in fro
 
 ## Tests
 
-Unit tests in `keys.rs`, `voice/mod.rs` and `voicekeys.test.mjs`. The self-test never presses or reads real keys: under it, `held-keys.txt` in the app's data folder names the keys that are "down" (`is_down`).
+Unit tests in `keys.rs`, `voice/mod.rs` and `voicekeys.test.mjs`. The self-test never presses or reads real keys: under it, `held-keys.txt` in the app's data folder names the keys that are "down" (`pretended`).
 Not covered by any automatic test: a real key press, a real game, a program that runs as administrator.

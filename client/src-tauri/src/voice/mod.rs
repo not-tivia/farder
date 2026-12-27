@@ -972,12 +972,12 @@ impl VoiceController {
         self.emitter.emit("voice://key", serde_json::json!({ "what": "deafen", "on": on }));
     }
 
-    /// Windows hides the keys from Farder while this program is in front. Stays until the call ends.
-    pub async fn keys_blocked(&self, by: String) {
+    /// Windows hides the keys from Farder while this program is in front. Stays until a key is seen after all, or the call ends.
+    pub async fn keys_blocked(&self, by: Option<String>) {
         let snap = {
             let mut inner = self.inner.lock().await;
             if inner.active.is_none() { return; }
-            inner.state.keys_blocked = Some(by);
+            inner.state.keys_blocked = by;
             inner.state.clone()
         };
         self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());

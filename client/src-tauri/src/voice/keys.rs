@@ -8,7 +8,7 @@
 use super::VoiceController;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
-use std::sync::{atomic::{AtomicBool, Ordering::*}, Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 /// The microphone stays open this long after the key is let go, or the end of the last word is cut off.
@@ -30,17 +30,20 @@ pub struct Keys {
 }
 
 static KEYS: LazyLock<Mutex<Keys>> = LazyLock::new(Default::default);
-/// The talk button of Farder itself is held down (or, outside Windows, the key in Farder's window).
-static BUTTON: AtomicBool = AtomicBool::new(false);
+/// The windows in which the talk button is held down (or, outside Windows, the key).
+static BUTTON: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 /// Farder's own windows with the cursor in a text box: there a letter is a letter.
 static TYPING: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(Default::default);
 
 pub fn set(keys: Keys) { *KEYS.lock().unwrap() = keys; }
-pub fn hold_button(on: bool) { BUTTON.store(on, Release); }
-pub fn typing(window: String, on: bool) {
-    let mut t = TYPING.lock().unwrap();
-    if on { t.insert(window); } else { t.remove(&window); }
+fn put(set: &Mutex<HashSet<String>>, window: &str, on: bool) {
+    let mut s = set.lock().unwrap();
+    if on { s.insert(window.to_string()); } else { s.remove(window); }
 }
+pub fn hold_button(window: &str, on: bool) { put(&BUTTON, window, on); }
+pub fn typing(window: &str, on: bool) { put(&TYPING, window, on); }
+/// This window is gone; nothing is held or typed in it any more.
+pub fn window_gone(window: &str) { put(&BUTTON, window, false); put(&TYPING, window, false); }
 
 const MODS: [(&str, u8, i32); 3] = [("Ctrl", 1, 0x11), ("Shift", 2, 0x10), ("Alt", 4, 0x12)];
 
@@ -131,14 +134,18 @@ pub async fn run(voice: Arc<VoiceController>) {
     let mut in_call = voice.in_call();
     loop {
         if in_call.wait_for(|on| *on).await.is_err() { return; }
-        let (mut meaning, mut looks, mut look_at) = (Meaning::new(), 0, Instant::now() + LOOK_EVERY);
+        let (mut meaning, mut looks, mut look_at, mut named) = (Meaning::new(), 0, Instant::now() + LOOK_EVERY, false);
         let mut tick = tokio::time::interval(EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         while *in_call.borrow() {
             tick.tick().await;
             let keys = KEYS.lock().unwrap().clone();
-            let mut held = Held::now(&keys, !TYPING.lock().unwrap().is_empty(), &is_down);
-            held.talk |= BUTTON.load(Acquire);
+            let typing = !TYPING.lock().unwrap().is_empty() && farder_in_front();
+            let pretended = pretended();
+            let mut held = Held::now(&keys, typing, &|k| match &pretended { Some(p) => p.split_whitespace().any(|x| x == k), None => is_down(k) });
+            // A key that is seen is not hidden, whatever Windows says about the program.
+            if held != Held::default() { looks = 0; if named { named = false; voice.keys_blocked(None).await; } }
+            held.talk |= !BUTTON.lock().unwrap().is_empty();
             let ptt = voice.push_to_talk();
             let act = meaning.step(Instant::now(), ptt, held);
             voice.set_transmitting(act.talking).await;
@@ -147,24 +154,31 @@ pub async fn run(voice: Arc<VoiceController>) {
             if Instant::now() < look_at || !((ptt && keys.talk.is_some()) || keys.mute.is_some() || keys.deafen.is_some()) { continue; }
             look_at = Instant::now() + LOOK_EVERY;
             match hidden_from_us() {
-                Some(name) => { looks += 1; if looks == LOOKS { voice.keys_blocked(name).await; } }
+                Some(name) => { looks += 1; if looks == LOOKS { named = true; voice.keys_blocked(Some(name)).await; } }
                 None => looks = 0,
             }
         }
-        BUTTON.store(false, Release);
+        BUTTON.lock().unwrap().clear();
     }
 }
 
 /// The self-test never presses real keys and never reads them: a file in its data folder names the ones that are "down".
+fn pretended() -> Option<String> {
+    crate::test_window::on().then(|| std::fs::read_to_string(crate::commands::shared_data_dir().join("held-keys.txt")).unwrap_or_default())
+}
+
 fn is_down(key: &str) -> bool {
-    if crate::test_window::on() {
-        return std::fs::read_to_string(crate::commands::shared_data_dir().join("held-keys.txt"))
-            .is_ok_and(|t| t.split_whitespace().any(|k| k == key));
-    }
     #[cfg(windows)]
     { windows_keys::is_down(key) }
     #[cfg(not(windows))]
     { let _ = key; false }
+}
+
+/// The cursor stays in a text box when another program comes to the front; there the keys count again.
+fn farder_in_front() -> bool {
+    #[cfg(windows)]
+    if !crate::test_window::on() { return windows_keys::farder_in_front(); }
+    true
 }
 
 /// The program in front, if Windows hides the keys from Farder while it is there (it runs as administrator, Farder does not).
@@ -215,9 +229,16 @@ mod windows_keys {
         }
     }
 
-    pub fn hidden_from_us() -> Option<String> {
+    fn in_front() -> u32 {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+        pid
+    }
+
+    pub fn farder_in_front() -> bool { in_front() == unsafe { GetCurrentProcessId() } }
+
+    pub fn hidden_from_us() -> Option<String> {
+        let pid = in_front();
         if pid == 0 || as_administrator(unsafe { GetCurrentProcessId() })?.0 { return None; }
         as_administrator(pid).filter(|p| p.0).map(|p| p.1)
     }

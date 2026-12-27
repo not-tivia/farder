@@ -1484,7 +1484,7 @@ known peers with their speaking/muted/deafened indicators.
 
 ---
 
-### `voice_hold_talk(on)` / `voice_typing(window, on)`
+### `voice_hold_talk(window, on)` / `voice_typing(window, on)`
 
 **What they do:** the talk button on screen is held down or let go; the calling window's cursor is in a text box or no longer (letters are then
 letters, not voice keys). See `voice-keys.md`.

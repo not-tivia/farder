@@ -126,6 +126,9 @@ pub fn run() {
         // Closing the main window hides it to the tray (or quits, per the setting);
         // see window_behavior.rs.
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                voice::keys::window_gone(window.label());
+            }
             if window.label() == buddy::BUDDY_LABEL && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 window_behavior::handle_list_close(window.app_handle());
             }
