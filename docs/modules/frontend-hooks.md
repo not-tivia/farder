@@ -153,7 +153,7 @@ An open thread is caught up the same way (`threadChannel` in `lib/history.ts` st
 ## `useReconnect` (mounted in `AppShell.tsx`)
 
 Reconnects every server whose connection dropped (`connectionLost`), not only the one on screen, then reloads its info,
-members and DMs. The one on screen is retried every 3 s, the others with growing pauses up to 30 s; opening a server
+members and DMs. The one on screen is retried every 3 s (after a minute every 10 s), the others with growing pauses up to 30 s; opening a server
 tries it at once. Ends a voice call on a lost server. A temporary member whose session is over is told and the server
 leaves the list. The same for a ban.
 

@@ -97,9 +97,20 @@ fn end(children: &mut [Child]) {
     }
 }
 
-/// Find an available UDP port starting from `start`.
-fn find_available_port(start: u16) -> Option<u16> {
-    pick_port(None, start, port_is_free)
+/// Ports given to servers of this run. One that just started has not bound its port yet, so it still looks free.
+static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// The number a new server is listed under (`ServerProcesses`). It must be its own: a second server under the same number
+/// would push the first one out of the list, and dropping it ends it (`server_command`).
+/// Direct: its real port. Relayed: it binds nothing, so a plain counter, below every port a server could get.
+fn new_number(relayed: bool, preferred: Option<u16>) -> Result<u16, String> {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
+    if relayed { return Ok(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)); }
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let port = pick_port(preferred, 4435, |p| !given.contains(&p) && port_is_free(p))
+        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    given.push(port);
+    Ok(port)
 }
 
 fn port_is_free(port: u16) -> bool {
@@ -239,10 +250,7 @@ pub fn spawn_server(
     _privacy: &str,
     relay: Option<(SocketAddr, [u8; 32])>,
 ) -> Result<(ManagedServer, Child), String> {
-    // A unique port number is always allocated: it is the bind port for direct
-    // servers, and just a process-table handle for relay servers (which don't bind).
-    let port = find_available_port(4435)
-        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    let port = new_number(relay.is_some(), None)?;
     let data_dir = server_data_dir(name)?;
     let server_bin = find_server_binary()?;
 
@@ -284,8 +292,7 @@ pub fn spawn_server_with_data_dir(
     relay_addr: Option<SocketAddr>,
     preferred_port: Option<u16>,
 ) -> Result<(ManagedServer, Child), String> {
-    let port = pick_port(preferred_port, 4435, port_is_free)
-        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    let port = new_number(relay_addr.is_some(), preferred_port)?;
     let data_path = PathBuf::from(data_dir);
     let server_bin = find_server_binary()?;
 
@@ -344,6 +351,16 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--bind"), "relay mode must not bind a port");
     }
 
+    #[test]
+    fn no_two_servers_get_the_same_number() {
+        // Nothing binds a port in between, as when Farder starts all its servers at once.
+        let n = [new_number(true, None), new_number(false, None), new_number(false, None), new_number(true, None)].map(|n| n.unwrap());
+        let again = new_number(false, Some(n[1])).unwrap();
+        let all: std::collections::HashSet<u16> = n.iter().copied().chain([again]).collect();
+        assert_eq!(all.len(), 5, "{n:?} {again}");
+        assert!(n[0] < 1024 && n[1] >= 1024);
+    }
+
     #[cfg(unix)]
     #[test]
     fn ending_asks_first_and_kills_what_does_not_listen() {
@@ -394,6 +411,7 @@ pub fn stop_server(procs: &ServerProcesses, port: u16) -> Result<(), String> {
     let mut children = procs.children.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_info, child)) = children.remove(&port) {
         end(&mut [child]);
+        GIVEN.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != port);
     }
     Ok(())
 }

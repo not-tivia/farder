@@ -962,6 +962,8 @@ ended on exit: `lib.rs`'s `Exit` handler calls `stop_all`).
 `FARDER_STOP_WITH_STDIN`) closes every connection, so everybody knows at once, and stops. One that has not stopped after
 1.5 s is killed. Because Farder holds the other end of that pipe, the same happens when Farder itself is killed. A server
 without Farder does it on Ctrl+C and SIGTERM (`docker stop`).
+**Numbers:** each server has its own `port` in this list, also when several start at once (`new_number`): a direct server's real
+port, a counter for a relayed one.
 **Called by:** the "Hosted Servers" settings section, which confirms before
 stopping (members lose their connection) and re-reads the list afterwards.
 **Note:** `ManagedServer.relayed` had drifted out of the TypeScript shape; a
