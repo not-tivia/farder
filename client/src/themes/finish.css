@@ -327,3 +327,6 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .buddy-other { display: flex; align-items: center; gap: 6px; margin: 2px 8px; padding: 6px; font-size: 13px; }
 .buddy-other-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini-chat-who { flex: 1; }
+/* in the main window the call takes its room from what is below it, or the message box falls off the bottom */
+.call-bar:has(+ .main-layout) { box-sizing: border-box; height: 40px; }
+.call-bar + .main-layout { height: calc(100% - 70px); }

@@ -1338,6 +1338,8 @@ async function messenger() {
     const ringing = B.page.locator(".call-bar.in", { hasText: "Alice is calling" });
     await ringing.waitFor({ timeout: 20000 });
     await shot(B.page, "B-call-ringing");
+    const low = await B.page.evaluate(() => { const r = document.querySelector(".message-input-area")?.getBoundingClientRect(); return r ? r.bottom - window.innerHeight : null; });
+    if (low === null || low > 1) throw new Error("the message box is cut off under the call: " + low);
     if ((await call(A.page, "voice_get_state")).channel_id) throw new Error("A's microphone is open before B answered");
     await ringing.getByRole("button", { name: "Answer" }).click();
     await list.locator(".call-bar.on").waitFor(); await chat.locator(".call-bar.on").waitFor(); await B.page.locator(".call-bar.on").waitFor();
