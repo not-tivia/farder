@@ -15,6 +15,7 @@
 |---|---|---|
 | Voice calls, shared-screen audio | `audio_limit.rs`, the LAST step of `voice/mixer.rs` | Hard guarantee per sample; the echo canceller sees what actually plays |
 | Videos and voice messages in chat | `lib/audioLimiter.ts` + `audioLimiterWorklet.ts` | An AudioWorklet running the SAME algorithm |
+| Windows of other services (a Discord call), on Windows | `site_sound.rs`, see below | The page is not touched |
 | YouTube / Spotify players (iframes) | not reachable | A page cannot process another origin's audio; they keep their own volume |
 
 ## The algorithm (identical in both places)
@@ -24,6 +25,25 @@ both the instant attack and the guarantee: the gain used can never put a sample
 over the ceiling (ceiling scaled by 0.9999 so rounding cannot poke through). With
 no ceiling only the master applies, hard-held at full scale so nothing wraps.
 Stereo is limited together so the balance does not wobble.
+
+## The windows of other services (`client/src-tauri/src/site_sound.rs`)
+
+Farder limits what comes out of the speakers and leaves the page alone: it turns the window down in the Windows mixer (to 0.1%), catches its
+sound (process loopback, which is after that volume), makes it as loud again as it was, runs it through the same `Limiter`, and plays it on the
+same output, in that output's own channel layout. Only while a volume or ceiling is set and the window plays. A volume the person
+sets for the window in the Windows mixer is taken over.
+
+**Windows remembers that volume per program file, and all WebView2 apps are one file.** Left down, other apps would start silent. It is
+written back after every turn-down through a session of Farder's own window, and again when Farder or the window ends, because Windows writes
+the volume of a program that ends once more. For a Farder that is killed there is a small second process (`--sound-guard`), and for
+everything else the file `sound-hushed` in the data folder, which the next start acts on. The top of `site_sound.rs` has the list. Do not
+change any of it without trying the ways to end again (kill, kill with children, windows first, everything at once, a crash of the audio process).
+
+Known limits: the first second of the first sound plays before the copy takes over; a window on another output than Farder's own is not limited
+(Settings, Sound says so: `AudioLimits.problem`); the copy is some 40 ms late.
+
+A test copy started with `WEBVIEW2_USER_DATA_FOLDER` puts everything in one browser process, where the services cannot be told apart:
+`FARDER_OWN_WEB_FOLDERS=1` (test builds only) keeps them apart as in the real app.
 
 ## Safe by default
 At 100% / no ceiling the web-view code touches no element at all. Settings from
@@ -48,5 +68,8 @@ fixed 2026-11-27).
   output: peak 0.063 at -24 dB and 0.501 at -6 dB (the file is 1.0). With the
   worklet told "no ceiling" the same check reads 1.0 and fails. A second run plays
   the message that was on screen before the ceiling was set (the bug above).
+
+- Other services: `cargo test site_sound` (the copy is as the page played it, stops at the ceiling, is never a bang). By hand on Windows, 2026-12-26,
+  with a stand-in page and an independent meter: bursts of 0.0515 came out at 0.0100 under a -40 dB ceiling; at 90% volume the copy was exact to 0.1%.
 
 Still not checked: voice-call limiting by ear (the Rust side has its own tests).

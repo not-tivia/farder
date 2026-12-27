@@ -265,31 +265,40 @@ mod win {
         }
         let (Some(farder), Some(pid), Some(device), Some(was)) =
             (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse::<u32>().ok()), args.get(3), args.get(4).and_then(|a| a.parse::<f32>().ok())) else { return true };
+        // On a thread of its own: this one must stay as it is for the window `repair` may need (COM is set up per thread).
+        let device = device.clone();
+        let wrong = std::thread::spawn(move || watch(farder, pid, &device, was)).join().unwrap_or(true);
+        if wrong && mark().exists() && repair(was) { let _ = std::fs::remove_file(mark()); }
+        true
+    }
+
+    /// Waits for the end of Farder and puts the volume back. True: too late for that, `repair` has to do it.
+    fn watch(farder: u32, pid: u32, device: &str, was: f32) -> bool {
         // Not found: ended already.
         let (parent, window) = (open(farder), open(pid));
         let _ = wasapi::initialize_mta();
-        let volume = sessions().ok().and_then(|l| l.into_iter().find(|s| s.pid == pid && s.device == *device)).map(|s| s.volume);
+        let volume = sessions().ok().and_then(|l| l.into_iter().find(|s| s.pid == pid && s.device == device)).map(|s| s.volume);
         if let (Some(p), Some(w)) = (parent, window) {
             unsafe { WaitForMultipleObjects(&[p, w], false, INFINITE); }
             // The window alone: Farder is there to see to it.
-            if !ended(p, 3000) { return true; }
-        } else if parent.is_some_and(|p| !ended(p, 3000)) { return true; }
-        let in_time = window.is_some_and(|w| !ended(w, 0));
+            if !ended(p, 3000) { return false; }
+        } else if parent.is_some_and(|p| !ended(p, 3000)) { return false; }
+        if window.is_none_or(|w| ended(w, 0)) { return true; }
         if let Some(v) = &volume { put_back(v, was); }
-        drop(volume);
-        if !mark().exists() { return true; }
-        // In time: Windows writes the volume that is there when the window ends, which is the normal one again.
-        if !in_time { repair(was); }
-        let _ = std::fs::remove_file(mark());
-        true
+        // In time: when the window ends, Windows writes the volume it has then, the normal one.
+        let back = volume.as_ref().is_some_and(|v| unsafe { v.GetMasterVolume() }.is_ok_and(|x| x > LEFT_BEHIND));
+        if back { let _ = std::fs::remove_file(mark()); }
+        !back
     }
 
     /// A WebView2 of its own, out of sight, for some seconds: a new session starts with the remembered volume, so it shows
     /// whether that is wrong, and can write the right one.
-    fn repair(was: f32) {
+    fn repair(was: f32) -> bool {
         for k in ["WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] { std::env::remove_var(k); }
         let dir = std::env::temp_dir().join(format!("farder-sound-{}", std::process::id()));
         let data = dir.clone();
+        let done = Arc::new(AtomicBool::new(false));
+        let told = done.clone();
         let mut context = crate::context();
         context.config_mut().app.windows.clear();
         let built = tauri::Builder::default().setup(move |app| {
@@ -299,7 +308,7 @@ mod win {
                 let _ = wasapi::initialize_mta();
                 for _ in 0..3 {
                     std::thread::sleep(Duration::from_secs(1));
-                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, was); rewrite(&s.volume); std::thread::sleep(Duration::from_millis(300)); break; }
+                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, was); told.store(rewrite(&s.volume), Ordering::Relaxed); std::thread::sleep(Duration::from_millis(300)); break; }
                 }
                 app.exit(0);
             });
@@ -307,6 +316,7 @@ mod win {
         }).build(context);
         if let Ok(app) = built { app.run_return(|_, _| {}); }
         for _ in 0..20 { if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() { break; } std::thread::sleep(Duration::from_millis(250)); }
+        done.load(Ordering::Relaxed)
     }
 
     /// Down to nearly nothing, without Windows remembering it (see the top). Err: not possible here, and then nothing was turned down.
