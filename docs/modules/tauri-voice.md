@@ -33,6 +33,8 @@ their per-peer mute/deafen/speaking flags.
 | `muted` | `bool` | Local mic is muted (no audio sent) |
 | `deafened` | `bool` | Local playback is muted; also implies `muted` |
 | `transmitting` | `bool` | PTT key is currently held (ignored in Open Mic mode) |
+| `push_to_talk` | `bool` | This call is in push-to-talk |
+| `keys_blocked` | `Option<String>` | A program that hides the voice keys from Farder |
 | `peers` | `Vec<VoicePeer>` | Live peers in the channel |
 
 ### `VoicePeer`
@@ -48,7 +50,7 @@ One remote participant as seen by the local client.
 
 ### `VoiceMode`
 
-Selects the send-path gate at join time.
+Selects the send-path gate; can change during a call (`set_mode`).
 
 | Variant | Behaviour |
 |---|---|
@@ -156,13 +158,12 @@ round-trip; emits `voice://state-changed`.
 
 ---
 
-### `toggle_transmit() -> bool`
+### `set_mode(mode)`, `set_transmitting(on)`, `key_mute()`, `key_deafen()`, `keys_blocked(name)`
 
-**What it does:** flips the `transmit` `AtomicBool` (the PTT key state) and
-re-emits `voice://state-changed`. Returns the new value (`true` = transmitting).
-In Open Mic mode the gate ignores this flag entirely, so the call is harmless.
-**Side effects:** atomic write; emits `voice://state-changed`.
-**Connects to:** `commands.rs` → `voice_toggle_transmit` (bound to a hot key).
+**What they do:** for the voice keys (`voice-keys.md`). `set_mode` switches between Open Mic and push-to-talk, also during a call.
+`set_transmitting` opens or closes the push-to-talk gate; it emits `voice://state-changed` only when something changed and opens nothing outside a call.
+`key_mute` and `key_deafen` switch and emit `voice://key` (`{ what, on }`) so that the key is heard. `keys_blocked` puts the name of a program that hides the keys in the state.
+**Connects to:** `voice/keys.rs`; `commands.rs` → `set_voice_mode`.
 
 ---
 
@@ -316,7 +317,7 @@ capture channel it:
 1. Feeds the most recent mixed playback buffer (`aec_ref`) to `apm.process_render` as the echo cancellation reference.
 2. Passes the capture frame through `apm.process_capture` (no-op in v1).
 3. Computes RMS; emits `speaking=true/false` on the `watch::Sender` with a 15-frame (~300 ms) hangover so the indicator does not flicker.
-4. Checks the `GateMode` — Open always passes; PTT only passes while the `transmit` atomic is `true`.
+4. Checks the `GateMode` (asked before step 3: what the gate stops does not count as speaking).
 5. Checks the `muted` atomic — muted frames are dropped post-gate (wasted APM/gate CPU, acknowledged in the design spec).
 6. Encodes with `OpusEncoder` at 48 kHz mono.
 7. Calls `farder_crypto::media::seal_audio_packet_to_wire` (authenticates + encrypts the Opus packet, embeds `seq`, `session_id`, `speaker_pk`).
@@ -356,9 +357,9 @@ A lightweight enum consulted by the send task before encoding.
 |---|---|
 | `Open` | Always `true` |
 | `Vad(VadConfig)` | Always `true` (v1 stub; VAD logic not yet implemented) |
-| `Ptt(Arc<AtomicBool>)` | The current value of the shared transmit atomic |
+| `Live { push_to_talk, talking }` | `true` in Open Mic; in push-to-talk, whether the key is held. Both are shared atomics |
 
-`gate_for_mode` in `mod.rs` constructs the right variant from the join-time `VoiceMode` and the shared `transmit` atomic.
+Calls always use `Live`, so the mode can change while talking.
 
 ### `jitter.rs` — `JitterBuffer`
 
@@ -418,7 +419,8 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 | `Inner.state` | `VoiceState` | Serialisable snapshot emitted on every state-changing event |
 | `Inner.muted` | `Arc<AtomicBool>` | Consulted lock-free by the send task every frame |
 | `Inner.deafened` | `Arc<AtomicBool>` | Consulted lock-free by each recv task every datagram |
-| `Inner.transmit` | `Arc<AtomicBool>` | PTT flag; consulted lock-free by `GateMode::Ptt` in the send task |
+| `ptt`, `transmit` | `Arc<AtomicBool>` | Push-to-talk on; its key held. Read lock-free by the gate in the send task |
+| `in_call` | `watch::Sender<bool>` | Wakes `keys.rs` for the length of a call |
 | `Inner.pre_deafen_muted` | `bool` | Mute state saved when deafening, restored on un-deafen |
 | `Inner.active` | `Option<ActiveCall>` | `None` when idle; `Some` during a call |
 | `ActiveCall.server` | `Arc<dyn ServerSession>` | The server I/O interface for this call |
@@ -436,7 +438,7 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 
 | Event name | Payload keys | When | Who listens |
 |---|---|---|---|
-| `voice://state-changed` | Full `VoiceState` JSON (`channel_id`, `muted`, `deafened`, `transmitting`, `peers`) | Join, leave, set_mute, set_deafen, toggle_transmit, peer register/unregister/state-change | `useVoice.ts` |
+| `voice://state-changed` | Full `VoiceState` JSON (`channel_id`, `muted`, `deafened`, `transmitting`, `peers`) | Join, leave, set_mute, set_deafen, set_mode, set_transmitting, peer register/unregister/state-change | `useVoice.ts` |
 | `voice://local-speaking` | `{ "speaking": bool }` | Local RMS crosses the (adjustable) sensitivity threshold, with 300 ms hangover; muted/deafened never speaks | `useVoice.ts` |
 | `voice://input-level` | `{ "level": f32 }` | Raw mic RMS, ~10x/sec while a call is active | `VoiceSettings.tsx` (mic-sensitivity meter) |
 | `voice://peer-speaking` | `{ "session_id": [u8;16], "pubkey": String, "active": bool }` | `TrackActivityChanged` arrives for an audio track | `useVoice.ts` |
@@ -461,7 +463,7 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 ## Integration map
 
 - **`bridge.rs`** — routes all seven media `ServerEvent` variants to the `on_*` methods above. Also provides the `ServerSession` concrete impl (`bridge::ServerSessionImpl`) that backs the production `VoiceController`.
-- **`commands.rs`** — calls `join_with_config`, `leave`, `set_mute`, `set_deafen`, `toggle_transmit`, `set_peer_volume` via Tauri commands. Resolves `JoinConfig` from settings before calling `join_with_config`.
+- **`commands.rs`** — calls `join_with_config`, `leave`, `set_mute`, `set_deafen`, `set_mode`, `set_peer_volume` via Tauri commands. Resolves `JoinConfig` from settings before calling `join_with_config`.
 - **`useVoice.ts` (frontend)** — listens on all four `voice://*` events and maintains local UI state (call status, peer list, speaking indicators, connection quality badge).
 - **`farder_crypto::media`** — `derive_stream_key`, `wrap_stream_key_for_peer`, `unwrap_stream_key`, `seal_audio_packet_to_wire`, `open_audio_wire_frame` — all crypto for the media path lives here, not in the engine.
 - **`audio.rs` / `audio_cpal.rs`** — `AudioPipelineFactory::spawn` calls `make_audio_backend()` to get a backend, then calls `start_capture` and `start_playback` on it to get the channels that the send and mixer tasks use.

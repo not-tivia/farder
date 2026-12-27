@@ -1,3 +1,4 @@
+import { useVoiceKeys } from "../hooks/useVoiceKeys";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
@@ -178,34 +179,22 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   const [ownPk, setOwnPk] = useState<string | null>(null);
   useEffect(() => { void api.getPublicKey().then(setOwnPk).catch(() => {}); }, []);
 
-  // PTT mic mode + bound key, loaded from settings on mount. Read once here
-  // (mode is applied at join; v1 does not hot-swap mid-call per the spec).
-  const [micMode, setMicMode] = useState<string>("OpenMic");
-  const [pttKey, setPttKey] = useState<string>("Backquote");
+  // Outside Windows the talk key is only heard here, in Farder's own window (voice/keys.rs has the rest).
+  const { inCall, pushToTalk } = voice;
+  const voiceKeys = useVoiceKeys();
   useEffect(() => {
-    api.getVoiceMode().then(setMicMode).catch(() => {});
-    api.getPttKey().then(setPttKey).catch(() => {});
-  }, []);
-
-  // Window-level PTT keydown listener: active only while in a call AND mode is
-  // PushToTalk. Ignores key repeats and typing in inputs/textareas/editables.
-  const inCall = voice.inCall;
-  const toggleTransmit = voice.toggleTransmit;
-  useEffect(() => {
-    if (!inCall || micMode !== "PushToTalk") return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.repeat) return;
+    if (!inCall || !pushToTalk || voiceKeys.everywhere) return;
+    const hold = (on: boolean) => void api.voiceHoldTalk(on).catch(() => {});
+    const down = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null;
-      const tag = t?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || t?.isContentEditable) return;
-      if (e.code === pttKey) {
-        e.preventDefault();
-        void toggleTransmit();
-      }
+      if (e.repeat || t?.tagName === "INPUT" || t?.tagName === "TEXTAREA" || t?.isContentEditable) return;
+      if (e.code === voiceKeys.talk) { e.preventDefault(); hold(true); }
     };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [inCall, micMode, pttKey, toggleTransmit]);
+    const up = (e: KeyboardEvent) => { if (e.code === voiceKeys.talk) hold(false); };
+    const off = () => hold(false);
+    window.addEventListener("keydown", down); window.addEventListener("keyup", up); window.addEventListener("blur", off);
+    return () => { window.removeEventListener("keydown", down); window.removeEventListener("keyup", up); window.removeEventListener("blur", off); off(); };
+  }, [inCall, pushToTalk, voiceKeys]);
 
   // Full voice-channel teardown: stop the audio engine AND clear presence
   // state. Shared by the channel-row toggle and the control-bar disconnect so

@@ -1194,6 +1194,9 @@ export interface VoiceState {
   muted: boolean;
   deafened: boolean;
   transmitting: boolean;
+  push_to_talk: boolean;
+  /** A program that hides the voice keys from Farder ("" without a name). */
+  keys_blocked: string | null;
   peers: VoicePeer[];
 }
 
@@ -1250,8 +1253,9 @@ export interface ConnectionQualityPayload {
   loss_pct: number;
 }
 
-export async function voiceToggleTransmit(): Promise<boolean> {
-  return invoke<boolean>("voice_toggle_transmit");
+/** The talk button in Farder is held down or let go. */
+export async function voiceHoldTalk(on: boolean): Promise<void> {
+  return invoke("voice_hold_talk", { on });
 }
 
 export async function voiceSetPeerVolume(pubkeyHex: string, volume: number): Promise<void> {
@@ -1270,12 +1274,17 @@ export async function setVoiceMode(mode: string): Promise<void> {
   return invoke<void>("set_voice_mode", { mode });
 }
 
-export async function getPttKey(): Promise<string> {
-  return invoke<string>("get_ptt_key");
+/** `everywhere`: the keys also work while another program (a game) is in front. */
+export interface VoiceKeys { talk: string | null; mute: string | null; deafen: string | null; everywhere: boolean }
+export type VoiceKeyName = "talk" | "mute" | "deafen";
+
+export async function getVoiceKeys(): Promise<VoiceKeys> {
+  return invoke<VoiceKeys>("get_voice_keys");
 }
 
-export async function setPttKey(key: string): Promise<void> {
-  return invoke<void>("set_ptt_key", { key });
+/** `null` takes the key away. */
+export async function setVoiceKey(which: VoiceKeyName, key: string | null): Promise<void> {
+  return invoke("set_voice_key", { which, key });
 }
 
 export async function getPeerVolumes(): Promise<Record<string, number>> {

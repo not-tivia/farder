@@ -22,6 +22,7 @@ Only one call or voice channel at a time: a call leaves the channel, joining a c
 - **Nothing is written down.** A private call is not in the activity log (`voice_activity_is_loggable`), and Farder keeps no list of missed calls.
 - Blocked people cannot call each other. Only the two can join, listen to, or ask about the call.
 - A server from before this refuses ("not a voice channel"); the app then says that the server needs an update.
+- Mute follows the microphone (`voice://state-changed`), whoever changed it; with push-to-talk the bar shows the talk button (`voice-keys.md`).
 - No screen sharing in a private call yet.
 
 One state (`CallView` in `lib/calls.ts`) lives in the main window; the small windows get it with their own state (`BuddyState.call`, `ChatState.call`) and ask with `call:do`,

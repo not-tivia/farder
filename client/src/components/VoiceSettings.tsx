@@ -3,8 +3,6 @@ import { listen } from "@tauri-apps/api/event";
 import {
   getVoiceMode,
   setVoiceMode,
-  getPttKey,
-  setPttKey,
   getVoiceSensitivity,
   setVoiceSensitivity,
   startRecording,
@@ -21,7 +19,7 @@ import {
 } from "../lib/tauri-bridge";
 import SettingsSection from "./settings/SettingsSection";
 import RadioOption from "./settings/RadioOption";
-import KeybindRow from "./settings/KeybindRow";
+import VoiceKeySettings from "./settings/VoiceKeySettings";
 import ScreensharePreview from "./ScreensharePreview";
 
 // Keep in sync with sensitivity_to_threshold() in the Rust voice module.
@@ -40,8 +38,6 @@ const SYSTEM_DEFAULT = "";
 
 export default function VoiceSettings() {
   const [mode, setMode] = useState<string>("OpenMic");
-  const [pttKey, setPttKeyState] = useState<string>("Backquote");
-  const [capturing, setCapturing] = useState(false);
   const [sensitivity, setSensitivity] = useState<number>(85);
   const [inputLevel, setInputLevel] = useState<number>(0);
   const [micTestPhase, setMicTestPhase] = useState<MicTestPhase>("idle");
@@ -54,7 +50,6 @@ export default function VoiceSettings() {
 
   useEffect(() => {
     void getVoiceMode().then(setMode).catch(() => {});
-    void getPttKey().then(setPttKeyState).catch(() => {});
     void getVoiceSensitivity().then(setSensitivity).catch(() => {});
     void listInputDevices().then(setInputDevices).catch(() => {});
     void listOutputDevices().then(setOutputDevices).catch(() => {});
@@ -93,22 +88,6 @@ export default function VoiceSettings() {
     setSensitivity(v);
     void setVoiceSensitivity(v).catch((e) => console.error("[voice-settings] failed to save sensitivity:", e));
   };
-
-  useEffect(() => {
-    if (!capturing) return;
-    const onKey = (e: KeyboardEvent) => {
-      // Capture phase + stopPropagation so the rebind swallows the keystroke
-      // before the settings modal's window-level Escape handler can see it
-      // (otherwise pressing Escape to bind a key would also close the modal).
-      e.preventDefault();
-      e.stopPropagation();
-      setPttKeyState(e.code);
-      void setPttKey(e.code).catch((err) => console.error("[voice-settings] failed to save PTT key:", err));
-      setCapturing(false);
-    };
-    window.addEventListener("keydown", onKey, { once: true, capture: true });
-    return () => window.removeEventListener("keydown", onKey, { capture: true });
-  }, [capturing]);
 
   const runMicTest = async () => {
     if (micTestPhase !== "idle") return;
@@ -192,9 +171,14 @@ export default function VoiceSettings() {
         <RadioOption
           selected={mode === "PushToTalk"}
           label="Push to Talk"
-          description="Stay muted until you press your key."
+          description="Nobody hears you unless you hold your key."
           onSelect={() => chooseMode("PushToTalk")}
         />
+      </SettingsSection>
+
+      <div className="settings-divider" />
+      <SettingsSection label="Keys">
+        <VoiceKeySettings pushToTalk={mode === "PushToTalk"} />
       </SettingsSection>
 
       <div className="settings-divider" />
@@ -244,20 +228,6 @@ export default function VoiceSettings() {
       <SettingsSection label="Screen Share (preview &mdash; Phase B)">
         <ScreensharePreview />
       </SettingsSection>
-
-      {mode === "PushToTalk" && (
-        <>
-          <div className="settings-divider" />
-          <SettingsSection label="Push-to-Talk Keybind">
-            <KeybindRow
-              label="Current key"
-              keyLabel={pttKey}
-              capturing={capturing}
-              onRebind={() => setCapturing(true)}
-            />
-          </SettingsSection>
-        </>
-      )}
     </div>
   );
 }

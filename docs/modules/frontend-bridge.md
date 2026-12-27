@@ -392,7 +392,7 @@ These commands drive the `VoiceController` (the local Opus/QUIC audio subsystem)
 | `voiceSetMute(muted)` | `voice_set_mute` | Mutes/unmutes the local microphone on the audio pipeline. |
 | `voiceSetDeafen(deafened)` | `voice_set_deafen` | Deafens/undeafens (also mutes mic while deafened). |
 | `voiceGetState()` | `voice_get_state` | Returns the full `VoiceState` snapshot: active channel, mute/deafen flags, transmit state, and the `VoicePeer[]` roster. |
-| `voiceToggleTransmit()` | `voice_toggle_transmit` | Toggles PTT transmit on/off. Returns the new transmit state as a boolean. |
+| `voiceHoldTalk(on)` | `voice_hold_talk` | The talk button on screen is held down or let go. |
 | `voiceSetPeerVolume(pubkeyHex, volume)` | `voice_set_peer_volume` | Sets per-peer playback volume (0.0–2.0). `pubkeyHex` is a `"vk_<hex>"` string. |
 
 ---
@@ -401,10 +401,10 @@ These commands drive the `VoiceController` (the local Opus/QUIC audio subsystem)
 
 | Function | Rust command | What it does |
 |---|---|---|
-| `getVoiceMode()` | `get_voice_mode` | Returns the current voice activation mode: `"vad"` (voice-activity detection) or `"ptt"` (push-to-talk). |
+| `getVoiceMode()` | `get_voice_mode` | `"OpenMic"` or `"PushToTalk"`. |
 | `setVoiceMode(mode)` | `set_voice_mode` | Persists the voice mode. |
-| `getPttKey()` | `get_ptt_key` | Returns the key binding for push-to-talk (e.g. `"Space"`). |
-| `setPttKey(key)` | `set_ptt_key` | Persists the PTT key binding. |
+| `getVoiceKeys()` | `get_voice_keys` | The keys for talking, muting and deafening, and whether they work in front of other programs (`voice-keys.md`). |
+| `setVoiceKey(which, key)` | `set_voice_key` | Chooses one of them; `null` takes it away. |
 | `getPeerVolumes()` | `get_peer_volumes` | Returns a map of `"vk_<hex>" → volume` for all peers with a custom volume. |
 
 ---

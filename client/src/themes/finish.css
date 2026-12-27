@@ -350,3 +350,15 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .notify-popup-card.is-small { min-height: 0; padding: 6px 12px; opacity: 0.85; width: fit-content; max-width: 100%; margin: 0 auto; }
 .notify-popup-sample { cursor: grab; }
 .notify-popup-sample-row { display: flex; gap: 8px; }
+
+/* Push-to-talk, in the voice bar and the bar of a private call. */
+.hold-talk { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--f-line, currentColor); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; user-select: none; touch-action: none; }
+.vcb-head ~ .hold-talk { width: 100%; box-sizing: border-box; margin: 6px 0; }
+.hold-talk-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor; opacity: 0.35; }
+.hold-talk.on { border-color: #2f9e55; background: color-mix(in srgb, #2f9e55 24%, transparent); font-weight: 700; }
+.hold-talk.on .hold-talk-dot { background: #2f9e55; opacity: 1; }
+.hold-talk-note { margin: 4px 0; font-size: 12px; line-height: 1.4; }
+.hold-talk-note.short { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--f-dim); }
+.call-bar .hold-talk { padding: 4px 10px; flex: none; }
+.call-bar:has(.hold-talk):not(:has(+ .main-layout)) { flex-wrap: wrap; }
+.settings-keybind + .settings-keybind { margin-top: 8px; }

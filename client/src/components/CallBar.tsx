@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { CALL_DO_EVENT, clock, getCall, onCall, type CallAction, type CallView } from "../lib/calls";
 import Icon from "./Icon";
+import HoldToTalk from "./HoldToTalk";
 
 /** A private call, wherever it is shown: in the main window, the buddy list and the chat window of that person. */
 export default function CallBar({ call }: { call: CallView }) {
@@ -21,6 +22,7 @@ export default function CallBar({ call }: { call: CallView }) {
         {call.phase === "on" && <><b>{call.name}</b> {clock(Date.now() - (call.since ?? Date.now()))}</>}
         {call.phase === "over" && call.words}
       </span>
+      {call.phase === "on" && call.talking !== undefined && <HoldToTalk on={call.talking} muted={!!call.muted} blocked={call.blocked} short />}
       {call.phase === "in" && <button className="call-btn yes" onClick={() => ask("answer")}>Answer</button>}
       {call.phase === "in" && <button className="call-btn no" onClick={() => ask("hangup")}>Decline</button>}
       {call.phase === "on" && <button className="call-btn" aria-pressed={!!call.muted} aria-label={call.muted ? "Unmute" : "Mute"} title={call.muted ? "Unmute" : "Mute"} onClick={() => ask("mute")}><Icon name={call.muted ? "mic-off" : "mic"} slot={call.muted ? "call-mic-off" : "call-mic"} /></button>}

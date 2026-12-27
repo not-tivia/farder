@@ -762,12 +762,6 @@ pub(crate) fn read_voice_mode() -> String {
         .unwrap_or_else(|| "OpenMic".to_string())
 }
 
-pub(crate) fn read_ptt_key() -> String {
-    settings_get("ptt_key")
-        .and_then(|v| v.as_str().map(|s| s.to_string()))
-        .unwrap_or_else(|| "Backquote".to_string())
-}
-
 pub(crate) fn read_peer_volumes() -> std::collections::HashMap<String, f32> {
     settings_get("peer_volumes")
         .and_then(|v| serde_json::from_value::<std::collections::HashMap<String, f32>>(v).ok())
@@ -939,24 +933,65 @@ pub fn get_voice_mode() -> String {
 }
 
 #[tauri::command]
-pub fn set_voice_mode(mode: String) -> Result<(), String> {
+pub async fn set_voice_mode(voice: State<'_, Arc<crate::voice::VoiceController>>, mode: String) -> Result<(), String> {
     // Accept only the two known values; default unknown to OpenMic.
     let normalized = if mode == "PushToTalk" {
         "PushToTalk"
     } else {
         "OpenMic"
     };
-    settings_set("voice_mode", serde_json::Value::String(normalized.to_string()))
+    settings_set("voice_mode", serde_json::Value::String(normalized.to_string()))?;
+    voice.set_mode(if normalized == "PushToTalk" { crate::voice::VoiceMode::PushToTalk } else { crate::voice::VoiceMode::OpenMic }).await;
+    Ok(())
+}
+
+/// The keys for talking, muting and deafening. `everywhere`: they also work while another program is in front.
+#[derive(serde::Serialize)]
+pub struct VoiceKeys {
+    #[serde(flatten)]
+    keys: crate::voice::keys::Keys,
+    everywhere: bool,
+}
+
+const VOICE_KEYS: [(&str, &str); 3] = [("talk", "ptt_key"), ("mute", "mute_key"), ("deafen", "deafen_key")];
+
+fn read_voice_keys() -> crate::voice::keys::Keys {
+    let one = |k: &str| settings_get(k).and_then(|v| v.as_str().map(str::to_string)).filter(|b| crate::voice::keys::valid(b));
+    crate::voice::keys::Keys { talk: one("ptt_key").or_else(|| Some("Backquote".into())), mute: one("mute_key"), deafen: one("deafen_key") }
 }
 
 #[tauri::command]
-pub fn get_ptt_key() -> String {
-    read_ptt_key()
+pub fn get_voice_keys() -> VoiceKeys {
+    VoiceKeys { keys: read_voice_keys(), everywhere: crate::voice::keys::EVERYWHERE }
 }
 
+/// `key: None` takes a key away; push-to-talk goes back to its first one.
 #[tauri::command]
-pub fn set_ptt_key(key: String) -> Result<(), String> {
-    settings_set("ptt_key", serde_json::Value::String(key))
+pub fn set_voice_key(app: tauri::AppHandle, which: String, key: Option<String>) -> Result<(), String> {
+    let (_, setting) = VOICE_KEYS.iter().find(|k| k.0 == which).ok_or("unknown key")?;
+    if let Some(k) = &key {
+        if !crate::voice::keys::valid(k) { return Err("Farder cannot use that key. Try another one.".into()); }
+        let now = read_voice_keys();
+        for (name, used, words) in [("talk", &now.talk, "talking"), ("mute", &now.mute, "muting"), ("deafen", &now.deafen, "deafening")] {
+            if name != which && used.as_ref() == Some(k) { return Err(format!("That key is already used for {words}.")); }
+        }
+    }
+    settings_set(setting, key.map_or(serde_json::Value::Null, serde_json::Value::String))?;
+    crate::voice::keys::set(read_voice_keys());
+    let _ = tauri::Emitter::emit(&app, "voice-keys-changed", ());
+    Ok(())
+}
+
+/// The talk button in Farder is held down or let go.
+#[tauri::command]
+pub fn voice_hold_talk(on: bool) {
+    crate::voice::keys::hold_button(on);
+}
+
+/// The cursor of this window is in a text box (or no longer): letters are then letters, not the talk key.
+#[tauri::command]
+pub fn voice_typing(window: tauri::WebviewWindow, on: bool) {
+    crate::voice::keys::typing(window.label().to_string(), on);
 }
 
 #[tauri::command]
@@ -4848,6 +4883,7 @@ pub async fn voice_join(
     channel_id: u64,
 ) -> Result<(), String> {
     let server_conn = state.get_server(&server_id)?;
+    crate::voice::keys::set(read_voice_keys());
     // Apply the saved mic sensitivity before the send task spawns.
     voice.set_speak_threshold(crate::voice::sensitivity_to_threshold(read_voice_sensitivity()));
     let session = crate::voice_bridge::QuinnServerSession::new(
@@ -4872,13 +4908,6 @@ pub async fn voice_join(
             config,
         )
         .await
-}
-
-#[tauri::command]
-pub async fn voice_toggle_transmit(
-    voice: State<'_, Arc<crate::voice::VoiceController>>,
-) -> Result<bool, String> {
-    Ok(voice.toggle_transmit().await)
 }
 
 #[tauri::command]
@@ -8304,16 +8333,10 @@ mod voice_settings_tests {
     fn voice_mode_defaults_to_open_mic_and_round_trips() {
         with_temp_config(|| {
             assert_eq!(read_voice_mode(), "OpenMic");
-            assert_eq!(read_ptt_key(), "Backquote");
-
-            // set_voice_mode normalizes unknown values to OpenMic.
-            set_voice_mode("PushToTalk".to_string()).unwrap();
-            assert_eq!(read_voice_mode(), "PushToTalk");
-            set_voice_mode("garbage".to_string()).unwrap();
-            assert_eq!(read_voice_mode(), "OpenMic");
-
-            set_ptt_key("KeyV".to_string()).unwrap();
-            assert_eq!(read_ptt_key(), "KeyV");
+            assert_eq!(read_voice_keys().talk.as_deref(), Some("Backquote"));
+            settings_set("ptt_key", serde_json::json!("KeyV")).unwrap();
+            settings_set("mute_key", serde_json::json!("nonsense")).unwrap();
+            assert_eq!(read_voice_keys(), crate::voice::keys::Keys { talk: Some("KeyV".into()), mute: None, deafen: None });
         });
     }
 

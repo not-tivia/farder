@@ -21,7 +21,8 @@ export interface UseVoice {
   leave: () => Promise<void>;
   setMute: (muted: boolean) => Promise<void>;
   setDeafen: (deafened: boolean) => Promise<void>;
-  toggleTransmit: () => Promise<void>;
+  pushToTalk: boolean;
+  keysBlocked: string | null;
   connectionQuality: { rttMs: number; lossPct: number } | null;
   peerVolume: (pubkey: string) => number;
   setPeerVolume: (pubkey: string, v: number) => Promise<void>;
@@ -63,6 +64,8 @@ export function useVoice(): UseVoice {
   const [muted, setMutedState] = useState(false);
   const [deafened, setDeafenedState] = useState(false);
   const [transmitting, setTransmitting] = useState(false);
+  const [pushToTalk, setPushToTalk] = useState(false);
+  const [keysBlocked, setKeysBlocked] = useState<string | null>(null);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [peers, setPeers] = useState<VoiceUiPeer[]>([]);
   const [connectionQuality, setConnectionQuality] =
@@ -99,6 +102,8 @@ export function useVoice(): UseVoice {
     setMutedState(s.muted);
     setDeafenedState(s.deafened);
     setTransmitting(s.transmitting);
+    setPushToTalk(s.push_to_talk);
+    setKeysBlocked(s.keys_blocked);
     setPeers(n.peers);
     if (!n.inCall) {
       setLocalSpeaking(false);
@@ -164,7 +169,7 @@ export function useVoice(): UseVoice {
   const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
   const startShare = useCallback(async () => {
     // No catch: a start failure leaves isSharing=false (correct); the rejection
-    // surfaces as an unhandledrejection, consistent with toggleTransmit.
+    // surfaces as an unhandledrejection, consistent with setMute.
     const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
     await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, audioDeviceId);
     setIsSharing(true);
@@ -178,10 +183,6 @@ export function useVoice(): UseVoice {
   const leave = useCallback(() => api.voiceLeave(), []);
   const setMute = useCallback((m: boolean) => api.voiceSetMute(m), []);
   const setDeafen = useCallback((d: boolean) => api.voiceSetDeafen(d), []);
-  const toggleTransmit = useCallback(async () => {
-    await api.voiceToggleTransmit();
-    // State refreshes via the existing voice://state-changed listener.
-  }, []);
 
   // sharingPeers only ever contains OTHER peers (backend never emits
   // peer-video-sharing for the local client), so size > 0 means someone else is sharing.
@@ -209,5 +210,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, toggleTransmit, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, audioDeviceId, setAudioDeviceId, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
+  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, audioDeviceId, setAudioDeviceId, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
 }

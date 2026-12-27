@@ -139,6 +139,7 @@ pub fn run() {
             // Voice controller is a single global (one active call at a time).
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));
+            tauri::async_runtime::spawn(voice::keys::run(voice_controller.clone()));
             app.manage(voice_controller);
 
             if let Some(url) = deep_link_url {
@@ -447,15 +448,16 @@ pub fn run() {
             commands::voice_set_mute,
             commands::voice_set_deafen,
             commands::voice_get_state,
-            commands::voice_toggle_transmit,
+            commands::voice_hold_talk,
+            commands::voice_typing,
             commands::voice_set_peer_volume,
             commands::voice_set_screen_audio_gain,
             commands::get_data_saver_embeds,
             commands::set_data_saver_embeds,
             commands::get_voice_mode,
             commands::set_voice_mode,
-            commands::get_ptt_key,
-            commands::set_ptt_key,
+            commands::get_voice_keys,
+            commands::set_voice_key,
             commands::get_peer_volumes,
             commands::get_voice_sensitivity,
             commands::set_voice_sensitivity,

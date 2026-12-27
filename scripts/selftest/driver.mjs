@@ -2336,10 +2336,45 @@ async function voice() {
       heard[name] = (st.peers || []).map((p) => p.frames_heard || 0);
       if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${name} heard nothing: ${JSON.stringify(st.peers).slice(0, 200)}`);
     }
-    await call(A.page, "voice_leave", {}).catch(() => {});
-    await call(B.page, "voice_leave", {}).catch(() => {});
     return `frames heard: A ${heard.A}, B ${heard.B}`;
   });
+  // No real key is pressed or read: a file names the ones that are "down" (voice/keys.rs).
+  const bKeys = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\held-keys.txt`, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const fromB = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+  const during = async (ms) => { const n = await fromB(); await wait(ms); return (await fromB()) - n; };
+  await check("push-to-talk, switched on during the call: A hears B only while the key is held", async () => {
+    fs.writeFileSync(bKeys, "");
+    await call(B.page, "set_voice_mode", { mode: "PushToTalk" });
+    const talk = (await call(B.page, "get_voice_keys", {})).talk;
+    await wait(1500);
+    const before = await during(2000);
+    fs.writeFileSync(bKeys, talk); await wait(500);
+    const held = await during(2000);
+    fs.writeFileSync(bKeys, ""); await wait(1200);
+    const after = await during(2000);
+    if (before !== 0 || after !== 0 || held < 50) throw new Error(`heard ${before} before, ${held} held, ${after} after`);
+    return `frames in 2 seconds: ${before} before, ${held} held, ${after} after`;
+  });
+  await check("a mute key is chosen in the settings, works once per press, and a key in use is refused", async () => {
+    await B.page.getByRole("button", { name: "Your settings" }).click();
+    await B.page.locator(".settings-nav-item", { hasText: "Voice" }).first().click({ timeout: 5000 });
+    await B.page.getByRole("button", { name: "Change the key: Mute or unmute me" }).click();
+    await B.page.keyboard.press("F9");
+    await B.page.locator(".settings-keybind", { hasText: "Mute or unmute me" }).locator("kbd", { hasText: "F9" }).waitFor({ timeout: 5000 });
+    await shot(B.page, "B-voice-keys");
+    await B.page.getByRole("button", { name: /Change the key: Stop or start/ }).click(); await B.page.keyboard.press("F9");
+    await B.page.getByText("already used for muting").waitFor({ timeout: 5000 });
+    const muted = async () => (await call(B.page, "voice_get_state", {})).muted;
+    for (const want of [true, false]) {
+      fs.writeFileSync(bKeys, "F9"); await wait(800); if (await muted() !== want) throw new Error("muted should be " + want);
+      fs.writeFileSync(bKeys, ""); await wait(300);
+    }
+    await call(B.page, "set_voice_key", { which: "mute", key: null }); await call(B.page, "set_voice_mode", { mode: "OpenMic" });
+    await wait(800); if (await during(1500) < 30) throw new Error("Open Mic is silent again");
+    await B.page.locator(".modal-dialog:visible .modal-close").first().click();
+  });
+  await call(A.page, "voice_leave", {}).catch(() => {});
+  await call(B.page, "voice_leave", {}).catch(() => {});
   await check("B leaves: A's roster drops to one", async () => {
     await call(B.page, "leave_voice", { serverId: bSid, channelId: chB });
     await new Promise((r) => setTimeout(r, 2500));

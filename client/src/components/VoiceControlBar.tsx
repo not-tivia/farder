@@ -1,8 +1,8 @@
 import Icon from "./Icon";
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import type { UseVoice } from "../hooks/useVoice";
 import ShareSetupPopover from "./ShareSetupPopover";
-import { getVoiceMode, getPttKey } from "../lib/tauri-bridge";
+import HoldToTalk from "./HoldToTalk";
 import { classifyQuality } from "../lib/connectionQuality";
 
 interface Props {
@@ -14,14 +14,7 @@ interface Props {
 }
 
 export default function VoiceControlBar({ voice, channelName, selfInitial, onDisconnect }: Props) {
-  const [micMode, setMicMode] = useState<string>("OpenMic");
-  const [pttKey, setPttKey] = useState<string>("Backquote");
   const [sharePopover, setSharePopover] = useState(false);
-
-  useEffect(() => {
-    void getVoiceMode().then(setMicMode).catch(() => {});
-    void getPttKey().then(setPttKey).catch(() => {});
-  }, []);
 
   if (!voice.inCall) return null;
 
@@ -52,17 +45,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
         <span className="vcb-self-name">You</span>
         {voice.localSpeaking && <span className="vcb-self-status">speaking</span>}
       </div>
-      {micMode === "PushToTalk" && (
-        <button
-          type="button"
-          className={voice.transmitting ? "vcb-ptt vcb-ptt-on" : "vcb-ptt vcb-ptt-off"}
-          onClick={() => { void voice.toggleTransmit(); }}
-          title={voice.transmitting ? "Transmitting" : `Mic off · tap ${pttKey} to talk`}
-        >
-          <span className="vcb-ptt-dot" />
-          {voice.transmitting ? "Transmitting" : `Tap ${pttKey} to talk`}
-        </button>
-      )}
+      {voice.pushToTalk && <HoldToTalk on={voice.transmitting} muted={voice.muted} blocked={voice.keysBlocked} />}
       <div className="vcb-buttons">
         <button
           className={`vcb-btn${voice.muted ? " active" : ""}`}

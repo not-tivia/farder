@@ -313,7 +313,7 @@ old behavior instead of wedging the channel shut.
 | `leave()` | `() => Promise<void>` | Calls `api.voiceLeave` |
 | `setMute(muted)` | `(boolean) => Promise<void>` | Calls `api.voiceSetMute` |
 | `setDeafen(deafened)` | `(boolean) => Promise<void>` | Calls `api.voiceSetDeafen` |
-| `toggleTransmit()` | `() => Promise<void>` | Calls `api.voiceToggleTransmit`; state refreshes via `voice://state-changed` |
+| `pushToTalk` / `keysBlocked` | `boolean` / `string \| null` | This call is in push-to-talk; the program that hides the voice keys from Farder (`voice-keys.md`) |
 | `peerVolume(pubkey)` | `(string) => number` | Returns the playback gain for a peer (0–2, default 1.0); loaded from persisted settings |
 | `setPeerVolume(pubkey, v)` | `(string, number) => Promise<void>` | Optimistically updates the local gain map and persists via `api.voiceSetPeerVolume`; clamps to 0–2 |
 | `isSharing` | `boolean` | Whether the local user is currently screen-sharing. Local `useState` only — there is no `voice://` event for share state, so it is set/cleared by `startShare`/`stopShare` and stays `true` until the user stops manually or leaves |
