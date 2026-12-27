@@ -1407,6 +1407,11 @@ async function messengerRelaunch() {
     await list.locator('[aria-label="Offline"] .channel-item', { hasText: "Bob" }).waitFor({ timeout: 60000 });
     await shot(list, "A-messenger-relaunch");
   });
+  await check("A: a call can be heard although nobody ever clicked in the hidden main window, which makes the sound", async () => {
+    const [state, clicked] = await A.page.evaluate(async () => { const c = new AudioContext(); await new Promise((r) => setTimeout(r, 1500)); const s = c.state; void c.close(); return [s, navigator.userActivation?.hasBeenActive]; });
+    if (state !== "running") throw new Error("the ring would be silent: " + state);
+    return `clicked there before: ${clicked}`;
+  });
   await check("A: back to the full window: it returns and the buddy list goes", async () => {
     const list = await pageMatching(A, /[?&]buddy=1/);
     await list.getByRole("button", { name: "Your settings" }).click();

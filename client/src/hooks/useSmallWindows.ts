@@ -148,6 +148,12 @@ export function useSmallWindows(): void {
   // So may a message from an outside service.
   useEffect(() => connectorHub.onChange(schedule), []);
   useEffect(() => onCall(schedule), []);
+  // Blocked or unblocked anywhere in Farder.
+  useEffect(() => {
+    const f = (e: Event) => { const sid = (e as CustomEvent<string>).detail; if (asked.current.has(sid)) void askOthers(sid); };
+    window.addEventListener("farder:blocks", f);
+    return () => window.removeEventListener("farder:blocks", f);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => startSignal(), []);
 
   useEffect(() => {

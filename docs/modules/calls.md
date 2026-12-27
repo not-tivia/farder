@@ -9,7 +9,7 @@ messenger mode, in their chat window, and in the header of a direct message in t
 ## How it goes
 
 1. **Call:** `join_voice` on the direct message's channel. The first one in makes the server send `StreamCallIncoming` to the other one.
-2. **It rings:** `server:call_incoming` shows the bar in every window, a pop-up and a sound (neither when pop-ups are off). No microphone is open yet.
+2. **It rings:** `server:call_incoming` shows the bar in every window, a pop-up (or a line on the edge strip) and a sound; neither for a muted person, a silenced server, or with pop-ups off (`announceCall`). No microphone is open yet.
 3. **Answer:** `join_voice` at theirs. Each side starts the voice engine (`voice_join`) once BOTH are in.
 4. **Hang up, give up, decline:** all are `leave_voice`; the server sends `StreamCallEnded` to the other one, also when the one who leaves never joined.
    45 seconds without an answer give up by themselves; a lost connection ends the call (`cleanup_session`).

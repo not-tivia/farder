@@ -607,7 +607,8 @@ export async function listDms(serverId: string): Promise<DmEntry[]> {
 }
 
 export async function blockUser(serverId: string, targetKey: string): Promise<void> {
-  return invoke("block_user", { serverId, targetKey });
+  await invoke("block_user", { serverId, targetKey });
+  window.dispatchEvent(new CustomEvent("farder:blocks", { detail: serverId })); // the buddy list shows them
 }
 
 /** One entry of your own block list on a server. `display_name` is null when the
@@ -627,7 +628,8 @@ export async function listBlocked(serverId: string): Promise<BlockedUserInfo[]> 
 }
 
 export async function unblockUser(serverId: string, targetKey: string): Promise<void> {
-  return invoke("unblock_user", { serverId, targetKey });
+  await invoke("unblock_user", { serverId, targetKey });
+  window.dispatchEvent(new CustomEvent("farder:blocks", { detail: serverId })); // the buddy list shows them
 }
 
 export interface InviteResult {

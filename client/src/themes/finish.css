@@ -305,6 +305,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .call-bar.in { background: color-mix(in srgb, #2f9e55 24%, var(--f-box)); }
 .call-bar .ico { width: 16px; height: 16px; }
 .call-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.call-bar:has(+ .main-layout) .call-words { white-space: nowrap; }
 .call-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; flex: none; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
 .call-btn:hover:not(:disabled) { border-color: var(--xp-blue); }
 .call-btn:disabled { opacity: 0.5; cursor: default; }

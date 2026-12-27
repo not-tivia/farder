@@ -15,7 +15,7 @@ export default function CallBar({ call }: { call: CallView }) {
   return (
     <div className={`call-bar ${call.phase}`} role="status">
       <Icon name="phone" slot="call-bar" />
-      <span className="call-words">
+      <span className="call-words" title={call.words}>
         {call.phase === "in" && <><b>{call.name}</b> is calling</>}
         {call.phase === "out" && <>Calling <b>{call.name}</b>...</>}
         {call.phase === "on" && <><b>{call.name}</b> {clock(Date.now() - (call.since ?? Date.now()))}</>}

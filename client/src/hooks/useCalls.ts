@@ -4,7 +4,7 @@ import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { CALL_DO_EVENT, RING_MS, getCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
-import { getOwnPk, popupsAreOff } from "./useServerEvents";
+import { announceCall, getOwnPk } from "./useServerEvents";
 
 const HANG_UP = "farder:hang-up";
 /** Before joining a voice channel: a private call ends first. */
@@ -31,6 +31,7 @@ export function useCalls(): void {
   const { state, dispatch } = useApp();
   const stateRef = useRef(state);
   stateRef.current = state;
+  const lostRef = useRef(() => {});
 
   // The server is gone, and the call with it.
   const call = getCall();
@@ -52,6 +53,7 @@ export function useCalls(): void {
       window.clearTimeout(fade);
       fade = window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000);
     };
+    lostRef.current = () => { if (isBusy(getCall())) over("The connection was lost."); };
     const leave = async (words?: string) => {
       const c = getCall();
       if (!c || !isBusy(c)) return;
@@ -124,15 +126,12 @@ export function useCalls(): void {
     const keep = (p: Promise<() => void>) => p.then((u) => { if (gone) u(); else un.push(u); });
     keep(listen(CALL_DO_EVENT, (e) => { const r = parseCallRequest(e.payload); if (r) void run(r); }));
     keep(listen("server:call_incoming", (e) => {
-      const p = e.payload as { server_id: string; channel_id: number; caller_name: string };
+      const p = e.payload as { server_id: string; channel_id: number; caller: string; caller_name: string };
       if (isBusy(getCall())) { if (!sameCall(getCall(), p.server_id, p.channel_id)) void api.leaveVoice(p.server_id, p.channel_id).catch(() => {}); return; }
       const name = memberDisplayName(p.caller_name);
       setCall({ server_id: p.server_id, channel_id: p.channel_id, name, phase: "in" });
-      giveUp = undefined;
-      if (!popupsAreOff()) {
-        ringing(2600, 0.09);
-        api.showNotification(`${name} is calling`, "Click to answer in Farder.", null, null).catch(() => {});
-      }
+      quiet();
+      if (announceCall(p.server_id, p.channel_id, p.caller, name)) ringing(2600, 0.09);
       giveUp = window.setTimeout(() => over(`You missed a call from ${name}.`), RING_MS + 5000);
     }));
     keep(listen("server:call_ended", (e) => {
@@ -152,5 +151,5 @@ export function useCalls(): void {
     return () => { gone = true; un.forEach((u) => u()); window.removeEventListener(HANG_UP, hang); quiet(); window.clearTimeout(fade); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useEffect(() => { if (lost && call) { api.voiceLeave().catch(() => {}); setCall({ ...call, phase: "over", words: "The connection was lost." }); window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000); } }, [lost]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (lost) lostRef.current(); }, [lost]);
 }
