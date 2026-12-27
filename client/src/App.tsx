@@ -12,7 +12,7 @@ import { useLocalHistory } from "./hooks/useLocalHistory";
 import { useHistoryRetention } from "./hooks/useHistoryRetention";
 import Messenger from "./components/Messenger";
 import { useMessengerScreen } from "./hooks/useMessengerScreen";
-import { getLayout } from "./lib/layout";
+import { getLayout, setLayout } from "./lib/layout";
 import { useLayout } from "./hooks/useLayout";
 import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
@@ -27,10 +27,15 @@ import * as api from "./lib/tauri-bridge";
 import { parseInviteLink } from "./lib/invite";
 import { refreshServerClasses } from "./lib/refreshServerClasses";
 
-/** This page and the app each keep the choice (one draws, the other decides about windows): the page's one counts. */
+/** This page and the app each keep the choice (one draws, the other decides about windows). The app's one counts: it is in a file at once,
+ *  while the web view writes this page's a few seconds later, so a Farder that was killed in between comes back with the old one here. */
 async function startMessenger(): Promise<void> {
-  const want = getLayout() === "messenger";
-  if ((await api.getBuddySettings()).messenger !== want) await api.setMessenger(want);
+  const on = (await api.getBuddySettings()).messenger;
+  if (on !== (getLayout() === "messenger")) {
+    const l = on ? "messenger" : "full";
+    setLayout(l);
+    await api.setWindowLayout(on ? "panel" : l);
+  }
   await api.messengerReady();
 }
 

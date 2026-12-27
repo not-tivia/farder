@@ -80,6 +80,7 @@ wants MSN back and not a Discord: servers and channels are out of sight, the mai
   settings. They send `messenger:show` with a `MessengerScreen`; `useMessengerScreen` sizes and shows the main window, `Messenger.tsx`
   draws the screen. "Make a link" makes a friends' server on this computer if you have none, called your circle there.
 - **Nothing in the hidden main window counts as being read**, so its open channel gets unread numbers too.
+- **The choice is kept twice**, by the page (`farder.layout`) and by the app (`BuddySettings.messenger`); at the start the app's one counts (`startMessenger`).
 - **Closing the list** does what closing the main window does in the other modes: Farder stays in the tray, or quits
   (`handle_list_close`). The tray icon, the shortcut and notifications open the list (`buddy::open_app`); an invite link still opens
   the main window, which asks about it.
