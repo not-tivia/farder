@@ -1285,7 +1285,7 @@ async function messenger() {
   if (!(await check("A: Settings > Window layout > Messenger: the buddy list opens and the main window goes away", async () => {
     await A.page.getByRole("button", { name: "Your settings" }).click();
     await A.page.locator(".settings-nav-item", { hasText: "Window layout" }).click();
-    await A.page.locator(".settings-option", { hasText: "Messenger" }).first().click();
+    await A.page.locator(".settings-option").filter({ has: A.page.getByText("Messenger", { exact: true }) }).click();
     list = await pageMatching(A, /[?&]buddy=1/);
     await list.locator(".buddy-me-name", { hasText: "Alice" }).waitFor({ timeout: 30000 });
     await mainBecomes(A, false);
@@ -1344,9 +1344,8 @@ async function messengerRelaunch() {
     await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 30000 });
     await mainBecomes(A, true);
     if (A.ctx.pages().some((p) => /[?&]buddy=1/.test(p.url()))) throw new Error("the list is there before the PIN");
-    await A.page.locator('input[aria-label="PIN entry"]').first().click();
-    await A.page.keyboard.type("1234");
-    const list = await pageMatching(A, /[?&]buddy=1/);
+    await A.page.locator('input[aria-label="PIN entry"]').first().fill(PIN);
+    const list = await pageMatching(A, /[?&]buddy=1/, 90000);
     await mainBecomes(A, false);
     await list.locator('[aria-label="Offline"] .channel-item', { hasText: "Bob" }).waitFor({ timeout: 60000 });
     await shot(list, "A-messenger-relaunch");

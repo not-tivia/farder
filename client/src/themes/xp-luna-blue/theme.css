@@ -74,6 +74,9 @@ body {
   height: 17px;
   width: 17px;
 }
+/*@ ::-webkit-scrollbar-button:start:increment, ::-webkit-scrollbar-button:end:decrement */
+/* one button at each end, not two */
+::-webkit-scrollbar-button:start:increment, ::-webkit-scrollbar-button:end:decrement { display: none; }
 /*@ ::-webkit-scrollbar-button:hover */
 ::-webkit-scrollbar-button:hover {
   background: linear-gradient(to bottom, #fff8e0, #e8e480);

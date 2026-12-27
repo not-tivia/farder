@@ -297,3 +297,5 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .messenger-row .connect-input { flex: 1; min-width: 0; margin: 0; }
 .messenger-foot { display: flex; justify-content: flex-end; }
 .compact-list .server-name .ico { width: 13px; height: 13px; vertical-align: -2px; }
+.buddy-bar-words { white-space: nowrap; }
+@media (max-width: 270px) { .buddy-bar-words { display: none; } }

@@ -130,6 +130,8 @@ body {
   height: 0;
   width: 0;
 }
+/*@ ::-webkit-scrollbar-button:start:increment, ::-webkit-scrollbar-button:end:decrement */
+::-webkit-scrollbar-button:start:increment, ::-webkit-scrollbar-button:end:decrement { display: none; }
 /*@ ::-webkit-scrollbar-button:hover */
 /*@ ::-webkit-scrollbar-corner */
 ::-webkit-scrollbar-corner {

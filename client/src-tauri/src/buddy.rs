@@ -143,6 +143,15 @@ pub async fn messenger_ready(app: AppHandle) -> Result<bool, String> {
     }
     // First the list, then the main window goes: there is never nothing on screen.
     open_buddy_window(&app)?;
+    // It may have been open already, as the narrow extra window of the other modes.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(w) = app.get_webview_window(BUDDY_LABEL) {
+        if let (Ok(size), Ok(scale)) = (w.inner_size(), w.scale_factor()) {
+            if size.to_logical::<f64>(scale).width < MESSENGER_W - 1.0 {
+                let _ = w.set_size(tauri::LogicalSize::new(MESSENGER_W, MESSENGER_H));
+            }
+        }
+    }
     show_main_window(app, false)?;
     Ok(true)
 }

@@ -144,7 +144,7 @@ export default function BuddyList() {
       </div>
       {me && (
         <div className="buddy-bar">
-          <button onClick={() => show("add")}><Icon name="plus" />Add someone</button>
+          <button aria-label="Add someone" title="Add someone" onClick={() => show("add")}><Icon name="plus" /><span className="buddy-bar-words">Add someone</span></button>
           <span style={{ flex: 1 }} />
           <button aria-pressed={withServers} aria-label="Servers and channels" title={withServers ? "Hide servers and channels" : "Show servers and channels"} onClick={() => { setWithServers(!withServers); keep("farder.buddy.servers", withServers ? [] : [1]); }}><Icon name="channel" /></button>
           <button aria-label="Show everything" title="Show everything in the big window (calls, encrypted channels)" onClick={() => show("everything")}><Icon name="window" /></button>

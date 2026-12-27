@@ -35,7 +35,7 @@ export default function ChatWindow() {
   const chatRef = useRef<ChatState | null | undefined>(undefined);
   chatRef.current = chat;
   const resetRef = useRef<() => void>(() => {});
-  const { state, error, send, reset } = useReplySender(() => { setText(""); resetRef.current(); });
+  const { state, error, send, reset } = useReplySender(() => { setText(""); resetRef.current(); }, 0);
   resetRef.current = reset;
   const busy = state === "sending" || state === "sent";
 
@@ -115,7 +115,9 @@ export default function ChatWindow() {
           className="mini-chat-input"
           maxLength={MAX_REPLY_CHARS}
           value={text}
-          disabled={busy || !chat || !chat.can_send}
+          autoFocus
+          readOnly={busy /* not disabled: that would take the cursor out of the box after every line */}
+          disabled={chat === null || chat?.can_send === false}
           placeholder={chat?.can_send ? "Type a message" : ""}
           aria-label="Message"
           onChange={(e) => setText(e.target.value)}
