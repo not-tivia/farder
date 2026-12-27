@@ -447,7 +447,8 @@ frame. One mono Opus frame fits in a single datagram in practice.
 | an output | all that plays there, **with the call**; the popover says so |
 
 The first two are Windows "process loopback" (Windows 10 from 2004; the output that plays does not matter). A second voice
-program beside Farder (say Discord's own app) is part of "everything except Farder". Eight channels are caught and mixed to one
+program beside Farder (say Discord's own app) is part of "everything except Farder". A window's sound is that of its program
+**and what it started**: sharing a File Explorer window can carry Farder's own sound, when Farder was started from it. Eight channels are caught and mixed to one
 by `to_mono`: asking Windows for two channels of a 7.1 output gives about a fifth of the loudness.
 `scripts/selftest/game-sound` runs this code against tones of three programs on every output of a computer.
 
