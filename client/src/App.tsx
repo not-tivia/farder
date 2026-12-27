@@ -32,9 +32,8 @@ import { refreshServerClasses } from "./lib/refreshServerClasses";
 async function startMessenger(): Promise<void> {
   const on = (await api.getBuddySettings()).messenger;
   if (on !== (getLayout() === "messenger")) {
-    const l = on ? "messenger" : "full";
-    setLayout(l);
-    await api.setWindowLayout(on ? "panel" : l);
+    setLayout(on ? "messenger" : "full");
+    await api.setWindowLayout(on ? "panel" : "full");
   }
   await api.messengerReady();
 }
