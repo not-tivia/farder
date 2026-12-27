@@ -226,8 +226,11 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:voice_left", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "public_key": public_key.to_string() })),
         ServerEvent::AttachmentRedacted { content_hash, by_moderator } =>
             app.emit("server:attachment_redacted", serde_json::json!({ "server_id": sid, "content_hash": content_hash, "by_moderator": by_moderator })),
-        ServerEvent::StreamCallIncoming { .. }
-        | ServerEvent::StreamCallEnded { .. } => Ok(()), // DM call signaling; no roster UI yet
+        // A private call: hooks/useCalls.ts rings, answers and ends it.
+        ServerEvent::StreamCallIncoming { channel_id, caller, caller_name } =>
+            app.emit("server:call_incoming", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "caller": caller.to_string(), "caller_name": caller_name })),
+        ServerEvent::StreamCallEnded { channel_id } =>
+            app.emit("server:call_ended", serde_json::json!({ "server_id": sid, "channel_id": channel_id })),
         ServerEvent::MembershipChanged { public_key } =>
             app.emit("server:membership_changed", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() })),
         ServerEvent::PermissionsChanged =>

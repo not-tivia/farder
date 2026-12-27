@@ -429,6 +429,49 @@ fn log_activity(conn: &Connection, actor: &PublicKey, action: &str, metadata: se
     }
 }
 
+/// Who is told about voice in a channel: everybody, but for a direct message only its two people.
+fn voice_audience(conn: &Connection, channel_id: u64) -> Result<EventTarget> {
+    let people = channels::dm_people(conn, channel_id)?;
+    Ok(if people.is_empty() { EventTarget::All } else { EventTarget::Members(people) })
+}
+
+/// The other person of a direct message, when `member` may call them.
+fn call_partner(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<std::result::Result<PublicKey, &'static str>> {
+    let people = channels::dm_people(conn, channel_id)?;
+    if !people.contains(member) {
+        return Ok(Err("not a participant in this DM"));
+    }
+    let Some(other) = people.into_iter().find(|p| p != member) else {
+        return Ok(Err("nobody to call here"));
+    };
+    if members::is_blocked(conn, member, &other)? {
+        return Ok(Err("this user is blocked"));
+    }
+    Ok(Ok(other))
+}
+
+/// Tells the other person of a direct message that the call is over. Nothing for any other channel.
+pub(crate) fn call_over(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<Vec<BroadcastEvent>> {
+    let people = channels::dm_people(conn, channel_id)?;
+    if !people.contains(member) {
+        return Ok(Vec::new());
+    }
+    Ok(people.into_iter().filter(|p| p != member).map(|other| BroadcastEvent {
+        target: EventTarget::Members(vec![other]),
+        event: ServerEvent::StreamCallEnded { channel_id },
+    }).collect())
+}
+
+/// Why somebody may not take part in (or look at) the voice of a channel, or None.
+fn voice_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owner: bool, needed: u64) -> Result<Option<&'static str>> {
+    let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(None) };
+    if channel.channel_type == ChannelType::Dm {
+        return Ok(call_partner(conn, member, channel_id)?.err());
+    }
+    let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
+    Ok((!permissions::has(perms, needed)).then_some("you may not use the voice of this channel"))
+}
+
 /// A voice join/leave in a DM is never the server's business.
 ///
 /// A server channel is a public place and its name is already server-visible;
@@ -2394,20 +2437,36 @@ fn handle_request_inner(
             }
             let channel = channels::get_channel(conn, channel_id)?
                 .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
-            if channel.channel_type != ChannelType::Voice {
-                return err("not a voice channel");
+            // A direct message is also a call between its two people.
+            let callee = if channel.channel_type == ChannelType::Dm {
+                match call_partner(conn, member, channel_id)? {
+                    Ok(other) => Some(other),
+                    Err(reason) => return err(reason),
+                }
+            } else {
+                None
+            };
+            if callee.is_none() {
+                if channel.channel_type != ChannelType::Voice {
+                    return err("not a voice channel");
+                }
+                let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
+                if !permissions::has(perms, permissions::CONNECT) {
+                    return err("missing CONNECT permission");
+                }
             }
-            let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-            if !permissions::has(perms, permissions::CONNECT) {
-                return err("missing CONNECT permission");
-            }
+            // Whoever comes second answers: only the first one makes it ring.
+            let rings = callee.is_some() && channels::get_voice_participants(conn, channel_id)?.iter().all(|(pk, _)| pk == member);
             let left_channels = channels::leave_all_voice(conn, member)?;
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for left_ch in left_channels {
                 events.push(BroadcastEvent {
-                    target: EventTarget::All,
+                    target: voice_audience(conn, left_ch)?,
                     event: ServerEvent::MediaLeft { channel_id: left_ch, public_key: member.clone() },
                 });
+                if left_ch != channel_id {
+                    events.extend(call_over(conn, member, left_ch)?);
+                }
                 // Joining one voice channel leaves the other. Without this the
                 // activity log shows a member joining three channels and never
                 // leaving any of them, which reads as three people present.
@@ -2439,14 +2498,23 @@ fn handle_request_inner(
                 }));
             }
             events.push(BroadcastEvent {
-                target: EventTarget::All,
-                event: ServerEvent::MediaJoined { channel_id, public_key: member.clone(), display_name },
+                target: voice_audience(conn, channel_id)?,
+                event: ServerEvent::MediaJoined { channel_id, public_key: member.clone(), display_name: display_name.clone() },
             });
+            if let (true, Some(other)) = (rings, callee) {
+                events.push(BroadcastEvent {
+                    target: EventTarget::Members(vec![other]),
+                    event: ServerEvent::StreamCallIncoming { channel_id, caller: member.clone(), caller_name: display_name },
+                });
+            }
             ok_with(ServerResponse::Ok, events)
         }
 
         ServerRequest::LeaveChannelMedia { channel_id } => {
             let channel = channels::get_channel(conn, channel_id)?;
+            if channel.as_ref().is_some_and(|c| c.channel_type == ChannelType::Dm) && !channels::is_dm_participant(conn, channel_id, member)? {
+                return err("not a participant in this DM");
+            }
             // `was_in` gates the log row: the client calls leave defensively
             // (cleanup after a failed join), and a "left voice" for a channel
             // nobody was in is an event that did not happen.
@@ -2457,32 +2525,19 @@ fn handle_request_inner(
                     "channel_name": channel.as_ref().map(|c| c.name.clone()),
                 }));
             }
-            let mut events = vec![
-                BroadcastEvent {
-                    target: EventTarget::All,
-                    event: ServerEvent::MediaLeft { channel_id, public_key: member.clone() },
-                },
-            ];
-            if let Some(ch) = channel {
-                if ch.channel_type == ChannelType::Dm {
-                    let remaining = channels::get_voice_participants(conn, channel_id)?;
-                    if remaining.is_empty() {
-                        if let Some((_, other_pk)) = channels::list_dm_channels(conn, member)?
-                            .into_iter()
-                            .find(|(c, _)| c.id == channel_id)
-                        {
-                            events.push(BroadcastEvent {
-                                target: EventTarget::Members(vec![other_pk]),
-                                event: ServerEvent::StreamCallEnded { channel_id },
-                            });
-                        }
-                    }
-                }
-            }
+            let mut events = vec![BroadcastEvent {
+                target: voice_audience(conn, channel_id)?,
+                event: ServerEvent::MediaLeft { channel_id, public_key: member.clone() },
+            }];
+            // Hanging up, giving up before an answer, and declining (leaving a call one was never in) are the same to the other one.
+            events.extend(call_over(conn, member, channel_id)?);
             ok_with(ServerResponse::Ok, events)
         }
 
         ServerRequest::GetMediaState { channel_id } => {
+            if let Some(reason) = voice_refused(conn, member, channel_id, is_owner, permissions::VIEW_CHANNEL)? {
+                return err(reason);
+            }
             let participants = channels::get_voice_participants(conn, channel_id)?;
             let mut voice_members = Vec::new();
             for (pk, joined_at) in participants {
@@ -2495,6 +2550,9 @@ fn handle_request_inner(
 
         ServerRequest::JoinStream { channel_id } => {
             use crate::media_stream::ServerSession;
+            if let Some(reason) = voice_refused(conn, member, channel_id, is_owner, permissions::CONNECT)? {
+                return err(reason);
+            }
             let member_bytes = *member.as_bytes();
             let display_name = members::get_member(conn, member)?
                 .map(|m| m.display_name).unwrap_or_default();
@@ -2515,7 +2573,7 @@ fn handle_request_inner(
             drop(channels_map);
 
             let events = vec![BroadcastEvent {
-                target: EventTarget::All,
+                target: voice_audience(conn, channel_id)?,
                 event: ServerEvent::StreamJoined {
                     channel_id,
                     public_key: member.clone(),
@@ -2542,7 +2600,7 @@ fn handle_request_inner(
                     stream_state.deafened.remove(&sid);
                     stream_state.muted.remove(&sid);
                     events.push(BroadcastEvent {
-                        target: EventTarget::All,
+                        target: voice_audience(conn, *ch_id)?,
                         event: ServerEvent::StreamLeft { channel_id: *ch_id, session_id: sid },
                     });
                 }
@@ -2560,7 +2618,7 @@ fn handle_request_inner(
                     if session.connection_pk == member_bytes {
                         session.active_tracks.insert(kind);
                         events.push(BroadcastEvent {
-                            target: EventTarget::All,
+                            target: voice_audience(conn, *ch_id)?,
                             event: ServerEvent::TrackEnabled {
                                 channel_id: *ch_id, session_id: *sid, kind,
                             },
@@ -2581,7 +2639,7 @@ fn handle_request_inner(
                     if session.connection_pk == member_bytes {
                         session.active_tracks.remove(&kind);
                         events.push(BroadcastEvent {
-                            target: EventTarget::All,
+                            target: voice_audience(conn, *ch_id)?,
                             event: ServerEvent::TrackDisabled {
                                 channel_id: *ch_id, session_id: *sid, kind,
                             },
@@ -2606,7 +2664,7 @@ fn handle_request_inner(
                     else { stream_state.deafened.remove(&sid); }
                     let muted = stream_state.muted.contains(&sid);
                     events.push(BroadcastEvent {
-                        target: EventTarget::All,
+                        target: voice_audience(conn, *ch_id)?,
                         event: ServerEvent::StreamStateChanged {
                             channel_id: *ch_id, session_id: sid, muted, deafened,
                         },
@@ -2630,7 +2688,7 @@ fn handle_request_inner(
                     else { stream_state.muted.remove(&sid); }
                     let deafened = stream_state.deafened.contains(&sid);
                     events.push(BroadcastEvent {
-                        target: EventTarget::All,
+                        target: voice_audience(conn, *ch_id)?,
                         event: ServerEvent::StreamStateChanged {
                             channel_id: *ch_id, session_id: sid, muted, deafened,
                         },
@@ -6189,32 +6247,30 @@ mod tests {
         // call-detail record, and building one into a privacy product by
         // accident is exactly how this feature goes wrong.
         //
-        // `JoinChannelMedia` refuses a DM outright today (voice channels only),
-        // so the join half is asserted rather than assumed — if that check is
-        // ever relaxed to enable DM calling, this test says so by failing here
-        // instead of quietly starting to write rows.
+        // Both halves are real calls: joining, answering, and switching over from and to a voice channel.
         let (conn, owner) = setup();
         let other = add_member(&conn, "Other");
         let state = fake_state();
         let dm = channels::create_dm_channel(&conn, &owner, &other).unwrap();
 
-        let joined = handle_request(&conn, &owner, true,
-            ServerRequest::JoinChannelMedia { channel_id: dm }, "", &state).unwrap();
-        assert!(
-            matches!(joined.response, ServerResponse::Error { .. }),
-            "a DM is not a voice channel; if this now succeeds, re-check the guard"
-        );
-
-        // The leave arm DOES accept a DM channel — it is where the half-built
-        // DM-call teardown lives — so this half exercises the guard for real.
-        let left = handle_request(&conn, &owner, true,
-            ServerRequest::LeaveChannelMedia { channel_id: dm }, "", &state).unwrap();
-        assert!(matches!(left.response, ServerResponse::Ok));
-
+        let go = |who: &PublicKey, req| {
+            let r = handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+            assert!(matches!(r.response, ServerResponse::Ok), "{:?}", r.response);
+        };
+        go(&owner, ServerRequest::JoinChannelMedia { channel_id: dm });
+        go(&other, ServerRequest::JoinChannelMedia { channel_id: dm });
+        go(&owner, ServerRequest::LeaveChannelMedia { channel_id: dm });
+        go(&other, ServerRequest::LeaveChannelMedia { channel_id: dm });
         assert!(
             audit::list_activity(&conn, None, 10).unwrap().is_empty(),
             "a DM call must leave no trace in the activity log"
         );
+        // From a call into a voice channel: the channel is logged, the call before it is not.
+        let vc = channels::create_channel(&conn, "VC", ChannelType::Voice, None, 0).unwrap();
+        go(&owner, ServerRequest::JoinChannelMedia { channel_id: dm });
+        go(&owner, ServerRequest::JoinChannelMedia { channel_id: vc });
+        let rows = audit::list_activity(&conn, None, 10).unwrap();
+        assert_eq!(rows.iter().map(|r| r.action.as_str()).collect::<Vec<_>>(), ["voice_joined"]);
     }
 
     #[test]
@@ -6291,6 +6347,45 @@ mod tests {
             }
             o => panic!("expected AuditEventsList, got {:?}", o),
         }
+    }
+
+    #[test]
+    fn a_direct_message_is_a_call_between_its_two_people_only() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let (alice, mallory) = (add_member(&conn, "Alice"), add_member(&conn, "Mallory"));
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let ServerResponse::DmOpened { channel, .. } = ask(&owner, ServerRequest::OpenDm { target_key: alice.clone() }).response else { panic!() };
+        let channel_id = channel.id;
+        let refused = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        let ended = |r: &HandleResult, who: &PublicKey| r.events.iter().any(|e| matches!(&e.event, ServerEvent::StreamCallEnded { .. }) && matches!(&e.target, EventTarget::Members(m) if m == &vec![who.clone()]));
+        let rings = |r: &HandleResult| r.events.iter().any(|e| matches!(&e.event, ServerEvent::StreamCallIncoming { .. }));
+
+        // Somebody else gets nowhere near it.
+        for req in [ServerRequest::JoinChannelMedia { channel_id }, ServerRequest::JoinStream { channel_id }, ServerRequest::GetMediaState { channel_id }, ServerRequest::LeaveChannelMedia { channel_id }] {
+            assert!(refused(&ask(&mallory, req)));
+        }
+        // The first one rings, the second one answers.
+        let call = ask(&owner, ServerRequest::JoinChannelMedia { channel_id });
+        assert!(rings(&call) && !refused(&call));
+        let answer = ask(&alice, ServerRequest::JoinChannelMedia { channel_id });
+        assert!(!rings(&answer) && !refused(&answer));
+        let stream = ask(&alice, ServerRequest::JoinStream { channel_id });
+        let mute = ask(&alice, ServerRequest::SetMute { muted: true });
+        // Nobody but the two is told anything.
+        for r in [&call, &answer, &stream, &mute] {
+            assert!(!r.events.is_empty());
+            for e in &r.events { assert!(matches!(&e.target, EventTarget::Members(m) if !m.contains(&mallory)), "{:?}", e); }
+        }
+        // Hanging up ends it for the other; so does declining a call one never joined.
+        assert!(ended(&ask(&owner, ServerRequest::LeaveChannelMedia { channel_id }), &alice));
+        ask(&alice, ServerRequest::LeaveChannelMedia { channel_id });
+        ask(&owner, ServerRequest::JoinChannelMedia { channel_id });
+        assert!(ended(&ask(&alice, ServerRequest::LeaveChannelMedia { channel_id }), &owner));
+        // Blocked: no calls either way.
+        ask(&alice, ServerRequest::BlockUser { target_key: owner.clone() });
+        assert!(refused(&ask(&owner, ServerRequest::JoinChannelMedia { channel_id })));
+        assert!(refused(&ask(&alice, ServerRequest::JoinChannelMedia { channel_id })));
     }
 
     #[test]

@@ -828,7 +828,7 @@ pub(crate) async fn cleanup_session(
     // Only remove from the clients map if WE'RE still the registered sender —
     // otherwise a newer connection from the same identity has taken over and
     // we'd evict its entry, killing the live session.
-    {
+    let gone = {
         let mut clients = state.clients.write().await;
         let still_ours = clients
             .get(&pk_bytes)
@@ -845,7 +845,8 @@ pub(crate) async fn cleanup_session(
             // stop receiving sealed messages with nothing to retry.
             state.client_protocol.write().unwrap().remove(&pk_bytes);
         }
-    }
+        still_ours
+    };
     {
         let mut subs = state.subscriptions.write().await;
         for (_channel_id, subscribers) in subs.iter_mut() {
@@ -853,6 +854,19 @@ pub(crate) async fn cleanup_session(
         }
     }
     { state.presences.write().unwrap().remove(&pk_bytes); }
+    // Gone in the middle of a private call (or while it rang): the other one must not wait for ever.
+    let mut calls = Vec::new();
+    if gone {
+        let conn_db = state.db.lock().unwrap();
+        for (channel, _) in crate::channels::list_dm_channels(&conn_db, public_key).unwrap_or_default() {
+            if crate::channels::leave_voice(&conn_db, channel.id, public_key).unwrap_or(false) {
+                calls.extend(crate::handlers::call_over(&conn_db, public_key, channel.id).unwrap_or_default());
+            }
+        }
+    }
+    for e in calls {
+        broadcast_event(state, e.target, e.event).await;
+    }
     {
         let conn_db = state.db.lock().unwrap();
         if crate::audit::logging_enabled(&conn_db) {
