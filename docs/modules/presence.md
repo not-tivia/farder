@@ -6,7 +6,7 @@
 > - `client/src/lib/myStatus.ts`, `components/StatusItems.tsx`, `components/StatusDot.tsx` — choosing and showing it
 > - `client/src-tauri/src/presence/music_windows.rs` — Windows GSMTC music source (`#[cfg(windows)]`)
 > - `client/src-tauri/src/commands.rs` — presence settings commands
-> - `client/src-tauri/src/main.rs` — 5s poller setup, `generate_handler!` registration
+> - `client/src-tauri/src/lib.rs` — starts `presence::run`, `generate_handler!` registration
 > - `crates/farder-protocol/src/server.rs` — `Presence`, `PresenceKind`, `UpdatePresence`, `MemberPresenceUpdated`, `MemberInfo.presence`
 > - `crates/farder-server/src/state.rs` — `ServerState.presences` in-memory map
 > - `crates/farder-server/src/handlers.rs` — `UpdatePresence` handler, rate limiter, disconnect cleanup
@@ -42,6 +42,7 @@ app shows a word it does not know as online. In memory only, on both sides: it e
   you are not there. Only the time since the last input is read (`GetLastInputInfo`), so Windows only; checked every 5 seconds.
 - Shown as a dot on the picture (`StatusDot`): green, a ring for away, a bar for busy, so not by colour alone. In the buddy list and
   the chat windows also in words. The event `my-status` tells every window of this app about a change.
+- The small layout has no row for your own name: there it can neither be seen nor chosen.
 - An older server or app leaves the field out: then somebody is simply online.
 
 ---
@@ -141,7 +142,7 @@ Two settings in `~/.farder/settings.json`:
 - `presence_enabled` (bool, default `false`) — master "Share my activity" toggle.
 - `presence_music` (bool, default `false`) — "Share music" per-source toggle.
 
-`PresenceManager::compute()` returns `None` (and `push_presence_everywhere` sends a clear) when either is false. The poller does not stop when toggled off — it keeps running but the `compute()` output becomes `None`, which triggers a clear on the next tick.
+`PresenceManager::compute()` returns `None` (and `push_presence_everywhere` sends a clear) when either is false. Switching one off wakes `run`, which sends the clear and goes back to sleep.
 
 ### `push_presence_everywhere`
 
@@ -234,7 +235,7 @@ The game detection source is **not implemented**; it is designed for as a drop-i
 
 ```
 User enables "Share my activity" + "Share music"
-  -> PresenceManager starts (poller already running; first non-None tick)
+  -> PRESENCE_WAKE: `run` starts looking every 5 s
   -> MusicSource::current() reads GSMTC every 5s
   -> PresenceManager::compute() returns Some(Presence{Music, title, artist})
   -> push_presence_everywhere sends UpdatePresence to each server

@@ -287,14 +287,14 @@ export default function PrivacyDataSettings() {
           <input type="checkbox" checked={presenceMusic} disabled={!presenceEnabled} onChange={(e) => choosePresenceMusic(e.target.checked)} />
           Share music I'm playing
         </label>
-        <label className="settings-row">
-          <input type="checkbox" checked={autoAway} onChange={(e) => { const on = e.target.checked; setAutoAwayState(on); void setAutoAway(on).catch((err) => { console.error("[privacy-settings] failed to save auto-away:", err); setAutoAwayState(!on); }); }} />
-          Show me as away when I have not used this computer for 10 minutes
-        </label>
         <p className="settings-help">
           Off by default. When on, members on your servers see your current activity
           (e.g. the song you're playing). Turn off any time.
         </p>
+        <label className="settings-row">
+          <input type="checkbox" checked={autoAway} onChange={(e) => { const on = e.target.checked; setAutoAwayState(on); void setAutoAway(on).catch((err) => { console.error("[privacy-settings] failed to save auto-away:", err); setAutoAwayState(!on); }); }} />
+          Show me as away when I have not used this computer for 10 minutes
+        </label>
       </SettingsSection>
 
       <SettingsSection label="Blocked Members">

@@ -152,7 +152,7 @@ fn note_dropped(server_id: &str, dropped: bool) {
 ///
 /// Each push runs by itself, so a server that hangs does not hold up the others. It is never cut
 /// short: half a message on the wire would garble that connection. It counts as told once it is on its
-/// way; if it fails, that connection is gone or the server refuses it, and saying it again would not help.
+/// way; saying it again would not help if that connection is gone or the server refuses it.
 pub fn push_presence_everywhere(state: &Arc<AppState>, presence: Option<Presence>, availability: Option<String>) -> bool {
     let told: Told = (presence, availability);
     let servers: Vec<_> = state.servers.lock().unwrap().iter().map(|(id, c)| (id.clone(), c.clone())).collect();
@@ -164,13 +164,18 @@ pub fn push_presence_everywhere(state: &Arc<AppState>, presence: Option<Presence
         record_pushed(&id, &conn.session_token, told.clone());
         sent = true;
         let request = ServerRequest::UpdatePresence { presence: told.0.clone(), availability: told.1.clone() };
-        let state = state.clone();
+        let (state, told) = (state.clone(), told.clone());
         tauri::async_runtime::spawn(async move {
             match crate::bridge::send_request(&state, &id, request).await {
                 Ok(ServerResponse::Ok) => note_dropped(&id, false),
                 Ok(other) => eprintln!("[presence] push to {} rejected: {:?}", id, other),
                 Err(e) => {
-                    if conn.connection.close_reason().is_some() { note_dropped(&id, true); }
+                    if conn.connection.close_reason().is_some() {
+                        note_dropped(&id, true);
+                    } else if last_pushed(&id, &conn.session_token) == told {
+                        // No answer, but still connected: said again the next time something wakes the loop.
+                        pushed_map().lock().unwrap().remove(&id);
+                    }
                     eprintln!("[presence] push to {} failed ({})", id, e);
                 }
             }

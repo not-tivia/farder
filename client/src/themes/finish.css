@@ -337,7 +337,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .is-away { --dot: var(--f-away, #e8a020); }
 .is-busy { --dot: var(--f-busy, #dc4a4a); }
 .member-item > .online-dot.is-away, .buddy-dot.is-away, .status-mark.is-away { background: radial-gradient(circle, var(--xp-panel-bg) 0 28%, var(--dot) 34%); }
-.member-item > .online-dot.is-busy, .buddy-dot.is-busy, .status-mark.is-busy { background: linear-gradient(var(--dot) 0 36%, #fff 36% 64%, var(--dot) 64%); }
+.member-item > .online-dot.is-busy, .buddy-dot.is-busy, .status-mark.is-busy { background: linear-gradient(var(--dot) 36%, var(--f-dot-bar, #fff) 36% 64%, var(--dot) 64%); }
 .status-item { display: flex; align-items: center; gap: 8px; }
 .status-item[aria-checked="true"] { font-weight: 700; }
 .status-mark { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dot); }

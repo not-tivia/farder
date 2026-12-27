@@ -359,6 +359,8 @@ async function dropped() {
     await general(c, first);
     await seesText(c, "hello from A " + stamp);
   }
+  await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" }));
+  await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 15000 });
   let connects = 0;
   B.page.on("request", (r) => { if (/\/connect_server$/.test(r.url())) connects++; });
   await check("B is away for 45 s; A writes; on waking B reconnects by itself and shows it without a click", async () => {
@@ -374,6 +376,12 @@ async function dropped() {
     if (connects === 0) throw new Error("B was never disconnected, so this proves nothing");
     return `shown ${Math.round((Date.now() - woke) / 1000)} s after waking, ${connects} reconnect(s)`;
   });
+  await check("B was busy before it lost the connection, and A sees that again after it", async () => {
+    await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 30000 });
+    await wait(3000); // and it stays: the member list A asks for again must not wipe it
+    if (!(await A.page.locator(".member-item .online-dot.is-busy").count())) throw new Error("it went away again");
+  });
+  await sayOnline(B);
   await check("live messages work again both ways, and nothing is shown twice", async () => {
     await sendText(A, "awake now " + run);
     await seesText(B, "awake now " + run);
@@ -1750,6 +1758,8 @@ async function unread() {
   await B.browser.close().catch(() => {});
 }
 
+const sayOnline = (c) => c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "online" })).catch((e) => console.log("could not go back to online:", e.message));
+
 // The notification pop-up (a separate window): a message arrives while B is not
 // looking at that channel; the pop-up must show it, and a reply typed in the pop-up
 // must reach A. Run after `core`.
@@ -1816,6 +1826,7 @@ async function popup() {
       await pop.locator(".notify-popup-card", { hasText: "online again " + stamp }).first().waitFor({ timeout: 30000 });
     } finally { await B.page.evaluate(() => { delete document.hasFocus; }); }
   });
+  await sayOnline(B); // also when a check above failed: a busy B would stay silent in everything that follows
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }
