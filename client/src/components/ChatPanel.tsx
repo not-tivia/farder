@@ -176,7 +176,7 @@ export default function ChatPanel() {
     return (
       <div className="chat-panel">
         <div className="channel-header">
-          <span className="channel-header-name"># <ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></span>
+          <span className="channel-header-name">{"#\u00a0"}<ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></span>
           <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
         </div>
         <ChatNotices />
@@ -214,7 +214,7 @@ export default function ChatPanel() {
         <span className="channel-header-name">
           {currentChannel?.channel_type === "Dm"
             ? dms.find(d => d.channel.id === currentChannelId)?.participant.display_name ?? "DM"
-            : <># <ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></>}
+            : <>{"#\u00a0"}<ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></>}
         </span>
         {isE2eeChannel(currentChannel) && (
           <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
