@@ -98,7 +98,7 @@ export default function NotificationSettings() {
                             <option value="normal">Pop-ups as usual</option>
                         </select>
                         <div className="settings-help">
-                            Only for the screen the game is on. Pop-ups on another screen stay as usual.
+                            Only when it covers the whole screen that pop-ups appear on. The small line needs the Farder pop-up; system notifications can only be switched off here.
                         </div>
                         <div style={{ marginTop: 10, fontWeight: "bold" }}>What a pop-up may show</div>
                         <select className="connect-input" disabled={(prefs.popupStyle ?? "skinned") === "off"}

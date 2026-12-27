@@ -133,6 +133,14 @@ fn covers(win: Rect, mon: Rect) -> bool {
     win.x <= mon.x && win.y <= mon.y && win.x + win.w >= mon.x + mon.w && win.y + win.h >= mon.y + mon.h
 }
 
+/// Pop-ups are small or left out now: a hint that is given only once has to wait.
+pub fn in_a_game(app: &tauri::AppHandle) -> bool {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    return desktop::now(app) != InGame::Normal;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    { let _ = app; false }
+}
+
 /// The spot chosen from the list; pop-ups go there from the next one on.
 #[tauri::command]
 pub fn set_popup_place(spot: String) -> Result<(), String> {

@@ -174,6 +174,9 @@ fn tell_once_it_is_still_running(app: &AppHandle) {
     if crate::commands::notification_popup_style() != "skinned" {
         return;
     }
+    if crate::popup_place::in_a_game(app) {
+        return; // only its title would show; said the next time instead
+    }
     if crate::notify_popup::push(
         app,
         "Farder is still running".to_string(),

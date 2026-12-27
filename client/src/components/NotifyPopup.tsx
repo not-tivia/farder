@@ -114,7 +114,9 @@ export default function NotifyPopup() {
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(report);
     ro.observe(el);
-    return () => ro.disconnect();
+    // A game may come to the front while a card is up: from then on clicks must go through it.
+    const again = placing ? undefined : window.setInterval(report, 1000);
+    return () => { ro.disconnect(); window.clearInterval(again); };
   }, [count, placing, small]);
 
   if (placing) return (

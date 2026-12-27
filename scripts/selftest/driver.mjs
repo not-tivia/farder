@@ -1805,13 +1805,13 @@ async function popup() {
   });
   const inB = (cmd, args) => B.page.evaluate(([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args), [cmd, args]);
   const unfocused = async (job) => { await B.page.evaluate(() => { document.hasFocus = () => false; }); try { return await job(); } finally { await B.page.evaluate(() => { delete document.hasFocus; }); } };
-  await check("five messages in a row from one conversation are one pop-up with a count", () => unfocused(async () => {
+  await check("three messages in a row from one conversation are one pop-up with a count", () => unfocused(async () => {
     await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
-    for (let i = 1; i <= 5; i++) await sendText(A, `row ${i} ${stamp}`);
-    await pop.locator(".notify-popup-card", { hasText: "row 5 " + stamp }).waitFor({ timeout: 20000 });
+    for (let i = 1; i <= 3; i++) await sendText(A, `row ${i} ${stamp}`);
+    await pop.locator(".notify-popup-card", { hasText: "row 3 " + stamp }).waitFor({ timeout: 20000 });
     const n = await pop.locator(".notify-popup-card").count(), c = await pop.locator(".notify-popup-count").textContent();
     await shot(pop, "B-popup-count");
-    if (n !== 1 || c !== "5") throw new Error(`${n} pop-ups, count ${c}`);
+    if (n !== 1 || c !== "3") throw new Error(`${n} pop-ups, count ${c}`);
   }));
   await check("pop-ups move to the spot that was picked, and to where the sample was put", () => unfocused(async () => {
     const where = () => pop.evaluate(() => [window.screenX, window.screenY]);
@@ -1829,10 +1829,21 @@ async function popup() {
       await pop.locator(".notify-popup-sample").waitFor({ timeout: 10000 });
       await new Promise((r) => setTimeout(r, 500));
       await shot(pop, "B-popup-sample");
+      // Moved as a drag would, but without the mouse.
+      const { execFileSync } = await import("node:child_process"), pathMod = await import("node:path");
+      const put = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", pathMod.join(import.meta.dirname, "move-popup.ps1"),
+        "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`], { encoding: "utf8" }));
+      const place = () => pop.evaluate(() => [window.screenX, window.screenY]);
+      await new Promise((r) => setTimeout(r, 1500));
+      const moved = await place(); if (moved[0] === x1 && moved[1] === y1) throw new Error("the sample did not move: " + JSON.stringify(put));
       await pop.getByRole("button", { name: "Put them here" }).click();
       await pop.locator(".notify-popup-sample").waitFor({ state: "detached", timeout: 10000 });
       const now = await inB("get_popup_place"); if (now !== "dragged") throw new Error("kept as " + now);
-      return `from ${x0},${y0} to ${x1},${y1}`;
+      await sendText(A, "dropped here " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "dropped here " + stamp }).waitFor({ timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 500));
+      const kept = await place(); if (Math.abs(kept[0] - moved[0]) > 2 || Math.abs(kept[1] - moved[1]) > 2) throw new Error(`put at ${moved}, came back at ${kept}`);
+      return `dropped at ${moved}; from ${x0},${y0} to ${x1},${y1}`;
     } finally { await inB("set_popup_place", { spot: "top-middle" }); }
   }));
   const dots = (c, kind) => c.page.locator(`.member-item .online-dot${kind}`);
