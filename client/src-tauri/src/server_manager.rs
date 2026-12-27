@@ -73,16 +73,44 @@ impl ServerProcesses {
 
     pub fn stop_all(&self) {
         let mut children = self.children.lock().unwrap_or_else(|e| e.into_inner());
-        for (_port, (_info, ref mut child)) in children.drain() {
+        let mut all: Vec<Child> = children.drain().map(|(_port, (_info, child))| child).collect();
+        end(&mut all);
+    }
+}
+
+/// How long servers get to say goodbye (`farder_server::shutdown::GOODBYE` is 800 ms) before they are killed.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Ends servers: closing their stdin asks them to tell everybody connected and stop (`server_command`), so nobody waits
+/// for a dead line to time out. All are asked first and then waited for together.
+fn end(children: &mut [Child]) {
+    for child in children.iter_mut() { drop(child.stdin.take()); }
+    let until = std::time::Instant::now() + PATIENCE;
+    for child in children.iter_mut() {
+        while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        if !matches!(child.try_wait(), Ok(Some(_))) {
             let _ = child.kill();
             let _ = child.wait();
         }
     }
 }
 
-/// Find an available UDP port starting from `start`.
-fn find_available_port(start: u16) -> Option<u16> {
-    pick_port(None, start, port_is_free)
+/// Ports given to servers of this run. One that just started has not bound its port yet, so it still looks free.
+static GIVEN: Mutex<Vec<u16>> = Mutex::new(Vec::new());
+
+/// The number a new server is listed under (`ServerProcesses`). It must be its own: a second server under the same number
+/// would push the first one out of the list, and dropping it ends it (`server_command`).
+/// Direct: its real port. Relayed: it binds nothing, so a plain counter, below every port a server could get.
+fn new_number(relayed: bool, preferred: Option<u16>) -> Result<u16, String> {
+    static NEXT: std::sync::atomic::AtomicU16 = std::sync::atomic::AtomicU16::new(1);
+    if relayed { return Ok(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)); }
+    let mut given = GIVEN.lock().unwrap_or_else(|e| e.into_inner());
+    let port = pick_port(preferred, 4435, |p| !given.contains(&p) && port_is_free(p))
+        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    given.push(port);
+    Ok(port)
 }
 
 fn port_is_free(port: u16) -> bool {
@@ -202,6 +230,8 @@ fn find_server_binary() -> Result<PathBuf, String> {
 fn server_command(bin: &std::path::Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(bin);
+    // The server ends when this pipe closes: in `end`, and also when Farder is killed.
+    cmd.stdin(Stdio::piped()).env("FARDER_STOP_WITH_STDIN", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -220,10 +250,7 @@ pub fn spawn_server(
     _privacy: &str,
     relay: Option<(SocketAddr, [u8; 32])>,
 ) -> Result<(ManagedServer, Child), String> {
-    // A unique port number is always allocated: it is the bind port for direct
-    // servers, and just a process-table handle for relay servers (which don't bind).
-    let port = find_available_port(4435)
-        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    let port = new_number(relay.is_some(), None)?;
     let data_dir = server_data_dir(name)?;
     let server_bin = find_server_binary()?;
 
@@ -265,8 +292,7 @@ pub fn spawn_server_with_data_dir(
     relay_addr: Option<SocketAddr>,
     preferred_port: Option<u16>,
 ) -> Result<(ManagedServer, Child), String> {
-    let port = pick_port(preferred_port, 4435, port_is_free)
-        .ok_or_else(|| "no available port found (tried 4435-4534)".to_string())?;
+    let port = new_number(relay_addr.is_some(), preferred_port)?;
     let data_path = PathBuf::from(data_dir);
     let server_bin = find_server_binary()?;
 
@@ -326,6 +352,33 @@ mod tests {
     }
 
     #[test]
+    fn no_two_servers_get_the_same_number() {
+        // Nothing binds a port in between, as when Farder starts all its servers at once.
+        let n = [new_number(true, None), new_number(false, None), new_number(false, None), new_number(true, None)].map(|n| n.unwrap());
+        let again = new_number(false, Some(n[1])).unwrap();
+        let all: std::collections::HashSet<u16> = n.iter().copied().chain([again]).collect();
+        assert_eq!(all.len(), 5, "{n:?} {again}");
+        assert!(n[0] < 1024 && n[1] >= 1024);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn ending_asks_first_and_kills_what_does_not_listen() {
+        let run = |script: &str| server_command(Path::new("sh")).args(["-c", script]).spawn().unwrap();
+        // `cat` ends with its stdin, and then says so with its own exit code: it was not killed.
+        let mut polite = [run("cat; exit 7")];
+        let t0 = std::time::Instant::now();
+        end(&mut polite);
+        assert_eq!(polite[0].try_wait().unwrap().unwrap().code(), Some(7));
+        assert!(t0.elapsed() < std::time::Duration::from_millis(1000));
+        let mut deaf = [run("exec sleep 60"), run("exec sleep 60")];
+        let t0 = std::time::Instant::now();
+        end(&mut deaf);
+        assert!(deaf.iter_mut().all(|c| c.try_wait().unwrap().is_some()));
+        assert!(t0.elapsed() < PATIENCE * 2, "they are waited for together");
+    }
+
+    #[test]
     fn a_server_keeps_its_old_port_when_it_is_free() {
         assert_eq!(pick_port(Some(4440), 4435, |_| true), Some(4440));
         // Taken: fall back to the first free one from the start.
@@ -356,9 +409,9 @@ mod tests {
 /// Stop a locally-managed server by port.
 pub fn stop_server(procs: &ServerProcesses, port: u16) -> Result<(), String> {
     let mut children = procs.children.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_info, ref mut child)) = children.remove(&port) {
-        child.kill().map_err(|e| format!("failed to kill server: {}", e))?;
-        let _ = child.wait();
+    if let Some((_info, child)) = children.remove(&port) {
+        end(&mut [child]);
+        GIVEN.lock().unwrap_or_else(|e| e.into_inner()).retain(|p| *p != port);
     }
     Ok(())
 }

@@ -82,11 +82,27 @@ fn relay_client_endpoint() -> Result<Endpoint> {
 /// Connect to the relay, register under `server_id`, and serve bridged streams.
 /// Reconnects with capped backoff if the relay connection drops.
 pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()> {
+    serve_via_relay_until(state, relay_addr, server_id, std::future::pending()).await
+}
+
+/// The same until `stop` resolves; then the relay is told, which ends every client's stream at once.
+pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32], stop: impl std::future::Future<Output = ()>) -> Result<()> {
     let endpoint = relay_client_endpoint()?;
+    tokio::select! {
+        r = keep_serving(&endpoint, state, relay_addr, server_id) => r,
+        _ = stop => {
+            info!("stopping");
+            crate::shutdown::goodbye(&endpoint).await;
+            Ok(())
+        }
+    }
+}
+
+async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()> {
     let mut backoff = Duration::from_millis(500);
     loop {
         let since = std::time::Instant::now();
-        if let Err(e) = connect_and_serve(&endpoint, relay_addr, server_id, &state).await {
+        if let Err(e) = connect_and_serve(endpoint, relay_addr, server_id, &state).await {
             warn!("relay session ended: {}; reconnecting", e);
         }
         // A session that lasted was a good one: come back at once. (It only ever ends with an error, so waiting

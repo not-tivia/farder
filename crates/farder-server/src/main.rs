@@ -326,17 +326,26 @@ async fn main() -> Result<()> {
         // routes by (NOT the mesh genesis).
         *state.relay_server_id.lock().unwrap() = Some(hex::encode(server_id));
         info!("Relay-only mode: registering with relay {}", relay_addr);
-        farder_server::relay::serve_via_relay(state, relay_addr, server_id).await?;
+        farder_server::relay::serve_via_relay_until(state, relay_addr, server_id, farder_server::shutdown::requested()).await?;
         return Ok(());
     }
 
     let endpoint = make_server_endpoint(args.bind)?;
     info!("Server listening on {}", args.bind);
 
+    let stop = farder_server::shutdown::requested();
+    tokio::pin!(stop);
     loop {
-        let incoming = match endpoint.accept().await {
-            Some(inc) => inc,
-            None => break,
+        let incoming = tokio::select! {
+            inc = endpoint.accept() => match inc {
+                Some(inc) => inc,
+                None => break,
+            },
+            _ = &mut stop => {
+                info!("Stopping");
+                farder_server::shutdown::goodbye(&endpoint).await;
+                break;
+            }
         };
         let state = Arc::clone(&state);
         tokio::spawn(async move {

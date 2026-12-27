@@ -20,6 +20,8 @@ and `docs/modules/tauri-voice.md`/`server-connection.md` for the surrounding flo
   stable 32-byte `server_id` from `<data_dir>/server_id`, generating+persisting
   one on first run. This is the id the server registers under and that invites
   will encode (Phase 3).
+- `serve_via_relay_until(state, relay_addr, server_id, stop) -> Result<()>`: the same as the next one until the future `stop` resolves;
+  then it closes the relay line (`shutdown::goodbye`), which ends every client's stream at once. `main.rs` uses this one.
 - `serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()>`
   — dial the relay, send `Message::RelayRegister { server_id }`, then loop
   `accept_bi()` on the relay connection, serving each bridged stream. Reconnects

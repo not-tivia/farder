@@ -26,6 +26,10 @@ import JoinConfirmModal from "./components/JoinConfirmModal";
 import * as api from "./lib/tauri-bridge";
 import { parseInviteLink } from "./lib/invite";
 import { refreshServerClasses } from "./lib/refreshServerClasses";
+import { connectOnce } from "./lib/connectOnce";
+
+/** How long the start waits for servers that do not answer. */
+const CONNECT_WAIT_MS = 6000;
 
 /** This page and the app each keep the choice (one draws, the other decides about windows). The app's one counts: it is in a file at once,
  *  while the web view writes this page's a few seconds later, so a Farder that was killed in between comes back with the old one here. */
@@ -89,24 +93,31 @@ function AppInner() {
       // Wait for local servers to become ready
       await new Promise(r => setTimeout(r, 2000));
 
-      // Connect to all saved servers
-      for (const server of savedServers) {
+      // All of them are in the list from the start, in their order, also one that is off: `useReconnect` (in `AppShell`)
+      // goes on trying. All at once, and no longer than this, so one that is off does not hold up the rest.
+      for (const server of savedServers) dispatch({ type: "SERVER_OFFLINE", serverId: server.id, name: server.name });
+      const reached = new Set<string>();
+      let waiting = true;
+      const attempts = savedServers.map(async (server) => {
         try {
-          const result = await api.connectServer(server.id);
+          const result = await connectOnce(server.id);
+          reached.add(server.id);
           dispatch({ type: "SERVER_ADDED", serverId: server.id, payload: result });
           refreshServerClasses(server.id, dispatch, api);
+          if (!waiting) dispatch({ type: "SET_MEMBERS", serverId: server.id, payload: await api.getMembers(server.id) });
         } catch (e) {
           console.error(`[init] failed to connect to ${server.name} (${server.id}):`, e);
         }
-      }
+      });
+      await Promise.race([Promise.all(attempts), new Promise((r) => setTimeout(r, CONNECT_WAIT_MS))]);
+      waiting = false;
 
-      // Activate the last-used server (fall back to first if missing/not found)
+      // Activate the last-used server; if it is off, the first one that answered.
       if (savedServers.length > 0) {
         const lastServerId = await api.getLastServer().catch(() => null);
-        const connectedIds = new Set(savedServers.map((s) => s.id));
-        const targetId =
-          (lastServerId && connectedIds.has(lastServerId) ? lastServerId : null) ??
-          savedServers[0].id;
+        const known = savedServers.map((s) => s.id);
+        const last = lastServerId && known.includes(lastServerId) ? lastServerId : known[0];
+        const targetId = reached.has(last) ? last : (known.find((id) => reached.has(id)) ?? last);
         dispatch({ type: "SET_ACTIVE_SERVER", serverId: targetId });
         try {
           const members = await api.getMembers(targetId);

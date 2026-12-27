@@ -957,7 +957,13 @@ directory.
 **What they do:** list the `farder-server` processes this client supervises, and
 stop one by its port handle. Both were registered with no caller: nothing showed
 a hosted server and nothing could stop one short of quitting the app (they ARE
-killed on exit — `main.rs`'s `ExitRequested` handler calls `stop_all`).
+ended on exit: `lib.rs`'s `Exit` handler calls `stop_all`).
+**How a server ends:** Farder closes its stdin; the server (`farder-server`'s `shutdown.rs`, switched on by
+`FARDER_STOP_WITH_STDIN`) closes every connection, so everybody knows at once, and stops. One that has not stopped after
+1.5 s is killed. Because Farder holds the other end of that pipe, the same happens when Farder itself is killed. A server
+without Farder does it on Ctrl+C and SIGTERM (`docker stop`).
+**Numbers:** each server has its own `port` in this list, also when several start at once (`new_number`): a direct server's real
+port, a counter for a relayed one.
 **Called by:** the "Hosted Servers" settings section, which confirms before
 stopping (members lose their connection) and re-reads the list afterwards.
 **Note:** `ManagedServer.relayed` had drifted out of the TypeScript shape; a
@@ -2497,7 +2503,8 @@ directory (`pgrep -af` on Unix; a PowerShell `Get-CimInstance` + `Stop-Process`
 on Windows, `server_manager::reap_orphans_windows`), respawns each local server,
 and updates `servers.json`. A direct server tries its previous port first
 (`server_manager::pick_port`), so its address stays the same across restarts;
-it only changes if that port is taken. Remote servers are passed through unchanged.
+it only changes if that port is taken. Remote servers are passed through unchanged,
+and so is a local server that could not be started this time.
 **Side effects:** may kill orphan OS processes; spawns child processes;
 rewrites `servers.json`.
 **invoke name:** `"restart_local_servers"` → `restartLocalServers()`.
