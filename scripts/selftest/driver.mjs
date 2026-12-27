@@ -631,7 +631,9 @@ async function accounts() {
     const list = await pageMatching(A, /[?&]buddy=1/);
     await list.locator(".channel-item").first().waitFor({ timeout: 60000 });
     await invoke(A, "set_buddy_settings", { settings: before });
-    await list.close().catch(() => {});
+    // As a person closes it: page.close() leaves an empty window, and messenger mode would find that one.
+    await list.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: "buddy" })).catch(() => {});
+    for (let i = 0; lists().length; i++) { if (i > 40) throw new Error("the buddy list does not close"); await new Promise((r) => setTimeout(r, 250)); }
     if (await invoke(A, "get_public_key") !== key) throw new Error("another key");
   });
   // The server A hosts went away and came back with A; the next scenario needs B on it too.
