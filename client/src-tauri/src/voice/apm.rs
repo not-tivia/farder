@@ -362,9 +362,11 @@ pub(crate) mod tests {
         let (_, open) = clean(&hiss(48_000 * 4, 0.05), &[], Cleaning::DEFAULT);
         assert!(open[50..].iter().filter(|o| **o).count() < 5, "hiss opened it");
         // One hiss proves little: about one in four opened it before `Detector::RISES`.
-        for seed in 1..=60 {
-            let (_, open) = clean(&hiss_of(seed, F * 300, 0.046), &[], Cleaning::DEFAULT);
-            assert!(open.iter().all(|o| !*o), "hiss {seed} opened it at {:?}", open.iter().position(|o| *o));
+        for seed in 1..=40 {
+            for loud in [0.01, 0.046, 0.15] {
+                let (_, open) = clean(&hiss_of(seed, F * 300, loud), &[], Cleaning::DEFAULT);
+                assert!(open.iter().all(|o| !*o), "hiss {seed} at {loud} opened it at {:?}", open.iter().position(|o| *o));
+            }
         }
         let (_, open) = clean(&speech(4.8, 120.0), &[], Cleaning::DEFAULT);
         assert!(open[50..90].iter().all(|o| *o), "shut during speech");
