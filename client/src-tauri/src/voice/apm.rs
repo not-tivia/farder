@@ -123,6 +123,26 @@ impl Denoiser {
 pub struct Heard {
     pub level: f32,
     pub voice: f32,
+    /// How many times louder than the quietest moment of the last seconds, before noise removal.
+    pub above: f32,
+}
+
+/// The quietest 20 ms of the last ten seconds: what a room sounds like when nobody talks.
+struct Floor {
+    /// The quietest of each second; the last one is being filled.
+    seconds: [f32; 10],
+    frames: u32,
+}
+
+impl Floor {
+    fn new() -> Self { Self { seconds: [f32::MAX; 10], frames: 0 } }
+
+    fn above(&mut self, level: f32) -> f32 {
+        if self.frames == 50 { self.seconds.rotate_left(1); self.seconds[9] = f32::MAX; self.frames = 0; }
+        self.frames += 1;
+        self.seconds[9] = self.seconds[9].min(level);
+        level / self.seconds.iter().copied().fold(f32::MAX, f32::min).max(1e-6)
+    }
 }
 
 /// Cleans the own microphone, 20 ms at a time.
@@ -131,11 +151,12 @@ pub struct Cleaner {
     denoiser: Denoiser,
     volume: Option<AudioProcessing>,
     played: Vec<f32>,
+    floor: Floor,
 }
 
 impl Cleaner {
     pub fn new() -> Self {
-        Self { echo: None, denoiser: Denoiser::new(), volume: None, played: Vec::new() }
+        Self { echo: None, denoiser: Denoiser::new(), volume: None, played: Vec::new(), floor: Floor::new() }
     }
 
     /// `played` is everything that went to the speakers since the last call, in order and without gaps.
@@ -155,9 +176,10 @@ impl Cleaner {
             self.echo = None;
             self.played.clear();
         }
+        let above = self.floor.above(rms(frame));
         // Also with noise removal off: the automatic gate listens to its verdict.
         let voice = self.denoiser.run(frame, now.noise);
-        let heard = Heard { level: rms(frame), voice };
+        let heard = Heard { level: rms(frame), voice, above };
         if now.auto_volume {
             let v = self.volume.get_or_insert_with(volume_control);
             for half in frame.chunks_exact_mut(TEN_MS) { through(v, half); }
@@ -187,12 +209,15 @@ impl Detector {
     const SURE: f32 = 0.6;
     /// -65 dB: below this there is nothing worth sending, whatever it is.
     const SILENT: f32 = 0.000_56;
+    /// 3 dB over the quietest moment. Noise removal alone takes a loud, steady hiss for a voice now and then (one hiss in four);
+    /// a voice goes up and down, and a hiss does not.
+    const RISES: f32 = 1.41;
 
     pub fn step(&mut self, h: Heard, when: SendWhen, threshold: f32) -> bool {
         let yes = match when {
             SendWhen::Level => h.level > threshold,
             // "Always" sends everything; the ring still shows who talks.
-            SendWhen::Auto | SendWhen::Always => h.voice > Self::SURE && h.level > Self::SILENT,
+            SendWhen::Auto | SendWhen::Always => h.voice > Self::SURE && h.level > Self::SILENT && h.above > Self::RISES,
         };
         self.left = if yes { Self::HOLD + 1 } else { self.left.saturating_sub(1) };
         self.left > 0
@@ -208,6 +233,7 @@ impl Detector {
 pub struct Incoming {
     denoiser: Denoiser,
     detector: Detector,
+    floor: Floor,
     gain: f32,
 }
 
@@ -216,12 +242,13 @@ impl Incoming {
     const CLOSED: f32 = 0.1;
 
     pub fn new() -> Self {
-        Self { denoiser: Denoiser::new(), detector: Detector::default(), gain: Self::CLOSED }
+        Self { denoiser: Denoiser::new(), detector: Detector::default(), floor: Floor::new(), gain: Self::CLOSED }
     }
 
     pub fn process(&mut self, pcm: &mut [f32]) {
+        let above = self.floor.above(rms(pcm));
         let voice = self.denoiser.run(pcm, true);
-        let open = self.detector.step(Heard { level: rms(pcm), voice }, SendWhen::Auto, 0.0);
+        let open = self.detector.step(Heard { level: rms(pcm), voice, above }, SendWhen::Auto, 0.0);
         let to = if open { 1.0 } else { Self::CLOSED };
         ramp(pcm, self.gain, to);
         self.gain = to;
@@ -290,7 +317,11 @@ pub(crate) mod tests {
 
     /// Hiss, the same every time.
     pub fn hiss(n: usize, loud: f32) -> Vec<f32> {
-        let mut x = 88_172_645_463_325_252u64;
+        hiss_of(0, n, loud)
+    }
+
+    fn hiss_of(seed: u64, n: usize, loud: f32) -> Vec<f32> {
+        let mut x = 88_172_645_463_325_252u64 ^ seed.wrapping_mul(0x9E37_79B9_7F4A_7C15);
         (0..n).map(|_| { x ^= x << 13; x ^= x >> 7; x ^= x << 17; ((x >> 40) as f32 / 8_388_608.0 - 1.0) * loud }).collect()
     }
 
@@ -330,9 +361,34 @@ pub(crate) mod tests {
     fn the_automatic_gate_opens_for_a_voice_and_not_for_hiss() {
         let (_, open) = clean(&hiss(48_000 * 4, 0.05), &[], Cleaning::DEFAULT);
         assert!(open[50..].iter().filter(|o| **o).count() < 5, "hiss opened it");
+        // One hiss proves little: about one in four opened it before `Detector::RISES`.
+        for seed in 1..=60 {
+            let (_, open) = clean(&hiss_of(seed, F * 300, 0.046), &[], Cleaning::DEFAULT);
+            assert!(open.iter().all(|o| !*o), "hiss {seed} opened it at {:?}", open.iter().position(|o| *o));
+        }
         let (_, open) = clean(&speech(4.8, 120.0), &[], Cleaning::DEFAULT);
         assert!(open[50..90].iter().all(|o| *o), "shut during speech");
         assert!(!open[115], "still open 0.5 s after the last word");
+    }
+
+    /// What the rule costs in words, over a noise from none to as loud as the voice: hardly anything.
+    #[test]
+    fn a_voice_over_hiss_still_opens_the_gate() {
+        for (noise, may_lose) in [(0.0, 0.03), (0.01, 0.03), (0.03, 0.05), (0.06, 0.1)] {
+            let (mut with, mut without) = (0, 0);
+            for (seed, pitch) in [100.0, 120.0, 170.0, 220.0].into_iter().enumerate() {
+                let voice = speech(9.6, pitch);
+                let mic: Vec<f32> = voice.iter().zip(hiss_of(seed as u64 + 1, voice.len(), noise)).map(|(a, b)| a + b).collect();
+                let (mut c, mut new, mut old) = (Cleaner::new(), Detector::default(), Detector::default());
+                for f in mic.chunks_exact(F) {
+                    let h = c.process(&mut f.to_vec(), &[], Cleaning::DEFAULT);
+                    with += new.step(h, SendWhen::Auto, 0.0) as u32;
+                    without += old.step(Heard { above: 99.0, ..h }, SendWhen::Auto, 0.0) as u32;
+                }
+            }
+            println!("noise {noise}: open for {with} frames, {without} without the rule");
+            assert!(without > 800 && with as f32 >= without as f32 * (1.0 - may_lose), "noise {noise}: {with} of {without}");
+        }
     }
 
     #[test]
