@@ -3512,6 +3512,8 @@ the state Windows now reports.
 them to the running voice mixer at once, saves them (`audio_master_volume`,
 `audio_max_db` in the settings file) and returns what it applied. They are also
 re-applied at startup (`apply_saved_audio_limits`). See `audio-limit.md`.
+`problem` is set while a limit is on but the window of a chat app plays without it: why, in plain words (`site_sound.rs`, `audio-limit.md`).
+
 **invoke names:** `"get_audio_limits"` / `"set_audio_limits"` ->
 `getAudioLimits()` / `setAudioLimits()`.
 

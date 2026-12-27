@@ -1962,6 +1962,8 @@ export interface AudioLimitsView {
   master: number;
   /** Loudness ceiling in dB (-40..-3); 0 = no ceiling. */
   max_db: number;
+  /** The limit is on, but the window of a chat app plays without it: why. */
+  problem?: string | null;
 }
 
 export async function getAudioLimits(): Promise<AudioLimitsView> {
