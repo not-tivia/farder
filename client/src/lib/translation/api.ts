@@ -9,12 +9,24 @@ import type {
   TranslationSettings,
 } from "./types";
 
+const listeners = new Set<(what: "settings" | "models") => void>();
+
+/** Calls back when the settings or the downloaded languages changed in this window. */
+export function onTranslationChange(l: (what: "settings" | "models") => void): void {
+  listeners.add(l);
+}
+
+function tell<T>(what: "settings" | "models", value: T): T {
+  for (const l of listeners) l(what);
+  return value;
+}
+
 export async function getTranslationSettings(): Promise<TranslationSettings> {
   return invoke<TranslationSettings>("get_translation_settings");
 }
 
 export async function setTranslationSettings(settings: TranslationSettings): Promise<void> {
-  return invoke<void>("set_translation_settings", { settings });
+  return tell("settings", await invoke<void>("set_translation_settings", { settings }));
 }
 
 export async function listAvailablePairs(): Promise<AvailablePair[]> {
@@ -26,11 +38,11 @@ export async function listLocalModels(): Promise<LocalModel[]> {
 }
 
 export async function downloadModel(pair: LangPair): Promise<LocalModel> {
-  return invoke<LocalModel>("download_model", { pair });
+  return tell("models", await invoke<LocalModel>("download_model", { pair }));
 }
 
 export async function deleteModel(pair: LangPair): Promise<void> {
-  return invoke<void>("delete_model", { pair });
+  return tell("models", await invoke<void>("delete_model", { pair }));
 }
 
 export async function getModelPaths(pair: LangPair): Promise<ModelPaths> {

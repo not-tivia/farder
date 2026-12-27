@@ -32,6 +32,9 @@ saved from it are rows with a `web` mark: a click opens its website (`web-chats.
 
 ## Rules it follows
 
+- **After the PIN, not before** ("open at start", and messenger mode): `messenger_ready` opens it. At the PIN screen of another
+  account it looked like the list of the account before had stayed open.
+- **It wears the skin of the main window at once** (`theme:changed`, `lib/followTheme.ts`), like the chat windows, pop-ups and edge strip.
 - **The small windows never decide anything.** Every request (`chat:ready`,
   `chat:read`, a reply) comes from another window, so the main window checks the
   label shape, the ids, and that the server and channel exist before acting.

@@ -619,10 +619,19 @@ async function accounts() {
     await sendText(A, "back as Alice " + stamp);
     await seesText(B, "back as Alice " + stamp, 90000);
   }))) return;
-  await check("log out: Farder is at the PIN screen of the same account, and opens it again", async () => {
+  await check("log out: Farder is at the PIN screen of the same account, and opens it again; the buddy list comes after the PIN, not before", async () => {
+    const before = await invoke(A, "get_buddy_settings");
+    await invoke(A, "set_buddy_settings", { settings: { ...before, open_at_start: true, messenger: false } });
+    const lists = () => A.browser.contexts().flatMap((c) => c.pages()).filter((p) => /[?&]buddy=1/.test(p.url()));
     await menu("Log out");
     await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click());
+    await new Promise((r) => setTimeout(r, 3000));
+    if (lists().length) throw new Error("a buddy list at the PIN screen");
     await unlock(A);
+    const list = await pageMatching(A, /[?&]buddy=1/);
+    await list.locator(".channel-item").first().waitFor({ timeout: 60000 });
+    await invoke(A, "set_buddy_settings", { settings: before });
+    await list.close().catch(() => {});
     if (await invoke(A, "get_public_key") !== key) throw new Error("another key");
   });
   // The server A hosts went away and came back with A; the next scenario needs B on it too.
@@ -806,6 +815,43 @@ async function pageMatching(c, re, ms = 30000) {
   throw new Error("no window matching " + re);
 }
 
+// Names of channels in another language, with a downloaded language (after `core`). It needs one: Chinese to English, as
+// this person's own Farder on this computer has it, or MODELS=<folder with zh-en>. Nothing is downloaded here.
+async function names() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const from = `${process.env.MODELS || `${process.env.USERPROFILE}/.farder/translation-models`}/zh-en`;
+  if (!fs.existsSync(from)) { console.log("SKIPPED names: no zh-en language in", from); return; }
+  const A = await attach(PORT_A, "A");
+  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+  const serverId = (await invoke(A, "get_saved_servers")).find((s) => s.name === "SelfTest " + stamp).id;
+  const name = "\u516c\u544a", row = (t) => A.page.locator(".channel-item", { hasText: t }).first();
+  await invoke(A, "create_channel", { serverId, name, channelType: "Text", categoryId: null });
+  await check("a Chinese channel name stays as it is without that language", () => row(name).waitFor({ timeout: 20000 }));
+  fs.cpSync(from, `${process.env.DATAROOT}/a/translation-models/zh-en`, { recursive: true });
+  const flip = async () => {
+    await A.page.getByRole("button", { name: "Your settings" }).click();
+    await A.page.locator(".settings-nav-item", { hasText: "Translation" }).click();
+    await A.page.getByLabel(/Translate channel names/).click();
+    await shot(A.page, "A-names-settings");
+    await A.page.keyboard.press("Escape");
+  };
+  await check("with the language it reads in English in the list and on top, the original one hover away; other names stay", async () => {
+    await flip(); await flip();
+    const t0 = Date.now();
+    await A.page.locator(`.channel-item span[title^="${name} ("]`).waitFor({ timeout: 60000 });
+    await row(/^Announcements?$/i).click();
+    await A.page.locator(".channel-header-name", { hasText: /announcement/i }).waitFor({ timeout: 10000 });
+    await row(/^general$/).waitFor();
+    await shot(A.page, "A-names");
+    return `${Math.round((Date.now() - t0) / 100) / 10} s after switching it on`;
+  });
+  await check("switched off, the original is back", async () => { await flip(); await row(name).waitFor({ timeout: 10000 }); });
+  await flip();
+  await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+  await A.browser.close().catch(() => {});
+}
+
 // The buddy list and a chat window: run when both clients are up and unlocked
 // (after `core`, or after `relaunch`).
 async function buddy() {
@@ -826,6 +872,12 @@ async function buddy() {
     await list.locator(".channel-item", { hasText: "general" }).first().waitFor({ timeout: 30000 });
   }))) { if (list) await shot(list, "A-buddy-fail"); return; }
   await shot(list, "A-buddy");
+  await check("A: another skin is on the open buddy list at once, also when nothing in the list changes", async () => {
+    const { id } = await invoke(A, "get_active_theme"), other = id === "candy" ? "visor" : "candy";
+    const wears = (t) => list.waitForFunction((x) => document.documentElement.dataset.theme === x && document.getElementById("active-theme").textContent.length > 1000, t, { timeout: 5000 });
+    try { await invoke(A, "set_active_theme", { id: other }); await wears(other); } finally { await invoke(A, "set_active_theme", { id }); }
+    await wears(id);
+  });
   if (!(await check("A: clicking #general opens a chat window that shows the history", async () => {
     await list.locator(".channel-item", { hasText: "general" }).first().click();
     chat = await chatWithHead(A, "#general");
@@ -4670,6 +4722,7 @@ try {
   else if (scenario === "web-link") await webLink();
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();
+  else if (scenario === "names") await names();
   else if (scenario === "messenger") await messenger();
   else if (scenario === "messenger-relaunch") await messengerRelaunch();
   else if (scenario === "connectors") await connectors();

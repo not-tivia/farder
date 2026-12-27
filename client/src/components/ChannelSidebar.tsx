@@ -1,3 +1,4 @@
+import ServerText from "./ServerText";
 import { useVoiceKeys } from "../hooks/useVoiceKeys";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
@@ -454,7 +455,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           }}
         >
           <span className="channel-prefix"><Icon name="voice-channel" /></span>
-          <span>{ch.name}</span>
+          <ServerText serverId={serverId} text={ch.name} />
           {sessionChannelIds.has(ch.id) && <span className="message-edited" title="A temporary session: it ends, and its guests are signed out">session</span>}
           {participants.length > 0 && (
             <span className="voice-count">({participants.length})</span>
@@ -522,7 +523,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         }}
       >
         <span className="channel-prefix"><Icon name={ch.channel_type === "Announcement" ? "news" : "channel"} /></span>
-        <span>{ch.name}</span>
+        <ServerText serverId={serverId} text={ch.name} />
         {isE2eeChannel(ch) && (
           <span className="channel-e2ee-lock" title="Encrypted channel"><Icon name="lock" /></span>
         )}
@@ -545,7 +546,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
             e.preventDefault();
             setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "category", categoryId: cat.id });
           }}
-        >{cat.name}</div>
+        ><ServerText serverId={serverId} text={cat.name} /></div>
         {catChannels.map(renderChannel)}
       </div>
     );

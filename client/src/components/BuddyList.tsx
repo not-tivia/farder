@@ -48,16 +48,7 @@ export default function BuddyList() {
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    getCurrentWebviewWindow().listen<BuddyState>(BUDDY_STATE_EVENT, async (e) => {
-      try {
-        // A theme change made while the app runs should show here too.
-        const { id: themeId, css } = await api.getActiveTheme();
-        const style = document.getElementById("active-theme");
-        if (style && document.documentElement.dataset.theme !== themeId) {
-          style.textContent = css;
-          document.documentElement.dataset.theme = themeId;
-        }
-      } catch { /* keep the current look */ }
+    getCurrentWebviewWindow().listen<BuddyState>(BUDDY_STATE_EVENT, (e) => {
       setEntries(e.payload?.entries ?? []);
       setMe(e.payload?.me);
       setOthers({ pending: e.payload?.pending ?? [], blocked: e.payload?.blocked ?? [] });

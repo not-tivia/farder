@@ -11,6 +11,7 @@ import {
 } from "../lib/translation/api";
 import { displayName, ISO_1_TO_3 } from "../lib/translation/lang";
 import type { LocalModel, AvailablePair, TranslationSettings } from "../lib/translation/types";
+import { useServer } from "../context/ServerContext";
 import SettingsSection from "./settings/SettingsSection";
 
 export function TranslationSettingsTab() {
@@ -19,6 +20,13 @@ export function TranslationSettingsTab() {
   const [available, setAvailable] = useState<AvailablePair[]>([]);
   const [showAdd, setShowAdd] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
+  const servers = useServer().state.serverList;
+
+  async function change(part: Partial<TranslationSettings>) {
+    const next = { ...settings!, ...part };
+    await setTranslationSettings(next);
+    setSettings(next);
+  }
 
   async function refresh() {
     setSettings(await getTranslationSettings());
@@ -68,6 +76,32 @@ export function TranslationSettingsTab() {
             ))}
           </select>
         </label>
+      </SettingsSection>
+
+      <SettingsSection label="Names and descriptions">
+        <label className="settings-check">
+          <input type="checkbox" checked={settings.names} disabled={!settings.enabled} onChange={(e) => void change({ names: e.target.checked })} />
+          <span>
+            Translate channel names, categories, topics and events
+            <span className="settings-option-desc">Uses the languages you downloaded and nothing else. Point at a name to see the original.</span>
+          </span>
+        </label>
+        {settings.enabled && settings.names && installed.length > 0 && servers.map((s) => (
+          <label className="settings-row" key={s.id}>
+            {s.name}
+            <select value={settings.server_languages[s.id] ?? ""} onChange={(e) => {
+              const { [s.id]: _, ...rest } = settings.server_languages;
+              void change({ server_languages: e.target.value ? { ...rest, [s.id]: e.target.value } : rest });
+            }}>
+              <option value="">Find out by itself</option>
+              {installed.filter((m) => m.pair.trg === settings.default_target).map((m) => (
+                <option key={m.pair.src} value={m.pair.src}>From {displayName(m.pair.src)}</option>
+              ))}
+              <option value="none">Do not translate</option>
+            </select>
+          </label>
+        ))}
+        {settings.enabled && settings.names && installed.length > 0 && <p className="settings-help">Farder is careful with names in Latin letters. If it leaves a server alone, choose its language here.</p>}
       </SettingsSection>
 
       <SettingsSection label="Installed Languages">

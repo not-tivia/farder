@@ -1,3 +1,4 @@
+import ServerText from "./ServerText";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
@@ -188,7 +189,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
         className="event-title"
         style={cancelled ? { textDecoration: "line-through" } : undefined}
       >
-        📅 {event.title}
+        📅 <ServerText serverId={serverId} text={event.title} />
       </div>
 
       {cancelled && <div className="event-cancelled">Event cancelled</div>}
@@ -207,7 +208,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
       </div>
 
       {event.location && <div className="event-location">📍 {event.location}</div>}
-      {event.description && <div className="event-description">{event.description}</div>}
+      {event.description && <div className="event-description"><ServerText serverId={serverId} text={event.description} /></div>}
 
       <div className="event-rsvp-row">
         {RSVP_OPTIONS.map((o) => (

@@ -1,3 +1,4 @@
+import ServerText from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
 import { useState } from "react";
@@ -116,7 +117,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
                 onClick={() => open(ch)}
               >
                 <span className="channel-prefix"><Icon name={isE2eeChannel(ch) ? "lock" : "channel"} /></span>
-                <span>{ch.name}</span>
+                <ServerText serverId={state.activeServerId} text={ch.name} />
               </div>
             ))}
           </>

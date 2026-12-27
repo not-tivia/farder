@@ -10,13 +10,14 @@
 // network request once the model is on disk.
 //
 // One LatencyOptimisedTranslator instance is shared across all pairs;
-// Bergamot's worker queues requests and loads each pair's model lazily.
+// it loads each pair's model lazily. It does not queue: see `inLine`.
 
 import { convertFileSrc } from "@tauri-apps/api/core";
 import {
   getModelPaths,
   listLocalModels,
   downloadModel,
+  onTranslationChange,
 } from "./api";
 import type { LangPair } from "./types";
 
@@ -179,9 +180,7 @@ async function getTranslator(): Promise<LatencyTranslatorLike> {
 
 /**
  * Ensures the local model for `pair` is on disk. If not, calls `onNotPresent`
- * (which should show UI confirmation), triggers the Rust download, then tears
- * down the shared translator so the next translate() call rebuilds the
- * backing with a registry that includes the new pair.
+ * (which should show UI confirmation) and triggers the Rust download.
  */
 export async function ensureModel(
   pair: LangPair,
@@ -194,11 +193,6 @@ export async function ensureModel(
   if (!present) {
     await onNotPresent();
     await downloadModel(pair);
-    // Invalidate the cached translator so the next translate() rebuilds the
-    // backing with a registry that now includes the new pair. Tearing down
-    // is simpler than poking at private caches and only costs one worker
-    // re-spawn per fresh download.
-    await clearPool();
   }
 }
 
@@ -206,18 +200,45 @@ export async function ensureModel(
  * Translates `text` between `pair.src` and `pair.trg`. The shared translator
  * loads the pair's model lazily on first use.
  */
-export async function translate(
-  text: string,
-  pair: LangPair,
-): Promise<string> {
-  const translator = await getTranslator();
-  const result = await translator.translate({
-    from: pair.src,
-    to: pair.trg,
-    text,
+export function translate(text: string, pair: LangPair, what: "message" | "name" = "message"): Promise<string> {
+  return inLine(what, async () => {
+    const translator = await getTranslator();
+    const result = await translator.translate({ from: pair.src, to: pair.trg, text });
+    return result.target.text;
   });
-  return result.target.text;
 }
+
+// The engine keeps only ONE text waiting and fails the one before it. So everything stands in line here, and messages, which
+// somebody asked for, go before names.
+const line: { what: "message" | "name"; go: () => Promise<void> }[] = [];
+let busy = false;
+let rest = 0;
+const REST_MS = 60_000;
+
+function inLine<T>(what: "message" | "name", job: () => Promise<T>): Promise<T> {
+  return new Promise<T>((accept, reject) => {
+    line.push({ what, go: () => job().then(accept, reject) });
+    void next();
+  });
+}
+
+async function next(): Promise<void> {
+  if (busy) return;
+  busy = true;
+  window.clearTimeout(rest);
+  for (;;) {
+    const i = line.findIndex((l) => l.what === "message");
+    const [job] = line.splice(Math.max(i, 0), 1);
+    if (!job) break;
+    await job.go();
+  }
+  busy = false;
+  // Its memory, a few hundred MB, is only worth it while there is something to do.
+  if (translatorPromise) rest = window.setTimeout(() => void inLine("message", clearPool), REST_MS);
+}
+
+// The engine reads the list of languages when it starts: begin again when one came or went, wherever that was done.
+onTranslationChange((what) => { if (what === "models") void inLine("message", clearPool); });
 
 /**
  * Tears down the shared translator + worker. Next translate() call will

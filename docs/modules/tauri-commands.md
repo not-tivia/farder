@@ -2242,7 +2242,8 @@ preference is stored in `settings.json` under `"active_theme"`.
 ### `get_active_theme() -> ActiveTheme` / `set_active_theme(id) -> Result<(), String>`
 
 **What it does:** reads/writes the `"active_theme"` key in `settings.json`.
-`get_active_theme` also returns the CSS for immediate application.
+`get_active_theme` also returns the CSS for immediate application. `set_active_theme` and `save_user_theme` send
+`theme:changed` to every window; the small ones follow it (`client/src/lib/followTheme.ts`).
 **invoke names:** `"get_active_theme"` / `"set_active_theme"` → `getActiveTheme()` / `setActiveTheme()`.
 
 ---
@@ -2342,7 +2343,8 @@ Translation is powered by locally-downloaded Bergamot/OPUS models.
 
 **What it does:** reads/writes translation settings from `settings.json` (keys:
 `translation_enabled`, `translation_default_target`, `translation_seen_first_run`,
-`translation_user_overrides`).
+`translation_user_overrides`, `translation_names`, `translation_server_languages`: server id to language or `"none"`,
+see `translation-names.md`).
 **invoke names:** `"get_translation_settings"` / `"set_translation_settings"` →
 `getTranslationSettings()` / `setTranslationSettings()`.
 

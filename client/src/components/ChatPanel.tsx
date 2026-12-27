@@ -1,3 +1,4 @@
+import ServerText from "./ServerText";
 import { CALL_DO_EVENT } from "../lib/calls";
 import { emit } from "@tauri-apps/api/event";
 import Icon from "./Icon";
@@ -175,7 +176,7 @@ export default function ChatPanel() {
     return (
       <div className="chat-panel">
         <div className="channel-header">
-          <span className="channel-header-name"># {currentChannel?.name ?? "unknown"}</span>
+          <span className="channel-header-name"># <ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></span>
           <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
         </div>
         <ChatNotices />
@@ -213,13 +214,13 @@ export default function ChatPanel() {
         <span className="channel-header-name">
           {currentChannel?.channel_type === "Dm"
             ? dms.find(d => d.channel.id === currentChannelId)?.participant.display_name ?? "DM"
-            : `# ${currentChannel?.name ?? "unknown"}`}
+            : <># <ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></>}
         </span>
         {isE2eeChannel(currentChannel) && (
           <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
         )}
         {currentChannel?.topic && (
-          <span className="channel-header-topic">{currentChannel.topic}</span>
+          <ServerText className="channel-header-topic" serverId={serverId} text={currentChannel.topic} />
         )}
         {currentChannel?.channel_type === "Dm" && (
           <button className="search-toggle" title="Call" aria-label="Call" onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" /></button>

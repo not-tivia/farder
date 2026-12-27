@@ -32,6 +32,7 @@ pub struct ModelPaths {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TranslationSettings {
     pub enabled: bool,
     pub default_target: String,
@@ -41,6 +42,10 @@ pub struct TranslationSettings {
     /// messages, bypassing auto-detection.
     #[serde(default)]
     pub user_language_overrides: std::collections::HashMap<String, String>,
+    /// Translate channel names, topics and events too.
+    pub names: bool,
+    /// Server id to the ISO 639-1 language of its names, or "none" to leave them alone. Not in here: found out.
+    pub server_languages: std::collections::HashMap<String, String>,
 }
 
 impl Default for TranslationSettings {
@@ -50,6 +55,8 @@ impl Default for TranslationSettings {
             default_target: "en".to_string(),
             seen_first_run: false,
             user_language_overrides: std::collections::HashMap::new(),
+            names: true,
+            server_languages: std::collections::HashMap::new(),
         }
     }
 }
@@ -87,7 +94,11 @@ pub fn get_translation_settings() -> TranslationSettings {
     let user_language_overrides = crate::commands::settings_get("translation_user_overrides")
         .and_then(|v| serde_json::from_value::<std::collections::HashMap<String, String>>(v).ok())
         .unwrap_or_default();
-    TranslationSettings { enabled, default_target, seen_first_run, user_language_overrides }
+    let names = crate::commands::settings_get("translation_names").and_then(|v| v.as_bool()).unwrap_or(true);
+    let server_languages = crate::commands::settings_get("translation_server_languages")
+        .and_then(|v| serde_json::from_value(v).ok())
+        .unwrap_or_default();
+    TranslationSettings { enabled, default_target, seen_first_run, user_language_overrides, names, server_languages }
 }
 
 #[tauri::command]
@@ -105,6 +116,11 @@ pub fn set_translation_settings(settings: TranslationSettings) -> Result<(), Str
         "translation_user_overrides",
         serde_json::to_value(&settings.user_language_overrides)
             .map_err(|e| e.to_string())?,
+    )?;
+    crate::commands::settings_set("translation_names", serde_json::Value::Bool(settings.names))?;
+    crate::commands::settings_set(
+        "translation_server_languages",
+        serde_json::to_value(&settings.server_languages).map_err(|e| e.to_string())?,
     )?;
     Ok(())
 }

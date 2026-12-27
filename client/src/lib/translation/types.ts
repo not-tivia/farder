@@ -36,6 +36,10 @@ export interface TranslationSettings {
   default_target: string;
   seen_first_run: boolean;
   user_language_overrides: Record<string, string>;
+  /** Channel names, topics and events too, with the downloaded languages. */
+  names: boolean;
+  /** Server id to the language of its names; "none" leaves them alone. A server that is not here: Farder finds out. */
+  server_languages: Record<string, string>;
 }
 
 export interface DownloadProgress {

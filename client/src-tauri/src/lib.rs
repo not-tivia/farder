@@ -176,12 +176,6 @@ pub fn run() {
                     eprintln!("[strip] could not create the strip window: {e}");
                 }
             }
-            // The buddy list, when the person wants it open at start. In messenger mode it waits for the PIN.
-            if buddy::load().open_at_start && !buddy::load().messenger {
-                if let Err(e) = buddy::open_buddy_window(&app.handle()) {
-                    eprintln!("[buddy] could not open the buddy list: {e}");
-                }
-            }
             // Discord, when the person turned it on: hidden, so its messages are noticed.
             web_chats::start(app.handle());
             signal::start(app.handle());

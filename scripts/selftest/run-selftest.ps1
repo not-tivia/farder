@@ -20,6 +20,7 @@ function Assert-Screens {
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 Remove-Item (Join-Path $DataRoot "watch-monitor.log") -ErrorAction SilentlyContinue
 & "$here\start-pair.ps1" -DataRoot $DataRoot -Fresh | Out-Null
+$env:DATAROOT = $DataRoot
 $env:RESULTS = Join-Path $DataRoot "results-core.json"
 Assert-Screens; node "$here\driver.mjs" core; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-dm.json"
@@ -30,7 +31,7 @@ $env:RESULTS = Join-Path $DataRoot "results-edit.json"
 Assert-Screens; node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct.json"
 Assert-Screens; node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
-foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "accounts", "account-setup", "report", "livegap", "dropped", "themes", "messenger")) {
+foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "names", "accounts", "account-setup", "report", "livegap", "dropped", "themes", "messenger")) {
     $env:RESULTS = Join-Path $DataRoot "results-$extra.json"
     Assert-Screens; node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
 }
