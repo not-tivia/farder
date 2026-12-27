@@ -18,8 +18,8 @@ it takes "general random dev backend design standup" for German. When in doubt a
 
 ## Good to know
 - Translations are in memory only and go with the translated messages (`clearAll`).
-- `engine.ts` puts everything in one line, messages before names: the engine drops a waiting text when another comes. After a
-  minute without work it is closed, which gives its memory back; the next text starts it again.
+- `engine.ts` puts everything in one line, messages before names: the engine drops a waiting text when another comes. After
+  15 seconds without work it is closed, which gives its memory (about 700 MB) back; the next text starts it again.
 - Originals stay in edit dialogs, search, notifications, mentions, the buddy list and threads.
 - One-word names can come out odd ("anuncios" became "ads"): there is no sentence around them to go by.
 

@@ -213,7 +213,7 @@ export function translate(text: string, pair: LangPair, what: "message" | "name"
 const line: { what: "message" | "name"; go: () => Promise<void> }[] = [];
 let busy = false;
 let rest = 0;
-const REST_MS = 60_000;
+const REST_MS = 15_000;
 
 function inLine<T>(what: "message" | "name", job: () => Promise<T>): Promise<T> {
   return new Promise<T>((accept, reject) => {
@@ -233,7 +233,7 @@ async function next(): Promise<void> {
     await job.go();
   }
   busy = false;
-  // Its memory, a few hundred MB, is only worth it while there is something to do.
+  // Its memory, about 700 MB, is only worth it while there is something to do.
   if (translatorPromise) rest = window.setTimeout(() => void inLine("message", clearPool), REST_MS);
 }
 
