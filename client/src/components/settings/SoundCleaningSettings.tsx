@@ -35,7 +35,7 @@ export default function SoundCleaningSettings({ value, onChange, pushToTalk, chi
         <Check {...c} name="noise" label="Remove background noise" help="Fans, typing, traffic. Turn it off to play music or an instrument into your microphone." />
         <Check {...c} name="echo" label="Remove echo" help="Stops friends from hearing themselves back when you use speakers." />
         <Check {...c} name="auto_volume" label="Even out my volume" help="Turns a quiet microphone up and a loud one down." />
-        <More>Echo removal only knows what Farder itself plays. Game sound or music from your speakers that reaches your microphone counts as background noise, and voices in it can still get through. Headphones solve both.</More>
+        <More>Echo removal knows the sound of your call and of shared screens. A game, a video or a Discord call on your speakers counts as background noise, and voices in it can still get through. Headphones solve that.</More>
       </SettingsSection>
 
       <div className="settings-divider" />

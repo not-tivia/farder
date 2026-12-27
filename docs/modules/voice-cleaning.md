@@ -7,7 +7,7 @@ Settings > Voice: background noise, echo and volume of the own microphone, a noi
 
 ## The own microphone, in this order (`Cleaner`, 20 ms at a time)
 
-1. **Echo** (`sonora`, WebRTC's AEC3 in Rust): takes away what Farder's own speakers play. It needs to know exactly that, in order and without holes: `Played` is written where the sound card asks for sound, silences included. In `Hmm` mode it notices headphones and leaves the voice alone.
+1. **Echo** (`sonora`, WebRTC's AEC3 in Rust): takes away what the call plays on the speakers. It needs to know exactly that, in order and without holes: `Played` is written where the sound card asks for sound, silences included.
 2. **Noise** (`nnnoiseless`, RNNoise in Rust): keeps voices. It also says how sure it is that this is a voice, and runs for that even when noise removal is off.
 3. **The gate** (`Detector`) looks at the sound here, after noise removal and before automatic volume, so that the slider means the same for everyone. It stays open 300 ms after the last sound.
 4. **Even volume** (`sonora`, AGC2, at most +30 dB). Before noise removal it would make the noise louder first.
@@ -39,7 +39,9 @@ So do the threads the sound card calls (`audio_cpal.rs` `Urgent`): measured on W
 
 ## Limits
 
-- Echo removal knows only what Farder plays. A game or Discord's page on speakers is not removed as echo, and voices in it can open the gate.
+- Echo removal knows only what the call plays (voices and shared screens). Videos and voice messages in chat, notification sounds, a game or Discord's page on speakers are not removed as echo, and voices in them can open the gate.
+- Talking while a friend talks (made speech): with headphones 85 to 99% gets through the gate and it is about 1 to 2 dB softer, with speakers about 94%, with loud speakers and a quiet voice about half.
+  The `Hmm` headphone mode of `sonora` is used: about the same as `Legacy` with Windows' voices, clearly better in the unit test below (80 of 80 frames, not 53).
 - Music is noise to RNNoise: it has to be switched off for that, and the gate set to "Always".
 - Over a very loud fan the automatic gate let through 93% of the speech; with a normal fan, typing or a quiet microphone, more than 99%.
 

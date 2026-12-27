@@ -76,7 +76,7 @@ fn engine(config: Config) -> AudioProcessing {
 fn echo_remover() -> AudioProcessing {
     engine(Config {
         high_pass_filter: Some(HighPassFilter::default()),
-        // Hmm: notices headphones (nothing to remove) and then leaves the voice alone. The other mode took 2 dB off it.
+        // Hmm: the better of the two ways to notice headphones, where there is nothing to remove (voice-cleaning.md, Limits).
         echo_canceller: Some(EchoCanceller { transparent_mode: TransparentModeType::Hmm, ..Default::default() }),
         ..Default::default()
     })
@@ -260,9 +260,11 @@ pub(crate) mod tests {
     const F: usize = OPUS_FRAME_SAMPLES_MONO;
 
     /// Something with the shape of speech, from numbers only: a buzzing voice whose vowels change four times a second,
-    /// with a pause of 0.6 s after every 1.8 s. Noise removal takes it for a voice.
+    /// with a pause of 0.6 s after every 1.8 s. Noise removal takes it for a voice. The breath in it matters: a buzz alone
+    /// repeats so exactly that echo removal cannot tell one moment from the next, which no real voice does.
     pub fn speech(seconds: f32, pitch: f32) -> Vec<f32> {
         let vowels = [[730.0f32, 1090.0, 2440.0], [270.0, 2290.0, 3010.0], [570.0, 840.0, 2410.0], [530.0, 1840.0, 2480.0], [300.0, 870.0, 2240.0]];
+        let breath = hiss((seconds * 48_000.0) as usize, 0.12);
         let mut phase = 0.0f32;
         let mut state = [[0.0f32; 2]; 3];
         let mut out: Vec<f32> = (0..(seconds * 48_000.0) as usize).map(|i| {
@@ -270,7 +272,7 @@ pub(crate) mod tests {
             let part = t * 4.0;
             let vowel = vowels[part as usize % vowels.len()];
             phase += pitch * (1.0 + 0.12 * (t * 5.0).sin()) / 48_000.0;
-            let buzz = if phase >= 1.0 { phase -= 1.0; 1.0 } else { 0.0 };
+            let buzz = breath[i] + if phase >= 1.0 { phase -= 1.0; 1.0 } else { 0.0 };
             let mut s = 0.0;
             for (k, st) in state.iter_mut().enumerate() {
                 let r = (-std::f32::consts::PI * (60.0 + 40.0 * k as f32) / 48_000.0).exp();
@@ -371,6 +373,30 @@ pub(crate) mod tests {
         assert!(db(&r[48_000 * 25 / 10..48_000 * 4]) > -40.0);
     }
 
+    /// Echo removal is on for everyone, so it must not take away the voice of somebody with headphones. (The friend is
+    /// 0.8 s ahead: two made voices saying the same vowels together are taken for an echo. Real ones say different things.)
+    #[test]
+    fn with_headphones_the_gate_opens_while_a_friend_talks() {
+        let (_, open) = clean(&speech(9.6, 120.0), &speech(10.4, 210.0)[48_000 * 8 / 10..], Cleaning::DEFAULT);
+        // The words from 7.2 to 9.0 s.
+        let yes = open[365..445].iter().filter(|o| **o).count();
+        assert!(yes >= 76, "{yes} of 80 frames");
+    }
+
+    /// How much of a processor core it costs in this kind of build: `cargo test --lib -- --ignored --nocapture cost`.
+    #[test]
+    #[ignore]
+    fn cost() {
+        let (mic, far) = (speech(10.0, 120.0), speech(10.0, 210.0));
+        let t = std::time::Instant::now();
+        clean(&mic, &far, Cleaning::DEFAULT);
+        println!("own microphone: {:.1}% of a core", t.elapsed().as_secs_f32() * 10.0);
+        let t = std::time::Instant::now();
+        let mut i = Incoming::new();
+        for f in far.clone().chunks_exact_mut(F) { i.process(f); }
+        println!("one other person: {:.1}% of a core", t.elapsed().as_secs_f32() * 10.0);
+    }
+
     /// The real mixer and send task with a room in between: what a friend says comes out of the speakers and 90 ms later
     /// into the microphone. Real time, because the queue to the speakers (delay!) is part of what is tested.
     #[test]
@@ -402,15 +428,20 @@ pub(crate) mod tests {
                 }, Arc::new(AtomicBool::new(false)), tokio::sync::watch::channel(false).0)
             });
             let mut air: std::collections::VecDeque<f32> = std::iter::repeat(0.0).take(48 * 90).collect();
-            let (mut loudest, mut at_half, start) = (0.0f32, 0, std::time::Instant::now());
-            for k in 0..SECONDS * 50 {
-                std::thread::sleep((std::time::Duration::from_millis(20) * (k as u32 + 1)).saturating_sub(start.elapsed()));
+            // The microphone keeps the pace of the speakers, as in a room, however late this computer is.
+            let (mut loudest, mut at_half, mut k) = (0.0f32, 0, 0);
+            while k < SECONDS * 50 {
+                std::thread::sleep(std::time::Duration::from_millis(5));
                 let now_playing = room.take();
                 played.push(now_playing.iter().copied());
+                let frames = now_playing.len() / F;
                 air.extend(now_playing);
-                let samples = (0..F).map(|_| air.pop_front().unwrap_or(0.0) * 0.5).collect();
-                mic.send(PcmChunk { samples, timestamp_ms: 0 }).unwrap();
-                if k == SECONDS * 25 { at_half = *sent.lock().unwrap(); }
+                for _ in 0..frames {
+                    let samples = air.drain(..F).map(|s| s * 0.5).collect();
+                    mic.send(PcmChunk { samples, timestamp_ms: 0 }).unwrap();
+                    k += 1;
+                    if k == SECONDS * 25 { at_half = *sent.lock().unwrap(); }
+                }
                 if k > SECONDS * 25 { loudest = loudest.max(level_rx.borrow().0); }
             }
             drop(mic);
@@ -424,6 +455,6 @@ pub(crate) mod tests {
         let (heard, loud) = sent_with(Cleaning { echo: false, ..Cleaning::DEFAULT });
         assert!(heard > 80 && loud > 0.01, "the echo is not in the test: {heard} frames, {loud}");
         let (heard, loud) = sent_with(Cleaning::DEFAULT);
-        assert!(heard < 15 && loud < 0.002, "in the last 4 seconds {heard} frames of echo were sent, loudest {loud}");
+        assert!(heard == 0 && loud < 0.002, "in the last 4 seconds {heard} frames of echo were sent, loudest {loud}");
     }
 }
