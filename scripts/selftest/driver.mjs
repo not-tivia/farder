@@ -1822,6 +1822,17 @@ async function popup() {
     await shot(pop, "B-popup-count");
     if (n !== 1 || c !== "3") throw new Error(`${n} pop-ups, count ${c}`);
   }));
+  await check("a mouse that lies where a pop-up appears does not keep it there; one that moves over it does", () => unfocused(async () => {
+    const card = (t) => pop.locator(".notify-popup-card", { hasText: `${t} ${stamp}` });
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    await sendText(A, "under it " + stamp); await card("under it").waitFor({ timeout: 20000 });
+    await pop.mouse.move(60, 40); await pop.mouse.move(64, 44); await new Promise((r) => setTimeout(r, 9000));
+    if (!(await card("under it").count())) throw new Error("it went away while it was read");
+    await card("under it").getByRole("button", { name: /close|dismiss|×/i }).click(); // the mouse stays there
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click(); await new Promise((r) => setTimeout(r, 21000)); // closed by hand: quiet for 20 seconds
+    await sendText(A, "lying there " + stamp); await card("lying there").waitFor({ timeout: 20000 });
+    await card("lying there").waitFor({ state: "detached", timeout: 12000 });
+  }));
   await check("pop-ups move to the spot that was picked, and to where the sample was put", () => unfocused(async () => {
     const where = () => pop.evaluate(() => [window.screenX, window.screenY]);
     await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });

@@ -29,6 +29,8 @@ export default function NotifyPopup() {
   const replyingRef = useRef<number | null>(null);
   replyingRef.current = replyingId;
   const hovered = useRef<number | null>(null);
+  /** Where the mouse was seen last, on the screen. */
+  const mouse = useRef("");
 
   function disarm(id: number) {
     const t = timers.current.get(id);
@@ -46,9 +48,27 @@ export default function NotifyPopup() {
   function arm(id: number) {
     disarm(id);
     timers.current.set(id, window.setTimeout(() => {
-      if (replyingRef.current === id || hovered.current === id) return; // answered or read: stays until done
+      if (replyingRef.current === id) return; // answered: stays until done
+      if (hovered.current === id) { keepReading(id); return; }
       remove(id);
     }, stack.current.left(id, Date.now())));
+  }
+
+  /**
+   * Read under the mouse: it stays. Only a mouse that MOVES over the card counts. One that was lying there when the card
+   * appeared (in a game, or after a click on the card before) would keep it on the screen for ever. After half a minute
+   * without a movement it goes too.
+   */
+  function reading(id: number, at: string) {
+    if (at === mouse.current) return;
+    mouse.current = at;
+    hovered.current = id;
+    keepReading(id);
+  }
+
+  function keepReading(id: number) {
+    disarm(id);
+    timers.current.set(id, window.setTimeout(() => { if (replyingRef.current !== id) remove(id); }, 30_000));
   }
 
   /** Close the reply box and give keyboard focus back (the pop-up never keeps it). */
@@ -147,7 +167,8 @@ export default function NotifyPopup() {
           // squashed to their minimum height and the bottom (Reply button, long text) was cut off.
           style={{ flexShrink: 0 }}
           role="status"
-          onMouseEnter={() => { hovered.current = c.id; disarm(c.id); }} // reading it: hold it
+          onMouseEnter={(e) => { mouse.current = `${e.screenX},${e.screenY}`; }}
+          onMouseMove={(e) => reading(c.id, `${e.screenX},${e.screenY}`)}
           onMouseLeave={() => { hovered.current = null; if (replyingId !== c.id) arm(c.id); }}
           onClick={() => {
             (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate(c.reply, c.title)).catch((e) => console.warn("[notify] could not open it:", e));
