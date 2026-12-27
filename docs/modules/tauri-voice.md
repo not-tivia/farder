@@ -301,7 +301,7 @@ recv.rs: open_audio_wire_frame (authenticate + decrypt) →
   │ (mixer drains on its own cadence)
   ▼
 mixer.rs: pop each PeerPcmRing × per-peer gain → sum → soft_clip →
-          PcmChunk → SyncSender<PcmChunk> + AEC render reference write
+          PcmChunk → SyncSender<PcmChunk>
 
   │ std::mpsc::SyncSender<PcmChunk>
   ▼
@@ -314,11 +314,11 @@ audio_cpal: resample from 48 kHz → upmix → device sample format →
 Runs on a `spawn_blocking` thread. On each 960-sample frame arriving from the
 capture channel it:
 
-1. Feeds the most recent mixed playback buffer (`aec_ref`) to `apm.process_render` as the echo cancellation reference.
-2. Passes the capture frame through `apm.process_capture` (no-op in v1).
-3. Computes RMS; emits `speaking=true/false` on the `watch::Sender` with a 15-frame (~300 ms) hangover so the indicator does not flicker.
-4. Checks the `GateMode` (asked before step 3: what the gate stops does not count as speaking).
-5. Checks the `muted` atomic — muted frames are dropped post-gate (wasted APM/gate CPU, acknowledged in the design spec).
+1. Cleans the frame with `apm::Cleaner` (echo, noise, volume; see `voice-cleaning.md`), which also gets what the speakers played (`Played`).
+2. Asks the `GateMode` (push-to-talk) and the `muted` atomic whether anything may be sent.
+3. Asks `apm::Detector` whether somebody is talking; emits `speaking=true/false` on the `watch::Sender` when that changes (300 ms hold; never while step 2 says no).
+4. In Open Mic the noise gate then holds back frames without a voice; the last two are kept and sent first when it opens.
+5. Pushes the level and whether it is sent, ~10x/sec, for the settings meter.
 6. Encodes with `OpusEncoder` at 48 kHz mono.
 7. Calls `farder_crypto::media::seal_audio_packet_to_wire` (authenticates + encrypts the Opus packet, embeds `seq`, `session_id`, `speaker_pk`).
 8. Calls the `datagram_sink` closure (which calls `server.send_datagram`).
@@ -333,7 +333,8 @@ One async task per remote peer. On each datagram arriving from `MediaInboundDisp
 2. Calls `farder_crypto::media::open_audio_wire_frame` to authenticate and decrypt.
 3. Inserts the Opus packet into a `JitterBuffer`; pops one slot (may return `None` for a gap).
 4. Decodes with `OpusDecoder`; falls back to PLC (`decode_plc`) on a gap.
-5. Pushes the decoded PCM into the peer's `PeerPcmRing`.
+5. Cleans it (`apm::Incoming`) when the user chose that; never for shared screen sound.
+6. Pushes the decoded PCM into the peer's `PeerPcmRing`.
 
 `PeerPcmRing` is a fixed-capacity circular buffer (10 frames = 200 ms). `push_frame` drops the oldest sample on overflow; `pop_frame` pads with silence on underflow. The mixer calls `pop_frame` on its own cadence.
 
@@ -344,7 +345,7 @@ Runs on a `spawn_blocking` thread. Loops forever, each iteration:
 1. Locks `PeerRings`, pops one frame from each registered `PeerPcmRing`, multiplies by the per-peer gain (`f32::from_bits(AtomicU32.load(...))`).
 2. Sums all peers into one 960-sample mono accumulator.
 3. Applies `soft_clip(x) = x / (1 + |x|)` to keep summed audio in `(-1, 1)`.
-4. Writes the mixed buffer into `aec_ref` (shared with the send task for AEC).
+4. Applies the volume and loudness limit (`audio_limit.rs`).
 5. Sends the `PcmChunk` to the playback `SyncSender`; the backpressure of the bounded channel provides pacing. The loop exits when the sender returns an error (playback stopped on leave).
 
 With no peers registered, `mix_one_frame` emits a silence frame — the mixer keeps running throughout the call whether or not anyone is speaking.
@@ -356,7 +357,6 @@ A lightweight enum consulted by the send task before encoding.
 | Variant | `pass()` returns |
 |---|---|
 | `Open` | Always `true` |
-| `Vad(VadConfig)` | Always `true` (v1 stub; VAD logic not yet implemented) |
 | `Live { push_to_talk, talking }` | `true` in Open Mic; in push-to-talk, whether the key is held. Both are shared atomics |
 
 Calls always use `Live`, so the mode can change while talking.
@@ -370,13 +370,9 @@ the window, discarding older slots). Pop: returns the front slot (`Some(pkt)`)
 or `None` (gap → caller invokes PLC). The 3-slot depth is enough to reorder
 within ~60 ms of network jitter.
 
-### `apm.rs` — `AudioProcessor`
+### `apm.rs`: `Cleaner`, `Detector`, `Incoming`
 
-A pluggable capture/render processing stage. v1 always constructs the no-op
-fallback (`fallback: true`). `process_render` and `process_capture` are called
-by the send task on every frame but do nothing yet. The interface is designed so
-a future WebRTC-APM integration (blocked on `libwebrtc-audio-processing-2`) can
-be dropped in behind the same API without touching the send task.
+Echo, noise and volume of the own microphone, the noise gate, and the clean-up of others. See `voice-cleaning.md`.
 
 ---
 
@@ -387,7 +383,7 @@ be dropped in behind the same API without touching the send task.
 Defines the interface used by `AudioPipelineFactory`: `start_capture(device_id, format)` returns a `std::mpsc::Receiver<PcmChunk>`; `start_playback(device_id, format)` returns a `std::mpsc::SyncSender<PcmChunk>`. Both take an `AudioFormat` specifying sample rate, channel count, and chunk size. `stop_capture` / `stop_playback` stop the streams. `enumerate_input/output_devices` list available hardware.
 
 `make_audio_backend()` (in `audio.rs`) selects the implementation at startup:
-- `FARDER_AUDIO_BACKEND=mock` → `MockAudioBackend` (sine-wave source, /dev/null sink; used in CI and WSL).
+- `FARDER_AUDIO_BACKEND=mock` → `MockAudioBackend` (sine wave or the WAV in `FARDER_MOCK_AUDIO_FILE` as source, /dev/null sink at real speed; used in CI, WSL and the self-test).
 - `FARDER_AUDIO_BACKEND=real` → `CpalAudioBackend` (forced even without hardware).
 - Unset → `CpalAudioBackend` if at least one input device exists; otherwise `MockAudioBackend` with a one-time warning.
 
@@ -405,7 +401,7 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 **Playback pipeline on the audio thread:**
 
 1. `pick_output_device` and `choose_stream_config` mirror the capture side.
-2. `run_output_stream<T>` builds the cpal output stream; its callback pulls from a `SyncSender` (provided to the mixer), resamples from 48 kHz to device rate if needed, upmixes mono to the device channel count (`upmix_mono_into` replicates the sample), and converts to the device sample type. Underrun fills with silence.
+2. `run_output_stream<T>` builds the cpal output stream; its callback pulls from a 4-chunk (80 ms) queue whose `SyncSender` the mixer fills, notes what it plays in `Played` (for echo removal), resamples from 48 kHz to device rate if needed, upmixes mono to the device channel count (`upmix_mono_into` replicates the sample), and converts to the device sample type. Underrun fills with silence.
 
 **`LinearResampler`:** stateful linear interpolation, mono only. Maintains phase continuity across chunk boundaries (keeps one `prev` sample between calls). Adequate for voice (not studio-grade). A 1-sample streaming delay is inherent; identity rate produces exactly the input.
 
@@ -439,8 +435,8 @@ The real backend. All cpal objects (`Host`, `Stream`) live on a **dedicated OS t
 | Event name | Payload keys | When | Who listens |
 |---|---|---|---|
 | `voice://state-changed` | Full `VoiceState` JSON (`channel_id`, `muted`, `deafened`, `transmitting`, `peers`) | Join, leave, set_mute, set_deafen, set_mode, set_transmitting, peer register/unregister/state-change | `useVoice.ts` |
-| `voice://local-speaking` | `{ "speaking": bool }` | Local RMS crosses the (adjustable) sensitivity threshold, with 300 ms hangover; muted/deafened never speaks | `useVoice.ts` |
-| `voice://input-level` | `{ "level": f32 }` | Raw mic RMS, ~10x/sec while a call is active | `VoiceSettings.tsx` (mic-sensitivity meter) |
+| `voice://local-speaking` | `{ "speaking": bool }` | Somebody starts or stops talking (`apm::Detector`), with 300 ms hold; muted/deafened never speaks | `useVoice.ts` |
+| `voice://input-level` | `{ "level": f32, "sent": bool }` | Mic RMS after noise removal and whether it is being sent, ~10x/sec while a call is active | `VoiceSettings.tsx` (mic-sensitivity meter) |
 | `voice://peer-speaking` | `{ "session_id": [u8;16], "pubkey": String, "active": bool }` | `TrackActivityChanged` arrives for an audio track | `useVoice.ts` |
 | `voice://connection-quality` | `{ "rtt_ms": f64, "loss_pct": f64 }` | Every ~1 s while a call is active (only if `JoinConfig.connection` is `Some`) | `useVoice.ts` |
 

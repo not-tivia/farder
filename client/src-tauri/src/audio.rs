@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use std::collections::HashSet;
+use std::collections::{HashSet, VecDeque};
 use std::sync::OnceLock;
 
 /// Log a message at most once per process, keyed by `tag`. Used by factory
@@ -57,6 +57,31 @@ pub struct PcmChunk {
     pub timestamp_ms: u64,
 }
 
+/// How many 20 ms chunks may wait for the speakers. The mixer keeps this full, so it is delay that everybody hears: it was
+/// half a second. Four leave 80 ms for a busy computer.
+pub const PLAYBACK_QUEUE: usize = 4;
+
+/// What went to the speakers, for echo removal. Written where the sound card asks for sound (its silences included), so
+/// that it keeps the card's own pace, whatever waits in the queue before it.
+#[derive(Default)]
+pub struct Played(Mutex<VecDeque<f32>>);
+
+impl Played {
+    /// 200 ms at 48 kHz. More only gathers when nobody reads it.
+    const MOST: usize = 9_600;
+
+    pub fn push(&self, pcm: impl Iterator<Item = f32>) {
+        let mut q = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        q.extend(pcm);
+        let over = q.len().saturating_sub(Self::MOST);
+        q.drain(..over);
+    }
+
+    pub fn take(&self) -> Vec<f32> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).drain(..).collect()
+    }
+}
+
 pub trait AudioBackend: Send + Sync {
     fn enumerate_input_devices(&self) -> Result<Vec<AudioInputDevice>, String>;
     fn enumerate_output_devices(&self) -> Result<Vec<AudioOutputDevice>, String>;
@@ -70,6 +95,7 @@ pub trait AudioBackend: Send + Sync {
         &self,
         device_id: Option<&str>,
         format: AudioFormat,
+        played: Arc<Played>,
     ) -> Result<mpsc::SyncSender<PcmChunk>, String>;
     fn stop_playback(&self) -> Result<(), String>;
     fn backend_name(&self) -> &'static str;
@@ -89,6 +115,15 @@ fn mock_audio_hz() -> f32 {
         .and_then(|s| s.parse::<f32>().ok())
         .map(|hz| hz.clamp(20.0, 20_000.0))
         .unwrap_or(440.0)
+}
+
+/// FARDER_MOCK_AUDIO_FILE: a 16-bit mono 48 kHz WAV the mock microphone repeats in place of its tone. A tone is not a voice,
+/// so noise removal takes it out and the automatic gate stays shut.
+fn mock_recording() -> Option<Vec<f32>> {
+    let path = std::env::var_os("FARDER_MOCK_AUDIO_FILE")?;
+    let mut wav = hound::WavReader::open(&path).map_err(|e| eprintln!("[audio] mock recording: {e}")).ok()?;
+    let pcm: Vec<f32> = wav.samples::<i16>().filter_map(Result::ok).map(|s| s as f32 / 32768.0).collect();
+    (!pcm.is_empty()).then_some(pcm)
 }
 
 impl MockAudioBackend {
@@ -134,6 +169,7 @@ impl AudioBackend for MockAudioBackend {
         }
 
         let hz = mock_audio_hz();
+        let recording = mock_recording();
         let sample_rate = format.sample_rate as f32;
         let channels = format.channels as usize;
         let samples_per_chunk = format.samples_per_chunk;
@@ -158,7 +194,10 @@ impl AudioBackend for MockAudioBackend {
                 let mut samples = Vec::with_capacity(samples_per_chunk);
                 for f in 0..frames_per_chunk {
                     let t = (frame_index + f as u64) as f32 / sample_rate;
-                    let v = (2.0 * std::f32::consts::PI * hz * t).sin() * 0.7;
+                    let v = match &recording {
+                        Some(r) => r[(frame_index as usize + f) % r.len()],
+                        None => (2.0 * std::f32::consts::PI * hz * t).sin() * 0.7,
+                    };
                     for _ in 0..channels {
                         samples.push(v);
                     }
@@ -210,6 +249,7 @@ impl AudioBackend for MockAudioBackend {
         &self,
         _device_id: Option<&str>,
         format: AudioFormat,
+        played: Arc<Played>,
     ) -> Result<mpsc::SyncSender<PcmChunk>, String> {
         let mut playback_slot = self.playback.lock().map_err(|e| e.to_string())?;
         if playback_slot.is_some() {
@@ -219,28 +259,25 @@ impl AudioBackend for MockAudioBackend {
         if format.channels == 0 || format.samples_per_chunk == 0 {
             return Err(format!("invalid AudioFormat: {:?}", format));
         }
-        // SyncSender buffer sized for ~500ms of audio at the requested format.
-        // chunks_per_500ms = (sample_rate * 0.5) / (samples_per_chunk / channels)
-        let frames_per_chunk = format.samples_per_chunk / format.channels as usize;
-        let chunks_per_500ms = ((format.sample_rate as f32 * 0.5)
-            / frames_per_chunk.max(1) as f32)
-            .ceil() as usize;
-        let buffer = chunks_per_500ms.max(2);
-
+        let period = Duration::from_secs_f32(
+            (format.samples_per_chunk / format.channels as usize) as f32 / format.sample_rate.max(1) as f32,
+        );
         let stop = Arc::new(AtomicBool::new(false));
         let stop_clone = stop.clone();
-        let (tx, rx) = mpsc::sync_channel::<PcmChunk>(buffer);
+        let (tx, rx) = mpsc::sync_channel::<PcmChunk>(PLAYBACK_QUEUE);
 
         let handle = std::thread::spawn(move || {
+            // At the pace of a real sound card: a chunk is asked for when it is due, and is silence when there is none.
+            let silence = format.samples_per_chunk;
+            let mut next = Instant::now();
             while !stop_clone.load(Ordering::Relaxed) {
-                // Drain with a short timeout so the stop flag is honoured promptly.
-                match rx.recv_timeout(Duration::from_millis(50)) {
-                    Ok(_chunk) => {
-                        // Mock discards. Future: increment a counter for stats.
-                    }
-                    Err(mpsc::RecvTimeoutError::Timeout) => continue,
-                    Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                match rx.try_recv() {
+                    Ok(chunk) => played.push(chunk.samples.into_iter()),
+                    Err(mpsc::TryRecvError::Empty) => played.push(std::iter::repeat(0.0).take(silence)),
+                    Err(mpsc::TryRecvError::Disconnected) => break,
                 }
+                next += period;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
             }
         });
 

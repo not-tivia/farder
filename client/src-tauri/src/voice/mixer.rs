@@ -1,8 +1,8 @@
 // client/src-tauri/src/voice/mixer.rs
 //
 // Mixer task: drains each registered PeerPcmRing once per tick, sums into
-// one mono frame, soft-clips, sends to AudioBackend playback, and stores
-// the mixed frame as the AEC render reference for the SendTask.
+// one mono frame, soft-clips and sends to AudioBackend playback (which notes
+// what it really played, for echo removal: audio.rs `Played`).
 //
 // Pacing is provided by the AudioBackend's SyncSender backpressure — when
 // playback is consuming at audio rate, send() blocks at the right cadence.
@@ -29,8 +29,6 @@ pub struct MixerTaskConfig {
     /// gain). Same type + per-frame treatment as `peer_rings`.
     pub screen_audio_rings: PeerRings,
     pub playback_tx: mpsc::SyncSender<PcmChunk>,
-    /// Most-recent mixed PCM, fed back to SendTask's APM as AEC render reference.
-    pub aec_ref: Arc<Mutex<Vec<f32>>>,
 }
 
 /// Run the mixer. Returns when the playback SyncSender is disconnected.
@@ -43,16 +41,12 @@ pub fn run(cfg: MixerTaskConfig) {
 fn run_with_limits(cfg: MixerTaskConfig, limits: impl Fn() -> (f32, Option<f32>)) {
     // The universal volume control (master volume + loudness ceiling). It is the
     // LAST step, so it covers every voice and shared-screen audio together, and
-    // what the echo canceller sees is what actually reaches the speakers.
+    // what echo removal is told is what actually reaches the speakers.
     let mut limiter = crate::audio_limit::Limiter::new(crate::opus_codec::OPUS_SAMPLE_RATE, 150.0);
     loop {
         let mut mixed = mix_one_frame(&cfg.peer_rings, &cfg.screen_audio_rings);
         let (master, ceiling) = limits();
         limiter.process(&mut mixed, master, ceiling);
-        {
-            let mut guard = cfg.aec_ref.lock().expect("aec_ref poisoned");
-            *guard = mixed.clone();
-        }
         let chunk = PcmChunk { samples: mixed, timestamp_ms: 0 };
         if cfg.playback_tx.send(chunk).is_err() {
             break; // playback consumer gone
@@ -123,7 +117,6 @@ mod tests {
             peer_rings: cfg.peer_rings,
             screen_audio_rings: cfg.screen_audio_rings,
             playback_tx: capture_tx,
-            aec_ref: cfg.aec_ref,
         };
         let handle = std::thread::spawn(move || run(cfg_with_capture));
         let mut chunks = Vec::with_capacity(n);
@@ -147,7 +140,6 @@ mod tests {
             peer_rings,
             screen_audio_rings: Default::default(),
             playback_tx: tx,
-            aec_ref: Arc::new(Mutex::new(vec![])),
         };
         let chunks = run_for_n_frames(cfg, 3);
         assert!(!chunks.is_empty(), "mixer should emit chunks even with no peers");
@@ -167,7 +159,6 @@ mod tests {
             peer_rings,
             screen_audio_rings: Default::default(),
             playback_tx: tx,
-            aec_ref: Arc::new(Mutex::new(vec![])),
         };
         let chunks = run_for_n_frames(cfg, 3);
         let first = chunks.first().expect("expected at least one chunk");
@@ -186,7 +177,6 @@ mod tests {
             peer_rings,
             screen_audio_rings: Default::default(),
             playback_tx: tx,
-            aec_ref: Arc::new(Mutex::new(vec![])),
         };
         let chunks = run_for_n_frames(cfg, 3);
         for chunk in &chunks {
@@ -289,7 +279,6 @@ mod tests {
                 peer_rings: rings,
                 screen_audio_rings: Arc::new(Mutex::new(HashMap::new())),
                 playback_tx: tx,
-                aec_ref: Arc::new(Mutex::new(Vec::new())),
             };
             let handle = std::thread::spawn(move || run_with_limits(cfg, move || limits));
             let mut peak = 0.0f32;

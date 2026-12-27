@@ -31,6 +31,9 @@ tokio = { version = "1", features = ["full"] }
 anyhow = "1"
 async-trait = "0.1"
 audiopus = "0.3.0-rc.0"
+# Cleaning up the microphone (voice/apm.rs), both plain Rust: noise removal (RNNoise) and echo removal + automatic volume (WebRTC).
+nnnoiseless = { version = "0.5.2", default-features = false }
+sonora = "0.3.0"
 quinn = "0.11"
 bytes = "1"
 rustls = { version = "0.23", features = ["ring"] }
@@ -82,4 +85,27 @@ tauri-build = { version = "2", features = [] }
 [profile.dev.package.argon2]
 opt-level = 3
 [profile.dev.package.blake2]
+opt-level = 3
+# Sound is cleaned while it is spoken: without optimisation that takes more than half a processor core.
+[profile.dev.package.nnnoiseless]
+opt-level = 3
+[profile.dev.package.easyfft]
+opt-level = 3
+[profile.dev.package.realfft]
+opt-level = 3
+[profile.dev.package.rustfft]
+opt-level = 3
+[profile.dev.package.sonora]
+opt-level = 3
+[profile.dev.package.sonora-aec3]
+opt-level = 3
+[profile.dev.package.sonora-agc2]
+opt-level = 3
+[profile.dev.package.sonora-common-audio]
+opt-level = 3
+[profile.dev.package.sonora-fft]
+opt-level = 3
+[profile.dev.package.sonora-ns]
+opt-level = 3
+[profile.dev.package.sonora-simd]
 opt-level = 3

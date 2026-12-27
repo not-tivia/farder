@@ -403,6 +403,7 @@ These commands drive the `VoiceController` (the local Opus/QUIC audio subsystem)
 |---|---|---|
 | `getVoiceMode()` | `get_voice_mode` | `"OpenMic"` or `"PushToTalk"`. |
 | `setVoiceMode(mode)` | `set_voice_mode` | Persists the voice mode. |
+| `getSoundCleaning()` / `setSoundCleaning(cleaning)` | `get_sound_cleaning` / `set_sound_cleaning` | Noise, echo and volume clean-up, noise gate, clean-up of others (`voice-cleaning.md`). |
 | `getVoiceKeys()` | `get_voice_keys` | The keys for talking, muting and deafening, and whether they work in front of other programs (`voice-keys.md`). |
 | `setVoiceKey(which, key)` | `set_voice_key` | Chooses one of them; `null` takes it away. |
 | `getPeerVolumes()` | `get_peer_volumes` | Returns a map of `"vk_<hex>" → volume` for all peers with a custom volume. |

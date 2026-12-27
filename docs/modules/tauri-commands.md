@@ -1558,7 +1558,16 @@ it live to the active call's send task via `VoiceController::set_speak_threshold
 (mapping sensitivity to the speaking RMS threshold). `voice_join` applies the
 saved value at join. Drives the live mic meter in Voice settings.
 **invoke names:** `"get_voice_sensitivity"` / `"set_voice_sensitivity"` →
-`getVoiceSensitivity()` / `setVoiceSensitivity()`.
+`getVoiceSensitivity()` / `setVoiceSensitivity()`. The slider decides what is sent only
+when `send_when` below is `level`.
+
+### `get_sound_cleaning() -> Cleaning` / `set_sound_cleaning(cleaning) -> Result<(), String>`
+
+**What they do:** noise, echo and volume clean-up, the noise gate and the clean-up of others
+(`voice-cleaning.md`): `{ noise, echo, auto_volume, send_when: "auto" | "level" | "always", incoming }`,
+persisted as `sound_cleaning`; applies at once, also in a call.
+**invoke names:** `"get_sound_cleaning"` / `"set_sound_cleaning"` →
+`getSoundCleaning()` / `setSoundCleaning()`.
 
 ---
 
@@ -1628,7 +1637,7 @@ guard is a `compare_exchange`, so two concurrent starts cannot both win).
 
 ---
 
-### `stop_recording(session: Option<u64>) -> Result<String, String>`
+### `stop_recording(session: Option<u64>, as_heard: Option<bool>) -> Result<String, String>`
 
 **What it does:** stops a recording. With `Some(id)`, only stops the matching
 session — a stale id returns `Err("stale recording session")` WITHOUT touching
@@ -1637,10 +1646,11 @@ a newer live recording (this is what makes stray/late stops harmless). With
 path claim happen ATOMICALLY under one lock (check-then-sleep-then-take let a
 stale stop steal a newer session's path). Only after claiming does it set the
 `RECORDING` atomic to false (signals the cpal thread to stop), wait 500 ms for
-WAV finalization, and return the path to the WAV file.
+WAV finalization, and return the path to the WAV file. With `as_heard` the file is
+first cleaned the way a call does it (the microphone test).
 **Returns:** absolute path to the WAV file.
 **Side effects:** finalizes the WAV; releases the audio device.
-**invoke name:** `"stop_recording"` → `stopRecording(session?: number)`.
+**invoke name:** `"stop_recording"` → `stopRecording(session?: number, asHeard?: boolean)`.
 
 ---
 

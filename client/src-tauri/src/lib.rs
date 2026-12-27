@@ -464,6 +464,8 @@ pub fn run() {
             commands::get_peer_volumes,
             commands::get_voice_sensitivity,
             commands::set_voice_sensitivity,
+            commands::get_sound_cleaning,
+            commands::set_sound_cleaning,
             commands::list_input_devices,
             commands::list_output_devices,
             commands::get_input_device,

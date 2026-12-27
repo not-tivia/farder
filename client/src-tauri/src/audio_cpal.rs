@@ -13,11 +13,11 @@
 // See docs/superpowers/specs/2026-05-25-cpal-audio-backend-design.md.
 
 use crate::audio::{
-    AudioBackend, AudioFormat, AudioInputDevice, AudioOutputDevice, PcmChunk,
+    AudioBackend, AudioFormat, AudioInputDevice, AudioOutputDevice, PcmChunk, Played, PLAYBACK_QUEUE,
 };
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::Sample;
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc};
 use std::time::Instant;
 
 pub struct CpalAudioBackend {
@@ -38,6 +38,7 @@ enum AudioCommand {
     StartPlayback {
         device_id: Option<String>,
         format: AudioFormat,
+        played: Arc<Played>,
         reply: mpsc::Sender<Result<mpsc::SyncSender<PcmChunk>, String>>,
     },
     StopPlayback(mpsc::Sender<Result<(), String>>),
@@ -109,12 +110,12 @@ fn audio_thread(rx: mpsc::Receiver<AudioCommand>) {
                 capture = None; // dropped here, on the owning thread
                 let _ = reply.send(Ok(()));
             }
-            AudioCommand::StartPlayback { device_id, format, reply } => {
+            AudioCommand::StartPlayback { device_id, format, played, reply } => {
                 if playback.is_some() {
                     let _ = reply.send(Err("playback already active".into()));
                     continue;
                 }
-                match build_playback_stream(&host, device_id.as_deref(), format) {
+                match build_playback_stream(&host, device_id.as_deref(), format, played) {
                     Ok((stream, data_tx)) => {
                         playback = Some(stream);
                         let _ = reply.send(Ok(data_tx));
@@ -177,7 +178,7 @@ fn upmix_mono_into(sample: f32, channels: usize, out: &mut Vec<f32>) {
 /// Stateful linear-interpolation resampler for a single mono stream. Converts
 /// `in_rate` -> `out_rate`, keeping phase continuity across `process` calls so
 /// chunk boundaries don't click. Adequate for voice; not studio-grade.
-struct LinearResampler {
+pub(crate) struct LinearResampler {
     /// Input samples consumed per output sample (in_rate / out_rate).
     step: f64,
     /// Read position relative to `prev` (virtual index 0). Always >= 0.
@@ -189,7 +190,7 @@ struct LinearResampler {
 }
 
 impl LinearResampler {
-    fn new(in_rate: u32, out_rate: u32) -> Self {
+    pub(crate) fn new(in_rate: u32, out_rate: u32) -> Self {
         let step = if out_rate == 0 {
             1.0
         } else {
@@ -199,7 +200,7 @@ impl LinearResampler {
     }
 
     /// Resample `input` (mono), appending output samples to `out`.
-    fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
+    pub(crate) fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
         if input.is_empty() {
             return;
         }
@@ -499,6 +500,7 @@ fn build_playback_stream(
     host: &cpal::Host,
     device_id: Option<&str>,
     format: AudioFormat,
+    played: Arc<Played>,
 ) -> Result<(cpal::Stream, mpsc::SyncSender<PcmChunk>), String> {
     if format.channels == 0 || format.samples_per_chunk == 0 {
         return Err(format!("invalid AudioFormat: {format:?}"));
@@ -508,12 +510,7 @@ fn build_playback_stream(
     let dev_channels = cpal_config.channels as usize;
     let want_channels = format.channels as usize;
 
-    // Buffer sized for ~500ms of audio (matches the mock's behavior).
-    let frames_per_chunk = (format.samples_per_chunk / want_channels).max(1);
-    let chunks_per_500ms = ((format.sample_rate as f32 * 0.5)
-        / frames_per_chunk as f32).ceil() as usize;
-    let buf = chunks_per_500ms.max(2);
-    let (tx, rx) = mpsc::sync_channel::<PcmChunk>(buf);
+    let (tx, rx) = mpsc::sync_channel::<PcmChunk>(PLAYBACK_QUEUE);
 
     let device_rate = cpal_config.sample_rate.0;
     let engine_rate = format.sample_rate;
@@ -534,6 +531,7 @@ fn build_playback_stream(
         while pending.len() < out.len() {
             match rx.try_recv() {
                 Ok(chunk) => {
+                    played.push(chunk.samples.iter().copied());
                     let mono: &[f32] = match resampler.as_mut() {
                         Some(r) => {
                             resampled.clear();
@@ -558,6 +556,12 @@ fn build_playback_stream(
         pending.drain(..take);
         for s in &mut out[take..] {
             *s = 0.0;
+        }
+        // Silence is sound too: without it everything after would seem to be played earlier than it is.
+        let missing = (out.len() - take) / dev_channels.max(1);
+        if missing > 0 {
+            let n = (missing as u64 * engine_rate as u64 / device_rate.max(1) as u64) as usize;
+            played.push(std::iter::repeat(0.0).take(n));
         }
     };
 
@@ -597,9 +601,10 @@ impl AudioBackend for CpalAudioBackend {
         &self,
         device_id: Option<&str>,
         format: AudioFormat,
+        played: Arc<Played>,
     ) -> Result<mpsc::SyncSender<PcmChunk>, String> {
         let device_id = device_id.map(|s| s.to_string());
-        self.request(move |reply| AudioCommand::StartPlayback { device_id, format, reply })?
+        self.request(move |reply| AudioCommand::StartPlayback { device_id, format, played, reply })?
     }
 
     fn stop_playback(&self) -> Result<(), String> {

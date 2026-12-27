@@ -62,8 +62,15 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $env:FARDER_DATA = $dir
     $env:FARDER_ONE_COPY = if ($name -eq "a" -and $lock) { "1" } else { $null }
-    # Test windows never use the real microphone or speakers: the app's mock audio (a tone in, nothing out).
+    # Test windows never use the real microphone or speakers: the app's mock audio. Its microphone repeats a sentence said
+    # by Windows (a tone would be removed as noise); nothing comes out.
     $env:FARDER_AUDIO_BACKEND = "mock"
+    $env:FARDER_MOCK_AUDIO_FILE = Join-Path $dir "mic.wav"
+    Add-Type -AssemblyName System.Speech
+    $say = New-Object System.Speech.Synthesis.SpeechSynthesizer
+    $say.SetOutputToWaveFile($env:FARDER_MOCK_AUDIO_FILE, (New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(48000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)))
+    $say.Speak("we are going around the left side of the building now and then we meet everybody at the big yellow door behind the river")
+    $say.Dispose()
     # "Discord" is a page of the driver on this computer (scenario web-chat), never the real site.
     $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:8391/"
     $env:FARDER_TEST_WEB_MESSENGER = "http://127.0.0.1:8392/"
