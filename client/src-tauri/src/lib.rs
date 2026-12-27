@@ -139,6 +139,13 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            // Pages may read files of `$HOME/.farder` (tauri.conf.json: language files, book pictures). A copy with its own
+            // FARDER_DATA keeps them elsewhere and needs the same, or it can neither translate nor show them.
+            if std::env::var_os("FARDER_DATA").is_some() {
+                if let Err(e) = app.asset_protocol_scope().allow_directory(commands::shared_data_dir(), true) {
+                    eprintln!("[data] pages cannot read the data folder: {e}");
+                }
+            }
             // Voice controller is a single global (one active call at a time).
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));

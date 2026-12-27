@@ -79,7 +79,10 @@ async function getTranslator(): Promise<LatencyTranslatorLike> {
         async loadTranslationModel(opts: { from: string; to: string }) {
           const paths = await getModelPaths({ src: opts.from, trg: opts.to });
           const fetchAB = (p: string) =>
-            fetch(convertFileSrc(p)).then((r) => r.arrayBuffer());
+            fetch(convertFileSrc(p)).then((r) => {
+              if (!r.ok) throw new Error(`language file not readable (${r.status}): ${p}`);
+              return r.arrayBuffer();
+            });
           // Bergamot accepts either one shared vocab or [srcVocab, trgVocab].
           // We pick based on which paths the Rust side resolved on disk.
           const vocabPromises: Promise<ArrayBuffer>[] = paths.vocab
