@@ -134,6 +134,7 @@ mod win {
 
     /// There from the first volume turned down until all are back.
     fn mark() -> std::path::PathBuf { crate::commands::shared_data_dir().join("sound-hushed") }
+    fn scratch() -> std::path::PathBuf { std::env::temp_dir().join("farder-sound-repair") }
     static HUSHED: AtomicU32 = AtomicU32::new(0);
     static ENDING: AtomicBool = AtomicBool::new(false);
 
@@ -148,6 +149,7 @@ mod win {
         let app = app.clone();
         let _ = std::thread::Builder::new().name("site-sound".into()).spawn(move || {
             if wasapi::initialize_mta().ok().is_err() { return; }
+            let _ = std::fs::remove_dir_all(scratch());
             // An earlier run could not put everything back.
             if let Ok(was) = std::fs::read_to_string(mark()) {
                 for _ in 0..5 {
@@ -293,10 +295,10 @@ mod win {
 
     /// A WebView2 of its own, out of sight, for some seconds: a new session starts with the remembered volume, so it shows
     /// whether that is wrong, and can write the right one.
+    // (Its folder is in use until this process is gone: the next start of Farder deletes it.)
     fn repair(was: f32) -> bool {
         for k in ["WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] { std::env::remove_var(k); }
-        let dir = std::env::temp_dir().join(format!("farder-sound-{}", std::process::id()));
-        let data = dir.clone();
+        let data = scratch();
         let done = Arc::new(AtomicBool::new(false));
         let told = done.clone();
         let mut context = crate::context();
@@ -315,7 +317,6 @@ mod win {
             Ok(())
         }).build(context);
         if let Ok(app) = built { app.run_return(|_, _| {}); }
-        for _ in 0..20 { if std::fs::remove_dir_all(&dir).is_ok() || !dir.exists() { break; } std::thread::sleep(Duration::from_millis(250)); }
         done.load(Ordering::Relaxed)
     }
 
