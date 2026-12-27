@@ -1384,22 +1384,24 @@ feeds `voice_start_screen_share`'s `source_id`.
 
 ---
 
-### `voice_start_screen_share(voice, fps, max_width, max_height, source_id, audio_device_id) -> Result<(), String>`
+### `voice_start_screen_share(voice, fps, max_width, max_height, source_id, sound) -> Result<Option<String>, String>`
 
 **What it does:** starts capturing the screen and transmitting it as a video
 track in the active call. Delegates to `VoiceController::start_screen_share`,
 which opens the capture source, spawns the H.264 encode loop at the given `fps`
 (downscaled to fit `max_width`/`max_height`), and offers the video stream key to
-peers. As of Phase D it also best-effort captures game/system audio from
-`audio_device_id` and transmits it as a separate `ScreenAudio` track (own key,
-own loop); if audio capture fails the share continues video-only. Errors if not
-in a call.
+peers. The chosen `sound` goes along as a separate `ScreenAudio` track (own key,
+own loop). Errors if not in a call, or when the window is not open any more.
+**Returns:** `null`, or why it is shared **without** its sound (the picture goes
+on; another sound never takes its place). The voice bar shows that line.
 **Parameters:**
 - `source_id` — `Option<String>` (Phase E); the `id` of a display from
   `list_display_sources`, or `null`/omitted to capture the first source.
-- `audio_device_id` — `Option<String>`; the `id` of an output device from
-  `list_audio_output_devices`, or `null`/omitted for the system default render
-  device.
+- `sound` — `Option<String>`: `null`/omitted is the usual (a window: only the
+  sound of its program; a screen: everything except Farder, so nobody in the call
+  hears themselves), `"others"` everything except Farder, `"none"`, or the `id` of
+  an output device from `list_audio_output_devices` (all that plays there, with
+  the call). See [voice-video-transport.md](voice-video-transport.md).
 
 **Side effects:** spawns capture + encode tasks (and, when audio capture
 succeeds, a WASAPI-loopback capture thread + screen-audio send loop); mutates
@@ -1408,8 +1410,8 @@ events (tagged with the sharer's `pubkey`) and, with screen audio, an extra
 mixed-in `ScreenAudio` stream.
 **Connects to:** `VoiceController::start_screen_share`.
 **invoke name:** `"voice_start_screen_share"` →
-`voiceStartScreenShare(fps, maxWidth, maxHeight, sourceId, audioDeviceId)` (args
-`{ fps, maxWidth, maxHeight, sourceId, audioDeviceId }`; Tauri maps snake_case
+`voiceStartScreenShare(fps, maxWidth, maxHeight, sourceId, sound)` (args
+`{ fps, maxWidth, maxHeight, sourceId, sound }`; Tauri maps snake_case
 Rust params to camelCase JS keys).
 
 ---
@@ -1443,15 +1445,15 @@ yet).
 ### `list_audio_output_devices() -> Result<Vec<OutputDevice>, String>`
 
 **What it does:** enumerates the system output (render) devices available for
-screen/game-audio loopback capture, for the output-device picker in the voice
-control bar. Delegates to `screen_audio::list_output_devices` (WASAPI
+screen/game-audio loopback capture, for the last group of the Sound list in
+`ShareSetupPopover.tsx`. Delegates to `screen_audio::list_output_devices` (WASAPI
 `DeviceEnumerator` on Windows; a single mock entry off Windows). Takes no args.
 **Returns:** a list of `{ id, name, is_default }` (`OutputDevice`); `id` is the
-opaque device id passed back as `audio_device_id` to `voice_start_screen_share`.
+opaque device id that can be passed as `sound` to `voice_start_screen_share`.
 On error — a `String` (COM/enumeration failure).
 **Side effects:** none (read-only device enumeration).
 **Connects to:** `screen_audio::list_output_devices`; the returned `id` feeds
-`voice_start_screen_share`'s `audio_device_id`.
+`voice_start_screen_share`'s `sound`.
 **invoke name:** `"list_audio_output_devices"` → `listAudioOutputDevices()`.
 
 ---

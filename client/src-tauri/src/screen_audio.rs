@@ -1,5 +1,7 @@
 //! Screen-audio (game audio) capture seam. The real implementation is WASAPI
-//! output-device loopback on Windows (screen_audio_wasapi.rs); elsewhere a mock
+//! loopback on Windows (screen_audio_wasapi.rs), of one program, of everything but
+//! Farder (so the people in the call do not hear themselves), or of a whole output
+//! device; elsewhere a mock
 //! tone so the pipeline is testable headlessly. Produces 48 kHz MONO PcmChunks
 //! (exactly OPUS_FRAME_SAMPLES_MONO per chunk) on an mpsc channel, matching the
 //! voice send path's contract.
@@ -21,6 +23,39 @@ pub trait ScreenAudioCapture: Send {
     fn stop(&self);
 }
 
+/// What goes along with a shared screen or window.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Sound {
+    Nothing,
+    /// One program and what it started.
+    Program(u32),
+    /// All that plays, except Farder with its calls and chat windows.
+    NotFarder,
+    /// One output with all that plays on it, the call too.
+    Device(String),
+}
+
+/// From what the person chose: `null` (the usual: the sound of the shared window, or all but Farder with a screen), "none",
+/// "others", or the id of an output device. `program`: which one the shared window belongs to.
+pub fn choose(choice: Option<&str>, window: bool, program: Option<u32>) -> Sound {
+    match choice {
+        Some("none") => Sound::Nothing,
+        // Not known whose window it is: 0 is no program and gives an error for the person. Never more sound than was asked for.
+        None if window => Sound::Program(program.unwrap_or(0)),
+        None | Some("others") => Sound::NotFarder,
+        Some(id) => Sound::Device(id.to_string()),
+    }
+}
+
+/// One sound out of the channels of a frame (up to 7.1, in the order of Windows: front left and right, centre, deep, back, sides).
+/// Asking Windows for two channels of an eight-channel output makes everything much quieter.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn to_mono(frame: &[f32]) -> f32 {
+    let at = |i: usize| frame.get(i).copied().unwrap_or(0.0);
+    let around = 0.707 * (at(4) + at(5) + at(6) + at(7));
+    (0.5 * (at(0) + at(1) + around) + 0.707 * at(2)).clamp(-1.0, 1.0)
+}
+
 /// List output devices available for loopback capture (for the picker).
 pub fn list_output_devices() -> Result<Vec<OutputDevice>, String> {
     #[cfg(windows)]
@@ -33,16 +68,16 @@ pub fn list_output_devices() -> Result<Vec<OutputDevice>, String> {
     }
 }
 
-/// Start loopback capture of `device_id` (None = system default render device).
+/// Start capturing. An error here is one of the start itself, for the person to see: the sound is never replaced by another one.
 /// Delivers 48 kHz mono PcmChunks of OPUS_FRAME_SAMPLES_MONO samples each.
-pub fn start_capture(device_id: Option<String>) -> Result<(Box<dyn ScreenAudioCapture>, mpsc::Receiver<PcmChunk>), String> {
+pub fn start_capture(sound: Sound) -> Result<(Box<dyn ScreenAudioCapture>, mpsc::Receiver<PcmChunk>), String> {
     #[cfg(windows)]
     {
-        crate::screen_audio_wasapi::start_capture(device_id)
+        crate::screen_audio_wasapi::start_capture(sound)
     }
     #[cfg(not(windows))]
     {
-        let _ = device_id;
+        let _ = sound;
         start_mock_capture()
     }
 }
@@ -82,10 +117,28 @@ mod tests {
 
     #[test]
     fn capture_delivers_mono_frames_of_the_right_size() {
-        let (cap, rx) = start_capture(None).expect("capture starts");
+        let (cap, rx) = start_capture(Sound::NotFarder).expect("capture starts");
         let chunk = rx.recv_timeout(Duration::from_secs(2)).expect("a chunk arrives");
         assert_eq!(chunk.samples.len(), OPUS_FRAME_SAMPLES_MONO, "must be one 20ms mono frame");
         cap.stop();
+    }
+
+    #[test]
+    fn the_sound_that_goes_along() {
+        assert_eq!(choose(None, true, Some(7)), Sound::Program(7), "a window: its own sound");
+        assert_eq!(choose(None, false, None), Sound::NotFarder, "a screen: all but the call");
+        assert_eq!(choose(Some("others"), true, Some(7)), Sound::NotFarder);
+        assert_eq!(choose(None, true, None), Sound::Program(0), "never more than was asked for");
+        assert_eq!(choose(Some("none"), true, Some(7)), Sound::Nothing);
+        assert_eq!(choose(Some("{0.0.0}.{x}"), true, Some(7)), Sound::Device("{0.0.0}.{x}".into()));
+    }
+
+    #[test]
+    fn stereo_and_eight_channels_are_as_loud_in_one() {
+        assert_eq!(to_mono(&[0.4, 0.4]), 0.4);
+        assert_eq!(to_mono(&[0.4, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]), 0.4);
+        assert!(to_mono(&[0.0, 0.0, 0.5, 0.0, 0.0, 0.0, 0.0, 0.0]) > 0.3, "speech in the centre is there");
+        assert_eq!(to_mono(&[1.0; 8]), 1.0);
     }
 
     #[test]

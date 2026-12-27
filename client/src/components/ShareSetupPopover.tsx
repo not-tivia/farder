@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import Icon from "./Icon";
 import type { UseVoice } from "../hooks/useVoice";
 
 export default function ShareSetupPopover({ voice, onClose }: { voice: UseVoice; onClose: () => void }) {
@@ -6,6 +7,8 @@ export default function ShareSetupPopover({ voice, onClose }: { voice: UseVoice;
 
   const screens = voice.displaySources.filter((s) => s.kind === "Screen");
   const windows = voice.displaySources.filter((s) => s.kind === "Window");
+
+  const isWindow = windows.some((s) => s.id === voice.sourceId);
 
   return (
     <div className="share-modal-backdrop" onClick={onClose}>
@@ -15,24 +18,33 @@ export default function ShareSetupPopover({ voice, onClose }: { voice: UseVoice;
         <button className="share-popover-refresh" title="Refresh sources" onClick={() => void voice.refreshDisplaySources()}>&#x21BB;</button>
       </div>
       <div className="share-popover-sources">
-        {screens.length > 0 && <div className="share-popover-group">&#x1F4FA; Screens</div>}
+        {screens.length > 0 && <div className="share-popover-group"><Icon name="screen" slot="share-screens" />Screens</div>}
         {screens.map((s) => (
-          <button key={s.id} className={`share-popover-item${voice.sourceId === s.id ? " selected" : ""}`} onClick={() => voice.setSourceId(s.id)}>{s.label}</button>
+          <button key={s.id} title={s.label} className={`share-popover-item${voice.sourceId === s.id ? " selected" : ""}`} onClick={() => voice.setSourceId(s.id)}>{s.label}</button>
         ))}
-        {windows.length > 0 && <div className="share-popover-group">&#x1FA9F; Windows</div>}
+        {windows.length > 0 && <div className="share-popover-group"><Icon name="window" slot="share-windows" />Windows</div>}
         {windows.map((s) => (
-          <button key={s.id} className={`share-popover-item${voice.sourceId === s.id ? " selected" : ""}`} onClick={() => voice.setSourceId(s.id)}>{s.label}</button>
+          <button key={s.id} title={s.label} className={`share-popover-item${voice.sourceId === s.id ? " selected" : ""}`} onClick={() => voice.setSourceId(s.id)}>{s.label}</button>
         ))}
         {voice.displaySources.length === 0 && <div className="share-popover-empty">No capture sources found.</div>}
       </div>
       <label className="share-popover-audio">
-        <span>&#x1F50A; Game audio</span>
-        <select value={voice.audioDeviceId ?? ""} onChange={(e) => voice.setAudioDeviceId(e.target.value)}>
-          {voice.audioDevices.map((d) => (
-            <option key={d.id} value={d.id}>{d.name}{d.is_default ? " (default)" : ""}</option>
-          ))}
+        <span><Icon name="voice-channel" slot="share-sound" />Sound</span>
+        {/* The usual is null, so that it follows a change from a window to a screen. */}
+        <select value={(!isWindow && voice.shareSound === "others" ? null : voice.shareSound) ?? ""} onChange={(e) => voice.setShareSound(e.target.value || null)}>
+          <option value="">{isWindow ? "Only this window" : "Everything except Farder"}</option>
+          {isWindow && <option value="others">Everything except Farder</option>}
+          <option value="none">No sound</option>
+          <optgroup label="Everything on one output, with the call">
+            {voice.audioDevices.map((d) => (
+              <option key={d.id} value={d.id}>{d.name}{d.is_default ? " (default)" : ""}</option>
+            ))}
+          </optgroup>
         </select>
       </label>
+      {voice.audioDevices.some((d) => d.id === voice.shareSound) && (
+        <p className="share-popover-note">Whoever watches also hears the call, so your friends hear themselves.</p>
+      )}
       <div className="share-popover-quality">
         <label>
           <span>Quality</span>

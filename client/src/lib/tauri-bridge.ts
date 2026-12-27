@@ -1225,8 +1225,10 @@ export async function listDisplaySources(): Promise<DisplaySource[]> {
   return invoke<DisplaySource[]>("list_display_sources");
 }
 
-export async function voiceStartScreenShare(fps: number, maxWidth: number, maxHeight: number, sourceId: string | null, audioDeviceId: string | null): Promise<void> {
-  return invoke<void>("voice_start_screen_share", { fps, maxWidth, maxHeight, sourceId, audioDeviceId });
+/** `sound`: null (a window's own sound; with a screen all but Farder), "others", "none", or the id of an output. The answer: null, or why
+ *  it is shared without sound. */
+export async function voiceStartScreenShare(fps: number, maxWidth: number, maxHeight: number, sourceId: string | null, sound: string | null): Promise<string | null> {
+  return invoke<string | null>("voice_start_screen_share", { fps, maxWidth, maxHeight, sourceId, sound });
 }
 
 export async function voiceStopScreenShare(): Promise<void> {
