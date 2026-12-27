@@ -1155,7 +1155,7 @@ mod window {
         }
         let (h1, a1, a2) = (home.clone(), app.clone(), app.clone());
         let size = if person.is_some() { (820.0, 640.0) } else { WHOLE };
-        let _own = own_folder();
+        let own = own_folder();
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?))
             .title(person.as_ref().map_or(s.name.into(), |p| format!("{} ({})", p.name, s.name)))
             .inner_size(size.0, size.1)
@@ -1245,6 +1245,8 @@ mod window {
               _ => {}
             }
         });
+        // Given back once the page's process is there, which can be after `build`.
+        let _ = win.with_webview(move |_| drop(own));
         hear(s, &win, label == s.label, url);
         if !soon_shown { thrifty(&win, true); }
         Ok(win)
