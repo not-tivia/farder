@@ -1123,12 +1123,14 @@ mod window {
         crate::test_window::focus(&w)
     }
 
-    /// A test copy puts all of WebView2 in one folder (WEBVIEW2_USER_DATA_FOLDER), which also makes one process of the services
-    /// and Farder. With FARDER_OWN_WEB_FOLDERS the services are apart, as in the real app: their sound can only be told apart then.
+    /// WEBVIEW2_USER_DATA_FOLDER (set for every account but the first, `accounts::begin`) counts more than a window's own
+    /// `data_directory`: one folder and one process for the services and Farder. So it is taken away while a service's window
+    /// is made. Their logins are apart then, and so is their sound (`site_sound.rs`). Not in the self-test, whose driver reaches the
+    /// services through Farder's own process, unless FARDER_OWN_WEB_FOLDERS is set.
     struct Apart(Vec<(&'static str, std::ffi::OsString)>);
     impl Drop for Apart { fn drop(&mut self) { for (k, v) in self.0.drain(..) { std::env::set_var(k, v); } } }
     fn own_folder() -> Apart {
-        if !cfg!(debug_assertions) || std::env::var_os("FARDER_OWN_WEB_FOLDERS").is_none() { return Apart(Vec::new()); }
+        if crate::test_window::on() && std::env::var_os("FARDER_OWN_WEB_FOLDERS").is_none() { return Apart(Vec::new()); }
         Apart(["WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"].into_iter().filter_map(|k| { let v = std::env::var_os(k)?; std::env::remove_var(k); Some((k, v)) }).collect())
     }
 

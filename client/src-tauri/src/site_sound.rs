@@ -20,10 +20,10 @@
 const HUSH: f32 = 0.001;
 
 /// Turns the caught sound back into what the page played at the volume the person chose (`was`).
-/// Louder than a hushed window can be: the volume is not down yet (or was just moved in the mixer), and the real sound is
+/// Louder than a hushed window can be (a page may go somewhat over full scale): the volume is not down yet (or was just moved in the mixer), and the real sound is
 /// still heard. Made 1000 times louder that would be a bang, so it is left out.
 fn undo_hush(packet: &mut [f32], was: f32) {
-    if packet.iter().any(|s| !s.is_finite() || s.abs() > HUSH * 1.6) {
+    if packet.iter().any(|s| !s.is_finite() || s.abs() > HUSH * 4.0) {
         packet.fill(0.0);
         return;
     }
@@ -134,7 +134,10 @@ mod win {
 
     /// There from the first volume turned down until all are back.
     fn mark() -> std::path::PathBuf { crate::commands::shared_data_dir().join("sound-hushed") }
+    /// The volume to go back to.
+    fn marked() -> f32 { std::fs::read_to_string(mark()).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(1.0) }
     fn scratch() -> std::path::PathBuf { std::env::temp_dir().join("farder-sound-repair") }
+    static GUARDED: Mutex<Vec<u32>> = Mutex::new(Vec::new());
     static HUSHED: AtomicU32 = AtomicU32::new(0);
     static ENDING: AtomicBool = AtomicBool::new(false);
 
@@ -151,10 +154,10 @@ mod win {
             if wasapi::initialize_mta().ok().is_err() { return; }
             let _ = std::fs::remove_dir_all(scratch());
             // An earlier run could not put everything back.
-            if let Ok(was) = std::fs::read_to_string(mark()) {
+            if mark().exists() {
                 for _ in 0..5 {
                     std::thread::sleep(Duration::from_secs(3));
-                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, was.trim().parse().unwrap_or(1.0)); let _ = std::fs::remove_file(mark()); break; }
+                    if let Ok(s) = own_session(&app, None) { put_back(&s.volume, marked()); let _ = std::fs::remove_file(mark()); break; }
                 }
             }
             let mut bridges: HashMap<u32, Bridge> = HashMap::new();
@@ -163,9 +166,11 @@ mod win {
                 let roots = SITES.lock().unwrap_or_else(|e| e.into_inner()).clone();
                 let on = wanted(crate::audio_limit::current()) && !roots.is_empty() && !ENDING.load(Ordering::Relaxed);
                 if !on && bridges.is_empty() { set_problem(None); continue; }
-                if OWN.load(Ordering::Relaxed) == 0 { find_own(&app); }
+                // Before that is known, Farder's own sound could be taken for a service's.
+                if OWN.load(Ordering::Relaxed) == 0 { find_own(&app); continue; }
                 let Ok(all) = sessions() else { continue };
                 let up = parents();
+                if roots.contains(&OWN.load(Ordering::Relaxed)) { set_problem(Some("The sound of your chat apps cannot be told apart from Farder's here, so it is not limited.".into())); }
                 // Numbers of programs are used again: only one that this Farder started is one of its windows.
                 let roots: Vec<u32> = roots.into_iter().filter(|r| *r != OWN.load(Ordering::Relaxed) && up.contains(&(*r, std::process::id()))).collect();
                 let mine: Vec<&Session> = all.iter().filter(|s| root_of(s.pid, &roots, &up).is_some()).collect();
@@ -177,7 +182,7 @@ mod win {
                     !b.thread.is_finished() || (!b.stop.load(Ordering::Relaxed) && b.began.elapsed() < Duration::from_secs(10))
                 });
                 if !on { continue; }
-                if !mine.iter().any(|s| s.active) { set_problem(None); }
+                if !roots.is_empty() && !mine.iter().any(|s| s.active) { set_problem(None); }
                 for s in mine.iter().filter(|s| s.active) {
                     if bridges.contains_key(&s.pid) { continue; }
                     let stop = Arc::new(AtomicBool::new(false));
@@ -245,11 +250,11 @@ mod win {
 
     /// Starts the process that puts things back when this one is killed. Through a second one that ends at once, so that it is
     /// not among this one's children: those are often ended together.
-    fn set_guard(pid: u32, device: &str, was: f32) -> Result<(), String> {
+    fn set_guard(pid: u32, device: &str) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
         let null = std::process::Stdio::null;
-        std::process::Command::new(exe).args([GUARD, "start", &std::process::id().to_string(), &pid.to_string(), device, &was.to_string()])
+        std::process::Command::new(exe).args([GUARD, "start", &std::process::id().to_string(), &pid.to_string(), device])
             .stdin(null()).stdout(null()).stderr(null()).creation_flags(0x0800_0000).status().map_err(|e| e.to_string())
             .and_then(|s| if s.success() { Ok(()) } else { Err("the guard did not start".into()) })
     }
@@ -265,17 +270,16 @@ mod win {
                 .stdin(null()).stdout(null()).stderr(null()).creation_flags(0x0800_0000).spawn());
             std::process::exit(if ok.is_ok() { 0 } else { 1 });
         }
-        let (Some(farder), Some(pid), Some(device), Some(was)) =
-            (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse::<u32>().ok()), args.get(3), args.get(4).and_then(|a| a.parse::<f32>().ok())) else { return true };
+        let (Some(farder), Some(pid), Some(device)) = (args.get(1).and_then(|a| a.parse().ok()), args.get(2).and_then(|a| a.parse::<u32>().ok()), args.get(3)) else { return true };
         // On a thread of its own: this one must stay as it is for the window `repair` may need (COM is set up per thread).
         let device = device.clone();
-        let wrong = std::thread::spawn(move || watch(farder, pid, &device, was)).join().unwrap_or(true);
-        if wrong && mark().exists() && repair(was) { let _ = std::fs::remove_file(mark()); }
+        let wrong = std::thread::spawn(move || watch(farder, pid, &device)).join().unwrap_or(true);
+        if wrong && mark().exists() && repair(marked()) { let _ = std::fs::remove_file(mark()); }
         true
     }
 
     /// Waits for the end of Farder and puts the volume back. True: too late for that, `repair` has to do it.
-    fn watch(farder: u32, pid: u32, device: &str, was: f32) -> bool {
+    fn watch(farder: u32, pid: u32, device: &str) -> bool {
         // Not found: ended already.
         let (parent, window) = (open(farder), open(pid));
         let _ = wasapi::initialize_mta();
@@ -286,7 +290,9 @@ mod win {
             if !ended(p, 3000) { return false; }
         } else if parent.is_some_and(|p| !ended(p, 3000)) { return false; }
         if window.is_none_or(|w| ended(w, 0)) { return true; }
-        if let Some(v) = &volume { put_back(v, was); }
+        // First the one that is known, it is a race; then any other output the window has moved to.
+        if let Some(v) = &volume { put_back(v, marked()); }
+        for s in sessions().unwrap_or_default().iter().filter(|s| s.pid == pid) { put_back(&s.volume, marked()); }
         // In time: when the window ends, Windows writes the volume it has then, the normal one.
         let back = volume.as_ref().is_some_and(|v| unsafe { v.GetMasterVolume() }.is_ok_and(|x| x > LEFT_BEHIND));
         if back { let _ = std::fs::remove_file(mark()); }
@@ -360,9 +366,15 @@ mod win {
         play.start_stream().map_err(e)?;
 
         let was = chosen(unsafe { volume.GetMasterVolume() }.map_err(|e| e.to_string())?);
-        // In this order: the way back is there before anything is turned down.
+        // In this order: the way back is there before anything is turned down. And no guard where it is not possible at all.
+        own_session(app, Some(device))?;
         std::fs::write(mark(), was.to_string()).map_err(|e| e.to_string())?;
-        set_guard(pid, device, was)?;
+        {
+            // One for as long as that process plays, however often the limit goes on and off.
+            let mut g = GUARDED.lock().unwrap_or_else(|e| e.into_inner());
+            g.retain(|p| alive(*p));
+            if !g.contains(&pid) { set_guard(pid, device)?; g.push(pid); }
+        }
         HUSHED.fetch_add(1, Ordering::Relaxed);
         let mut hushed = Hushed { volume, was };
         hush(app, &hushed.volume, device)?;
@@ -371,16 +383,25 @@ mod win {
 
         let mut limiter = crate::audio_limit::Limiter::new((rate * ch) as u32, 150.0);
         let (mut raw, mut ready): (VecDeque<u8>, VecDeque<u8>) = Default::default();
-        let mut looked = Instant::now();
+        // What was caught before the volume was down is not for playing.
+        let mut from = Instant::now() + Duration::from_millis(60);
+        let mut faint = Instant::now();
         // 20 ms wait before it starts, so that a late packet is not heard as a crackle; never more than 80 ms behind.
         let (frame, mut filling) = (ch * 4, true);
         let (least, most) = (rate / 50 * frame, rate / 1000 * 80 * frame);
         while !stop.load(Ordering::Relaxed) && !ENDING.load(Ordering::Relaxed) {
             let _ = caught.wait_for_event(20);
+            // Moved in the Windows mixer: that is the volume the person wants, so the copy takes it over. Looked at every time:
+            // sound that is not turned down must not be made louder.
+            {
+                let now = unsafe { hushed.volume.GetMasterVolume() }.map_err(|e| e.to_string())?;
+                if (now - HUSH).abs() > 0.002 && now > HUSH { hushed.was = now; let _ = std::fs::write(mark(), now.to_string()); hush(app, &hushed.volume, device)?; from = Instant::now() + Duration::from_millis(60); }
+            }
             while mic.get_next_packet_size().map_err(e)?.unwrap_or(0) > 0 {
                 mic.read_from_device_to_deque(&mut raw).map_err(e)?;
                 let mut packet: Vec<f32> = raw.make_contiguous().chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
                 raw.clear();
+                if Instant::now() < from { packet.fill(0.0); }
                 undo_hush(&mut packet, hushed.was);
                 let (master, ceiling) = crate::audio_limit::current();
                 limiter.process(&mut packet, master, ceiling);
@@ -392,11 +413,10 @@ mod win {
                 let n = (play.get_available_space_in_frames().map_err(e)? as usize).min(ready.len() / frame);
                 if n > 0 { speaker.write_to_device_from_deque(n, &mut ready, None).map_err(e)?; } else if ready.is_empty() { filling = true; }
             }
-            // Moved in the Windows mixer: that is the volume the person wants, so the copy takes it over.
-            if looked.elapsed() > Duration::from_millis(200) {
-                looked = Instant::now();
-                let now = unsafe { hushed.volume.GetMasterVolume() }.map_err(|e| e.to_string())?;
-                if (now - HUSH).abs() > 0.002 && now > HUSH { hushed.was = now; hush(app, &hushed.volume, device)?; }
+            // Farder's own session stays open all the while: when it ends, Windows may remember the turned-down one after all.
+            if faint.elapsed() > Duration::from_secs(3) {
+                faint = Instant::now();
+                if let Some(w) = app.get_webview_window("main") { let _ = w.eval(FAINT); }
             }
         }
         Ok(())
@@ -421,7 +441,7 @@ mod tests {
 
     #[test]
     fn sound_that_is_not_hushed_yet_is_never_made_louder() {
-        for bad in [0.5, 1.0, 0.002, f32::NAN, f32::INFINITY] {
+        for bad in [0.5, 1.0, 0.005, f32::NAN, f32::INFINITY] {
             let mut p = [0.0001, bad, -0.0001];
             undo_hush(&mut p, 1.0);
             assert_eq!(p, [0.0; 3]);

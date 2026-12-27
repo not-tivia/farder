@@ -37,13 +37,13 @@ sets for the window in the Windows mixer is taken over.
 written back after every turn-down through a session of Farder's own window, and again when Farder or the window ends, because Windows writes
 the volume of a program that ends once more. For a Farder that is killed there is a small second process (`--sound-guard`), and for
 everything else the file `sound-hushed` in the data folder, which the next start acts on. The top of `site_sound.rs` has the list. Do not
-change any of it without trying the ways to end again (kill, kill with children, windows first, everything at once, a crash of the audio process).
+change any of it without running `scripts/selftest/site-sound/ways-to-end.ps1` (kill, kill with children, windows first, everything at once, a crash of the audio process).
 
 Known limits: the first second of the first sound plays before the copy takes over; a window on another output than Farder's own is not limited
 (Settings, Sound says so: `AudioLimits.problem`); the copy is some 40 ms late.
 
-A test copy started with `WEBVIEW2_USER_DATA_FOLDER` puts everything in one browser process, where the services cannot be told apart:
-`FARDER_OWN_WEB_FOLDERS=1` (test builds only) keeps them apart as in the real app.
+The services must have a browser process of their own, or they cannot be told apart from Farder: `own_folder` in `web_chats/mod.rs` sees to it, also
+for second accounts. The self-test keeps everything in one process, unless started with `FARDER_OWN_WEB_FOLDERS=1`.
 
 ## Safe by default
 At 100% / no ceiling the web-view code touches no element at all. Settings from
