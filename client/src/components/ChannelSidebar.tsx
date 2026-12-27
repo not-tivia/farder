@@ -5,6 +5,8 @@ import { toast } from "../lib/toast";
 import type { ChannelInfo, CategoryInfo, MemberInfo } from "../lib/types";
 import { publicKeyToString, isE2eeChannel } from "../lib/types";
 
+import Icon from "./Icon";
+import MemberAvatar from "./MemberAvatar";
 import InviteDialog from "./InviteDialog";
 import ServerSettingsDialog from "./ServerSettingsDialog";
 import ChannelSettingsDialog from "./ChannelSettingsDialog";
@@ -42,11 +44,12 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
           role="button"
           aria-haspopup="menu"
           aria-label="Your account"
-          style={{ cursor: "pointer" }}
+          className="user-footer-me"
           onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })}
           title="Your account: profile and status, switch accounts, log out"
         >
-          ● {name ?? "Unknown"}
+          <MemberAvatar className="dm-avatar-mini" serverId={serverId ?? ""} publicKey={ownPk ?? undefined} profileHash={ownMember?.profile_hash} name={name ?? "?"} />
+          <span className="user-footer-name">{name ?? "Unknown"}</span>
         </span>
         {/* YOUR settings. It sits next to your own name on purpose — the other
             gear, in the server header, is the SERVER's. The tooltip says which
@@ -56,8 +59,7 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
           onClick={() => setShowSettings(true)}
           title="Your settings — appearance, voice, notifications, privacy"
           aria-label="Your settings"
-          style={{ fontSize: 10 }}
-        >⚙</button>
+        ><Icon name="settings" /></button>
       </div>
       {menu && (
         <AccountMenu
@@ -457,7 +459,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
             setContextMenu({ x: e.clientX, y: e.clientY, channelId: ch.id, type: "channel" });
           }}
         >
-          <span className="channel-prefix">~</span>
+          <span className="channel-prefix"><Icon name="voice-channel" /></span>
           <span>{ch.name}</span>
           {sessionChannelIds.has(ch.id) && <span className="message-edited" title="A temporary session: it ends, and its guests are signed out">session</span>}
           {participants.length > 0 && (
@@ -512,7 +514,6 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     const lastRead = readState?.[ch.id] ?? 0;
     const channelMsgs = messages[ch.id] ?? [];
     const hasUnread = channelMsgs.some((m) => m.id > lastRead) && ch.id !== currentChannelId;
-    const prefix = ch.channel_type === "Announcement" ? "!" : "#";
     return (
       <div
         key={ch.id}
@@ -526,10 +527,10 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           setContextMenu({ x: e.clientX, y: e.clientY, channelId: ch.id, type: "channel" });
         }}
       >
-        <span className="channel-prefix">{prefix}</span>
+        <span className="channel-prefix"><Icon name={ch.channel_type === "Announcement" ? "news" : "channel"} /></span>
         <span>{ch.name}</span>
         {isE2eeChannel(ch) && (
-          <span className="channel-e2ee-lock" title="Encrypted channel">🔒</span>
+          <span className="channel-e2ee-lock" title="Encrypted channel"><Icon name="lock" /></span>
         )}
       </div>
     );
@@ -562,8 +563,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         <div className="server-header">
           <div className="server-name">{activeServer.serverName}</div>
           <div style={{ display: "flex", gap: "4px" }}>
-            <button className="server-invite-btn" onClick={() => setShowSettings(true)} title="Server Settings">&#9881;</button>
-            <button className="server-invite-btn" onClick={() => setShowInvite(true)} title="Create Invite">+</button>
+            <button className="server-invite-btn" onClick={() => setShowSettings(true)} title="Server Settings"><Icon name="settings" slot="server-settings" /></button>
+            <button className="server-invite-btn" onClick={() => setShowInvite(true)} title="Create Invite"><Icon name="plus" slot="invite" /></button>
           </div>
         </div>
         <div className="channel-list">
@@ -572,7 +573,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           {/* Direct Messages */}
           {dms.length > 0 && (
             <>
-              <div className="channel-category" style={{ marginTop: 8 }}>DIRECT MESSAGES</div>
+              <div className="channel-category" style={{ marginTop: 8 }}>Direct messages</div>
               {dms.map(dm => {
                 const isActive = currentChannelId === dm.channel.id;
                 const lastRead = readState?.[dm.channel.id] ?? 0;
@@ -584,7 +585,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}`}
                     onClick={() => handleSelectChannel(dm.channel)}
                   >
-                    <span className="dm-avatar-mini">{(dm.participant.display_name || "?").charAt(0).toUpperCase()}</span>
+                    <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />
                     <span>{dm.participant.display_name}</span>
                   </div>
                 );

@@ -29,7 +29,7 @@ import GiveawayWidget from "./GiveawayWidget";
 import EventWidget from "./EventWidget";
 import LinkedWidgetCard from "./LinkedWidgetCard";
 import type { WidgetLink } from "./LinkedWidgetCard";
-import MemberAvatar from "./MemberAvatar";
+import MemberAvatar, { hueOf } from "./MemberAvatar";
 import { useDataSaver } from "../context/DataSaverContext";
 import { imageIsGated, needsDownloadConsent } from "../lib/dataSaver";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
@@ -55,16 +55,6 @@ interface MessageProps {
   /** The terminal decrypt result for this sealed row (decrypted plaintext or
    *  the undecryptable marker). Absent = decrypt not yet run (T5 placeholder). */
   sealedDecrypt?: SealedDecryptEntry;
-}
-
-/** Derive a deterministic color from a string (public key or name). */
-function authorColor(key: string): string {
-  let hash = 0;
-  for (let i = 0; i < key.length; i++) {
-    hash = (hash * 31 + key.charCodeAt(i)) >>> 0;
-  }
-  const hue = hash % 360;
-  return `hsl(${hue}, 65%, 38%)`;
 }
 
 function formatTimestamp(ts: number): string {
@@ -360,7 +350,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     : deleted
       ? "Deleted User"
       : (memberNames[pkStr] != null ? memberDisplayName(memberNames[pkStr]) : pkStr.slice(0, 16) + "…");
-  const color = deleted ? "#999" : authorColor(pkStr);
+  const color = deleted ? "#999" : `color-mix(in srgb, hsl(${hueOf(displayName || "?")} 80% 50%) 50%, var(--xp-text-normal, #1b1b1b))`;
   const member = deleted ? null : (activeServer?.members.find((m) => publicKeyToString(m.public_key) === pkStr) ?? null);
   const roles = activeServer?.roles ?? [];
 

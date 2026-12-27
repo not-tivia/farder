@@ -1,0 +1,145 @@
+/* How the main window is put together, the same in every skin. Colours come from the skin's variables only.
+   Plain class selectors on purpose: the customizer's rules come later with the same weight, so whatever somebody chose there wins. */
+:root {
+  --f-ink: var(--xp-text-normal, #1b1b1b);
+  --f-line: color-mix(in srgb, var(--f-ink) 16%, transparent);
+  --f-hover: color-mix(in srgb, var(--f-ink) 9%, transparent);
+  --f-box: var(--xp-window-bg);
+  --f-dim: color-mix(in srgb, var(--f-ink) 66%, transparent);
+  --f-head: color-mix(in srgb, var(--xp-blue) 30%, var(--f-ink));
+  --f-round: 10px;
+  /* Text on the accent colour, also on one that somebody picked. */
+  --f-on: #f7f7f7;
+}
+@supports (color: oklch(from red calc(l * 1) 0 h)) {
+  :root { --f-on: oklch(from var(--xp-blue) clamp(0.18, (0.66 - l) * 1000, 0.98) 0 h); }
+}
+
+/* boxes to type in that have no look of their own: never the browser's white */
+:where(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea, select) {
+  background: var(--f-box); color: var(--f-ink); border: 1px solid var(--f-line); border-radius: 6px;
+}
+.connect-input { padding: 7px 10px; border-radius: 8px; background: var(--f-box); color: var(--f-ink); border: 1px solid var(--f-line); }
+.connect-input::placeholder { color: var(--f-dim); opacity: 1; }
+.buddy-unread { background: var(--xp-blue); color: var(--f-on); }
+:where(input, textarea, select, button):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
+
+/* icons */
+.ico { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; line-height: 0; border-radius: 4px; }
+.ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.ico img { width: 100%; height: 100%; object-fit: contain; }
+.icon-editor {
+  position: fixed; left: 0; right: 0; top: 0; z-index: 4000; box-sizing: border-box; min-height: 34px;
+  display: flex; align-items: center; justify-content: center; gap: 10px; padding: 4px 12px; font-size: 12px; line-height: 1.3;
+  background: var(--xp-window-bg); color: var(--f-ink); border-bottom: 2px solid var(--xp-blue); box-shadow: 0 4px 14px rgba(0,0,0,0.3);
+}
+html[data-edit-icons="on"] * { cursor: default !important; }
+html[data-edit-icons="on"] .ico { outline: 2px dashed currentColor; outline-offset: 3px; cursor: pointer !important; }
+html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); transform: scale(1.35); }
+
+/* pictures of people */
+.face { overflow: hidden; }
+.face.letter { background: hsl(var(--hue) 42% 40%); color: #f6f3f8; text-shadow: none; }
+
+/* messages */
+.message { padding: 2px 14px 2px 56px; border-radius: 0; flex-shrink: 0; }
+.message:not(.grouped) { margin-top: 12px; border-top: none; padding-top: 3px; min-height: 36px; }
+.message.grouped { padding-left: 56px; padding-top: 2px; }
+.message:hover { background: var(--f-hover); }
+.message-list { padding: 10px 0 14px; gap: 0; }
+.message-avatar { position: absolute; left: 12px; top: 4px; width: 34px; height: 34px; margin: 0; font-size: 14px; }
+.message-author { font-size: 13px; }
+.message-timestamp, .grouped-timestamp { color: var(--f-dim); font-size: 10px; }
+.message-content { font-size: 13px; line-height: 1.45; }
+.message-reply-context { padding-left: 0; font-size: 11px; font-style: normal; color: var(--f-dim); }
+.message-edited { color: var(--f-dim); font-size: 10px; }
+.grouped-timestamp { left: 0; width: 48px; text-align: right; font-size: 9px; }
+/* "Add a reaction" floats over the corner of the message; it used to keep an empty line under every one. */
+.message > .reaction-bar.hover-only { position: absolute; right: 16px; top: -12px; margin: 0; z-index: 2; pointer-events: none; }
+.message:hover > .reaction-bar.hover-only { pointer-events: auto; }
+.reaction-bar.hover-only .reaction-add-btn { background: var(--xp-window-bg); border: 1px solid var(--f-line); }
+.reaction { background: var(--f-box); }
+
+/* the box to write in: one frame, the same six buttons inside */
+.message-input-area { background: transparent; border-top: none; box-shadow: none; padding: 4px 14px 14px; }
+.message-input-row {
+  align-items: flex-end; gap: 1px; padding: 4px; border-radius: 14px;
+  background: var(--f-box); border: 1px solid var(--f-line);
+}
+.message-input-row:focus-within { border-color: var(--xp-blue); }
+.message-input {
+  display: block; min-height: 30px; max-height: 140px; padding: 6px 7px; border: none; border-radius: 9px; background: transparent; box-shadow: none;
+  font-size: 13px; line-height: 18px; field-sizing: content; color: var(--f-ink);
+}
+.message-input:focus, .message-input.e2ee, .message-input.e2ee:focus { border: none; box-shadow: none; outline: none; }
+.message-input::placeholder { color: var(--f-dim); opacity: 1; }
+.message-input-row:has(.message-input.e2ee) { border-color: var(--xp-e2ee); }
+.composer-btn {
+  width: 30px; height: 30px; padding: 0; flex: none; display: grid; place-items: center; border: none; border-radius: 9px;
+  background: transparent; color: var(--xp-text-secondary); cursor: pointer;
+}
+.composer-btn:hover:not(:disabled) { background: var(--f-hover); color: var(--f-ink); }
+.composer-btn:disabled { opacity: 0.45; cursor: default; }
+.composer-btn:focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
+.composer-send, .composer-send:hover:not(:disabled) { margin-left: 4px; background: var(--xp-blue); color: var(--f-on); }
+.composer-send:hover:not(:disabled) { filter: brightness(1.1); }
+.composer-send:disabled { background: transparent; color: var(--xp-text-muted); }
+
+/* Too narrow for all of it on one line: the words get their own. */
+.message-input-wrapper { container-type: inline-size; min-width: 0; }
+@container (max-width: 400px) {
+  .message-input-row { flex-wrap: wrap; }
+  .message-input-textwrap { order: -1; flex: 1 0 100% !important; }
+  .composer-send { margin-left: auto !important; }
+}
+
+/* top of the chat */
+.channel-header { align-items: center; min-height: 42px; box-sizing: border-box; padding: 6px 14px; }
+.channel-header-name { font-size: 14px; color: var(--f-head); }
+.channel-header-topic { font-size: 11px; color: var(--f-dim); }
+.search-toggle { width: 28px; height: 28px; border: none; border-radius: 9px; }
+.search-toggle:hover { background: var(--f-hover); }
+
+/* channels and conversations */
+.server-header { min-height: 42px; box-sizing: border-box; padding: 6px 8px 6px 14px; }
+.server-name { font-size: 14px; }
+.server-invite-btn { width: 26px; height: 26px; border: none; border-radius: 9px; background: transparent; color: inherit; opacity: 0.85; }
+.server-header .server-invite-btn { color: #f7f7f7; }
+.server-invite-btn:hover { background: color-mix(in srgb, currentColor 16%, transparent); opacity: 1; }
+.server-invite-btn .ico { width: 16px; height: 16px; }
+.channel-list { padding: 8px 0; }
+.channel-category { border-top: none; padding: 14px 14px 5px; font-size: 11px; text-transform: none; letter-spacing: 0; }
+.channel-item { min-height: 28px; box-sizing: border-box; margin: 1px 6px; padding: 2px 8px; gap: 7px; border-radius: 7px; font-size: 13px; }
+.channel-item > span:not([class]) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-prefix, .voice-channel .channel-prefix, .channel-item.active .channel-prefix { color: inherit; opacity: 0.7; }
+.channel-prefix { display: inline-grid; place-items: center; width: 22px; flex: none; }
+.channel-prefix .ico { width: 17px; height: 17px; }
+.channel-item.unread::after { width: 8px; height: 8px; background: currentColor; flex: none; }
+.dm-avatar-mini { width: 22px; height: 22px; margin: 0; font-size: 11px; }
+.mention-avatar { width: 24px; height: 24px; }
+.user-footer { padding: 7px 7px 7px 10px; font-size: 12px; }
+.user-footer-me { display: flex; align-items: center; gap: 9px; min-width: 0; flex: 1; cursor: pointer; }
+.user-footer-me .dm-avatar-mini { width: 28px; height: 28px; font-size: 13px; }
+.user-footer-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+
+/* servers */
+.server-strip { width: 54px; min-width: 54px; padding: 8px 0; gap: 7px; }
+.server-icon { width: 38px; height: 38px; box-sizing: border-box; font-size: 15px; }
+.server-icon.active { color: var(--f-on); }
+
+/* people */
+.member-sidebar-header { min-height: 42px; box-sizing: border-box; display: flex; align-items: center; padding: 6px 14px; font-size: 13px; color: var(--f-head); }
+.member-list { padding: 8px 0; }
+.member-item { min-height: 36px; box-sizing: border-box; margin: 1px 6px; padding: 3px 7px; gap: 9px; border-radius: 8px; }
+.member-item:hover { background: var(--f-hover); border-radius: 8px; }
+.member-avatar-mini { width: 28px; height: 28px; font-size: 12px; }
+.member-item > .online-dot { width: 9px; height: 9px; box-sizing: content-box; margin: 19px 0 0 -18px; background: #35b85a; border: 2px solid var(--xp-panel-bg); box-shadow: none; z-index: 1; }
+.member-name { font-size: 13px; }
+.member-status, .member-presence { font-size: 11px; color: var(--f-dim); }
+
+/* in a call */
+.vcb-btn { display: grid; place-items: center; height: 34px; padding: 0; }
+.vcb-e2e .ico { width: 14px; height: 14px; }
+.channel-e2ee-lock .ico, .channel-header-e2ee .ico { width: 14px; height: 14px; vertical-align: -2px; }
+.channel-header-e2ee { font-size: 12px; }
+.member-role-group { padding: 10px 12px 4px; font-size: 11px; font-weight: 600; text-transform: none; letter-spacing: 0; color: var(--f-dim); }

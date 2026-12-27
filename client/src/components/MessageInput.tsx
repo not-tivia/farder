@@ -1,3 +1,6 @@
+import Icon from "./Icon";
+import MemberAvatar from "./MemberAvatar";
+import { editingIcons } from "../lib/iconPictures";
 import { useEffect, useState, useRef, KeyboardEvent } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
@@ -176,6 +179,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
 
     void getCurrentWindow()
       .onDragDropEvent((event) => {
+        if (editingIcons()) return; // IconEditor.tsx
         const p = event.payload;
         if (p.type === "enter" || p.type === "over") {
           setDropActive(true);
@@ -717,7 +721,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
                 className={`mention-autocomplete-item${i === mentionIndex ? " active" : ""}`}
                 onMouseDown={(e) => { e.preventDefault(); insertMention(m); }}
               >
-                <span className="mention-avatar">{(m.display_name || "?").charAt(0).toUpperCase()}</span>
+                <MemberAvatar className="mention-avatar" serverId={serverId} publicKey={publicKeyToString(m.public_key)} profileHash={m.profile_hash} name={m.display_name} />
                 <span>{m.display_name}</span>
               </div>
             ))}
@@ -787,55 +791,14 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
           />
         ) : (
           <div className="message-input-row">
-            <div style={{ position: "relative" }}>
-              <button
-                className="xp-button attach-btn"
-                onClick={() => setShowStickerPicker((s) => !s)}
-                disabled={sending}
-                title="Send Sticker"
-              >
-                🎁
-              </button>
-              {showStickerPicker && (
-                <SendStickerPicker
-                  serverId={serverId}
-                  channelId={channelId}
-                  onClose={() => setShowStickerPicker(false)}
-                />
-              )}
-            </div>
-            <div style={{ position: "relative" }}>
-              <button
-                className="xp-button attach-btn"
-                onClick={handleGifButtonClick}
-                disabled={sending}
-                title="GIF Search"
-              >
-                🎬
-              </button>
-              {showGifPicker && (
-                <GifPicker
-                  serverId={serverId}
-                  channelId={channelId}
-                  onClose={() => setShowGifPicker(false)}
-                />
-              )}
-            </div>
             <button
-              className="xp-button attach-btn"
+              className="composer-btn"
               onClick={handleAttach}
               disabled={sending || uploading}
+              aria-label="Attach file"
               title="Attach file"
             >
-              +
-            </button>
-            <button
-              className="xp-button attach-btn"
-              onClick={() => setShowVoiceRecorder(true)}
-              disabled={sending}
-              title="Voice Message"
-            >
-              Mic
+              <Icon name="attach" />
             </button>
             <div ref={textareaWrapperRef} className="message-input-textwrap" style={{ position: "relative", flex: 1 }}>
               {filteredCommands.length > 0 && (
@@ -858,26 +821,75 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
                 value={content}
                 onChange={handleChange}
                 onKeyDown={handleKeyDown}
-                placeholder={isE2ee ? "Encrypted message…" : "Type a message… (Enter to send, Shift+Enter for newline)"}
+                title="Enter sends, Shift+Enter makes a new line"
+                placeholder={isE2ee ? "Encrypted message…" : "Type a message"}
                 rows={1}
                 disabled={sending || timeoutActive}
                 style={{ width: "100%", boxSizing: "border-box" }}
               />
             </div>
+            <div>
+              <button
+                className="composer-btn"
+                onClick={handleGifButtonClick}
+                disabled={sending}
+                aria-label="GIF"
+                title="GIF Search"
+              >
+                <Icon name="gif" />
+              </button>
+              {showGifPicker && (
+                <GifPicker
+                  serverId={serverId}
+                  channelId={channelId}
+                  onClose={() => setShowGifPicker(false)}
+                />
+              )}
+            </div>
+            <div>
+              <button
+                className="composer-btn"
+                onClick={() => setShowStickerPicker((s) => !s)}
+                disabled={sending}
+                aria-label="Sticker"
+                title="Send Sticker"
+              >
+                <Icon name="sticker" />
+              </button>
+              {showStickerPicker && (
+                <SendStickerPicker
+                  serverId={serverId}
+                  channelId={channelId}
+                  onClose={() => setShowStickerPicker(false)}
+                />
+              )}
+            </div>
             <button
-              className="xp-button attach-btn"
+              className="composer-btn"
               onClick={() => setShowBook(true)}
               disabled={sending}
+              aria-label="Reaction Book"
               title="Reaction Book"
             >
-              📚
+              <Icon name="book" />
             </button>
             <button
-              className="xp-button"
+              className="composer-btn"
+              onClick={() => setShowVoiceRecorder(true)}
+              disabled={sending}
+              aria-label="Voice message"
+              title="Voice Message"
+            >
+              <Icon name="mic" />
+            </button>
+            <button
+              className="composer-btn composer-send"
+              title="Send (Enter)"
+              aria-label="Send"
               onClick={handleSend}
               disabled={sending || uploading || timeoutActive || (!content.trim() && !attachedFileId)}
             >
-              Send
+              <Icon name="send" />
             </button>
           </div>
         )}

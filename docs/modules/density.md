@@ -1,7 +1,7 @@
 # Message density
 
 **What it does:** lets the person choose how much room each chat message takes:
-`roomy`, `normal` (how Farder has always looked, the default), `compact`, `irc`
+`roomy`, `normal` (the default), `compact`, `irc`
 or `tiny`. One setting for the whole app, stored on this device only
 (`localStorage` key `farder.density`). Nothing is sent anywhere.
 

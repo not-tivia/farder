@@ -563,6 +563,7 @@ protocol reference.
 | `addThemeAsset(themeId, sourcePath, targetFilename)` | `add_theme_asset` | Copies a file (image, font) into the theme's asset directory. Returns the relative asset URL for use in CSS. |
 | `deleteUserTheme(id)` | `delete_user_theme` | Permanently removes a user theme. |
 | `renameUserTheme(id, newName)` | `rename_user_theme` | Renames a user theme. |
+| `readIconPicture(path)` | `read_icon_picture` | A picture file for one of Farder's icons, as a `data:` address. |
 | `getThemeOrder()` | `get_theme_order` | Returns the display order of theme IDs. |
 | `setThemeOrder(ids)` | `set_theme_order` | Persists a new display order. |
 

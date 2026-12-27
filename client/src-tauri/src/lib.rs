@@ -413,6 +413,8 @@ pub fn run() {
             web_chats::set_web_person_always,
             web_chats::rename_web_person,
             web_chats::remove_web_person,
+            web_chats::web_picture,
+            commands::read_icon_picture,
             web_chats::open_web_chat,
             signal::signal_state,
             signal::signal_chats,

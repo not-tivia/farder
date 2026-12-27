@@ -12,14 +12,16 @@ interface Props {
 
 const popover: CSSProperties = {
   position: "absolute",
-  bottom: "calc(100% + 4px)",
-  left: 0,
+  bottom: "calc(100% + 10px)",
+  right: 0,
   background: "var(--xp-panel-bg, #fff)",
   color: "var(--xp-text-normal, #000)",
   border: "1px solid var(--xp-border, #888)",
   boxShadow: "2px 2px 8px rgba(0,0,0,0.3)",
   padding: 8,
-  width: 320,
+  width: "min(320px, 100%)",
+  boxSizing: "border-box",
+  borderRadius: 10,
   maxHeight: 380,
   zIndex: 1100,
   fontFamily: "var(--xp-font, Tahoma, sans-serif)",
@@ -110,14 +112,14 @@ export default function SendStickerPicker({ serverId, channelId, onClose }: Prop
         placeholder="Search…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        style={{ font: "inherit", padding: "2px 6px" }}
+        style={{ font: "inherit", padding: "6px 8px" }}
       />
       {error && <div style={{ color: "#a00", fontSize: 10 }}>{error}</div>}
       <div style={{ overflowY: "auto", display: "flex", flexWrap: "wrap", gap: 4 }}>
         {visible.length === 0 && !error && (
           <div style={{ padding: 16, color: "var(--xp-text-muted, #666)", textAlign: "center", width: "100%" }}>
             {items.length === 0
-              ? "Your book is empty. Open the 📚 button to add items."
+              ? "Your book is empty. Add stickers to it with the book button."
               : "No items match your search."}
           </div>
         )}

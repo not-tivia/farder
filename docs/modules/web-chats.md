@@ -38,7 +38,7 @@ Friends without a conversation on Discord are not known to Farder.
   WebView2's low memory target). So the person shows as online on Discord while Farder runs. Switched off, all Discord windows end.
 - WebView2 hands every notification a page raises to its host (`hear`). Farder marks it handled and shows its own card, following
   Settings -> Notifications (`popupStyle`, `popupContent`). Only `web-discord` counts: each open window gets the same notification.
-  At most 6 cards in 10 s; no reply box; the page's pictures and links are not fetched; the text is not saved.
+  At most 6 cards in 10 s; no reply box; the notification's picture and links are not fetched; the text is not saved.
 - The permission to notify is given beforehand, to Discord's address only.
 - Whose message it is: the one saved person whose Discord name (`their_name`, kept apart from the name the user gave) is exactly the
   notification's title. Two saved people of the same name, a group or a server: a card, but no **new**.
@@ -49,6 +49,13 @@ Friends without a conversation on Discord are not known to Farder.
   goes up and no notification comes within 3 s, a card says so, once each time Farder runs.
 - Whoever writes moves to the front of the Discord rows.
 - **new** goes away when the conversation is opened or looked at in Farder, or 5 s after Discord's own total drops to 0 (read elsewhere).
+
+## Their pictures
+
+With the second switch on (below), the look at the page also gives each person's picture: its address, or, when only the page can open it
+(`blob:`), a copy of 64 pixels. `may_show` lets only `https` addresses of the service's own picture hosts through (`Service.pictures`) and
+small `data:` pictures. The window that draws a row asks `web_picture`, which fetches it without cookies and without following redirects, at
+most 600 KB, kept in memory only. The page gets no say in what is fetched beyond that. No picture: the letter in the person's colour.
 
 ## Looking at the page (`read`, off by default)
 

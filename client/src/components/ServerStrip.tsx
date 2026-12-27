@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useState, useEffect } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
@@ -50,7 +51,7 @@ export default function ServerStrip() {
         );
       })}
       <div className="server-strip-separator" />
-      <div className="server-icon add-server" onClick={() => setShowAdd(true)} title="Add Server">+</div>
+      <div className="server-icon add-server" onClick={() => setShowAdd(true)} title="Add Server"><Icon name="plus" slot="add-server" /></div>
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}
     </div>
   );

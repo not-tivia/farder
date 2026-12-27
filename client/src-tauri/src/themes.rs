@@ -3,9 +3,48 @@ use std::path::PathBuf;
 
 const DEFAULT_THEME_ID: &str = "xp-luna-blue";
 
+/// Every rule of the interface, with a default. Each stands under a line `/*@ name */`.
+const BASE_CSS: &str = include_str!("../../src/themes/base.css");
+/// The look of the main window's parts, the same in every skin and laid over people's own skins too.
+const FINISH_CSS: &str = include_str!("../../src/themes/finish.css");
+const FINISH_START: &str = "/*@@ finish */\n";
+const FINISH_END: &str = "/*@@ end of finish */\n";
+/// Where the customizer's own rules begin (client/src/lib/customizer/cssGenerator.ts): they come last, so they win.
+const OWN_RULES: &str = "/* === Customizer overrides";
+
+/// `/*@ name */` parts, in their order.
+fn parts(css: &str) -> Vec<(&str, &str)> {
+    let starts: Vec<usize> = std::iter::once(0).chain(css.match_indices("\n/*@ ").map(|(i, _)| i + 1)).filter(|i| css[*i..].starts_with("/*@ ")).collect();
+    starts.iter().enumerate().map(|(n, &i)| {
+        let part = &css[i..starts.get(n + 1).copied().unwrap_or(css.len())];
+        part.split_once('\n').unwrap_or((part, ""))
+    }).collect()
+}
+
+/// The base with the parts a skin has of its own in place of the defaults, and the finish over it.
+fn compose(skin: &str) -> String {
+    let own: std::collections::HashMap<&str, &str> = parts(skin).into_iter().collect();
+    let mut css: String = parts(BASE_CSS).into_iter().map(|(name, rule)| *own.get(name).unwrap_or(&rule)).collect();
+    css.push_str(FINISH_START);
+    css.push_str(FINISH_CSS);
+    css.push_str(FINISH_END);
+    css
+}
+
+/// Somebody's own skin is a whole file, written when it was made. It gets today's finish, under their own changes.
+fn with_finish(css: &str) -> String {
+    let css = match (css.find(FINISH_START), css.find(FINISH_END)) {
+        (Some(a), Some(b)) if a < b => format!("{}{}", &css[..a], &css[b + FINISH_END.len()..]),
+        _ => css.to_string(),
+    };
+    let at = css.find(OWN_RULES).unwrap_or(css.len());
+    format!("{}\n{FINISH_START}{FINISH_CSS}{FINISH_END}{}", css[..at].trim_end(), &css[at..])
+}
+
 // Built-in themes: CSS + metadata embedded at compile time.
 // Add a new built-in by creating client/src/themes/<id>/{theme.css,theme.json}
 // and adding an entry to BUILTIN_THEMES below. The id comes from theme.json.
+// Its theme.css holds only the parts of base.css that differ.
 struct BuiltinTheme {
     css: &'static str,
     meta_json: &'static str,
@@ -111,11 +150,11 @@ fn all_themes() -> Vec<(ThemeMeta, String)> {
         std::collections::HashMap::new();
     for b in BUILTIN_THEMES {
         if let Some(meta) = parse_meta(b.meta_json, "builtin") {
-            by_id.insert(meta.id.clone(), (meta, b.css.to_string()));
+            by_id.insert(meta.id.clone(), (meta, compose(b.css)));
         }
     }
     for (meta, css) in scan_user_themes() {
-        by_id.insert(meta.id.clone(), (meta, css));
+        by_id.insert(meta.id.clone(), (meta, with_finish(&css)));
     }
     let mut out: Vec<_> = by_id.into_values().collect();
     out.sort_by(|a, b| a.0.name.cmp(&b.0.name));
@@ -421,6 +460,30 @@ fn wsl_to_windows_path(path: &std::path::Path) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_skin_changes_only_parts_the_base_has() {
+        let base = parts(BASE_CSS);
+        let names: std::collections::HashSet<_> = base.iter().map(|p| p.0).collect();
+        assert_eq!(names.len(), base.len(), "two parts of the same name");
+        for b in BUILTIN_THEMES {
+            for (name, _) in parts(b.css) { assert!(names.contains(name), "{name} is not in base.css: it would never show"); }
+            let css = compose(b.css);
+            assert_eq!(css.matches('{').count(), css.matches('}').count(), "an unclosed rule");
+            assert!(!css.contains("\n/*@ ") && css.contains("--xp-blue:"));
+        }
+    }
+
+    #[test]
+    fn an_own_skin_gets_the_finish_below_its_own_changes() {
+        let old = "body { color: red }\n\n/* === Customizer overrides - x */\nbody { background: url('./assets/a.png') }\n";
+        let once = with_finish(old);
+        let (finish, own) = (once.find(FINISH_START).unwrap(), once.find("./assets/a.png").unwrap());
+        assert!(once.starts_with("body { color: red }") && finish < own);
+        assert_eq!(with_finish(&once), once, "not twice");
+        assert_eq!(with_finish("a{}\n/*@@ finish */\nfrom-before\n/*@@ end of finish */\n").matches("from-before").count(), 0);
+    }
+
 
     #[test]
     fn parse_meta_accepts_valid_json() {

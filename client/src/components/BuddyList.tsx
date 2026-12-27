@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from "react";
+import Face from "./Face";
+import Icon from "./Icon";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import * as api from "../lib/tauri-bridge";
@@ -66,13 +68,13 @@ export default function BuddyList() {
     <div className="channel-sidebar buddy-list" style={{ width: "100%", minWidth: 0, height: "100vh", boxSizing: "border-box" }}>
       <div className="server-header">
         <div className="server-name" style={{ flex: 1, minWidth: 0 }}>Farder{unreadTotal > 0 ? ` (${badge(unreadTotal)})` : ""}</div>
-        <button className="server-invite-btn" onClick={() => api.stripOpen(null, null).catch(() => {})} title="Open the Farder window">&#9632;</button>
+        <button className="server-invite-btn" onClick={() => api.stripOpen(null, null).catch(() => {})} title="Open the Farder window"><Icon name="window" /></button>
       </div>
       {entries !== null && entries.length > 0 && (
         <div style={{ padding: "6px 8px" }}>
           <input
             className="connect-input"
-            style={{ width: "100%", boxSizing: "border-box" }}
+            style={{ width: "100%", boxSizing: "border-box", margin: 0 }}
             type="search"
             aria-label="Find a person or channel"
             placeholder="Find a person or channel"
@@ -100,13 +102,13 @@ export default function BuddyList() {
         {query.trim() !== "" && shown.length === 0 && (
           <div style={{ padding: 10, color: "var(--xp-text-normal)" }}>Nobody here by that name.</div>
         )}
-        {people.length > 0 && <div className="channel-category">PEOPLE ({people.length})</div>}
+        {people.length > 0 && <div className="channel-category">People ({people.length})</div>}
         {people.map((p) => (
           <BuddyRow key={`${p.server_id}:${p.web?.person ?? p.channel_id}`} entry={p} onOpen={(e) => { open(e); setQuery(""); }} />
         ))}
         {servers.map((name) => (
           <div key={name}>
-            <div className="channel-category">{name.toUpperCase()}</div>
+            <div className="channel-category">{name}</div>
             {channels.filter((c) => c.server_name === name).map((c) => (
               <BuddyRow key={`${c.server_id}:${c.channel_id}`} entry={c} onOpen={(e) => { open(e); setQuery(""); }} />
             ))}
@@ -131,8 +133,8 @@ function BuddyRow({ entry, onOpen }: { entry: BuddyEntry; onOpen: (e: BuddyEntry
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(entry); } }}
     >
       {person
-        ? <span className="dm-avatar-mini">{(entry.label || "?").charAt(0).toUpperCase()}</span>
-        : <span className="channel-prefix">{entry.encrypted ? "🔒" : "#"}</span>}
+        ? <Face entry={entry} className="dm-avatar-mini" />
+        : <span className="channel-prefix"><Icon name={entry.encrypted ? "lock" : "channel"} /></span>}
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{entry.label}</span>
       {entry.unread > 0 && <span className="buddy-unread">{badge(entry.unread)}</span>}
       {entry.unread === 0 && entry.news && <span className="buddy-unread">new</span>}

@@ -1001,7 +1001,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 }
 
 /** A person from a chat service (Discord, ...) in the buddy list: the number of their conversation and a name. */
-export interface WebPerson { id: string; name: string; always: boolean }
+export interface WebPerson { id: string; name: string; always: boolean; picture: string }
 export interface WebChats { service: string; service_name: string; can_read: boolean; can_small: boolean; scrolls: boolean; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
 /** Signal, as a linked device of the person's phone (signal.rs). */
@@ -1055,6 +1055,16 @@ export async function renameWebPerson(service: string, id: string, name: string)
 
 export async function removeWebPerson(service: string, id: string): Promise<WebChats> {
   return invoke<WebChats>("remove_web_person", { service, id });
+}
+
+/** Their picture there as a `data:` address, or null. */
+export async function webPicture(service: string, id: string): Promise<string | null> {
+  return invoke<string | null>("web_picture", { service, id });
+}
+
+/** A picture file for an icon, as a `data:` address. */
+export async function readIconPicture(path: string): Promise<string> {
+  return invoke<string>("read_icon_picture", { path });
 }
 
 /** Open the service, or with `id` the window of one saved person. */

@@ -1197,10 +1197,10 @@ async function chatOther() {
   if (!(await check(`A: the buddy list shows ${other}'s channels while A's window shows another server`, async () => {
     await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
     list = await pageMatching(A, /[?&]buddy=1/);
-    await list.locator(".channel-category", { hasText: other.toUpperCase() }).first().waitFor({ timeout: 30000 });
+    await list.locator(".channel-category", { hasText: other }).first().waitFor({ timeout: 30000 });
   }))) { if (list) await shot(list, "A-buddy-other-fail"); return; }
   // The row for the other server's #general: the one after that server's heading.
-  const row = () => list.locator(`xpath=//div[contains(@class,"channel-category") and normalize-space()="${other.toUpperCase()}"]/following-sibling::div[contains(@class,"channel-item")][contains(., "general")]`).first();
+  const row = () => list.locator(`xpath=//div[contains(@class,"channel-category") and normalize-space()="${other}"]/following-sibling::div[contains(@class,"channel-item")][contains(., "general")]`).first();
   await check(`B writes in ${other}: A's buddy row for it shows an unread count`, async () => {
     await sendText(B, "before the mini " + stamp);
     await sendText(B, "second before " + stamp);
@@ -1322,7 +1322,7 @@ async function dm() {
     }
   });
   let list, chat;
-  await check("A: the buddy list shows Bob under PEOPLE", async () => {
+  await check("A: the buddy list shows Bob under People", async () => {
     await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("open_buddy_list"));
     list = await pageMatching(A, /[?&]buddy=1/);
     await list.locator(".channel-item.dm-item", { hasText: "Bob" }).first().waitFor({ timeout: 30000 });
@@ -1659,6 +1659,23 @@ async function attach_file() {
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
   const { path, fileName } = await orangePng(stamp);
+  await check("A: Change icons: a dropped picture replaces the icon under it and is not attached; the button's own work rests; a right-click puts it back", async () => {
+    const p = A.page, icon = p.locator('.composer-btn [data-icon="sticker"]');
+    await p.getByRole("button", { name: "Your account" }).click();
+    await p.getByRole("menuitem", { name: "Change icons" }).click();
+    await p.locator(".icon-editor").waitFor();
+    const at = await icon.evaluate((e) => { const b = e.getBoundingClientRect(); return { x: (b.left + b.width / 2) * devicePixelRatio, y: (b.top + b.height / 2) * devicePixelRatio }; });
+    await p.evaluate(([path, position]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [path], position } }), [path, at]);
+    await icon.locator("img").waitFor({ timeout: 10000 });
+    if (await p.locator(".attachment-preview").count()) throw new Error("the picture was attached to the message too");
+    if (await p.locator(".ico img").count() !== 1) throw new Error("another icon changed as well");
+    await shot(p, "A-change-icons");
+    await icon.click({ button: "right" });
+    await icon.locator("svg").waitFor({ timeout: 5000 });
+    if (await p.getByPlaceholder("Search\u2026").count()) throw new Error("the sticker window opened while icons were being changed");
+    await p.locator(".icon-editor").getByRole("button", { name: "Done" }).click();
+    await p.locator(".icon-editor").waitFor({ state: "detached" });
+  });
   await check("A: drop a picture on the window, it is staged, then sent with a caption", async () => {
     await dropAndSend(A, path, fileName, "with a file " + stamp);
     await shot(A.page, "A-file-sent");
@@ -3142,11 +3159,11 @@ async function smallwin() {
       if (sel === ".compact-list" ? !v : v) throw new Error(`${sel} ${v ? "is" : "is not"} showing`);
     }
     const list = await A.page.locator(".compact-list").innerText();
-    for (const t of [name, "CHANNELS", "general", second, "Full window"]) if (!list.includes(t)) throw new Error("the list has no " + t);
+    for (const t of [name, "Channels", "general", second, "Full window"]) if (!list.includes(t)) throw new Error("the list has no " + t);
     if ((await A.page.locator(".modal-dialog").count()) > 0) throw new Error("a dialog is still open (hidden?) after choosing the small window");
     const fit = await A.page.evaluate(() => {
       const box = document.querySelector(".message-input-textwrap textarea")?.getBoundingClientRect();
-      const send = [...document.querySelectorAll(".message-input-row button")].find((b) => b.innerText.trim() === "Send")?.getBoundingClientRect();
+      const send = [...document.querySelectorAll(".message-input-row button")].find((b) => b.getAttribute("aria-label") === "Send")?.getBoundingClientRect();
       return { box: box ? Math.round(box.width) : 0, sendRight: send ? Math.round(send.right) : 99999, w: innerWidth };
     });
     if (fit.box < 180) throw new Error(`the message box is only ${fit.box}px wide`);

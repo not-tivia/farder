@@ -14,6 +14,7 @@ import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
 import IdentityGate from "./components/IdentityGate";
 import { TranslationFirstRunModal } from "./components/TranslationFirstRunModal";
+import IconEditor from "./components/IconEditor";
 import ToastContainer from "./components/ToastContainer";
 import { toast } from "./lib/toast";
 import { selectServer } from "./lib/selectServer";
@@ -224,6 +225,7 @@ export default function App() {
         </DataSaverProvider>
       </MediaPlayersProvider>
       <ToastContainer />
+      <IconEditor />
     </AppProvider>
   );
 }

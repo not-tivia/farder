@@ -88,7 +88,7 @@ export default function SettingsModal({ onClose }: Props) {
             ))}
           </nav>
           <section className="settings-content">
-            {active === "appearance" && <AppearanceSettings />}
+            {active === "appearance" && <AppearanceSettings onClose={onClose} />}
             {active === "layout" && <LayoutSettings />}
             {active === "density" && <DensitySettings />}
             {active === "strip" && <EdgeStripSettings />}

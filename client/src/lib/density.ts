@@ -53,7 +53,7 @@ export function shortClock(tsSeconds: number): string {
 
 export const DENSITY_INFO: Record<Density, { label: string; description: string }> = {
   roomy: { label: "Roomy", description: "Larger pictures and more space between messages." },
-  normal: { label: "Normal", description: "How Farder has always looked." },
+  normal: { label: "Normal", description: "A clear picture and name, and the lines of one person close together." },
   compact: { label: "Compact", description: "Name and message on one line with a small picture. The time shows when you point at a message." },
   irc: { label: "IRC", description: "No pictures. [time] <name> message, in a monospace font, like mIRC." },
   tiny: { label: "Tiny", description: "Name and message only, in small type. The most messages per screen." },
@@ -64,7 +64,8 @@ export const DENSITY_CSS = `
 /* roomy */
 html[data-density="roomy"] .message-list { gap: 6px; }
 html[data-density="roomy"] .message:not(.grouped) { padding-top: 9px; padding-bottom: 6px; }
-html[data-density="roomy"] .message-avatar { width: 38px; height: 38px; font-size: 16px; }
+html[data-density="roomy"] .message { padding-left: 66px; }
+html[data-density="roomy"] .message-avatar { width: 42px; height: 42px; font-size: 17px; }
 html[data-density="roomy"] .message-content { font-size: 14px; line-height: 1.5; }
 html[data-density="roomy"] .message-author { font-size: 14px; }
 
@@ -76,8 +77,9 @@ html[data-density="compact"] .message,
 html[data-density="irc"] .message,
 html[data-density="tiny"] .message {
   flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 6px;
-  padding: 1px 6px; margin-top: 0; border-top: none;
+  padding: 1px 14px; margin-top: 0; border-top: none; min-height: 0;
 }
+html[data-density="compact"] .message-avatar { position: static; }
 html[data-density="compact"] .message-header,
 html[data-density="irc"] .message-header,
 html[data-density="tiny"] .message-header { flex: none; align-items: baseline; gap: 6px; }

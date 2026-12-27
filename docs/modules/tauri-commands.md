@@ -2117,6 +2117,14 @@ refused.
 
 ---
 
+### `web_picture(service, id) -> Result<Option<String>, String>`
+
+**What it does:** the picture of a person from a chat service, as a `data:` address, or null when none was seen this session (`web-chats.md`, "Their pictures"). Fetched without cookies
+or redirects, from the service's own picture hosts only, at most 600 KB; kept in memory, never on disk.
+**invoke name:** `"web_picture"` -> `webPicture()`. UI: the rows of the buddy list (`Face.tsx`).
+
+---
+
 ### `open_web_chat(service, id) -> Result<(), String>`
 
 **What it does:** opens (or brings forward) Discord's website in the window `web-discord` (there but hidden while Discord is on), with an id from `waiting` at that
@@ -2203,6 +2211,14 @@ belongs to a built-in theme.
 **What it does:** copies a file into a user theme's asset directory and returns
 a relative `url(...)` string suitable for use in CSS.
 **invoke name:** `"add_theme_asset"` → `addThemeAsset()`.
+
+---
+
+### `read_icon_picture(path) -> Result<String, String>`
+
+**What it does:** reads a picture the person chose or dropped on an icon (`skins.md`, "Icons") and returns it as a `data:` address. Refuses files above 10 MB and
+anything that is not a PNG, JPEG, WEBP or GIF by its first bytes.
+**invoke name:** `"read_icon_picture"` → `readIconPicture()`. UI: "Change icons" in the menu on your own name, and in Settings, Appearance.
 
 ---
 

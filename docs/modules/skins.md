@@ -1,0 +1,35 @@
+# Skins and icons
+
+> **File(s):** `client/src/themes/{base,finish}.css`, `client/src/themes/<id>/theme.css`, `client/src-tauri/src/themes.rs`, `client/src/components/{Icon,IconEditor,MemberAvatar,Face}.tsx`, `client/src/lib/iconPictures.ts`
+> **Last reviewed:** 2026-12-26
+
+## One base, small skins
+
+- `base.css` holds every rule of the interface with a default. Each rule stands under a line `/*@ name */`.
+- `<id>/theme.css` holds the variables of a skin and only the parts that differ, under the same names. A part replaces the whole part of that name.
+- `finish.css` comes after them and is the same for all: how the main window is put together, icons, pictures of people, the box to write in.
+- `compose` in `themes.rs` puts the three together. Its test fails for a name `base.css` does not have, for a name used twice and for an unclosed rule.
+
+**A new element:** its rule goes in `finish.css` (or `base.css` with a name), in the variables of the skins, once. A colour written out goes in a skin and nowhere else.
+
+Variables `finish.css` adds: `--f-ink` words, `--f-dim` quiet words, `--f-head` headings, `--f-box` a box in the page, `--f-line` its line, `--f-hover`, `--f-on` words on the accent colour (dark or light by itself).
+
+## People's own skins and backgrounds
+
+A skin somebody made with the customizer is a whole file in their `themes` folder. `with_finish` gives it today's `finish.css` when it is loaded, before the customizer's own
+rules, so those win. **Therefore `finish.css` uses plain class selectors only, never `:root ...` or an id in front, and no `!important` on colours or backgrounds:** a heavier rule there would
+switch off somebody's background picture. The regions people can change: `client/src/lib/customizer/regions.ts`.
+
+## Icons
+
+`<Icon name="..." slot="..." />`. `name` is the drawing (`Icon.tsx`), `slot` the place, needed when one drawing stands in several places (the microphone in the message box and in a call).
+No emoji and no plain characters as icons.
+
+**Change icons** (the menu on your own name, or Settings, Appearance): while it is on, a picture dropped on an icon replaces it, a click on an icon picks a file, a right-click puts it back,
+Escape or "Done" ends it. Buttons do nothing else meanwhile, and `MessageInput` leaves dropped files alone (`editingIcons`). Pictures are made at most 128 pixels, kept in
+`localStorage` (`farder.icons`, by slot, so **do not rename a slot**), for every skin, on this computer only, and shown in all of Farder's windows.
+
+## Pictures of people
+
+`MemberAvatar` draws a profile picture, or the first letter in a colour made from the name (`hueOf`); names in the chat take the same colour. `Face` does it for a row of the buddy list,
+also for people from a chat service.

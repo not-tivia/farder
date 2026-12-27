@@ -45,7 +45,9 @@ export interface BuddyEntry {
   hidden?: boolean;
   encrypted: boolean;
   /** Not a Farder conversation: a click opens a chat service's website, at this saved person or (null) at its start. */
-  web?: { service: string; person: string | null };
+  web?: { service: string; person: string | null; picture?: string };
+  /** A Farder person, for their picture. */
+  who?: { key: string; profile: string | null };
 }
 
 export interface BuddyState {
@@ -99,6 +101,7 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
         server_name: v.serverName,
         unread: unreadCount(v, dm.channel.id, ownPk, sid === activeServerId),
         encrypted: false,
+        who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null },
         last: lastId(v, dm.channel.id),
       });
     }
@@ -124,7 +127,7 @@ export const WEB_CHATS_EVENT = "web-chats:changed";
 
 /** A chat service and the people from it (web_chats/mod.rs), as rows. Only the service's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { service: string; service_name: string; enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
+export function webEntries(w: { service: string; service_name: string; enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean; picture?: string }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: `web:${w.service}`, channel_id: n, label, kind: "person", server_name: w.service_name, unread, encrypted: false, web: { service: w.service, person },
@@ -134,7 +137,7 @@ export function webEntries(w: { service: string; service_name: string; enabled: 
     // Wrote just now, but their conversation was never opened here: a row until it is.
     ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
     // As Rust keeps them: the newest conversation first.
-    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (${w.service_name})`, p.id, 0), web: { service: w.service, person: p.id, picture: p.picture }, news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
   ];
 }
 

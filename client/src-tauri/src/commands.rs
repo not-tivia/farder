@@ -1954,6 +1954,22 @@ pub async fn pick_file() -> Result<Option<String>, String> {
     Err("choosing a file is not available on this platform yet".to_string())
 }
 
+/// A picture somebody chose or dropped for one of Farder's icons, as a `data:` address. Only pictures, and only small files.
+#[tauri::command]
+pub async fn read_icon_picture(path: String) -> Result<String, String> {
+    const MOST: u64 = 10 * 1024 * 1024;
+    let size = tokio::fs::metadata(&path).await.map_err(|_| "This file cannot be read.".to_string())?.len();
+    if size > MOST {
+        return Err("This picture is too big. Choose one below 10 MB.".to_string());
+    }
+    let data = tokio::fs::read(&path).await.map_err(|_| "This file cannot be read.".to_string())?;
+    let url = image_data_url(&data);
+    if !url.starts_with("data:image/") {
+        return Err("This is not a picture Farder can use. Try a PNG, JPG, WEBP or GIF.".to_string());
+    }
+    Ok(url)
+}
+
 /// Upload a file via a new QUIC bi-stream and return the upload outcome (file_id + cap fields).
 #[tauri::command]
 pub async fn upload_file(
