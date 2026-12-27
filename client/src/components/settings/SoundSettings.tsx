@@ -29,6 +29,7 @@ export default function SoundSettings() {
     const [ceilDb, setCeilDb] = useState(-18);
     const [loaded, setLoaded] = useState(false);
     const [error, setError] = useState<string | null>(null);
+    const [problem, setProblem] = useState<string | null>(null);
     const timer = useRef<number | null>(null);
 
     useEffect(() => {
@@ -39,7 +40,9 @@ export default function SoundSettings() {
                 setLoaded(true);
             })
             .catch((e) => { setError(String(e)); setLoaded(true); });
-        return () => { if (timer.current !== null) window.clearTimeout(timer.current); };
+        // A window of another app can start or stop playing at any time.
+        const look = window.setInterval(() => { api.getAudioLimits().then((l) => setProblem(l.problem ?? null)).catch(() => {}); }, 2000);
+        return () => { window.clearInterval(look); if (timer.current !== null) window.clearTimeout(timer.current); };
     }, []);
 
     // Sliders fire many times a second; save once they settle, apply as they move.
@@ -84,11 +87,14 @@ export default function SoundSettings() {
                     Anything that would be louder than this is turned down until it is not &mdash; a
                     shout into a microphone, a clip with the volume cranked, someone&rsquo;s game
                     audio. Quiet sound is left alone. It applies to voice calls, shared-screen audio,
-                    and videos and voice messages in chat. It cannot reach sound inside other
+                    videos and voice messages in chat, and to the windows of your other chat apps, such as
+                    a Discord call (on Windows; Farder limits what comes out of the speakers and leaves
+                    the page alone). It cannot reach sound inside other
                     websites&rsquo; players (YouTube and Spotify), which keep their own volume.
                     Lower numbers are quieter; around &minus;18 dB is a comfortable starting point.
                 </More>
             </div>
+            {problem && <div className="settings-help" role="status">{problem}</div>}
             {error && <div className="error-text">{error}</div>}
         </div>
     );

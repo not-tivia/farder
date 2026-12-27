@@ -877,6 +877,8 @@ pub struct AudioLimits {
     pub master: f32,
     /// Loudness ceiling in dB (-40 to -3); 0 = no ceiling.
     pub max_db: f32,
+    /// The limit is on, but a window plays without it: why, in plain words.
+    pub problem: Option<String>,
 }
 
 /// Apply the saved volume + ceiling to the audio path. Called at startup.
@@ -889,7 +891,7 @@ pub(crate) fn apply_saved_audio_limits() {
 #[tauri::command]
 pub fn get_audio_limits() -> AudioLimits {
     let (master, max_db) = crate::audio_limit::current_settings();
-    AudioLimits { master, max_db }
+    AudioLimits { master, max_db, problem: crate::site_sound::problem() }
 }
 
 /// Set the master volume and the loudness ceiling (`max_db` 0 = off). Both are
@@ -901,7 +903,7 @@ pub fn set_audio_limits(master: f32, max_db: f32) -> Result<AudioLimits, String>
     crate::audio_limit::set(master, max_db);
     settings_set("audio_master_volume", serde_json::json!(master))?;
     settings_set("audio_max_db", serde_json::json!(max_db))?;
-    Ok(AudioLimits { master, max_db })
+    Ok(AudioLimits { master, max_db, problem: crate::site_sound::problem() })
 }
 
 #[tauri::command]

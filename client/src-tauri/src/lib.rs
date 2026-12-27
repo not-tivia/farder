@@ -52,6 +52,7 @@ mod screen_audio;
 #[cfg(windows)]
 mod screen_audio_wasapi;
 mod audio_limit;
+mod site_sound;
 mod autostart;
 mod edge_strip;
 mod buddy;
@@ -172,6 +173,8 @@ pub fn run() {
             }
             // The saved master volume + loudness ceiling, in force before any call.
             commands::apply_saved_audio_limits();
+            // The same for a call in the window of another service.
+            site_sound::start(app.handle());
             // The skinned notification window, built hidden so its page is loaded
             // before the first message arrives.
             // Only when the person wants the themed pop-up: the window is a whole

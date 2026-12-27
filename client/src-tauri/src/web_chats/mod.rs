@@ -975,6 +975,9 @@ mod window {
         let asked = w.with_webview(move |view| {
             let set = || -> windows_core_061::Result<()> { unsafe {
                 let core = view.controller().CoreWebView2()?;
+                // Its sound obeys the volume and the loudness limit of Farder.
+                let mut browser = 0u32;
+                if core.BrowserProcessId(&mut browser).is_ok() { crate::site_sound::site_opened(browser); }
                 let app = win.app_handle().clone();
                 let mut token = 0i64;
                 core.cast::<ICoreWebView2_24>()?.add_NotificationReceived(&NotificationReceivedEventHandler::create(Box::new(move |_, args| {
@@ -1120,6 +1123,15 @@ mod window {
         crate::test_window::focus(&w)
     }
 
+    /// A test copy puts all of WebView2 in one folder (WEBVIEW2_USER_DATA_FOLDER), which also makes one process of the services
+    /// and Farder. With FARDER_OWN_WEB_FOLDERS the services are apart, as in the real app: their sound can only be told apart then.
+    struct Apart(Vec<(&'static str, std::ffi::OsString)>);
+    impl Drop for Apart { fn drop(&mut self) { for (k, v) in self.0.drain(..) { std::env::set_var(k, v); } } }
+    fn own_folder() -> Apart {
+        if !cfg!(debug_assertions) || std::env::var_os("FARDER_OWN_WEB_FOLDERS").is_none() { return Apart(Vec::new()); }
+        Apart(["WEBVIEW2_USER_DATA_FOLDER", "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"].into_iter().filter_map(|k| { let v = std::env::var_os(k)?; std::env::remove_var(k); Some((k, v)) }).collect())
+    }
+
     /// The window, made if it is not there yet. It is not shown here.
     fn make(s: S, app: &AppHandle, person: Option<WebPerson>, soon_shown: bool) -> Result<WebviewWindow, String> {
         let label = person.as_ref().map_or(s.label.to_string(), |p| format!("{}-{}", s.label, p.id));
@@ -1143,6 +1155,7 @@ mod window {
         }
         let (h1, a1, a2) = (home.clone(), app.clone(), app.clone());
         let size = if person.is_some() { (820.0, 640.0) } else { WHOLE };
+        let _own = own_folder();
         let win = WebviewWindowBuilder::new(app, &label, WebviewUrl::External(Url::parse("about:blank").map_err(|e| e.to_string())?))
             .title(person.as_ref().map_or(s.name.into(), |p| format!("{} ({})", p.name, s.name)))
             .inner_size(size.0, size.1)
