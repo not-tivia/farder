@@ -1103,7 +1103,9 @@ async function webChat() {
       });
       await row("bape (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 });
       await row("eve (the, best) (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 5000 });
-      await cards("bape (Discord)").waitFor({ timeout: 10000 }); await cards("eve (the, best) (Discord)").waitFor({ timeout: 5000 });
+      const seen = () => pop.locator(".notify-popup-card").allInnerTexts().then((t) => JSON.stringify(t));
+      const first = await seen(); await cards("bape (Discord)").waitFor({ timeout: 10000 });
+      await cards("eve (the, best) (Discord)").waitFor({ timeout: 5000 }).catch(async (e) => { throw new Error(`only ${first}, then ${await seen()}`); });
       await shot(list, "A-discord-dnd"); await shot(pop, "A-discord-dnd-popup");
       // The next one from bape: with a notification this time. One card, not two.
       await web.evaluate(() => { document.querySelector("#rail .hiddenVisually_x").textContent = "2 mentions, bape"; new Notification("bape", { body: "with words", silent: true }); });

@@ -34,6 +34,18 @@ test("an ordinary chat is never held back: a message now and then, each with its
   }
 });
 
+test("a few messages close together are talking, not spamming: the next one still shows", () => {
+  const s = new PopupStack();
+  for (const at of [0, 4000, 8000]) s.push(msg("Ann", "at " + at), at, 2);
+  s.remove(s.cards[0].id, 12_000);
+  assert.equal(s.push(msg("Ann", "and?"), 14_000, 2).body, "and?");
+  // Many, but over before the time was up: also fine.
+  const t = new PopupStack();
+  for (let at = 0; at < 6000; at += 1000) t.push(msg("Ann"), at, 2);
+  t.remove(t.cards[0].id, 11_000);
+  assert.ok(t.push(msg("Ann"), 12_000, 2));
+});
+
 test("never more cards than allowed; the oldest goes, but not the one being answered", () => {
   const s = new PopupStack(), a = s.push(msg("A"), 0, 2);
   s.push(msg("B"), 1, 2); s.push(msg("C"), 2, 2, a.id);
