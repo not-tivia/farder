@@ -683,3 +683,73 @@ async fn handle_zero_stream_cannot_hold_an_authenticated_session() {
         "handle-0 auth must not leave a live session token for the attacker's key"
     );
 }
+
+// ===========================================================================
+// Ending: the real program, asked to stop the way Farder does it (its stdin closes)
+// ===========================================================================
+
+fn start_program(dir: &std::path::Path, how: &[&str]) -> std::process::Child {
+    let at = |n: &str| dir.join(n).to_string_lossy().to_string();
+    std::process::Command::new(env!("CARGO_BIN_EXE_farder-server"))
+        .args(["--db", &at("server.db"), "--storage-dir", &at("files"), "--data-dir", &at("")])
+        .args(how)
+        .env(farder_server::shutdown::WITH_STDIN, "1")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap()
+}
+
+/// Closes stdin; the client's open stream must end, and the program too, long before any time-out.
+async fn ends_at_once(mut program: std::process::Child, mut recv: RecvStream) {
+    let t0 = std::time::Instant::now();
+    drop(program.stdin.take());
+    let mut rest = [0u8; 4096];
+    tokio::time::timeout(Duration::from_secs(2), async { while let Ok(Some(_)) = recv.read(&mut rest).await {} })
+        .await
+        .expect("the client was not told that the server stopped");
+    while program.try_wait().unwrap().is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(3), "the program is still running");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(program.wait().unwrap().success(), "it ended by itself, not by a crash");
+}
+
+#[tokio::test]
+async fn a_relayed_server_says_goodbye_when_its_stdin_closes() {
+    let (relay, _) = start_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let server_id = [9u8; 32];
+    std::fs::write(dir.path().join("server_id"), server_id).unwrap();
+    let program = start_program(dir.path(), &["--relay", &relay.to_string()]);
+    let (_ep, conn) = client_via_relay(relay, &server_id).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    write_framed(&mut send, &codec::encode(&RelayStreamRole::Primary).unwrap()).await;
+    let _challenge = read_framed(&mut recv).await;
+    ends_at_once(program, recv).await;
+}
+
+#[tokio::test]
+async fn a_direct_server_says_goodbye_when_its_stdin_closes() {
+    ensure_provider();
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut program = start_program(dir.path(), &["--bind", &addr.to_string()]);
+    let ep = test_client_endpoint();
+    let mut conn = None;
+    for _ in 0..50 {
+        if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(1), ep.connect(addr, "farder").unwrap()).await { conn = Some(c); break; }
+        assert!(program.try_wait().unwrap().is_none(), "the server did not start");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let conn = conn.expect("never reached the server");
+    let t0 = std::time::Instant::now();
+    drop(program.stdin.take());
+    tokio::time::timeout(Duration::from_secs(2), conn.closed()).await.expect("the client was not told that the server stopped");
+    while program.try_wait().unwrap().is_none() {
+        assert!(t0.elapsed() < Duration::from_secs(3), "the program is still running");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}

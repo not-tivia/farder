@@ -33,6 +33,7 @@ pub mod relay;
 pub mod reminders;
 pub mod reset_owner;
 pub mod retention;
+pub mod shutdown;
 pub mod ssrf;
 pub mod state;
 pub mod subscriptions;

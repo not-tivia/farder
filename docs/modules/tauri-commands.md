@@ -957,7 +957,11 @@ directory.
 **What they do:** list the `farder-server` processes this client supervises, and
 stop one by its port handle. Both were registered with no caller: nothing showed
 a hosted server and nothing could stop one short of quitting the app (they ARE
-killed on exit — `main.rs`'s `ExitRequested` handler calls `stop_all`).
+ended on exit: `lib.rs`'s `Exit` handler calls `stop_all`).
+**How a server ends:** Farder closes its stdin; the server (`farder-server`'s `shutdown.rs`, switched on by
+`FARDER_STOP_WITH_STDIN`) closes every connection, so everybody knows at once, and stops. One that has not stopped after
+1.5 s is killed. Because Farder holds the other end of that pipe, the same happens when Farder itself is killed. A server
+without Farder does it on Ctrl+C and SIGTERM (`docker stop`).
 **Called by:** the "Hosted Servers" settings section, which confirms before
 stopping (members lose their connection) and re-reads the list afterwards.
 **Note:** `ManagedServer.relayed` had drifted out of the TypeScript shape; a

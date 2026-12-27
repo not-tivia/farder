@@ -73,7 +73,24 @@ impl ServerProcesses {
 
     pub fn stop_all(&self) {
         let mut children = self.children.lock().unwrap_or_else(|e| e.into_inner());
-        for (_port, (_info, ref mut child)) in children.drain() {
+        let mut all: Vec<Child> = children.drain().map(|(_port, (_info, child))| child).collect();
+        end(&mut all);
+    }
+}
+
+/// How long servers get to say goodbye (`farder_server::shutdown::GOODBYE` is 800 ms) before they are killed.
+const PATIENCE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// Ends servers: closing their stdin asks them to tell everybody connected and stop (`server_command`), so nobody waits
+/// for a dead line to time out. All are asked first and then waited for together.
+fn end(children: &mut [Child]) {
+    for child in children.iter_mut() { drop(child.stdin.take()); }
+    let until = std::time::Instant::now() + PATIENCE;
+    for child in children.iter_mut() {
+        while matches!(child.try_wait(), Ok(None)) && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(15));
+        }
+        if !matches!(child.try_wait(), Ok(Some(_))) {
             let _ = child.kill();
             let _ = child.wait();
         }
@@ -202,6 +219,8 @@ fn find_server_binary() -> Result<PathBuf, String> {
 fn server_command(bin: &std::path::Path) -> Command {
     #[allow(unused_mut)]
     let mut cmd = Command::new(bin);
+    // The server ends when this pipe closes: in `end`, and also when Farder is killed.
+    cmd.stdin(Stdio::piped()).env("FARDER_STOP_WITH_STDIN", "1");
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -325,6 +344,23 @@ mod tests {
         assert!(!args.iter().any(|a| a == "--bind"), "relay mode must not bind a port");
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn ending_asks_first_and_kills_what_does_not_listen() {
+        let run = |script: &str| server_command(Path::new("sh")).args(["-c", script]).spawn().unwrap();
+        // `cat` ends with its stdin, and then says so with its own exit code: it was not killed.
+        let mut polite = [run("cat; exit 7")];
+        let t0 = std::time::Instant::now();
+        end(&mut polite);
+        assert_eq!(polite[0].try_wait().unwrap().unwrap().code(), Some(7));
+        assert!(t0.elapsed() < std::time::Duration::from_millis(1000));
+        let mut deaf = [run("exec sleep 60"), run("exec sleep 60")];
+        let t0 = std::time::Instant::now();
+        end(&mut deaf);
+        assert!(deaf.iter_mut().all(|c| c.try_wait().unwrap().is_some()));
+        assert!(t0.elapsed() < PATIENCE * 2, "they are waited for together");
+    }
+
     #[test]
     fn a_server_keeps_its_old_port_when_it_is_free() {
         assert_eq!(pick_port(Some(4440), 4435, |_| true), Some(4440));
@@ -356,9 +392,8 @@ mod tests {
 /// Stop a locally-managed server by port.
 pub fn stop_server(procs: &ServerProcesses, port: u16) -> Result<(), String> {
     let mut children = procs.children.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_info, ref mut child)) = children.remove(&port) {
-        child.kill().map_err(|e| format!("failed to kill server: {}", e))?;
-        let _ = child.wait();
+    if let Some((_info, child)) = children.remove(&port) {
+        end(&mut [child]);
     }
     Ok(())
 }

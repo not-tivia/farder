@@ -249,6 +249,23 @@ async function offlineStart() {
     if (left.includes("Gone for good")) throw new Error("still in the saved list");
     if (left.length < 2) throw new Error("other servers are gone from the saved list: " + left.join(", "));
   });
+  // The hardest way: A's app is killed. Its servers notice (their stdin closes) and tell everybody before they end.
+  await check("A's Farder is killed: B knows within seconds, on the relayed server and on the direct one", async () => {
+    const { execFileSync } = await import("node:child_process");
+    const lost = p.locator(".reconnect-pill"), took = [];
+    await icon(`SelfTest ${stamp}`).click();
+    await p.locator(".message-input").waitFor();
+    if (await lost.count()) throw new Error("B was not connected to begin with");
+    const pid = fs.readFileSync(`${process.env.DATAROOT}/pids.txt`, "utf8").trim().split(/\s+/)[0];
+    execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]);
+    const t0 = Date.now();
+    for (const name of [`SelfTest ${stamp}`, `Direct ${stamp}`]) {
+      await icon(name).click();
+      await lost.waitFor({ timeout: 10000 });
+      took.push(((Date.now() - t0) / 1000).toFixed(1));
+    }
+    return `${took.join(" s and ")} s after`;
+  });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }
