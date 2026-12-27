@@ -71,7 +71,7 @@ next person reads the implementation instead.
 
 Read `docs/modules/skins.md` first. All rules live once in `client/src/themes/base.css` and
 `finish.css`; a skin (`client/src/themes/<id>/theme.css`: `xp-luna-blue`, `discord-dark`,
-`hello-kitty`, `velvet`, `nocturne`, `candy`, `bubblegum`, `visor`) holds only its variables and the parts it changes.
+`hello-kitty`, `velvet`, `nocturne`, `candy`, `bubblegum`, `visor`, `messenger-2005`) holds only its variables and the parts it changes.
 There is **no fallback styling**: a `className` without a rule renders raw.
 
 - **Prefer existing classes, `<Icon>` and `<MemberAvatar>`.** A new class gets its rule in

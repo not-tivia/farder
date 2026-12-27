@@ -83,6 +83,10 @@ const BUILTIN_THEMES: &[BuiltinTheme] = &[
         css: include_str!("../../src/themes/visor/theme.css"),
         meta_json: include_str!("../../src/themes/visor/theme.json"),
     },
+    BuiltinTheme {
+        css: include_str!("../../src/themes/messenger-2005/theme.css"),
+        meta_json: include_str!("../../src/themes/messenger-2005/theme.json"),
+    },
 ];
 
 #[derive(Serialize, Deserialize, Clone)]

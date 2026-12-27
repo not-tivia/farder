@@ -49,6 +49,7 @@ also for people from a chat service.
 ## What each skin is
 
 Velvet: a warm light from the corner. Nocturne: neon, the chosen things glow. Dark: greys only. Candy: sprinkles. Hello Kitty: gingham. Luna: Windows XP, with its buttons.
-Bubblegum: Luna's window in hot pink. Visor: olive armour, a gold visor, nearly square corners (its own design, no names or art of a game in it).
+Bubblegum: Luna's window in hot pink. Visor: olive armour, a gold visor, nearly square corners (its own design, no names or art of a game in it). Messenger 2005: lavender frames, indigo bars,
+light lists, after the mock-up Farder started from (the feel only, none of its pictures or logos).
 That lives in the skin's own `theme.css` (backgrounds of the lists, `.channel-item.active`, `.xp-button`); sizes and places are the same in all of them and belong in `finish.css`.
 Words on the accent colour take `--f-on`, never white: on the pinks white cannot be read.
