@@ -1,3 +1,4 @@
+import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useApp, type PerServerState } from "../context/ServerContext";
@@ -883,6 +884,9 @@ export function useServerEvents(): void {
       // redo, impossible to retract.
       clearTranslations();
     }).then(safePush);
+
+    // Of every server, also one that is only just being opened: its list may be on the way (lib/freshInfo.ts).
+    for (const name of PICTURE_EVENTS) listen<{ server_id: string }>(name, (e) => noteChange(e.payload.server_id)).then(safePush);
 
     listen("server:channel_created", (e) => {
       const data = e.payload as any;

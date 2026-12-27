@@ -1,3 +1,4 @@
+import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
@@ -314,7 +315,7 @@ export async function getServerInfo(serverId: string): Promise<ConnectResult> {
 }
 
 export async function getServerInfoV2(serverId: string): Promise<ServerInfoV2> {
-  return invoke<ServerInfoV2>("get_server_info_v2", { serverId });
+  return loadFresh(serverId, () => invoke<ServerInfoV2>("get_server_info_v2", { serverId }));
 }
 
 export async function getMembers(serverId: string): Promise<MemberInfo[]> {

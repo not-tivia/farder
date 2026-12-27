@@ -2332,11 +2332,15 @@ async function voice() {
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const sid = (page) => page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm).id, "SelfTest " + stamp);
   const aSid = await sid(A.page), bSid = await sid(B.page);
-  const vname = "Voice" + stamp;
+  const vname = "Voice" + stamp + Date.now().toString(36).slice(-4);
   let chA, chB;
   await check("A creates a voice channel; it appears for B", async () => {
     await call(A.page, "create_channel", { serverId: aSid, name: vname, channelType: "Voice", categoryId: null });
-    await B.page.locator(".channel-item", { hasText: vname }).first().waitFor({ timeout: 30000 });
+    await B.page.locator(".channel-item", { hasText: vname }).first().waitFor({ timeout: 30000 }).catch(async (e) => {
+      await shot(B.page, "B-no-voice-channel");
+      const names = async (page, sv) => (await call(page, "get_server_info_v2", { serverId: sv })).channels.map((c) => (c.base ?? c).name).join();
+      throw new Error(`B shows ${JSON.stringify(await B.page.locator(".channel-item").allInnerTexts())}; B's server says ${await names(B.page, bSid).catch(String)}; A's says ${await names(A.page, aSid)}; ${String(e).split("\n")[0]}`);
+    });
     const find = (page, s) => page.evaluate(async ([sv, nm]) => { const i = await window.__TAURI_INTERNALS__.invoke("get_server_info_v2", { serverId: sv }); return i.channels.find((c) => (c.base ?? c).name === nm)?.base?.id ?? i.channels.find((c) => (c.base ?? c).name === nm)?.id; }, [s, vname]);
     chA = await find(A.page, aSid); chB = await find(B.page, bSid);
     if (!chA || chA !== chB) throw new Error("channel ids differ: " + chA + " vs " + chB);
