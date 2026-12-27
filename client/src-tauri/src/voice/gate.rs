@@ -15,7 +15,8 @@ pub struct VadConfig {
 pub enum GateMode {
     Open,
     Vad(VadConfig),
-    Ptt(Arc<AtomicBool>),
+    /// While `push_to_talk` is on, only what is said with the key held (`talking`) passes. Both change during a call.
+    Live { push_to_talk: Arc<AtomicBool>, talking: Arc<AtomicBool> },
 }
 
 impl GateMode {
@@ -23,7 +24,7 @@ impl GateMode {
         match self {
             GateMode::Open => true,
             GateMode::Vad(_) => true, // v1 stub
-            GateMode::Ptt(flag) => flag.load(Ordering::Acquire),
+            GateMode::Live { push_to_talk, talking } => !push_to_talk.load(Ordering::Acquire) || talking.load(Ordering::Acquire),
         }
     }
 }
@@ -42,10 +43,14 @@ mod tests {
     #[test]
     fn ptt_false_blocks_true_passes() {
         let flag = Arc::new(AtomicBool::new(false));
-        let g = GateMode::Ptt(flag.clone());
+        let mode = Arc::new(AtomicBool::new(true));
+        let g = GateMode::Live { push_to_talk: mode.clone(), talking: flag.clone() };
         assert!(!g.pass(&[0.5; 960]));
         flag.store(true, Ordering::Release);
         assert!(g.pass(&[0.5; 960]));
+        flag.store(false, Ordering::Release);
+        mode.store(false, Ordering::Release);
+        assert!(g.pass(&[0.5; 960]), "switched to Open Mic during the call");
     }
 
     #[test]

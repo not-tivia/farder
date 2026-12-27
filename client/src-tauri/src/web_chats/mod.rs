@@ -951,7 +951,7 @@ mod window {
             tokio::time::sleep(std::time::Duration::from_secs(3)).await;
             let heard = held(&s.live.window.last_note).is_some_and(|t| t.elapsed().as_secs() < 8);
             if heard || !load(s).enabled || load(s).read || app.get_webview_window(s.label).is_some_and(|w| w.is_focused().unwrap_or(false)) { return; }
-            if s.live.window.said.swap(true, Ordering::Relaxed) { return; }
+            if crate::popup_place::in_a_game(&app) || s.live.window.said.swap(true, Ordering::Relaxed) { return; }
             let web = crate::notify_popup::WebTarget { service: s.key.into(), person: None };
             let _ = crate::commands::deliver_notification(&app, format!("New message on {}", s.name),
                 s.silent.into(), None, None, Some(web));

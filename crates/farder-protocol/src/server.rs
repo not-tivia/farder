@@ -341,6 +341,9 @@ pub struct MemberInfo {
     /// Connected right now. `None` from a server that does not say (made before this field).
     #[serde(default)]
     pub online: Option<bool>,
+    /// "away" or "busy" while they are connected and chose so.
+    #[serde(default)]
+    pub availability: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -597,7 +600,8 @@ pub enum ServerRequest {
     /// Store the sender's signed profile (serialized `farder_crypto::profile::SignedProfile`).
     UpdateProfile { profile: Vec<u8> },
     /// Set or clear the sender's ephemeral presence (None clears it).
-    UpdatePresence { presence: Option<Presence> },
+    /// `availability`: "away" or "busy"; None is plainly online (and what a client from before this field means).
+    UpdatePresence { presence: Option<Presence>, #[serde(default)] availability: Option<String> },
     /// Fetch a member's stored signed profile blob.
     GetMemberProfile { member_key: PublicKey },
     SetChannelOverride { channel_id: u64, role_id: u64, allow: u64, deny: u64 },
@@ -1190,7 +1194,8 @@ pub enum ServerEvent {
         profile_hash: Option<String>,
     },
     /// A member's ephemeral presence changed (None = cleared/offline).
-    MemberPresenceUpdated { public_key: PublicKey, presence: Option<Presence> },
+    /// `availability`: "away" or "busy", as they chose; a reader treats anything it does not know as online.
+    MemberPresenceUpdated { public_key: PublicKey, presence: Option<Presence>, #[serde(default)] availability: Option<String> },
     YouWereKicked,
     YouWereBanned {
         #[serde(default)]
@@ -1957,9 +1962,28 @@ mod tests {
         let back: Presence = codec::decode(&bytes).unwrap();
         assert_eq!(p, back);
         // None clears
-        let req = ServerRequest::UpdatePresence { presence: None };
+        let req = ServerRequest::UpdatePresence { presence: None, availability: None };
         let b = codec::encode(&req).unwrap();
         let _back: ServerRequest = codec::decode(&b).unwrap();
+    }
+
+    /// Clients and servers from before `availability` must go on understanding each other's presence.
+    #[test]
+    fn availability_can_be_missing_and_can_be_unknown() {
+        #[derive(Serialize, Deserialize, Debug)]
+        enum OldRequest { UpdatePresence { presence: Option<Presence> } }
+        #[derive(Serialize, Deserialize, Debug)]
+        enum OldEvent { MemberPresenceUpdated { public_key: PublicKey, presence: Option<Presence> } }
+        let song = Some(Presence { kind: PresenceKind::Music, details: "Song".into(), state: None });
+        let key = farder_crypto::identity::Keypair::generate().public_key();
+        let old = codec::encode(&OldRequest::UpdatePresence { presence: song.clone() }).unwrap();
+        assert!(matches!(codec::decode::<ServerRequest>(&old).unwrap(), ServerRequest::UpdatePresence { availability: None, presence: Some(_) }));
+        let new = codec::encode(&ServerRequest::UpdatePresence { presence: song.clone(), availability: Some("busy".into()) }).unwrap();
+        let OldRequest::UpdatePresence { presence } = codec::decode(&new).unwrap();
+        assert_eq!(presence, song);
+        let new = codec::encode(&ServerEvent::MemberPresenceUpdated { public_key: key, presence: song.clone(), availability: Some("away".into()) }).unwrap();
+        let OldEvent::MemberPresenceUpdated { presence, .. } = codec::decode(&new).unwrap();
+        assert_eq!(presence, song);
     }
 
     #[test]

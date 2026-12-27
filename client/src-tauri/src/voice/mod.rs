@@ -6,6 +6,7 @@
 
 pub mod apm;
 pub mod gate;
+pub mod keys;
 pub mod jitter;
 pub mod mixer;
 pub mod recv;
@@ -38,6 +39,12 @@ pub struct VoiceState {
     pub muted: bool,
     pub deafened: bool,
     pub transmitting: bool,
+    /// This call is in push-to-talk.
+    #[serde(default)]
+    pub push_to_talk: bool,
+    /// A program that hides the keys from Farder (it runs as administrator): its name, for the voice bar.
+    #[serde(default)]
+    pub keys_blocked: Option<String>,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -63,18 +70,6 @@ pub const DEFAULT_SPEAK_THRESHOLD: f32 = 0.008;
 pub fn sensitivity_to_threshold(sensitivity: u32) -> f32 {
     let s = (sensitivity.min(100) as f32) / 100.0;
     (0.05 - 0.049 * s).max(0.0005)
-}
-
-/// Choose the send-path gate for a mode. PTT uses the shared transmit flag;
-/// Open Mic ignores it and always passes.
-pub fn gate_for_mode(
-    mode: VoiceMode,
-    transmit: std::sync::Arc<std::sync::atomic::AtomicBool>,
-) -> crate::voice::gate::GateMode {
-    match mode {
-        VoiceMode::OpenMic => crate::voice::gate::GateMode::Open,
-        VoiceMode::PushToTalk => crate::voice::gate::GateMode::Ptt(transmit),
-    }
 }
 
 /// Convert raw QUIC path stats into (rtt_ms, loss_pct). Cumulative estimate;
@@ -431,13 +426,16 @@ pub struct VoiceController {
     /// Live speaking RMS threshold (`f32::to_bits`), shared with the active
     /// send task. Updated by the mic-sensitivity slider; read each frame.
     speak_threshold: Arc<std::sync::atomic::AtomicU32>,
+    /// Push-to-talk (not Open Mic), and whether its key is held; the send task reads both for every frame.
+    ptt: Arc<AtomicBool>,
+    transmit: Arc<AtomicBool>,
+    in_call: tokio::sync::watch::Sender<bool>,
 }
 
 struct Inner {
     state: VoiceState,
     muted: Arc<AtomicBool>,
     deafened: Arc<AtomicBool>,
-    transmit: Arc<AtomicBool>,
     pre_deafen_muted: bool,
     /// Set while a call is active.
     active: Option<ActiveCall>,
@@ -481,7 +479,6 @@ struct ActiveCall {
     peer_status: HashMap<SessionId, (bool, bool)>,
     /// pubkey hex -> gain, snapshotted from settings at join. Seeds new peers.
     peer_volumes: HashMap<String, f32>,
-    gate_is_ptt: bool,
     /// Our own stream session id (from JoinStream). Video share seals frames
     /// under this session, same as audio.
     my_session_id: SessionId,
@@ -566,11 +563,12 @@ impl VoiceController {
                     muted: false,
                     deafened: false,
                     transmitting: false,
+                    push_to_talk: false,
+                    keys_blocked: None,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
                 deafened: Arc::new(AtomicBool::new(false)),
-                transmit: Arc::new(AtomicBool::new(false)),
                 pre_deafen_muted: false,
                 active: None,
                 early: Vec::new(),
@@ -581,6 +579,9 @@ impl VoiceController {
             speak_threshold: Arc::new(std::sync::atomic::AtomicU32::new(
                 DEFAULT_SPEAK_THRESHOLD.to_bits(),
             )),
+            ptt: Arc::new(AtomicBool::new(false)),
+            transmit: Arc::new(AtomicBool::new(false)),
+            in_call: tokio::sync::watch::channel(false).0,
         }
     }
 
@@ -606,13 +607,7 @@ impl VoiceController {
 
     #[cfg(test)]
     pub async fn current_gate_is_ptt(&self) -> bool {
-        self.inner
-            .lock()
-            .await
-            .active
-            .as_ref()
-            .map(|c| c.gate_is_ptt)
-            .unwrap_or(false)
+        self.state().await.push_to_talk
     }
 
     /// Look up the peer's long-lived public key for a given session_id.
@@ -689,7 +684,8 @@ impl VoiceController {
         let peer_rings: crate::voice::mixer::PeerRings = Default::default();
         let screen_audio_rings: crate::voice::mixer::PeerRings = Default::default();
         let muted_flag = self.inner.lock().await.muted.clone();
-        let transmit_flag = self.inner.lock().await.transmit.clone();
+        self.ptt.store(config.mode == VoiceMode::PushToTalk, Ordering::Release);
+        self.transmit.store(false, Ordering::Release);
         let (speak_tx, mut speak_rx) = tokio::sync::watch::channel(false);
         let (level_tx, mut level_rx) = tokio::sync::watch::channel(0.0f32);
         let server_for_sink = server.clone();
@@ -700,7 +696,7 @@ impl VoiceController {
             peer_rings: peer_rings.clone(),
             screen_audio_rings: screen_audio_rings.clone(),
             muted: muted_flag,
-            gate: gate_for_mode(config.mode, transmit_flag),
+            gate: crate::voice::gate::GateMode::Live { push_to_talk: self.ptt.clone(), talking: self.transmit.clone() },
             speak_threshold: self.speak_threshold.clone(),
             local_speaking_tx: speak_tx,
             input_level_tx: level_tx,
@@ -764,6 +760,7 @@ impl VoiceController {
         let snap = {
             let mut inner = self.inner.lock().await;
             inner.state.channel_id = Some(channel_id_bytes(channel_id));
+            inner.state.push_to_talk = self.push_to_talk();
             inner.active = Some(ActiveCall {
                 server,
                 pipeline: Some(pipeline),
@@ -776,13 +773,13 @@ impl VoiceController {
                 screen_audio_peers: HashMap::new(),
                 peer_status: HashMap::new(),
                 peer_volumes: config.peer_volumes.clone(),
-                gate_is_ptt: matches!(config.mode, VoiceMode::PushToTalk),
                 my_session_id: session_id,
                 channel_id,
                 audio_key: stream_key,
                 quality_poller,
                 video_share: None,
             });
+            self.in_call.send_replace(true);
             inner.state.clone()
         };
         self.emitter
@@ -865,11 +862,14 @@ impl VoiceController {
                 muted: false,
                 deafened: false,
                 transmitting: false,
+                push_to_talk: false,
+                keys_blocked: None,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);
             inner.deafened.store(false, Ordering::Release);
-            inner.transmit.store(false, Ordering::Release);
+            self.transmit.store(false, Ordering::Release);
+            self.in_call.send_replace(false);
             inner.pre_deafen_muted = false;
             inner.state.clone()
         };
@@ -923,29 +923,64 @@ impl VoiceController {
         Ok(())
     }
 
-    /// Set the PTT transmit flag explicitly and re-emit state.
-    pub async fn set_transmitting(&self, transmitting: bool) -> Result<(), String> {
+    /// Push-to-talk or Open Mic, also in the middle of a call.
+    pub async fn set_mode(&self, mode: VoiceMode) {
+        self.ptt.store(mode == VoiceMode::PushToTalk, Ordering::Release);
         let snap = {
             let mut inner = self.inner.lock().await;
-            inner.transmit.store(transmitting, Ordering::Release);
-            inner.state.transmitting = transmitting;
+            if inner.active.is_none() { return; }
+            inner.state.push_to_talk = self.push_to_talk();
             inner.state.clone()
         };
-        self.emitter.emit(
-            "voice://state-changed",
-            serde_json::to_value(&snap).unwrap_or_default(),
-        );
-        Ok(())
+        self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
     }
 
-    /// Toggle the PTT transmit flag and return the new value.
-    pub async fn toggle_transmit(&self) -> bool {
-        let new_val = {
-            let inner = self.inner.lock().await;
-            !inner.transmit.load(Ordering::Acquire)
+    pub fn push_to_talk(&self) -> bool {
+        self.ptt.load(Ordering::Acquire)
+    }
+
+    /// Follows whether a call is active (`keys.rs` looks at keys only then).
+    pub fn in_call(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.in_call.subscribe()
+    }
+
+    /// The push-to-talk key is down or not. Says so on screen when it changed.
+    pub async fn set_transmitting(&self, transmitting: bool) {
+        if self.transmit.load(Ordering::Acquire) == transmitting { return; }
+        let snap = {
+            let mut inner = self.inner.lock().await;
+            // Nothing is opened outside a call: the next one would start with the microphone on.
+            let on = transmitting && inner.active.is_some();
+            self.transmit.store(on, Ordering::Release);
+            if inner.state.transmitting == on { return; }
+            inner.state.transmitting = on;
+            inner.state.clone()
         };
-        let _ = self.set_transmitting(new_val).await;
-        new_val
+        self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
+    }
+
+    /// The mute key. In a game nobody sees the button, so the main window plays a sound for it (`voice://key`).
+    pub async fn key_mute(&self) {
+        let on = !self.inner.lock().await.state.muted;
+        let _ = self.set_mute(on).await;
+        self.emitter.emit("voice://key", serde_json::json!({ "what": "mute", "on": on }));
+    }
+
+    pub async fn key_deafen(&self) {
+        let on = !self.inner.lock().await.state.deafened;
+        let _ = self.set_deafen(on).await;
+        self.emitter.emit("voice://key", serde_json::json!({ "what": "deafen", "on": on }));
+    }
+
+    /// Windows hides the keys from Farder while this program is in front. Stays until a key is seen after all, or the call ends.
+    pub async fn keys_blocked(&self, by: Option<String>) {
+        let snap = {
+            let mut inner = self.inner.lock().await;
+            if inner.active.is_none() { return; }
+            inner.state.keys_blocked = by;
+            inner.state.clone()
+        };
+        self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
     }
 
     /// Clamp a per-peer volume (keyed by pubkey hex) and, if that peer is
@@ -2036,38 +2071,32 @@ mod controller_tests {
         assert!(!st.transmitting, "fresh controller must not be transmitting");
     }
 
-    #[test]
-    fn gate_for_mode_picks_ptt_only_when_push_to_talk() {
-        let flag = Arc::new(AtomicBool::new(false));
-        // Open mic -> Open (always passes), transmit flag ignored.
-        let g_open = super::gate_for_mode(super::VoiceMode::OpenMic, flag.clone());
-        assert!(g_open.pass(&[0.0; 960]));
-        // PTT -> Ptt(flag); closed blocks, open passes.
-        let g_ptt = super::gate_for_mode(super::VoiceMode::PushToTalk, flag.clone());
-        assert!(!g_ptt.pass(&[0.0; 960]));
-        flag.store(true, Ordering::Release);
-        assert!(g_ptt.pass(&[0.0; 960]));
+    #[tokio::test]
+    async fn the_key_opens_the_microphone_only_in_a_call_and_leaving_closes_it() {
+        let (ctrl, _server, emitter) = setup_joined_call().await;
+        ctrl.set_mode(super::VoiceMode::PushToTalk).await;
+        assert!(ctrl.state().await.push_to_talk, "switched during the call");
+        let before = emitter.count("voice://state-changed");
+        ctrl.set_transmitting(true).await;
+        ctrl.set_transmitting(true).await;
+        assert!(ctrl.state().await.transmitting);
+        assert_eq!(emitter.count("voice://state-changed"), before + 1, "said once, not a hundred times a second");
+        ctrl.leave().await.unwrap();
+        assert!(!ctrl.state().await.transmitting && !*ctrl.in_call().borrow());
+        ctrl.set_transmitting(true).await;
+        assert!(!ctrl.state().await.transmitting && !ctrl.transmit.load(Ordering::Acquire), "no call, nothing to open");
     }
 
     #[tokio::test]
-    async fn toggle_transmit_flips_state_and_emits() {
-        let (ctrl, server, emitter) = setup_joined_call().await;
-        let _ = server; // server relay not needed for transmit
-        let before = emitter.count("voice://state-changed");
-
-        let now_on = ctrl.toggle_transmit().await;
-        assert!(now_on, "first toggle turns transmit on");
-        assert!(ctrl.state().await.transmitting);
-
-        let now_off = ctrl.toggle_transmit().await;
-        assert!(!now_off, "second toggle turns transmit off");
-        assert!(!ctrl.state().await.transmitting);
-
-        assert_eq!(
-            emitter.count("voice://state-changed"),
-            before + 2,
-            "each toggle re-emits state"
-        );
+    async fn the_mute_key_turns_it_on_and_off_and_is_heard() {
+        let (ctrl, _server, emitter) = setup_joined_call().await;
+        ctrl.key_mute().await;
+        assert!(ctrl.state().await.muted);
+        ctrl.key_mute().await;
+        assert!(!ctrl.state().await.muted);
+        ctrl.key_deafen().await;
+        assert!(ctrl.state().await.deafened && ctrl.state().await.muted);
+        assert_eq!(emitter.count("voice://key"), 3);
     }
 
     #[tokio::test]

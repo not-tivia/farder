@@ -9,7 +9,7 @@ messenger mode, in their chat window, and in the header of a direct message in t
 ## How it goes
 
 1. **Call:** `join_voice` on the direct message's channel. The first one in makes the server send `StreamCallIncoming` to the other one.
-2. **It rings:** `server:call_incoming` shows the bar in every window, a pop-up (or a line on the edge strip) and a sound; neither for a muted person, a silenced server, or with pop-ups off (`announceCall`). No microphone is open yet.
+2. **It rings:** `server:call_incoming` shows the bar in every window, a pop-up (or a line on the edge strip) and a sound; neither for a muted person, a silenced server, or with pop-ups off, and nothing but the bar while you are Busy (`announceCall`). No microphone is open yet.
 3. **Answer:** `join_voice` at theirs. Each side starts the voice engine (`voice_join`) once BOTH are in.
 4. **Hang up, give up, decline:** all are `leave_voice`; the server sends `StreamCallEnded` to the other one, also when the one who leaves never joined.
    45 seconds without an answer give up by themselves; a lost connection ends the call (`cleanup_session`).
@@ -22,6 +22,7 @@ Only one call or voice channel at a time: a call leaves the channel, joining a c
 - **Nothing is written down.** A private call is not in the activity log (`voice_activity_is_loggable`), and Farder keeps no list of missed calls.
 - Blocked people cannot call each other. Only the two can join, listen to, or ask about the call.
 - A server from before this refuses ("not a voice channel"); the app then says that the server needs an update.
+- Mute follows the microphone (`voice://state-changed`), whoever changed it; with push-to-talk the bar shows the talk button (`voice-keys.md`).
 - No screen sharing in a private call yet.
 
 One state (`CallView` in `lib/calls.ts`) lives in the main window; the small windows get it with their own state (`BuddyState.call`, `ChatState.call`) and ask with `call:do`,

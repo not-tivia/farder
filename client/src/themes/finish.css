@@ -331,3 +331,35 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 /* in the main window the call takes its room from what is below it, or the message box falls off the bottom */
 .call-bar:has(+ .main-layout) { box-sizing: border-box; height: 40px; }
 .call-bar + .main-layout { height: calc(100% - 70px); }
+
+/* Away and busy: a ring and a bar, so it does not hang on the colour alone. */
+.online-dot, .buddy-dot, .status-mark { --dot: var(--f-online, #35b85a); }
+.is-away { --dot: var(--f-away, #e8a020); }
+.is-busy { --dot: var(--f-busy, #dc4a4a); }
+.member-item > .online-dot.is-away, .buddy-dot.is-away, .status-mark.is-away { background: radial-gradient(circle, var(--xp-panel-bg) 0 28%, var(--dot) 34%); }
+.member-item > .online-dot.is-busy, .buddy-dot.is-busy, .status-mark.is-busy { background: linear-gradient(var(--dot) 36%, var(--f-dot-bar, #fff) 36% 64%, var(--dot) 64%); }
+.status-item { display: flex; align-items: center; gap: 8px; }
+.status-item[aria-checked="true"] { font-weight: 700; }
+.status-mark { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--dot); }
+.status-note { font-weight: 400; opacity: 0.75; }
+.buddy-me-status { padding: 0; border: 0; background: none; cursor: pointer; }
+.buddy-me-status > .buddy-dot { right: 0; bottom: 0; width: 11px; height: 11px; }
+
+/* Pop-ups: the count of one conversation, the line in a game, and the sample to drag. */
+.notify-popup-count { flex: none; min-width: 20px; padding: 2px 6px; box-sizing: border-box; border-radius: 10px; font-size: 12px; font-weight: 700; text-align: center; }
+.notify-popup-card.is-small { min-height: 0; padding: 6px 12px; opacity: 0.85; width: fit-content; max-width: 100%; margin: 0 auto; }
+.notify-popup-sample { cursor: grab; }
+.notify-popup-sample-row { display: flex; gap: 8px; }
+
+/* Push-to-talk, in the voice bar and the bar of a private call. */
+.hold-talk { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--f-line, currentColor); border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; cursor: pointer; user-select: none; touch-action: none; }
+.vcb-head ~ .hold-talk { width: 100%; box-sizing: border-box; margin: 6px 0; }
+.hold-talk-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: currentColor; opacity: 0.35; }
+.hold-talk.on { border-color: #2f9e55; background: color-mix(in srgb, #2f9e55 24%, transparent); font-weight: 700; }
+.hold-talk.on .hold-talk-dot { background: #2f9e55; opacity: 1; }
+.hold-talk-note { margin: 4px 0; font-size: 12px; line-height: 1.4; }
+.hold-talk-note.short { margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--f-dim); }
+.call-bar .hold-talk { padding: 4px 10px; flex: none; }
+.call-bar:has(.hold-talk):not(:has(+ .main-layout)) { flex-wrap: wrap; }
+.settings-keybind + .settings-keybind { margin-top: 8px; }
+.call-bar:not(:has(+ .main-layout)) > :is(.hold-talk, .hold-talk-note) { order: 1; flex: 1 0 100%; text-align: center; box-sizing: border-box; }

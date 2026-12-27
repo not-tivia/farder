@@ -15,6 +15,9 @@ export interface CallView {
   /** Milliseconds, when they picked up. */
   since?: number;
   muted?: boolean;
+  /** Push-to-talk: is the key held? Not there with Open Mic. */
+  talking?: boolean;
+  blocked?: string | null;
   /** With `over`: what happened. */
   words?: string;
 }

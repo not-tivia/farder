@@ -90,6 +90,9 @@ export class StripModel {
     this.preview = { id: this.nextId++, title: n.title, body: n.body, reply: n.reply };
   }
 
+  /** Counted, but nothing slides out (the person is busy). */
+  hidePreview(): void { this.preview = null; }
+
   /** The person looked at Farder (or asked to clear): nothing is unread any more. */
   clear(): void {
     this.chips.clear();

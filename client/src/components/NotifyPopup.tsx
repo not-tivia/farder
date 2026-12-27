@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
 import { directMediaKind } from "../lib/autoplay";
 import { useProxiedMedia } from "../hooks/useProxiedMedia";
 import { useReplySender } from "../hooks/useReplySender";
+import { PopupStack, type Card } from "../lib/popupStack";
 import { MAX_REPLY_CHARS, type ReplyTarget } from "../lib/quickReply";
 
 // The view rendered inside the detached, always-on-top "notify" window (see
@@ -11,130 +13,163 @@ import { MAX_REPLY_CHARS, type ReplyTarget } from "../lib/quickReply";
 // text only in memory, and fetches nothing: the only input is the local
 // `notify:push` event the Rust side emits.
 
-interface Card {
-  id: number;
-  title: string;
-  body: string;
-  /** A direct video/image link to preview (only sent for a trusted sender). */
-  mediaUrl: string | null;
-  /** Where a typed reply goes; absent when replying is not allowed for this card. */
-  reply: ReplyTarget | null;
-  /** From a chat service's website: a click opens that window (at this saved person), not Farder's. */
-  web: { service: string; person: string | null } | null;
-}
-
-// Most cards on screen: 4 plain ones, but 3 when any carries a media preview, so
-// the stack stays inside notify_popup::MAX_HEIGHT.
-const MAX_PLAIN = 4;
-const MAX_WITH_MEDIA = 3;
-const SHOW_MS = 6000;
-
-let nextId = 1;
+// Cards with a picture or video are tall: fewer of them, so the pile stays inside notify_popup::MAX_HEIGHT.
+const MOST_WITH_MEDIA = 3;
 
 export default function NotifyPopup() {
+  const stack = useRef(new PopupStack());
   const [cards, setCards] = useState<Card[]>([]);
   const timers = useRef<Map<number, number>>(new Map());
   const stackRef = useRef<HTMLDivElement>(null);
+  // The sample card is up, to be dragged to where pop-ups should appear.
+  const [placing, setPlacing] = useState(false);
   // The card whose reply box is open. While one is open its card must not
   // time out from under the person's fingers.
   const [replyingId, setReplyingId] = useState<number | null>(null);
   const replyingRef = useRef<number | null>(null);
   replyingRef.current = replyingId;
+  const hovered = useRef<number | null>(null);
+  /** Where the mouse was seen last, on the screen. */
+  const mouse = useRef("");
 
-  function remove(id: number) {
+  function disarm(id: number) {
     const t = timers.current.get(id);
     if (t !== undefined) window.clearTimeout(t);
     timers.current.delete(id);
-    setCards((cs) => cs.filter((c) => c.id !== id));
+  }
+
+  function remove(id: number, rest = false) {
+    disarm(id);
+    if (hovered.current === id) hovered.current = null;
+    stack.current.remove(id, Date.now(), rest);
+    setCards(stack.current.cards);
   }
 
   function arm(id: number) {
-    const old = timers.current.get(id);
-    if (old !== undefined) window.clearTimeout(old);
+    disarm(id);
     timers.current.set(id, window.setTimeout(() => {
-      if (replyingRef.current === id) return; // being replied to: stays until done
+      if (replyingRef.current === id) return; // answered: stays until done
+      if (hovered.current === id) { keepReading(id); return; }
       remove(id);
-    }, SHOW_MS));
+    }, stack.current.left(id, Date.now())));
+  }
+
+  /**
+   * Read under the mouse: it stays. Only a mouse that MOVES over the card counts. One that was lying there when the card
+   * appeared (in a game, or after a click on the card before) would keep it on the screen for ever. After half a minute
+   * without a movement it goes too.
+   */
+  function reading(id: number, at: string) {
+    if (at === mouse.current) return;
+    mouse.current = at;
+    hovered.current = id;
+    keepReading(id);
+  }
+
+  function keepReading(id: number) {
+    disarm(id);
+    timers.current.set(id, window.setTimeout(() => { if (replyingRef.current !== id) remove(id); }, 30_000));
   }
 
   /** Close the reply box and give keyboard focus back (the pop-up never keeps it). */
   function endReply(id: number, rearm: boolean) {
     setReplyingId((cur) => (cur === id ? null : cur));
+    replyingRef.current = null;
     api.notifyFocus(false).catch(() => {});
     if (rearm) arm(id);
   }
 
-  // Receive pushes. A fresh theme fetch per push keeps the pop-up in step with
-  // a theme change made while the app is running.
+  // A fresh theme fetch per push keeps the pop-up in step with a theme change made while the app is running.
+  async function dress() {
+    try {
+      const { id: themeId, css } = await api.getActiveTheme();
+      const style = document.getElementById("active-theme");
+      if (style && document.documentElement.dataset.theme !== themeId) {
+        style.textContent = css;
+        document.documentElement.dataset.theme = themeId;
+      }
+    } catch { /* keep the current look */ }
+  }
+
   useEffect(() => {
-    let unlisten: (() => void) | null = null;
-    let cancelled = false;
-    listen<{ title: string; body: string; media_url?: string | null; reply?: ReplyTarget | null; web?: { service: string; person: string | null } | null }>("notify:push", async (e) => {
-      try {
-        const { id: themeId, css } = await api.getActiveTheme();
-        const style = document.getElementById("active-theme");
-        if (style && document.documentElement.dataset.theme !== themeId) {
-          style.textContent = css;
-          document.documentElement.dataset.theme = themeId;
-        }
-      } catch { /* keep the current look */ }
-      const card: Card = { id: nextId++, title: e.payload.title, body: e.payload.body, mediaUrl: e.payload.media_url ?? null, reply: e.payload.reply ?? null, web: e.payload.web ?? null };
-      setCards((cs) => {
-        const next = [...cs, card];
-        // Drop the oldest beyond the cap so the window never outgrows itself.
-        const limit = next.some((x) => x.mediaUrl) ? MAX_WITH_MEDIA : MAX_PLAIN;
-        while (next.length > limit) {
-          const dropped = next.shift()!;
-          const t = timers.current.get(dropped.id);
-          if (t !== undefined) window.clearTimeout(t);
-          timers.current.delete(dropped.id);
-        }
-        return next;
-      });
-      arm(card.id);
-    }).then((u) => {
-      if (cancelled) u();
-      else unlisten = u;
-    });
+    const offs = [
+      listen<{ title: string; body: string; media_url?: string | null; reply?: ReplyTarget | null; web?: Card["web"]; small?: boolean; most?: number }>("notify:push", async (e) => {
+        await dress();
+        const p = e.payload;
+        const most = p.media_url ? Math.min(p.most ?? 2, MOST_WITH_MEDIA) : p.most ?? 2;
+        const card = stack.current.push({ title: p.title, body: p.body, mediaUrl: p.media_url ?? null, reply: p.reply ?? null, web: p.web ?? null, small: !!p.small }, Date.now(), most, replyingRef.current ?? hovered.current);
+        setCards(stack.current.cards);
+        for (const id of [...timers.current.keys()]) if (!stack.current.cards.some((c) => c.id === id)) disarm(id);
+        if (card) arm(card.id);
+      }),
+      listen("notify:place", async () => {
+        await dress();
+        await api.notifyPlace(true, false).catch((e) => console.warn("[notify] place:", e));
+        setPlacing(true);
+      }),
+    ];
+    const running = timers.current;
     return () => {
-      cancelled = true;
-      unlisten?.();
-      timers.current.forEach((t) => window.clearTimeout(t));
-      timers.current.clear();
+      offs.forEach((o) => void o.then((off) => off()));
+      running.forEach((t) => window.clearTimeout(t));
+      running.clear();
     };
   }, []);
+
+  function placed(save: boolean) {
+    api.notifyPlace(false, save).catch((e) => console.warn("[notify] place:", e)).finally(() => setPlacing(false));
+  }
 
   // Size/show/hide the native window to fit what is on screen. The HEIGHT is
   // measured, not computed: a card with a video in it is taller than one without,
   // and the video's own size is only known once it has loaded.
+  const count = placing ? 1 : cards.length;
+  const small = !placing && cards.some((c) => c.small);
   useEffect(() => {
-    if (cards.length === 0) { api.notifyLayout(0, 0).catch(() => {}); return; }
+    if (count === 0) { api.notifyLayout(0, 0).catch(() => {}); return; }
     const el = stackRef.current;
     // The natural height of the stack (not clipped to the window), rounded up.
-    const report = () => api.notifyLayout(cards.length, el ? Math.ceil(el.getBoundingClientRect().height) : 0).catch(() => {});
+    const report = () => api.notifyLayout(count, el ? Math.ceil(el.getBoundingClientRect().height) : 0).catch(() => {});
     report();
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(report);
     ro.observe(el);
-    return () => ro.disconnect();
-  }, [cards.length]);
+    // A game may come to the front while a card is up: from then on clicks must go through it.
+    const again = placing ? undefined : window.setInterval(report, 1000);
+    return () => { ro.disconnect(); window.clearInterval(again); };
+  }, [count, placing, small]);
+
+  if (placing) return (
+    <div className="notify-popup-stack" ref={stackRef} style={{ flexShrink: 0 }}>
+      <div className="notify-popup-card notify-popup-sample" onMouseDown={(e) => {
+        if (e.button === 0 && !(e.target as HTMLElement).closest("button")) void getCurrentWindow().startDragging();
+      }}>
+        <div className="notify-popup-text">
+          <div className="notify-popup-title">Drag me where you want pop-ups</div>
+          <div className="notify-popup-body">On any of your screens. More than one pile up from here.</div>
+        </div>
+        <div className="notify-popup-sample-row">
+          <button className="notify-popup-reply-btn" onClick={() => placed(true)}>Put them here</button>
+          <button className="notify-popup-reply-btn" onClick={() => placed(false)}>Cancel</button>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div className="notify-popup-stack" ref={stackRef} style={{ flexShrink: 0 }}>
       {cards.map((c) => (
         <div
           key={c.id}
-          className="notify-popup-card"
+          className={`notify-popup-card${c.small ? " is-small" : ""}`}
           // Never let a card shrink below its content: the page is as tall as the window
           // (height: 100%), the card has overflow: hidden, so without this the cards were
           // squashed to their minimum height and the bottom (Reply button, long text) was cut off.
           style={{ flexShrink: 0 }}
           role="status"
-          onMouseEnter={() => {
-            const t = timers.current.get(c.id);
-            if (t !== undefined) window.clearTimeout(t); // reading it: hold it
-          }}
-          onMouseLeave={() => { if (replyingId !== c.id) arm(c.id); }}
+          onMouseEnter={(e) => { mouse.current = `${e.screenX},${e.screenY}`; }}
+          onMouseMove={(e) => reading(c.id, `${e.screenX},${e.screenY}`)}
+          onMouseLeave={() => { hovered.current = null; if (replyingId !== c.id) arm(c.id); }}
           onClick={() => {
             (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate(c.reply, c.title)).catch((e) => console.warn("[notify] could not open it:", e));
             remove(c.id);
@@ -143,18 +178,20 @@ export default function NotifyPopup() {
           <div className="notify-popup-row">
             <div className="notify-popup-text">
               <div className="notify-popup-title">{c.title}</div>
-              <div className="notify-popup-body">{c.body}</div>
+              {c.body && <div className="notify-popup-body">{c.body}</div>}
             </div>
-            <button
+            {c.count > 1 && <span className="buddy-unread notify-popup-count" title={`${c.count} messages`}>{c.count > 99 ? "99+" : c.count}</span>}
+            {!c.small && <button
               className="notify-popup-close"
               aria-label="Dismiss"
               onClick={(e) => {
                 e.stopPropagation();
-                remove(c.id);
+                if (replyingId === c.id) endReply(c.id, false);
+                remove(c.id, true); // closed by hand: this conversation leaves them alone for a while
               }}
             >
               ×
-            </button>
+            </button>}
           </div>
           {c.mediaUrl && <PopupMedia url={c.mediaUrl} />}
           {c.reply && replyingId !== c.id && (
@@ -162,8 +199,7 @@ export default function NotifyPopup() {
               className="notify-popup-reply-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                const t = timers.current.get(c.id);
-                if (t !== undefined) window.clearTimeout(t);
+                disarm(c.id);
                 setReplyingId(c.id);
                 // The window is unfocusable until now: make it focusable, then focus it.
                 api.notifyFocus(true).catch(() => {});

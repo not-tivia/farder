@@ -1479,16 +1479,16 @@ audio). Also mutes send when deafened.
 **What it does:** returns a snapshot of the current audio pipeline state:
 active channel id, muted/deafened flags, transmit-active flag, and the list of
 known peers with their speaking/muted/deafened indicators.
-**Returns:** `VoiceState { channel_id, muted, deafened, transmitting, peers }`.
+**Returns:** `VoiceState { channel_id, muted, deafened, transmitting, push_to_talk, keys_blocked, peers }`.
 **invoke name:** `"voice_get_state"` → `voiceGetState()`.
 
 ---
 
-### `voice_toggle_transmit(voice) -> Result<bool, String>`
+### `voice_hold_talk(window, on)` / `voice_typing(window, on)`
 
-**What it does:** toggles push-to-talk transmit state; returns the new transmit
-bool. Only meaningful in `PushToTalk` mode.
-**invoke name:** `"voice_toggle_transmit"` → `voiceToggleTransmit()`.
+**What they do:** the talk button on screen is held down or let go; the calling window's cursor is in a text box or no longer (letters are then
+letters, not voice keys). See `voice-keys.md`.
+**invoke names:** `"voice_hold_talk"` → `voiceHoldTalk()`; `"voice_typing"` → `lib/typing.ts`.
 
 ---
 
@@ -1530,16 +1530,17 @@ Purely local settings stored under `~/.farder/settings.json`. Read back at
 
 **What it does:** reads/writes the `"voice_mode"` key. Accepted values:
 `"OpenMic"` (default) and `"PushToTalk"`. Any unknown value passed to
-`set_voice_mode` is normalized to `"OpenMic"`.
+`set_voice_mode` is normalized to `"OpenMic"`. Works at once, also during a call.
 **invoke names:** `"get_voice_mode"` / `"set_voice_mode"` → `getVoiceMode()` / `setVoiceMode()`.
 
 ---
 
-### `get_ptt_key() -> String` / `set_ptt_key(key) -> Result<(), String>`
+### `get_voice_keys() -> VoiceKeys` / `set_voice_key(app, which, key) -> Result<(), String>`
 
-**What it does:** reads/writes the `"ptt_key"` key (a `KeyboardEvent.code` string,
-e.g. `"Backquote"`). Default: `"Backquote"`.
-**invoke names:** `"get_ptt_key"` / `"set_ptt_key"` → `getPttKey()` / `setPttKey()`.
+**What they do:** the keys for talking, muting and deafening (`voice-keys.md`): `{ talk, mute, deafen, everywhere }`, stored as `"ptt_key"` (default
+`"Backquote"`), `"mute_key"`, `"deafen_key"`. `which` is `"talk"`, `"mute"` or `"deafen"`; `key: null` takes it away. A key Farder cannot read, or one that is
+already used for another of the three, is refused with a sentence for the person. Works at once, also during a call; emits `voice-keys-changed`.
+**invoke names:** `"get_voice_keys"` / `"set_voice_key"` → `getVoiceKeys()` / `setVoiceKey()`.
 
 ---
 
@@ -1858,6 +1859,24 @@ if the key is absent — default is `false`).
 
 ---
 
+### `get_my_status() -> &'static str`, `set_my_status(status) -> Result<(), String>`
+
+**What they do:** read or choose how others see this person: `"online"`, `"away"` or `"busy"` (anything else is refused). Kept in memory
+only. Reading gives what is shown now, so `"away"` also when `auto_away` made it so. A change is emitted as `my-status` to every window
+and then told to every connected server. See `presence.md`.
+
+**invoke names:** `"get_my_status"`, `"set_my_status"` → `getMyStatus()`, `setMyStatus(status)`.
+
+---
+
+### `get_auto_away() -> bool`, `set_auto_away(enabled) -> Result<(), String>`
+
+**What they do:** the setting `auto_away` in `settings.json`: away by itself after ten minutes without mouse or keyboard (Windows). Off by default.
+
+**invoke names:** `"get_auto_away"`, `"set_auto_away"` → `getAutoAway()`, `setAutoAway(enabled)`.
+
+---
+
 ### `get_presence_music() -> bool`
 
 **What it does:** reads `"presence_music"` from `~/.farder/settings.json` and
@@ -2004,10 +2023,19 @@ toast route ignores it.
 **What it does:** called by the notification window (`NotifyPopup.tsx`) whenever
 what it shows changes. `0` hides the window; otherwise it is sized to `height`
 logical pixels (the page MEASURES it, since a card with a media preview is taller;
-clamped to 76+16 .. 900), centred at the top of the PRIMARY monitor, and shown
+clamped to 76+16 .. 900), placed where the person wants pop-ups (`popup_place.rs`; top middle of the PRIMARY monitor otherwise), and shown
 without taking focus. The geometry is the pure, unit-tested `notify_popup::layout_for`.
 **Errors:** the window is not running, or there is no primary monitor.
 **invoke name:** `"notify_layout"` -> `notifyLayout()`.
+
+---
+
+### `get_popup_place() -> String`, `set_popup_place(spot)`, `notify_place_start()`, `notify_place(begin, save)`
+
+**What they do:** where pop-ups appear (`notify-popup.md`). A spot is `"top-left"`, `"top-middle"`, `"top-right"` or the same with
+`bottom`; the reading also says `"dragged"`. `notify_place_start` shows the sample card to drag. `notify_place` is only called by the
+pop-up window: `begin` when the sample is up, then once more when done, with `save` to keep where the window is now; it emits `popup-place-changed`.
+**invoke names:** `getPopupPlace()`, `setPopupPlace(spot)`, `startPopupPlace()`, `notifyPlace(begin, save)`.
 
 ---
 
@@ -2593,7 +2621,7 @@ will exit and no further `screenshare:frame` events will be emitted.
   `spawn_event_reader` is called by `connect_server` and `create_local_server`.
 - **`voice/mod.rs`** (`VoiceController`) — called directly by `voice_join`,
   `voice_leave`, `voice_set_mute`, `voice_set_deafen`, `voice_get_state`,
-  `voice_toggle_transmit`, `voice_set_peer_volume`.
+  `voice_set_peer_volume`; `voice/keys.rs` for `voice_hold_talk` and `voice_typing`.
 - **`voice_bridge.rs`** (`QuinnServerSession`) — constructed inside `voice_join`
   to give the controller a handle to send stream datagrams.
 - **`server_manager.rs`** — called by `create_local_server`, `stop_local_server`,

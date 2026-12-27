@@ -59,6 +59,7 @@ mod buddy;
 mod web_chats;
 mod signal;
 mod notify_popup;
+mod popup_place;
 mod screenshare;
 mod video_encoder;
 mod voice;
@@ -125,6 +126,9 @@ pub fn run() {
         // Closing the main window hides it to the tray (or quits, per the setting);
         // see window_behavior.rs.
         .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                voice::keys::window_gone(window.label());
+            }
             if window.label() == buddy::BUDDY_LABEL && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
                 window_behavior::handle_list_close(window.app_handle());
             }
@@ -138,6 +142,7 @@ pub fn run() {
             // Voice controller is a single global (one active call at a time).
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));
+            tauri::async_runtime::spawn(voice::keys::run(voice_controller.clone()));
             app.manage(voice_controller);
 
             if let Some(url) = deep_link_url {
@@ -150,29 +155,8 @@ pub fn run() {
                 });
             }
 
-            // Presence poller: samples sources every 5 s and pushes any change
-            // to all connected servers.  Sources are platform-gated — on Windows
-            // the GSMTC music source is active; elsewhere the list is empty and
-            // the manager always returns None.
-            {
-                let state: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    let mgr = presence::PresenceManager::new(presence::default_sources());
-                    loop {
-                        if !presence::polling_wanted() {
-                            // Presence is off (the default). Clear anything we had
-                            // published, once, then SLEEP until a setting changes:
-                            // no 5-second wakeups for a feature nobody turned on.
-                            presence::push_presence_everywhere(&state, None).await;
-                            presence::PRESENCE_WAKE.notified().await;
-                            continue;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        let current = mgr.compute();
-                        presence::push_presence_everywhere(&state, current).await;
-                    }
-                });
-            }
+            // Tells the servers what this person does (if they share that) and whether they are away or busy.
+            tauri::async_runtime::spawn(presence::run(app.handle().clone(), app.state::<Arc<AppState>>().inner().clone()));
             // The saved master volume + loudness ceiling, in force before any call.
             commands::apply_saved_audio_limits();
             // The same for a call in the window of another service.
@@ -435,6 +419,10 @@ pub fn run() {
             signal::signal_read,
             signal::signal_unlink,
             notify_popup::notify_layout,
+            popup_place::get_popup_place,
+            popup_place::set_popup_place,
+            popup_place::notify_place_start,
+            popup_place::notify_place,
             notify_popup::notify_activate,
             notify_popup::notify_focus,
             commands::get_notification_prefs,
@@ -463,15 +451,16 @@ pub fn run() {
             commands::voice_set_mute,
             commands::voice_set_deafen,
             commands::voice_get_state,
-            commands::voice_toggle_transmit,
+            commands::voice_hold_talk,
+            commands::voice_typing,
             commands::voice_set_peer_volume,
             commands::voice_set_screen_audio_gain,
             commands::get_data_saver_embeds,
             commands::set_data_saver_embeds,
             commands::get_voice_mode,
             commands::set_voice_mode,
-            commands::get_ptt_key,
-            commands::set_ptt_key,
+            commands::get_voice_keys,
+            commands::set_voice_key,
             commands::get_peer_volumes,
             commands::get_voice_sensitivity,
             commands::set_voice_sensitivity,
@@ -532,6 +521,10 @@ pub fn run() {
             commands::set_presence_enabled,
             commands::get_presence_music,
             commands::set_presence_music,
+            commands::get_my_status,
+            commands::set_my_status,
+            commands::get_auto_away,
+            commands::set_auto_away,
             commands::submit_event,
             commands::redact_attachment,
             commands::join_log_server,

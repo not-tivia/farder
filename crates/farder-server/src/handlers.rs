@@ -106,6 +106,7 @@ pub fn build_member_info(
         is_bot: record.is_bot,
         session_id: crate::sessions::open_session_id(conn, pk),
         online: Some(record.is_bot || state.online.read().unwrap().contains(pk.as_bytes())),
+        availability: state.availabilities.read().unwrap().get(pk.as_bytes()).cloned(),
     })
 }
 
@@ -1877,6 +1878,7 @@ fn handle_request_inner(
                 let is_bot = m.is_bot;
                 let online = Some(is_bot || state.online.read().unwrap().contains(m.public_key.as_bytes()));
                 let session_id = crate::sessions::open_session_id(conn, &m.public_key);
+                let availability = state.availabilities.read().unwrap().get(m.public_key.as_bytes()).cloned();
                 member_infos.push(MemberInfo {
                     public_key: m.public_key,
                     display_name: m.display_name,
@@ -1889,6 +1891,7 @@ fn handle_request_inner(
                     is_bot,
                     session_id,
                     online,
+                    availability,
                 });
             }
             ok(ServerResponse::Members {
@@ -1919,6 +1922,7 @@ fn handle_request_inner(
                         is_bot: rec.is_bot,
                         session_id: None,
                         online: None,
+                        availability: None,
                     });
                 }
             }
@@ -2184,6 +2188,7 @@ fn handle_request_inner(
                     is_bot: other_record.is_bot,
                     session_id: None,
                     online: Some(other_record.is_bot || state.online.read().unwrap().contains(other_key.as_bytes())),
+                    availability: state.availabilities.read().unwrap().get(other_key.as_bytes()).cloned(),
                 };
                 let ch_id = ch.id;
                 let last_msgs = messages::fetch_history(conn, ch_id, None, 1, member)?;
@@ -2793,7 +2798,7 @@ fn handle_request_inner(
         // ----------------------------------------------------------------
         // Rich presence
         // ----------------------------------------------------------------
-        ServerRequest::UpdatePresence { presence } => {
+        ServerRequest::UpdatePresence { presence, availability } => {
             let pk_bytes = *member.as_bytes();
             // Rate-limit: silently return Ok if the user is over the cap.
             if !state.presence_limiter.allow(&pk_bytes) {
@@ -2809,10 +2814,20 @@ fn handle_request_inner(
                     return err("presence state too long (max 128 characters)");
                 }
             }
+            if availability.as_deref().is_some_and(|a| a != "away" && a != "busy") {
+                return err("availability must be away, busy or nothing");
+            }
             {
                 let mut map = state.presences.write().unwrap();
                 match &presence {
                     Some(p) => { map.insert(pk_bytes, p.clone()); }
+                    None => { map.remove(&pk_bytes); }
+                }
+            }
+            {
+                let mut map = state.availabilities.write().unwrap();
+                match &availability {
+                    Some(a) => { map.insert(pk_bytes, a.clone()); }
                     None => { map.remove(&pk_bytes); }
                 }
             }
@@ -2824,6 +2839,7 @@ fn handle_request_inner(
                     event: ServerEvent::MemberPresenceUpdated {
                         public_key: member.clone(),
                         presence,
+                        availability,
                     },
                 }],
             )
@@ -6653,7 +6669,7 @@ mod tests {
 
         let result = handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: Some(presence.clone()) },
+            ServerRequest::UpdatePresence { presence: Some(presence.clone()), availability: None },
             "", &state,
         ).unwrap();
 
@@ -6661,7 +6677,7 @@ mod tests {
         assert_eq!(result.events.len(), 1, "should have one broadcast event");
 
         match &result.events[0] {
-            BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberPresenceUpdated { public_key, presence: p } } => {
+            BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberPresenceUpdated { public_key, presence: p, .. } } => {
                 assert_eq!(public_key, &owner_pk, "broadcast pk should be authenticated sender");
                 assert_eq!(p.as_ref(), Some(&presence));
             }
@@ -6674,6 +6690,27 @@ mod tests {
     }
 
     #[test]
+    fn availability_is_kept_told_and_listed_and_only_two_words_exist() {
+        let (conn, owner_pk) = setup();
+        let state = fake_state();
+        let set = |a: Option<&str>| handle_request(&conn, &owner_pk, true,
+            ServerRequest::UpdatePresence { presence: None, availability: a.map(String::from) }, "", &state).unwrap();
+        let listed = || match handle_request(&conn, &owner_pk, true, ServerRequest::GetMembers, "", &state).unwrap().response {
+            ServerResponse::Members { members } => members.into_iter().find(|m| m.public_key == owner_pk).unwrap().availability,
+            other => panic!("{other:?}"),
+        };
+        let r = set(Some("busy"));
+        assert!(matches!(&r.events[0].event, ServerEvent::MemberPresenceUpdated { availability: Some(a), .. } if a == "busy"));
+        assert_eq!(listed().as_deref(), Some("busy"));
+        let r = set(Some("<b>anything</b>"));
+        assert!(matches!(r.response, ServerResponse::Error { .. }) && r.events.is_empty());
+        assert_eq!(listed().as_deref(), Some("busy"), "a refused one changes nothing");
+        std::thread::sleep(std::time::Duration::from_millis(1100)); // two a second is the limit
+        set(None);
+        assert_eq!(listed(), None);
+    }
+
+    #[test]
     fn test_update_presence_none_removes_and_broadcasts() {
         let (conn, owner_pk) = setup();
         let state = fake_state();
@@ -6682,7 +6719,7 @@ mod tests {
         // First set a presence.
         handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: Some(presence) },
+            ServerRequest::UpdatePresence { presence: Some(presence), availability: None },
             "", &state,
         ).unwrap();
         assert!(state.presences.read().unwrap().contains_key(owner_pk.as_bytes()));
@@ -6690,14 +6727,14 @@ mod tests {
         // Now clear it.
         let result = handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: None },
+            ServerRequest::UpdatePresence { presence: None, availability: None },
             "", &state,
         ).unwrap();
 
         assert!(matches!(result.response, ServerResponse::Ok));
         assert_eq!(result.events.len(), 1);
         match &result.events[0] {
-            BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberPresenceUpdated { public_key, presence: p } } => {
+            BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberPresenceUpdated { public_key, presence: p, .. } } => {
                 assert_eq!(public_key, &owner_pk);
                 assert!(p.is_none(), "broadcast presence should be None");
             }
@@ -6719,7 +6756,7 @@ mod tests {
 
         let result = handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: Some(presence) },
+            ServerRequest::UpdatePresence { presence: Some(presence), availability: None },
             "", &state,
         ).unwrap();
 
@@ -6740,7 +6777,7 @@ mod tests {
 
         let result = handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: Some(presence) },
+            ServerRequest::UpdatePresence { presence: Some(presence), availability: None },
             "", &state,
         ).unwrap();
 
@@ -6757,7 +6794,7 @@ mod tests {
         // Store presence for owner.
         handle_request(
             &conn, &owner_pk, true,
-            ServerRequest::UpdatePresence { presence: Some(presence.clone()) },
+            ServerRequest::UpdatePresence { presence: Some(presence.clone()), availability: None },
             "", &state,
         ).unwrap();
 
@@ -6787,7 +6824,7 @@ mod tests {
         // Alice sets her presence; it should be stored under Alice's key, NOT Bob's.
         handle_request(
             &conn, &alice, false,
-            ServerRequest::UpdatePresence { presence: Some(presence.clone()) },
+            ServerRequest::UpdatePresence { presence: Some(presence.clone()), availability: None },
             "", &alice_state,
         ).unwrap();
 

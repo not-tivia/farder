@@ -11,6 +11,7 @@ import ChatWindow from "./components/ChatWindow";
 import { getActiveTheme } from "./lib/tauri-bridge";
 import { bookMigrateLegacyFavorites } from "./lib/book/client";
 import { initAudioLimits } from "./lib/audioLimiter";
+import { watchTyping } from "./lib/typing";
 
 /** The buddy list and chat windows: say so on screen if anything goes wrong, instead of staying blank. */
 function showSmallWindowDiagnostics() {
@@ -36,6 +37,7 @@ function showSmallWindowDiagnostics() {
 
 async function bootstrap() {
   showSmallWindowDiagnostics();
+  watchTyping();
   // Detached screen-share preview window: render JUST the popout view (no
   // servers/voice/full app) so it only decodes the app-wide frame events.
   if (new URLSearchParams(window.location.search).get("popout") === "screenshare") {

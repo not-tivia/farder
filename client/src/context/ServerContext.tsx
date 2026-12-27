@@ -190,7 +190,7 @@ export type AppAction =
   | { type: "JOIN_VOICE_CHANNEL"; serverId: string; payload: number }
   | { type: "LEAVE_VOICE_CHANNEL"; serverId: string }
   | { type: "MEMBER_TIMEOUT_CHANGED"; serverId: string; payload: { publicKey: string; untilMs: number | null; reason: string | null } }
-  | { type: "UPDATE_MEMBER_PRESENCE"; serverId: string; payload: { publicKey: string; presence: Presence | null } }
+  | { type: "UPDATE_MEMBER_PRESENCE"; serverId: string; payload: { publicKey: string; presence: Presence | null; availability?: string | null } }
   | { type: "YOU_WERE_KICKED"; serverId: string; serverName: string }
   | { type: "SESSION_ENDED_FOR_ME"; serverId: string; serverName: string }
   | { type: "YOU_WERE_BANNED"; serverId: string; serverName: string; reason: string | null }
@@ -258,7 +258,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
         ...state,
         members: state.members.map((m) =>
           publicKeyToString(m.public_key) === action.payload.publicKey
-            ? { ...m, presence: action.payload.presence }
+            ? { ...m, presence: action.payload.presence, availability: action.payload.availability ?? null }
             : m,
         ),
       };

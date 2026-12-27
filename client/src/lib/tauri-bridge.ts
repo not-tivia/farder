@@ -1,3 +1,4 @@
+import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
 import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
@@ -314,7 +315,7 @@ export async function getServerInfo(serverId: string): Promise<ConnectResult> {
 }
 
 export async function getServerInfoV2(serverId: string): Promise<ServerInfoV2> {
-  return invoke<ServerInfoV2>("get_server_info_v2", { serverId });
+  return loadFresh(serverId, () => invoke<ServerInfoV2>("get_server_info_v2", { serverId }));
 }
 
 export async function getMembers(serverId: string): Promise<MemberInfo[]> {
@@ -1111,7 +1112,19 @@ export interface NotificationPrefs {
   /** Allow replying by typing into the pop-up (default on). Only offered when the
    *  pop-up shows who it is from. */
   popupReply?: boolean;
+  /** Most pop-ups at once, 1 to 4 (default 2). */
+  popupMost?: number;
+  /** While a game or video fills the screen: "small" (default: one line that clicks go through), "nothing", or "normal". */
+  popupInGame?: "small" | "nothing" | "normal";
 }
+
+/** Where pop-ups appear: "top-left" to "bottom-right", or "dragged" when they were put somewhere by hand. */
+export const getPopupPlace = () => invoke<string>("get_popup_place");
+export const setPopupPlace = (spot: string) => invoke<void>("set_popup_place", { spot });
+/** Shows a sample pop-up to drag. `popup-place-changed` says when the person is done. */
+export const startPopupPlace = () => invoke<void>("notify_place_start");
+/** Only for the pop-up window: the sample is up (`begin`), or done with, keeping its place (`save`) or not. */
+export const notifyPlace = (begin: boolean, save: boolean) => invoke<void>("notify_place", { begin, save });
 
 export async function getNotificationPrefs(): Promise<NotificationPrefs> {
   return invoke<NotificationPrefs>("get_notification_prefs");
@@ -1182,6 +1195,9 @@ export interface VoiceState {
   muted: boolean;
   deafened: boolean;
   transmitting: boolean;
+  push_to_talk: boolean;
+  /** A program that hides the voice keys from Farder ("" without a name). */
+  keys_blocked: string | null;
   peers: VoicePeer[];
 }
 
@@ -1238,8 +1254,9 @@ export interface ConnectionQualityPayload {
   loss_pct: number;
 }
 
-export async function voiceToggleTransmit(): Promise<boolean> {
-  return invoke<boolean>("voice_toggle_transmit");
+/** The talk button in Farder is held down or let go. */
+export async function voiceHoldTalk(on: boolean): Promise<void> {
+  return invoke("voice_hold_talk", { on });
 }
 
 export async function voiceSetPeerVolume(pubkeyHex: string, volume: number): Promise<void> {
@@ -1258,12 +1275,17 @@ export async function setVoiceMode(mode: string): Promise<void> {
   return invoke<void>("set_voice_mode", { mode });
 }
 
-export async function getPttKey(): Promise<string> {
-  return invoke<string>("get_ptt_key");
+/** `everywhere`: the keys also work while another program (a game) is in front. */
+export interface VoiceKeys { talk: string | null; mute: string | null; deafen: string | null; everywhere: boolean }
+export type VoiceKeyName = "talk" | "mute" | "deafen";
+
+export async function getVoiceKeys(): Promise<VoiceKeys> {
+  return invoke<VoiceKeys>("get_voice_keys");
 }
 
-export async function setPttKey(key: string): Promise<void> {
-  return invoke<void>("set_ptt_key", { key });
+/** `null` takes the key away. */
+export async function setVoiceKey(which: VoiceKeyName, key: string | null): Promise<void> {
+  return invoke("set_voice_key", { which, key });
 }
 
 export async function getPeerVolumes(): Promise<Record<string, number>> {
@@ -1611,6 +1633,11 @@ export function setDataSaverEmbeds(enabled: boolean): Promise<void> {
 
 export const getPresenceEnabled = () => invoke<boolean>("get_presence_enabled");
 export const setPresenceEnabled = (enabled: boolean) => invoke<void>("set_presence_enabled", { enabled });
+/** "online", "away" or "busy": how others see you now. Changes come as `my-status`. */
+export const getMyStatus = () => invoke<string>("get_my_status");
+export const setMyStatus = (status: "online" | "away" | "busy") => invoke<void>("set_my_status", { status });
+export const getAutoAway = () => invoke<boolean>("get_auto_away");
+export const setAutoAway = (enabled: boolean) => invoke<void>("set_auto_away", { enabled });
 export const getPresenceMusic = () => invoke<boolean>("get_presence_music");
 export const setPresenceMusic = (enabled: boolean) => invoke<void>("set_presence_music", { enabled });
 

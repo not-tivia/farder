@@ -83,7 +83,9 @@ pub fn run(
         // mic-sensitivity slider. Muted (or deafened, which implies mute) never
         // counts as speaking, and turns the indicator off immediately.
         let rms = rms(&frame);
-        let is_muted = muted.load(Ordering::Acquire);
+        // Nor does anything said without the push-to-talk key: nobody hears it.
+        let open = cfg.gate.pass(&frame);
+        let is_muted = muted.load(Ordering::Acquire) || !open;
         let threshold = f32::from_bits(cfg.speak_threshold.load(Ordering::Acquire));
         // Push the raw input level ~10x/sec to drive the settings mic meter.
         frame_count = frame_count.wrapping_add(1);
@@ -105,7 +107,7 @@ pub fn run(
         }
 
         // Gate.
-        if !cfg.gate.pass(&frame) {
+        if !open {
             seq = seq.saturating_add(1);
             continue;
         }
@@ -231,7 +233,7 @@ mod tests {
     fn ptt_closed_drops_all_frames() {
         let (mut cfg, tx, sink) = build_cfg();
         let ptt = Arc::new(AtomicBool::new(false));
-        cfg.gate = GateMode::Ptt(ptt);
+        cfg.gate = GateMode::Live { push_to_talk: Arc::new(AtomicBool::new(true)), talking: ptt };
         let muted = Arc::new(AtomicBool::new(false));
         let (speak_tx, _speak_rx) = watch::channel(false);
 

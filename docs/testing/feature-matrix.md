@@ -52,6 +52,9 @@ Last updated: 2026-11-26.
 | Second server, and a direct (non-relayed) server | VERIFIED | selftest direct: create, invite (points at 127.0.0.1), B joins, chat both ways |
 | Attachments (picture: stage by drop, send, recipient loads it) | VERIFIED | selftest attach (drop event emulated; the native file-picker dialog itself is not drivable) |
 | Voice channels: create, both join, rosters agree, leave; each HEARS the other | VERIFIED | selftest voice (2026-11-29): rosters AND sound: each side decrypts and decodes the other's audio (frames_heard about 280 in 6 s, mock microphone). Found and fixed: the person who joined second heard nobody (voice events handled out of order and dropped; the audio key never re-offered to a late joiner). Same check in a temporary session with a temporary member (`ubuntu-suite.sh session`). Real speakers and microphone by ear: still Part 6 |
+| Push-to-talk (hold), mute key, keys chosen in Settings > Voice | VERIFIED (partly) | selftest voice + messenger (2026-12-27), with pretended keys: sound only while held, letters ignored while typing in Farder, mute once per press. A real key, a real game and a program run as administrator: UNVERIFIED |
+| Online / Away / Busy | VERIFIED | selftest popup (2026-12-27): the other side sees it, Busy gives no pop-ups. Away by itself after idling: UNVERIFIED |
+| Pop-ups: placed by dragging, one card per conversation, resting mouse, quiet for spam | VERIFIED (partly) | selftest popup (2026-12-27); the window is moved without the mouse. A real drag and the small line in a game: UNVERIFIED |
 
 ## Windows added on `features-skins-notify-garble`
 

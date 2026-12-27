@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo } from "react";
+import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri-bridge";
 import type { NotificationPrefs } from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
@@ -62,7 +63,7 @@ export default function NotificationSettings() {
                         <div className="connect-section-title">Pop-ups</div>
                         <select className="connect-input" value={prefs.popupStyle ?? "skinned"}
                             onChange={e => save({ ...prefs, popupStyle: e.target.value as NonNullable<NotificationPrefs["popupStyle"]> })}>
-                            <option value="skinned">Farder pop-up (themed, top of the screen)</option>
+                            <option value="skinned">Farder pop-up (themed, where you want it)</option>
                             <option value="system">System notification</option>
                             <option value="off">No pop-ups at all</option>
                         </select>
@@ -77,6 +78,27 @@ export default function NotificationSettings() {
                         </label>
                         <div className="settings-help">
                             With the Farder pop-up only, and when it shows who wrote.
+                        </div>
+                        <PopupPlace off={(prefs.popupStyle ?? "skinned") !== "skinned"} />
+                        <div style={{ marginTop: 10, fontWeight: "bold" }}>How many at once</div>
+                        <select className="connect-input" aria-label="How many pop-ups at once" disabled={(prefs.popupStyle ?? "skinned") !== "skinned"}
+                            value={prefs.popupMost ?? 2}
+                            onChange={e => save({ ...prefs, popupMost: Number(e.target.value) })}>
+                            {[1, 2, 3, 4].map(n => <option key={n} value={n}>{n === 1 ? "One" : `Up to ${n}`}</option>)}
+                        </select>
+                        <div className="settings-help">
+                            Each conversation gets one pop-up with a count. Somebody who keeps writing goes quiet after 12 seconds, until they pause. Unread marks still count.
+                        </div>
+                        <div style={{ marginTop: 10, fontWeight: "bold" }}>While a game or video fills the screen</div>
+                        <select className="connect-input" aria-label="Pop-ups in a game" disabled={(prefs.popupStyle ?? "skinned") === "off"}
+                            value={prefs.popupInGame ?? "small"}
+                            onChange={e => save({ ...prefs, popupInGame: e.target.value as NonNullable<NotificationPrefs["popupInGame"]> })}>
+                            <option value="small">One small line, and clicks go through it to the game</option>
+                            <option value="nothing">No pop-ups</option>
+                            <option value="normal">Pop-ups as usual</option>
+                        </select>
+                        <div className="settings-help">
+                            Only when it covers the whole screen that pop-ups appear on. The small line needs the Farder pop-up; system notifications can only be switched off here.
                         </div>
                         <div style={{ marginTop: 10, fontWeight: "bold" }}>What a pop-up may show</div>
                         <select className="connect-input" disabled={(prefs.popupStyle ?? "skinned") === "off"}
@@ -221,5 +243,34 @@ export default function NotificationSettings() {
                 {saved && <div className="success-text">Settings saved!</div>}
             </div>
         </div>
+    );
+}
+
+const SPOTS = ["top-left", "top-middle", "top-right", "bottom-left", "bottom-middle", "bottom-right"];
+
+/** Where pop-ups appear: drag a sample there, or pick a spot. */
+function PopupPlace({ off }: { off: boolean }) {
+    const [place, setPlace] = useState("top-middle");
+    const [failed, setFailed] = useState(false);
+    useEffect(() => {
+        const read = () => { api.getPopupPlace().then(setPlace).catch(() => {}); };
+        read();
+        const un = listen("popup-place-changed", read);
+        return () => { void un.then(f => f()); };
+    }, []);
+    const doIt = (p: Promise<void>) => p.then(() => setFailed(false)).catch((e) => { console.warn("[notify] place:", e); setFailed(true); });
+    return (
+        <>
+            <div style={{ marginTop: 10, fontWeight: "bold" }}>Where they appear</div>
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                <select className="connect-input" style={{ flex: 1, minWidth: 0 }} aria-label="Where pop-ups appear" disabled={off} value={place}
+                    onChange={e => { setPlace(e.target.value); void doIt(api.setPopupPlace(e.target.value)); }}>
+                    {place === "dragged" && <option value="dragged">Where you dragged them</option>}
+                    {SPOTS.map(s => <option key={s} value={s}>{(s[0].toUpperCase() + s.slice(1)).replace("-", " ")}</option>)}
+                </select>
+                <button className="xp-button quiet" disabled={off} onClick={() => void doIt(api.startPopupPlace())}>Drag it into place</button>
+            </div>
+            {failed && <div className="error-text">That did not work. Try again.</div>}
+        </>
     );
 }

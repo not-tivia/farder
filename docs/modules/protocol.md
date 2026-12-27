@@ -255,7 +255,7 @@ File upload and download use separate side-channel protocols (`UploadRequest` / 
 
 | Variant | Fields | What it asks the server to do |
 |---|---|---|
-| `UpdatePresence` | `presence: Option<Presence>` | Set or clear the sender's ephemeral activity presence. `None` clears it. The server stamps the **sender's own authenticated public key** — the client cannot supply a key. Rate-limited to 2 updates/sec per member (excess silently returns `Ok`, no broadcast). Responds with `Ok` on success; `Error` only on validation failure (a field over 128 chars). See `docs/modules/presence.md`. |
+| `UpdatePresence` | `presence: Option<Presence>`, `availability: Option<String>` ("away", "busy" or none) | Set or clear the sender's ephemeral activity presence. `None` clears it. The server stamps the **sender's own authenticated public key** — the client cannot supply a key. Rate-limited to 2 updates/sec per member (excess silently returns `Ok`, no broadcast). Responds with `Ok` on success; `Error` only on validation failure (a field over 128 chars). See `docs/modules/presence.md`. |
 
 ### Incoming webhooks
 
@@ -423,7 +423,7 @@ frontend listener mapping.
 | `YouWereKicked` | — | Sent only to the kicked client; the client should disconnect. |
 | `YouWereBanned` | `reason: Option<String>` | Sent only to the banned client; the client should disconnect. |
 | `AuditEventCreated` | `event: AuditEvent` | A new entry was appended to the audit log; broadcast to members with audit-log permission. |
-| `MemberPresenceUpdated` | `public_key: PublicKey`, `presence: Option<Presence>` | A member's ephemeral presence changed. `None` means cleared (paused, stopped, toggled off, or disconnected). Always keyed to the member's authenticated public key. Maps to `server:member_presence_updated` in `tauri-bridge.md`. |
+| `MemberPresenceUpdated` | `public_key: PublicKey`, `presence: Option<Presence>`, `availability: Option<String>` | A member's ephemeral presence changed. `None` means cleared (paused, stopped, toggled off, or disconnected). Always keyed to the member's authenticated public key. Maps to `server:member_presence_updated` in `tauri-bridge.md`. |
 
 ### Channel, category, and role lifecycle events
 
@@ -687,6 +687,7 @@ A server member, used in `Members` response and `MemberJoined` event.
 | `presence` | `Option<Presence>` | The member's current ephemeral activity (music, game, or ticker price), or `None`. Defaults to `None` via `#[serde(default)]` — backward-compatible. Populated from `ServerState.presences` at the time `GetMembers` is handled so late joiners see the full picture. For bots with `kind=Ticker`, the price poller keeps this field live. |
 | `is_bot` | `bool` | `true` for server-managed crypto-ticker bots (rows with `is_bot=1` in the `members` table). Defaults to `false` via `#[serde(default)]`. The client uses this flag to render the BOT badge and to suppress human-only context-menu actions on bot members. |
 | `online` | `Option<bool>` | Connected right now; bots always. `None` from a server made before the field: nobody knows. See `presence.md`. |
+| `availability` | `Option<String>` | `"away"` or `"busy"`, chosen by them for this connection. `#[serde(default)]`. See `presence.md`. |
 
 ### `BannedMember`
 

@@ -13,15 +13,17 @@ export async function endCallFirst(): Promise<void> {
   await new Promise<void>((done) => window.dispatchEvent(new CustomEvent(HANG_UP, { detail: done })));
 }
 
-/** Two soft notes. The caller hears them slower and quieter than the one who is called. */
-function ringOnce(ctx: AudioContext, loud: number) {
-  [523, 659].forEach((f, i) => {
-    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.22;
+/** Two soft notes. */
+function twoNotes(ctx: AudioContext, loud: number, notes: number[], apart: number) {
+  notes.forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * apart;
     o.frequency.value = f;
     g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(loud, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
     o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.55);
   });
 }
+/** The caller hears it slower and quieter than the one who is called. */
+const ringOnce = (ctx: AudioContext, loud: number) => twoNotes(ctx, loud, [523, 659], 0.22);
 
 /**
  * Private calls (docs/modules/calls.md): a direct message is also a call between its two people. Lives in the main window, once.
@@ -117,7 +119,7 @@ export function useCalls(): void {
       }
       if (r.action === "mute" && c.phase === "on") {
         await api.voiceSetMute(!c.muted).catch(() => {});
-        setCall({ ...c, muted: !c.muted });
+        const l = getCall(); if (l?.phase === "on") setCall({ ...l, muted: !c.muted });
       }
     };
 
@@ -125,6 +127,17 @@ export function useCalls(): void {
     let gone = false;
     const keep = (p: Promise<() => void>) => p.then((u) => { if (gone) u(); else un.push(u); });
     keep(listen(CALL_DO_EVENT, (e) => { const r = parseCallRequest(e.payload); if (r) void run(r); }));
+    // The microphone's own state, however it was changed: by the button, a key in a game, or the settings.
+    keep(listen<api.VoiceState>("voice://state-changed", ({ payload: s }) => {
+      const c = getCall(), talking = s.push_to_talk ? s.transmitting : undefined;
+      if (c?.phase !== "on" || !s.channel_id || (c.muted === s.muted && c.talking === talking && (c.blocked ?? null) === s.keys_blocked)) return;
+      setCall({ ...c, muted: s.muted, talking, blocked: s.keys_blocked });
+    }));
+    // The mute and deafen keys are heard, not seen: down for off, up for on.
+    keep(listen<{ what: string; on: boolean }>("voice://key", (e) => {
+      const [a, b] = e.payload.what === "mute" ? [440, 587] : [330, 494];
+      try { const c = new AudioContext(); twoNotes(c, 0.05, e.payload.on ? [b, a] : [a, b], 0.09); window.setTimeout(() => void c.close().catch(() => {}), 900); } catch { /* no sound, then */ }
+    }));
     keep(listen("server:call_incoming", (e) => {
       const p = e.payload as { server_id: string; channel_id: number; caller: string; caller_name: string };
       if (isBusy(getCall())) { if (!sameCall(getCall(), p.server_id, p.channel_id)) void api.leaveVoice(p.server_id, p.channel_id).catch(() => {}); return; }

@@ -101,7 +101,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 
 | Action type | What it mutates |
 |---|---|
-| `CONNECTED` / `SERVER_REFRESHED` | Replaces channels, categories, roles, ownerPublicKey; sets `connected = true`, `connectionLost = false`. Also syncs the `ServerListEntry` name/connected flag. Payload is a `ServerInfoV2` (v2 channel list carries `class`); `SERVER_ADDED` stays on `ConnectResult` and defaults class to plaintext. |
+| `CONNECTED` / `SERVER_REFRESHED` | Replaces channels, categories, roles, ownerPublicKey; sets `connected = true`, `connectionLost = false`. Also syncs the `ServerListEntry` name/connected flag. Payload is a `ServerInfoV2` (v2 channel list carries `class`); `SERVER_ADDED` stays on `ConnectResult` and defaults class to plaintext. `getServerInfoV2` loads again when a channel, category or role changed meanwhile (`lib/freshInfo.ts`), or the older picture would undo that change. |
 | `DISCONNECTED` | Resets the server slice to `initialPerServerState` with `connected = false` |
 | `CONNECTION_LOST` | Sets `connected = false, connectionLost = true`; marks the `ServerListEntry` disconnected |
 | `RECONNECTED` | Sets `connected = true, connectionLost = false`; marks the `ServerListEntry` connected; takes over `relayed` if given |
@@ -313,7 +313,7 @@ old behavior instead of wedging the channel shut.
 | `leave()` | `() => Promise<void>` | Calls `api.voiceLeave` |
 | `setMute(muted)` | `(boolean) => Promise<void>` | Calls `api.voiceSetMute` |
 | `setDeafen(deafened)` | `(boolean) => Promise<void>` | Calls `api.voiceSetDeafen` |
-| `toggleTransmit()` | `() => Promise<void>` | Calls `api.voiceToggleTransmit`; state refreshes via `voice://state-changed` |
+| `pushToTalk` / `keysBlocked` | `boolean` / `string \| null` | This call is in push-to-talk; the program that hides the voice keys from Farder (`voice-keys.md`) |
 | `peerVolume(pubkey)` | `(string) => number` | Returns the playback gain for a peer (0–2, default 1.0); loaded from persisted settings |
 | `setPeerVolume(pubkey, v)` | `(string, number) => Promise<void>` | Optimistically updates the local gain map and persists via `api.voiceSetPeerVolume`; clamps to 0–2 |
 | `isSharing` | `boolean` | Whether the local user is currently screen-sharing. Local `useState` only — there is no `voice://` event for share state, so it is set/cleared by `startShare`/`stopShare` and stays `true` until the user stops manually or leaves |

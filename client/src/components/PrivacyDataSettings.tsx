@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import {
   getPresenceEnabled,
+  getAutoAway,
+  setAutoAway,
   setPresenceEnabled,
   getPresenceMusic,
   setPresenceMusic,
@@ -24,6 +26,7 @@ export default function PrivacyDataSettings() {
   const [alwaysFloat, setAlwaysFloatState] = useState<boolean>(false);
   const [presenceEnabled, setPresenceEnabledState] = useState<boolean>(false);
   const [presenceMusic, setPresenceMusicState] = useState<boolean>(false);
+  const [autoAway, setAutoAwayState] = useState<boolean>(false);
   const { settings: ds, update: updateDs } = useDataSaver();
   // Blocking is per-server (the block lives in that server's database), so the
   // list is the active server's.
@@ -113,6 +116,7 @@ export default function PrivacyDataSettings() {
   useEffect(() => {
     void getPresenceEnabled().then(setPresenceEnabledState).catch(() => {});
     void getPresenceMusic().then(setPresenceMusicState).catch(() => {});
+    void getAutoAway().then(setAutoAwayState).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -287,6 +291,10 @@ export default function PrivacyDataSettings() {
           Off by default. When on, members on your servers see your current activity
           (e.g. the song you're playing). Turn off any time.
         </p>
+        <label className="settings-row">
+          <input type="checkbox" checked={autoAway} onChange={(e) => { const on = e.target.checked; setAutoAwayState(on); void setAutoAway(on).catch((err) => { console.error("[privacy-settings] failed to save auto-away:", err); setAutoAwayState(!on); }); }} />
+          Show me as away when I have not used this computer for 10 minutes
+        </label>
       </SettingsSection>
 
       <SettingsSection label="Blocked Members">

@@ -69,7 +69,7 @@ Without any server the settings (and so the buddy list and its chat services) op
 Settings > Window layout > **Messenger** (or "Use Farder as a messenger, without servers" in the welcome window). For somebody who
 wants MSN back and not a Discord: servers and channels are out of sight, the main window only appears for the PIN and when asked for.
 
-- **On top you:** picture, name, and the words under your name (`set_profile_status`), changed by clicking them.
+- **On top you:** picture (a click: online, away or busy), name, and the words under your name (`set_profile_status`), changed by clicking them.
 - **Groups** (`buddyGroups`): New messages, Online, each chat service, People (their server does not say whether they are online),
   Offline. A click folds one; kept in `farder.buddy.closed`. The `#` button adds the servers' channels (`farder.buddy.servers`).
 - **Everybody you share a server with is a buddy**, also without a conversation: such a row has `fresh: true` and `channel_id: 0`, and

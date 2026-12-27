@@ -100,6 +100,8 @@ pub struct ServerState {
     pub upload_limiter: RateLimiter,    // 10/min per user
     pub reaction_limiter: RateLimiter,  // 60/min per user
     pub presences: StdRwLock<HashMap<[u8; 32], Presence>>,
+    /// "away" or "busy", for as long as they are connected. In memory only, like `presences`.
+    pub availabilities: StdRwLock<HashMap<[u8; 32], String>>,
     pub presence_limiter: RateLimiter,  // 2/sec per user
     pub command_limiter: RateLimiter,   // 5/10s per user
     pub widget_limiter: RateLimiter,    // 10/10s per user (widget interactions: vote/enter/leave)
@@ -190,6 +192,7 @@ impl ServerState {
             upload_limiter: RateLimiter::new(10, 60),
             reaction_limiter: RateLimiter::new(60, 60),
             presences: StdRwLock::new(HashMap::new()),
+            availabilities: StdRwLock::new(HashMap::new()),
             presence_limiter: RateLimiter::new(2, 1),
             command_limiter: RateLimiter::new(5, 10),
             widget_limiter: RateLimiter::new(10, 10),

@@ -191,7 +191,7 @@ fn a_session_member_is_marked_can_post_in_the_session_channel_and_is_refused_eve
         ("kick", g(ServerRequest::KickMember { member_key: other.clone() })),
         ("fetch the whole log", g(ServerRequest::FetchLog { after: 0, limit: 10 })),
         ("fetch a url", g(ServerRequest::FetchUrl { url: "http://example.invalid/".into(), channel_id: s.channel_id })),
-        ("update presence", g(ServerRequest::UpdatePresence { presence: None })),
+        ("update presence", g(ServerRequest::UpdatePresence { presence: None, availability: None })),
     ] {
         assert!(is_err(&r), "{name} must be refused for a session member, got {r:?}");
     }

@@ -359,6 +359,8 @@ async function dropped() {
     await general(c, first);
     await seesText(c, "hello from A " + stamp);
   }
+  await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" }));
+  await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 15000 });
   let connects = 0;
   B.page.on("request", (r) => { if (/\/connect_server$/.test(r.url())) connects++; });
   await check("B is away for 45 s; A writes; on waking B reconnects by itself and shows it without a click", async () => {
@@ -374,6 +376,12 @@ async function dropped() {
     if (connects === 0) throw new Error("B was never disconnected, so this proves nothing");
     return `shown ${Math.round((Date.now() - woke) / 1000)} s after waking, ${connects} reconnect(s)`;
   });
+  await check("B was busy before it lost the connection, and A sees that again after it", async () => {
+    await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 30000 });
+    await wait(3000); // and it stays: the member list A asks for again must not wipe it
+    if (!(await A.page.locator(".member-item .online-dot.is-busy").count())) throw new Error("it went away again");
+  });
+  await sayOnline(B);
   await check("live messages work again both ways, and nothing is shown twice", async () => {
     await sendText(A, "awake now " + run);
     await seesText(B, "awake now " + run);
@@ -569,12 +577,12 @@ async function accounts() {
   });
   await check("the menu on your own name: profile and status, switch accounts, log out", async () => {
     await menu("Switch accounts");
-    for (const i of ["Profile and status", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
+    for (const i of ["Your profile", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
     const box = await A.page.locator(".account-menu").boundingBox(), h = await A.page.evaluate(() => window.innerHeight);
     if (box.y < 0 || box.y + box.height > h) throw new Error("the menu runs off the window");
     await shot(A.page, "A-account-menu");
     await A.page.keyboard.press("Escape");
-    await menu("Profile and status");
+    await menu("Your profile");
     await A.page.locator(".profile-card").first().waitFor();
     await A.page.keyboard.press("Escape"); await A.page.mouse.click(600, 20);
   });
@@ -1037,7 +1045,7 @@ async function webChat() {
       // Both windows are Discord pages, and both raise the same notification.
       await Promise.all([say(web, "ann", "only once"), say(ann, "ann", "only once")]);
       await cards("only once").first().waitFor({ timeout: 10000 }); await new Promise((r) => setTimeout(r, 1500));
-      const n = await cards("only once").count(); if (n !== 1) throw new Error(n + " pop-ups for one message");
+      const n = await cards("only once").count(); if (n !== 1 || await cards("only once").locator(".notify-popup-count").count()) throw new Error(n + " pop-ups for one message, or counted twice");
       menu("(3) Discord | @ann", "close");
       await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
     });
@@ -1095,7 +1103,9 @@ async function webChat() {
       });
       await row("bape (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 });
       await row("eve (the, best) (Discord)").locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 5000 });
-      await cards("bape (Discord)").waitFor({ timeout: 10000 }); await cards("eve (the, best) (Discord)").waitFor({ timeout: 5000 });
+      const seen = () => pop.locator(".notify-popup-card").allInnerTexts().then((t) => JSON.stringify(t));
+      const first = await seen(); await cards("bape (Discord)").waitFor({ timeout: 10000 });
+      await cards("eve (the, best) (Discord)").waitFor({ timeout: 5000 }).catch(async (e) => { throw new Error(`only ${first}, then ${await seen()}`); });
       await shot(list, "A-discord-dnd"); await shot(pop, "A-discord-dnd-popup");
       // The next one from bape: with a notification this time. One card, not two.
       await web.evaluate(() => { document.querySelector("#rail .hiddenVisually_x").textContent = "2 mentions, bape"; new Notification("bape", { body: "with words", silent: true }); });
@@ -1437,6 +1447,13 @@ async function messenger() {
     for (const c of [A, B]) heard.push(Math.max(0, ...((await call(c.page, "voice_get_state")).peers || []).map((p) => p.frames_heard || 0)));
     await shot(chat, "A-call");
     if (heard.some((n) => n < 50)) throw new Error("frames heard: " + heard);
+    // The mute key: the button in the bar follows the microphone.
+    try {
+      await call(B.page, "set_voice_key", { which: "mute", key: "F9" }); await holdKeys("b", "F9");
+      await B.page.locator('.call-bar button[aria-label="Unmute"]').waitFor({ timeout: 5000 });
+      await holdKeys("b", ""); await new Promise((r) => setTimeout(r, 300)); await holdKeys("b", "F9");
+      await B.page.locator('.call-bar button[aria-label="Mute"]').waitFor({ timeout: 5000 });
+    } finally { await holdKeys("b", ""); await call(B.page, "set_voice_key", { which: "mute", key: null }); }
     await B.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click();
     await list.locator(".call-bar.over", { hasText: "ended" }).waitFor();
     for (const c of [A, B]) if ((await call(c.page, "voice_get_state")).channel_id) throw new Error(c.who + "'s microphone is still open");
@@ -1750,6 +1767,8 @@ async function unread() {
   await B.browser.close().catch(() => {});
 }
 
+const sayOnline = (c) => c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "online" })).catch((e) => console.log("could not go back to online:", e.message));
+
 // The notification pop-up (a separate window): a message arrives while B is not
 // looking at that channel; the pop-up must show it, and a reply typed in the pop-up
 // must reach A. Run after `core`.
@@ -1793,6 +1812,84 @@ async function popup() {
       await B.page.evaluate(() => { delete document.hasFocus; });
     }
   });
+  const inB = (cmd, args) => B.page.evaluate(([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args), [cmd, args]);
+  const unfocused = async (job) => { await B.page.evaluate(() => { document.hasFocus = () => false; }); try { return await job(); } finally { await B.page.evaluate(() => { delete document.hasFocus; }); } };
+  await check("three messages in a row from one conversation are one pop-up with a count", () => unfocused(async () => {
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    for (let i = 1; i <= 3; i++) await sendText(A, `row ${i} ${stamp}`);
+    await pop.locator(".notify-popup-card", { hasText: "row 3 " + stamp }).waitFor({ timeout: 20000 });
+    const n = await pop.locator(".notify-popup-card").count(), c = await pop.locator(".notify-popup-count").textContent();
+    await shot(pop, "B-popup-count");
+    if (n !== 1 || c !== "3") throw new Error(`${n} pop-ups, count ${c}`);
+  }));
+  await check("a mouse that lies where a pop-up appears does not keep it there; one that moves over it does", () => unfocused(async () => {
+    const card = (t) => pop.locator(".notify-popup-card", { hasText: `${t} ${stamp}` });
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    await sendText(A, "under it " + stamp); await card("under it").waitFor({ timeout: 20000 });
+    await pop.mouse.move(60, 40); await pop.mouse.move(64, 44); await new Promise((r) => setTimeout(r, 9000));
+    if (!(await card("under it").count())) throw new Error("it went away while it was read");
+    await card("under it").getByRole("button", { name: /close|dismiss|×/i }).click(); // the mouse stays there
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click(); await new Promise((r) => setTimeout(r, 21000)); // closed by hand: quiet for 20 seconds
+    await sendText(A, "lying there " + stamp); await card("lying there").waitFor({ timeout: 20000 });
+    await card("lying there").waitFor({ state: "detached", timeout: 12000 });
+  }));
+  await check("pop-ups move to the spot that was picked, and to where the sample was put", () => unfocused(async () => {
+    const where = () => pop.evaluate(() => [window.screenX, window.screenY]);
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    const [x0, y0] = await where();
+    await inB("set_popup_place", { spot: "bottom-right" });
+    try {
+      await new Promise((r) => setTimeout(r, 1000));
+      await sendText(A, "bottom right " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "bottom right " + stamp }).waitFor({ timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 500));
+      const [x1, y1] = await where();
+      if (x1 <= x0 || y1 <= y0) throw new Error(`stayed at ${x1},${y1} (was ${x0},${y0})`);
+      await inB("notify_place_start");
+      await pop.locator(".notify-popup-sample").waitFor({ timeout: 10000 });
+      await new Promise((r) => setTimeout(r, 500));
+      await shot(pop, "B-popup-sample");
+      // Moved as a drag would, but without the mouse.
+      const { execFileSync } = await import("node:child_process"), pathMod = await import("node:path");
+      const put = JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", pathMod.join(import.meta.dirname, "move-popup.ps1"),
+        "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`], { encoding: "utf8" }));
+      const place = () => pop.evaluate(() => [window.screenX, window.screenY]);
+      await new Promise((r) => setTimeout(r, 1500));
+      const moved = await place(); if (moved[0] === x1 && moved[1] === y1) throw new Error("the sample did not move: " + JSON.stringify(put));
+      await pop.getByRole("button", { name: "Put them here" }).click();
+      await pop.locator(".notify-popup-sample").waitFor({ state: "detached", timeout: 10000 });
+      const now = await inB("get_popup_place"); if (now !== "dragged") throw new Error("kept as " + now);
+      await sendText(A, "dropped here " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "dropped here " + stamp }).waitFor({ timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 500));
+      const kept = await place(); if (Math.abs(kept[0] - moved[0]) > 2 || Math.abs(kept[1] - moved[1]) > 2) throw new Error(`put at ${moved}, came back at ${kept}`);
+      return `dropped at ${moved}; from ${x0},${y0} to ${x1},${y1}`;
+    } finally { await inB("set_popup_place", { spot: "top-middle" }); }
+  }));
+  const dots = (c, kind) => c.page.locator(`.member-item .online-dot${kind}`);
+  const say = async (c, name) => { await c.page.locator(".user-footer-me").click(); await c.page.getByRole("menuitemradio", { name }).click(); };
+  await check("B says Busy: A sees it in the member list, and a message no longer pops up at B", async () => {
+    await say(B, "Busy");
+    await dots(A, ".is-busy").waitFor({ timeout: 15000 });
+    await shot(A.page, "A-sees-busy");
+    await B.page.evaluate(() => { document.hasFocus = () => false; });
+    await sendText(A, "busy ping " + stamp);
+    await seesText(B, "busy ping " + stamp, 30000);
+    await B.page.waitForTimeout(3000);
+    const n = await pop.locator(".notify-popup-card", { hasText: "busy ping " + stamp }).count(); if (n) throw new Error("it popped up");
+  });
+  await check("B says Away, then Online: A sees both, and messages pop up again", async () => {
+    try {
+      await say(B, "Away");
+      await dots(A, ".is-away").waitFor({ timeout: 15000 });
+      await say(B, "Online");
+      await dots(A, ".is-away").waitFor({ state: "detached", timeout: 15000 });
+      if (await dots(A, ".is-busy").count()) throw new Error("still busy");
+      await sendText(A, "online again " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "online again " + stamp }).first().waitFor({ timeout: 30000 });
+    } finally { await B.page.evaluate(() => { delete document.hasFocus; }); }
+  });
+  await sayOnline(B); // also when a check above failed: a busy B would stay silent in everything that follows
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }
@@ -2217,6 +2314,12 @@ async function powers() {
 // it, each sees the other in the roster, and leaving removes them. This does NOT open
 // a microphone or speakers (that would capture the room on the machine running the
 // test): the audio path itself is not covered here. Run after `core`.
+/** Voice keys: names the keys that are "down" for one of the two apps. Windows refuses a write during a read: try again. */
+async function holdKeys(who, keys) {
+  const file = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\${who}\\held-keys.txt`;
+  for (let t = 1; ; t++) { try { return fs.writeFileSync(file, keys); } catch (e) { if (t >= 40) throw e; await new Promise((r) => setTimeout(r, 25)); } }
+}
+
 async function voice() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A");
@@ -2229,11 +2332,15 @@ async function voice() {
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const sid = (page) => page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm).id, "SelfTest " + stamp);
   const aSid = await sid(A.page), bSid = await sid(B.page);
-  const vname = "Voice" + stamp;
+  const vname = "Voice" + stamp + Date.now().toString(36).slice(-4);
   let chA, chB;
   await check("A creates a voice channel; it appears for B", async () => {
     await call(A.page, "create_channel", { serverId: aSid, name: vname, channelType: "Voice", categoryId: null });
-    await B.page.locator(".channel-item", { hasText: vname }).first().waitFor({ timeout: 30000 });
+    await B.page.locator(".channel-item", { hasText: vname }).first().waitFor({ timeout: 30000 }).catch(async (e) => {
+      await shot(B.page, "B-no-voice-channel");
+      const names = async (page, sv) => (await call(page, "get_server_info_v2", { serverId: sv })).channels.map((c) => (c.base ?? c).name).join();
+      throw new Error(`B shows ${JSON.stringify(await B.page.locator(".channel-item").allInnerTexts())}; B's server says ${await names(B.page, bSid).catch(String)}; A's says ${await names(A.page, aSid)}; ${String(e).split("\n")[0]}`);
+    });
     const find = (page, s) => page.evaluate(async ([sv, nm]) => { const i = await window.__TAURI_INTERNALS__.invoke("get_server_info_v2", { serverId: sv }); return i.channels.find((c) => (c.base ?? c).name === nm)?.base?.id ?? i.channels.find((c) => (c.base ?? c).name === nm)?.id; }, [s, vname]);
     chA = await find(A.page, aSid); chB = await find(B.page, bSid);
     if (!chA || chA !== chB) throw new Error("channel ids differ: " + chA + " vs " + chB);
@@ -2259,10 +2366,61 @@ async function voice() {
       heard[name] = (st.peers || []).map((p) => p.frames_heard || 0);
       if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${name} heard nothing: ${JSON.stringify(st.peers).slice(0, 200)}`);
     }
-    await call(A.page, "voice_leave", {}).catch(() => {});
-    await call(B.page, "voice_leave", {}).catch(() => {});
     return `frames heard: A ${heard.A}, B ${heard.B}`;
   });
+  // No real key is pressed or read: a file names the ones that are "down" (voice/keys.rs).
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms)), press = (keys) => holdKeys("b", keys);
+  const fromB = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+  const during = async (ms) => { const n = await fromB(); await wait(ms); return (await fromB()) - n; };
+  try {
+    await check("push-to-talk, switched on during the call: A hears B only while the key is held", async () => {
+      await press("");
+      await call(B.page, "set_voice_key", { which: "talk", key: "F8" }); await call(B.page, "set_voice_mode", { mode: "PushToTalk" });
+      await wait(1500);
+      const before = await during(2000);
+      await press("F8"); await wait(500);
+      const held = await during(2000);
+      await press(""); await wait(1200);
+      const after = await during(2000);
+      if (before !== 0 || after !== 0 || held < 50) throw new Error(`heard ${before} before, ${held} held, ${after} after`);
+      return `frames in 2 seconds: ${before} before, ${held} held, ${after} after`;
+    });
+    await check("a letter as the talk key does nothing while B types in Farder, and works again after", async () => {
+      await call(B.page, "set_voice_key", { which: "talk", key: "KeyV" });
+      await B.page.locator(".message-input").first().click(); await wait(500);
+      await press("KeyV"); await wait(800);
+      const typing = await during(1500);
+      await B.page.evaluate(() => document.activeElement.blur()); await wait(800);
+      const not = await during(1500);
+      await press("");
+      if (typing !== 0 || not < 30) throw new Error(`heard ${typing} while typing, ${not} after`);
+    });
+    await check("a mute key is chosen in the settings, works once per press, and a key in use is refused", async () => {
+      await B.page.getByRole("button", { name: "Your settings" }).click();
+      await B.page.locator(".settings-nav-item", { hasText: "Voice" }).first().click({ timeout: 5000 });
+      await B.page.getByRole("button", { name: "Change the key: Mute or unmute me" }).click();
+      await B.page.keyboard.press("F9");
+      await B.page.locator(".settings-keybind", { hasText: "Mute or unmute me" }).locator("kbd", { hasText: "F9" }).waitFor({ timeout: 5000 });
+      await shot(B.page, "B-voice-keys");
+      await B.page.getByRole("button", { name: /Change the key: Stop or start/ }).click(); await B.page.keyboard.press("F9");
+      await B.page.getByText("already used for muting").waitFor({ timeout: 5000 });
+      const muted = async () => (await call(B.page, "voice_get_state", {})).muted;
+      for (const want of [true, false]) {
+        await press("F9"); await wait(800); if (await muted() !== want) throw new Error("muted should be " + want);
+        await press(""); await wait(300);
+      }
+      await call(B.page, "set_voice_mode", { mode: "OpenMic" });
+      await wait(800); if (await during(1500) < 30) throw new Error("Open Mic is silent again");
+    });
+  } finally {
+    // Whatever happened: the scenarios after this one need a microphone that is simply on.
+    await press("");
+    await call(B.page, "set_voice_mode", { mode: "OpenMic" }).catch(() => {});
+    for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
+    await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
+  }
+  await call(A.page, "voice_leave", {}).catch(() => {});
+  await call(B.page, "voice_leave", {}).catch(() => {});
   await check("B leaves: A's roster drops to one", async () => {
     await call(B.page, "leave_voice", { serverId: bSid, channelId: chB });
     await new Promise((r) => setTimeout(r, 2500));
