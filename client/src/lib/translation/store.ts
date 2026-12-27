@@ -3,6 +3,7 @@
 import { detect } from "./detect";
 import { ensureModel, translate } from "./engine";
 import { getTranslationSettings } from "./api";
+import { clearNames } from "./nameStore";
 import type { TranslationStatus } from "./types";
 
 type Listener = (state: Map<string, TranslationStatus>) => void;
@@ -45,6 +46,7 @@ export function dismiss(messageId: string): void {
  *  retractable. */
 export function clearAll(): void {
   state.clear();
+  clearNames();
   emit();
 }
 

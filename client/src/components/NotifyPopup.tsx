@@ -79,22 +79,9 @@ export default function NotifyPopup() {
     if (rearm) arm(id);
   }
 
-  // A fresh theme fetch per push keeps the pop-up in step with a theme change made while the app is running.
-  async function dress() {
-    try {
-      const { id: themeId, css } = await api.getActiveTheme();
-      const style = document.getElementById("active-theme");
-      if (style && document.documentElement.dataset.theme !== themeId) {
-        style.textContent = css;
-        document.documentElement.dataset.theme = themeId;
-      }
-    } catch { /* keep the current look */ }
-  }
-
   useEffect(() => {
     const offs = [
       listen<{ title: string; body: string; media_url?: string | null; reply?: ReplyTarget | null; web?: Card["web"]; small?: boolean; most?: number }>("notify:push", async (e) => {
-        await dress();
         const p = e.payload;
         const most = p.media_url ? Math.min(p.most ?? 2, MOST_WITH_MEDIA) : p.most ?? 2;
         const card = stack.current.push({ title: p.title, body: p.body, mediaUrl: p.media_url ?? null, reply: p.reply ?? null, web: p.web ?? null, small: !!p.small }, Date.now(), most, replyingRef.current ?? hovered.current);
@@ -103,7 +90,6 @@ export default function NotifyPopup() {
         if (card) arm(card.id);
       }),
       listen("notify:place", async () => {
-        await dress();
         await api.notifyPlace(true, false).catch((e) => console.warn("[notify] place:", e));
         setPlacing(true);
       }),

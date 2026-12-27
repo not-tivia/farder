@@ -134,11 +134,19 @@ pub fn open_app(app: &AppHandle) {
     crate::window_behavior::show_main(app);
 }
 
-/// The main window's page says it is unlocked. In messenger mode the buddy list takes over from it.
+/// The main window's page says it is unlocked. In messenger mode the buddy list takes over from it, otherwise it opens beside
+/// it when the person wants that. Not before the PIN: after switching accounts it looked like the other account's list had stayed.
 #[tauri::command]
 pub async fn messenger_ready(app: AppHandle) -> Result<bool, String> {
-    UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
-    if !load().messenger {
+    let first = !UNLOCKED.swap(true, std::sync::atomic::Ordering::AcqRel);
+    let settings = load();
+    if !settings.messenger {
+        if first && settings.open_at_start {
+            if let Err(e) = open_buddy_window(&app) { eprintln!("[buddy] could not open the buddy list: {e}"); }
+            // The person goes on in the main window.
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            if let Some(w) = app.get_webview_window("main").filter(|w| w.is_visible().unwrap_or(false)) { let _ = crate::test_window::focus(&w); }
+        }
         return Ok(false);
     }
     // First the list, then the main window goes: there is never nothing on screen.

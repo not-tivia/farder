@@ -1,3 +1,4 @@
+import { useServerText } from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
 import { editingIcons } from "../lib/iconPictures";
@@ -631,7 +632,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     }
   }
 
-  const channelName = activeServer?.channels.find((c) => c.id === channelId)?.name;
+  const channelName = useServerText(serverId, activeServer?.channels.find((c) => c.id === channelId)?.name ?? "").text;
 
   return (
     <div className="message-input-area">

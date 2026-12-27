@@ -35,7 +35,7 @@ static WEBVIEW_WAS: OnceLock<Option<std::ffi::OsString>> = OnceLock::new();
 const COMPUTER_SETTINGS: &[&str] = &[
     "update_mode", "close_to_tray", "start_minimized", "tray_hint_shown", "notification_popup_style", "theme",
     "audio_master_volume", "audio_max_db", "input_device", "output_device", "translation_enabled",
-    "translation_default_target", "translation_seen_first_run",
+    "translation_default_target", "translation_seen_first_run", "translation_names",
 ];
 
 /// The folder of an account inside `base`. `None` for a name this app did not make (it becomes a path).

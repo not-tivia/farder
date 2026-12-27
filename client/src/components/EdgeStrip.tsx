@@ -51,16 +51,7 @@ export default function EdgeStrip() {
     let unlisten: (() => void) | null = null;
     let unlistenSettings: (() => void) | null = null;
     let cancelled = false;
-    listen<StripState>(STRIP_STATE_EVENT, async (e) => {
-      try {
-        // A theme change made while the app runs should show here too.
-        const { id: themeId, css } = await api.getActiveTheme();
-        const style = document.getElementById("active-theme");
-        if (style && document.documentElement.dataset.theme !== themeId) {
-          style.textContent = css;
-          document.documentElement.dataset.theme = themeId;
-        }
-      } catch { /* keep the current look */ }
+    listen<StripState>(STRIP_STATE_EVENT, (e) => {
       const next = e.payload ?? EMPTY;
       setState(next);
       if (next.chips.length === 0) { setShown(null); setReplying(false); }

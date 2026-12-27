@@ -11,6 +11,7 @@ import ChatWindow from "./components/ChatWindow";
 import { getActiveTheme } from "./lib/tauri-bridge";
 import { bookMigrateLegacyFavorites } from "./lib/book/client";
 import { initAudioLimits } from "./lib/audioLimiter";
+import { followTheme } from "./lib/followTheme";
 import { watchTyping } from "./lib/typing";
 
 /** The buddy list and chat windows: say so on screen if anything goes wrong, instead of staying blank. */
@@ -59,6 +60,8 @@ async function bootstrap() {
   } catch (e) {
     console.error("[bootstrap] failed to load theme:", e);
   }
+
+  if (["notify", "strip", "buddy", "chat"].some((w) => new URLSearchParams(window.location.search).get(w) === "1")) followTheme();
 
   // Search-highlight flash animation. Lives outside theme CSS because it's
   // theme-independent — themes may override `.search-highlight` to change the

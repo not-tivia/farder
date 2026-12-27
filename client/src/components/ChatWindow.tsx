@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import * as api from "../lib/tauri-bridge";
 import { useReplySender } from "../hooks/useReplySender";
 import { MAX_REPLY_CHARS } from "../lib/quickReply";
 import { shortClock } from "../lib/density";
@@ -58,15 +57,7 @@ export default function ChatWindow() {
     const win = getCurrentWebviewWindow();
     let unlisten: (() => void) | null = null;
     let cancelled = false;
-    win.listen<ChatState | null>(CHAT_STATE_EVENT, async (e) => {
-      try {
-        const { id: themeId, css } = await api.getActiveTheme();
-        const style = document.getElementById("active-theme");
-        if (style && document.documentElement.dataset.theme !== themeId) {
-          style.textContent = css;
-          document.documentElement.dataset.theme = themeId;
-        }
-      } catch { /* keep the current look */ }
+    win.listen<ChatState | null>(CHAT_STATE_EVENT, (e) => {
       setChat(e.payload ?? null);
     }).then((u) => { if (cancelled) u(); else unlisten = u; });
     // Ask for the conversation, and keep asking until it arrives.

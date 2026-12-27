@@ -255,8 +255,15 @@ pub fn get_active_theme() -> Result<ActiveTheme, String> {
 }
 
 #[tauri::command]
-pub fn set_active_theme(id: String) -> Result<(), String> {
-    crate::commands::settings_set("theme", serde_json::Value::String(id))
+pub fn set_active_theme(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    crate::commands::settings_set("theme", serde_json::Value::String(id))?;
+    tell_windows(&app);
+    Ok(())
+}
+
+/// The buddy list, chat windows, pop-ups and edge strip wear the same skin (client/src/lib/followTheme.ts).
+fn tell_windows(app: &tauri::AppHandle) {
+    let _ = tauri::Emitter::emit(app, "theme:changed", ());
 }
 
 #[tauri::command]
@@ -297,7 +304,13 @@ pub fn fork_theme(base_id: String, new_id: String, name: String) -> Result<Strin
 const MAX_ASSET_BYTES: u64 = 25 * 1024 * 1024; // 25 MB hard cap
 
 #[tauri::command]
-pub fn save_user_theme(id: String, css: String) -> Result<(), String> {
+pub fn save_user_theme(app: tauri::AppHandle, id: String, css: String) -> Result<(), String> {
+    write_user_theme(id, css)?;
+    tell_windows(&app);
+    Ok(())
+}
+
+fn write_user_theme(id: String, css: String) -> Result<(), String> {
     let dir = user_theme_dir(&id)?;
     std::fs::write(dir.join("theme.css"), css)
         .map_err(|e| format!("write theme.css failed: {}", e))
@@ -610,7 +623,7 @@ mod tests {
         let _env = crate::test_env::lock();
         let tmp = fresh_tmp_data_dir();
         let id = fork_theme("xp-luna-blue".into(), "save-test".into(), "Save Test".into()).unwrap();
-        save_user_theme(id.clone(), "/* hello */".to_string()).unwrap();
+        write_user_theme(id.clone(), "/* hello */".to_string()).unwrap();
 
         let written = std::fs::read_to_string(tmp.join("themes").join(&id).join("theme.css")).unwrap();
         assert_eq!(written, "/* hello */");
@@ -622,7 +635,7 @@ mod tests {
     fn save_user_theme_refuses_builtin() {
         let _env = crate::test_env::lock();
         let tmp = fresh_tmp_data_dir();
-        let result = save_user_theme("xp-luna-blue".to_string(), "/* x */".to_string());
+        let result = write_user_theme("xp-luna-blue".to_string(), "/* x */".to_string());
         assert!(result.is_err());
         let _ = std::fs::remove_dir_all(&tmp);
     }
