@@ -75,6 +75,14 @@ const BUILTIN_THEMES: &[BuiltinTheme] = &[
         css: include_str!("../../src/themes/candy/theme.css"),
         meta_json: include_str!("../../src/themes/candy/theme.json"),
     },
+    BuiltinTheme {
+        css: include_str!("../../src/themes/bubblegum/theme.css"),
+        meta_json: include_str!("../../src/themes/bubblegum/theme.json"),
+    },
+    BuiltinTheme {
+        css: include_str!("../../src/themes/visor/theme.css"),
+        meta_json: include_str!("../../src/themes/visor/theme.json"),
+    },
 ];
 
 #[derive(Serialize, Deserialize, Clone)]

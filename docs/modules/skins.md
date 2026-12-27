@@ -12,7 +12,8 @@
 
 **A new element:** its rule goes in `finish.css` (or `base.css` with a name), in the variables of the skins, once. A colour written out goes in a skin and nowhere else.
 
-Variables `finish.css` adds: `--f-ink` words, `--f-dim` quiet words, `--f-head` headings, `--f-box` a box in the page, `--f-line` its line, `--f-hover`, `--f-on` words on the accent colour (dark or light by itself).
+Variables `finish.css` adds: `--f-ink` words, `--f-dim` quiet words, `--f-head` headings, `--f-box` a box in the page, `--f-line` its line, `--f-hover`, `--f-on` words on the accent colour (dark or light by itself),
+`--f-soft` how round corners are (1 as drawn, Visor 0.2; write a radius as `calc(10px * var(--f-soft, 1))`).
 
 ## People's own skins and backgrounds
 
@@ -48,5 +49,6 @@ also for people from a chat service.
 ## What each skin is
 
 Velvet: a warm light from the corner. Nocturne: neon, the chosen things glow. Dark: greys only. Candy: sprinkles. Hello Kitty: gingham. Luna: Windows XP, with its buttons.
-That lives in the skin's own `theme.css` (backgrounds of the lists, `.channel-item.active`, `.xp-button`); sizes and places are the same in all six and belong in `finish.css`.
+Bubblegum: Luna's window in hot pink. Visor: olive armour, a gold visor, nearly square corners (its own design, no names or art of a game in it).
+That lives in the skin's own `theme.css` (backgrounds of the lists, `.channel-item.active`, `.xp-button`); sizes and places are the same in all of them and belong in `finish.css`.
 Words on the accent colour take `--f-on`, never white: on the pinks white cannot be read.
