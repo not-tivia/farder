@@ -2521,7 +2521,9 @@ async function voice() {
         await press(""); await wait(300);
       }
       await call(B.page, "set_voice_mode", { mode: "OpenMic" });
-      await wait(800); if (await during(1500) < 30) throw new Error("Open Mic is silent again");
+      // Long enough for the pauses in the sentence: in 1.5 seconds there can be hardly any words.
+      await wait(800); const n = await during(3000); if (n < 50) throw new Error(`Open Mic is silent again: ${n} frames in 3 seconds`);
+      return `Open Mic again: ${n} frames in 3 seconds`;
     });
   } finally {
     // Whatever happened: the scenarios after this one need a microphone that is simply on.

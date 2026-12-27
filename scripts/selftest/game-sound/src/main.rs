@@ -64,6 +64,10 @@ fn main() -> R<()> {
         Some("game") => { println!("{}", Command::new(&me).args(["play", &a[1], "880"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn()?.id()); return Ok(()); }
         _ => {}
     }
+    // Somebody listening to something meanwhile: "all but Farder" catches that too, as it should, and then the faint tones prove nothing.
+    let rest = listen(Sound::NotFarder)?;
+    let busy = rest.iter().any(|x| *x > 0.05);
+    println!("before any tone, at the three pitches: {:.2} {:.2} {:.2}{}", rest[0], rest[1], rest[2], if busy { "  (another program is playing: \"all but Farder\" cannot be judged now)" } else { "" });
     let mut bad = 0;
     for d in screen_audio::list_output_devices()? {
         // One line and not all of it: the game inherits the pipe, which ends when the tone does.
@@ -82,8 +86,9 @@ fn main() -> R<()> {
                     // A whole output comes after its own volume and effects, so there only: is everything in it?
                     let whole = what == "the whole output";
                     let ok = got.iter().zip(want).all(|(g, w): (&f32, f32)| if whole { *g > 0.02 } else { (g - w).abs() < 0.2 });
-                    if !ok { bad += 1; }
-                    println!("{} {what}: call {:.2}, page {:.2}, game {:.2}  {}", if ok { "PASS" } else { "FAIL" }, got[0], got[1], got[2], d.name);
+                    let unsure = !ok && busy && what == "all but Farder";
+                    if !ok && !unsure { bad += 1; }
+                    println!("{} {what}: call {:.2}, page {:.2}, game {:.2}  {}", if ok { "PASS" } else if unsure { "UNSURE" } else { "FAIL" }, got[0], got[1], got[2], d.name);
                 }
                 Err(e) => { bad += 1; println!("FAIL {what}: {e}  {}", d.name); }
             }
