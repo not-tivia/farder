@@ -1,23 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
-
-const overlay: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.4)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: 2400,
-};
-
-const card: CSSProperties = {
-  background: "var(--xp-window-bg, #ECE9D8)",
-  color: "var(--xp-text-normal, #000)",
-  border: "2px solid var(--xp-blue-dark, #003C74)",
-  padding: 20,
-  width: 420,
-  fontFamily: "var(--xp-font, Tahoma, sans-serif)",
-};
+import type { ReactNode } from "react";
+import Dialog from "./Dialog";
 
 /**
  * Confirmation for an irreversible action.
@@ -51,9 +33,7 @@ export function ConfirmDialog({
   onConfirm: () => void;
 }) {
   return (
-    <div style={overlay} onClick={busy ? undefined : onCancel}>
-      <div style={card} onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ margin: "0 0 10px", fontSize: 14 }}>{title}</h3>
+    <Dialog title={title} onClose={busy ? undefined : onCancel} width={420}>
         <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 14 }}>{consequence}</div>
         {error && (
           <div style={{ fontSize: 12, marginBottom: 10, color: "var(--xp-danger, #a80000)" }}>
@@ -61,15 +41,14 @@ export function ConfirmDialog({
           </div>
         )}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
-          <button className="xp-button" onClick={onCancel} disabled={busy}>
+          <button className="xp-button quiet" onClick={onCancel} disabled={busy}>
             Cancel
           </button>
           <button className="xp-button" onClick={onConfirm} disabled={busy}>
             {busy ? "Working…" : confirmLabel}
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 

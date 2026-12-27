@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
 import type { EdgeStripSettings as Strip } from "../../lib/tauri-bridge";
 import { refreshStripCache } from "../../hooks/useServerEvents";
+import More from "./More";
 import RadioOption from "./RadioOption";
 
 const WIDTHS: { label: string; value: number }[] = [
@@ -47,11 +48,10 @@ export default function EdgeStripSettings() {
                     <input type="checkbox" checked={cur.enabled} onChange={(e) => void save({ ...cur, enabled: e.target.checked })} />
                     <span>Show the edge strip</span>
                 </label>
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>
-                    It shows who has written to you and a one-line preview with a Reply box. It stays out of the way
-                    while Farder is in front, and it never takes your keyboard until you press Reply.
-                    While it is on it replaces the pop-up at the top of the screen.
+                <div className="settings-help">
+                    Who has written to you and a one-line preview with a Reply box. It replaces the pop-up at the top of the screen.
                 </div>
+                <More>It stays out of the way while Farder is in front, and it never takes your keyboard until you press Reply.</More>
                 {popupsOff && cur.enabled && (
                     <div className="error-text" style={{ marginTop: 6 }}>
                         Pop-ups are set to "No pop-ups at all" (Notifications), so the strip stays empty. Choose another pop-up style there.

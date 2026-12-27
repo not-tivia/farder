@@ -638,7 +638,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ minWidth: 300 }}>
             <div className="modal-titlebar">
               <span>Edit Category</span>
-              <button className="modal-close" onClick={() => setEditCategory(null)}>X</button>
+              <button className="modal-close" onClick={() => setEditCategory(null)} aria-label="Close"><Icon name="leave" slot="close" /></button>
             </div>
             <div className="modal-body">
               <CategoryEditForm category={editCategory} onClose={() => setEditCategory(null)} serverId={serverId} />

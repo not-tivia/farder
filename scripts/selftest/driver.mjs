@@ -3644,7 +3644,7 @@ async function everyday() {
   const chName = `ev-${stamp}`.toLowerCase().slice(0, 20);
   await check("A (owner) makes a channel in Server Settings; it appears on B's channel list", async () => {
     await A.page.locator("button[title='Server Settings']").click();
-    await A.page.locator(".settings-tab", { hasText: /Channels/ }).first().click().catch(() => {});
+    await A.page.locator(".settings-tab", { hasText: "Channels" }).click();
     await A.page.locator('input[placeholder="Channel name"]').fill(chName);
     await A.page.locator(".organizer-create button.xp-button", { hasText: "Add" }).first().click();
     await closeDialogs(A);
@@ -4069,6 +4069,7 @@ async function e2ee() {
   }
   if (!(await check("A (owner) makes an encrypted channel in Server Settings", async () => {
     await A.page.getByTitle("Server Settings").click();
+    await A.page.locator(".settings-tab", { hasText: "Channels" }).click();
     await A.page.getByPlaceholder("Channel name").fill(chan);
     await A.page.locator("label", { hasText: "Encrypted" }).locator('input[type="checkbox"]').check();
     await A.page.getByText(/Whoever runs this server cannot read/).waitFor({ timeout: 5000 });

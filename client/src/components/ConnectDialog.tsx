@@ -292,7 +292,7 @@ export default function ConnectDialog() {
                   Choose Image...
                 </button>
                 {serverIcon && (
-                  <span style={{ fontSize: 11, color: "#666", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
+                  <span style={{ fontSize: 11, color: "var(--xp-text-muted, #666)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
                     {serverIcon.split(/[/\\]/).pop()}
                   </span>
                 )}
@@ -302,7 +302,7 @@ export default function ConnectDialog() {
             {error && <div className="error-text">{error}</div>}
 
             <div className="connect-actions">
-              <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+              <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
                 Back
               </button>
               <button
@@ -371,7 +371,7 @@ export default function ConnectDialog() {
             {error && <div className="error-text">{error}</div>}
 
             <div className="connect-actions">
-              <button className="xp-button" onClick={() => { setError(null); setStep("create-1"); }}>
+              <button className="xp-button quiet" onClick={() => { setError(null); setStep("create-1"); }}>
                 Back
               </button>
               <button className="xp-button" onClick={handleCreateServer} disabled={loading}>
@@ -406,7 +406,7 @@ export default function ConnectDialog() {
           {error && <div className="error-text">{error}</div>}
 
           <div className="connect-actions">
-            <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+            <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
               Back
             </button>
             <button className="xp-button" onClick={handleJoin} disabled={loading}>

@@ -1,29 +1,11 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
+import Dialog from "./Dialog";
 
 interface Props {
   targetName: string;
   onCancel: () => void;
   onConfirm: (untilMs: number, reason: string | null) => void;
 }
-
-const overlay: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.4)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: 2400,
-};
-
-const card: CSSProperties = {
-  background: "var(--xp-window-bg, #ECE9D8)",
-  color: "var(--xp-text-normal, #000)",
-  border: "2px solid var(--xp-blue-dark, #003C74)",
-  padding: 20,
-  width: 420,
-  fontFamily: "var(--xp-font, Tahoma, sans-serif)",
-};
 
 const PRESETS: Array<{ label: string; ms: number }> = [
   { label: "60 seconds", ms: 60 * 1000 },
@@ -54,9 +36,7 @@ export default function TimeoutDialog({ targetName, onCancel, onConfirm }: Props
   const untilDate = new Date(untilMs);
 
   return (
-    <div style={overlay} onClick={onCancel}>
-      <div style={card} onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>Timeout {targetName}?</h3>
+    <Dialog title={<>Timeout {targetName}?</>} onClose={onCancel} width={400}>
         <p style={{ fontSize: 11, color: "var(--xp-text-muted, #666)" }}>
           They won't be able to send messages, react, or join voice for the chosen duration.
         </p>
@@ -98,12 +78,11 @@ export default function TimeoutDialog({ targetName, onCancel, onConfirm }: Props
           </div>
         )}
 
-        <label style={{ fontSize: 11, display: "block", marginTop: 8 }}>
+        <label style={{ marginTop: 8 }}>
           <input
             type="checkbox"
             checked={useCustom}
             onChange={(e) => setUseCustom(e.target.checked)}
-            style={{ marginRight: 6 }}
           />
           Custom duration (max 28 days)
         </label>
@@ -127,23 +106,13 @@ export default function TimeoutDialog({ targetName, onCancel, onConfirm }: Props
         </p>
 
         <div style={{ display: "flex", justifyContent: "flex-end", gap: 6, marginTop: 12 }}>
-          <button onClick={onCancel} style={{ font: "inherit", padding: "4px 12px" }}>
+          <button className="xp-button quiet" onClick={onCancel}>
             Cancel
           </button>
-          <button
-            onClick={() => onConfirm(untilMs, reason.trim() || null)}
-            style={{
-              font: "inherit",
-              padding: "4px 12px",
-              background: "#a60",
-              color: "#fff",
-              border: "1px solid #840",
-            }}
-          >
+          <button className="xp-button" onClick={() => onConfirm(untilMs, reason.trim() || null)}>
             Time out
           </button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

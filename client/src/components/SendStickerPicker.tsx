@@ -114,7 +114,7 @@ export default function SendStickerPicker({ serverId, channelId, onClose }: Prop
         onChange={(e) => setSearch(e.target.value)}
         style={{ font: "inherit", padding: "6px 8px" }}
       />
-      {error && <div style={{ color: "#a00", fontSize: 10 }}>{error}</div>}
+      {error && <div style={{ color: "var(--f-danger, #a00)", fontSize: 10 }}>{error}</div>}
       <div style={{ overflowY: "auto", display: "flex", flexWrap: "wrap", gap: 4 }}>
         {visible.length === 0 && !error && (
           <div style={{ padding: 16, color: "var(--xp-text-muted, #666)", textAlign: "center", width: "100%" }}>

@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import * as api from "../lib/tauri-bridge";
 import { useReplySender } from "../hooks/useReplySender";
 import { MAX_REPLY_CHARS } from "../lib/quickReply";
 import { shortClock } from "../lib/density";
+import Icon from "./Icon";
+import { hueOf } from "./MemberAvatar";
 import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } from "../lib/buddy";
 
 // The view rendered inside one chat window (see src-tauri/src/buddy.rs): the recent
@@ -28,6 +30,10 @@ export default function ChatWindow() {
   const { state, error, send, reset } = useReplySender(() => { setText(""); resetRef.current(); });
   resetRef.current = reset;
   const busy = state === "sending" || state === "sent";
+
+  function sendLine() {
+    if (chat) void send({ server_id: chat.server_id, channel_id: chat.channel_id }, text.trim());
+  }
 
   function markRead() {
     const c = chatRef.current;
@@ -76,29 +82,33 @@ export default function ChatWindow() {
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}
         {chat === null && <div className="mini-chat-note">This conversation is not available any more. Open Farder and check you are still connected.</div>}
         {chat && chat.lines.length === 0 && <div className="mini-chat-note">No messages yet.</div>}
-        {chat && chat.lines.map((l) => (
-          <div key={l.id} className={`mini-chat-line${l.mine ? " mine" : ""}`}>
-            <span className="mini-chat-time">{shortClock(l.time)}</span>
-            <span className="mini-chat-author">{l.author}</span>
-            <span className="mini-chat-text">{l.text}</span>
-          </div>
-        ))}
+        {chat && chat.lines.map((l, i) => {
+          const before = chat.lines[i - 1], first = !before || before.author !== l.author || before.mine !== l.mine;
+          return (
+            <div key={l.id} className={`mini-chat-line${l.mine ? " mine" : ""}${first ? " first" : ""}`}>
+              {first && !l.mine && l.author !== chat.title && <span className="mini-chat-author" style={{ "--hue": hueOf(l.author) } as CSSProperties}>{l.author}</span>}
+              <span className="mini-chat-text">{l.text}</span>
+              <span className="mini-chat-time">{shortClock(l.time)}</span>
+            </div>
+          );
+        })}
       </div>
       <div className="mini-chat-foot">
         {chat && !chat.can_send && <div className="mini-chat-note">{chat.reason}</div>}
         {chat?.notice && <div className="mini-chat-note">{chat.notice}</div>}
+        <div className="mini-chat-box">
         <input
-          className="connect-input mini-chat-input"
+          className="mini-chat-input"
           maxLength={MAX_REPLY_CHARS}
           value={text}
           disabled={busy || !chat || !chat.can_send}
-          placeholder={chat?.can_send ? "Type a message and press Enter" : ""}
+          placeholder={chat?.can_send ? "Type a message" : ""}
           aria-label="Message"
           onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && chat) { e.preventDefault(); void send({ server_id: chat.server_id, channel_id: chat.channel_id }, text.trim()); }
-          }}
+          onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); sendLine(); } }}
         />
+        <button className="composer-btn composer-send" aria-label="Send" title="Send" disabled={busy || !chat?.can_send || !text.trim()} onClick={sendLine}><Icon name="send" /></button>
+        </div>
         {state === "sending" && <div className="mini-chat-note">Sending...</div>}
         {state === "error" && <div className="mini-chat-note mini-chat-error">{error}</div>}
       </div>

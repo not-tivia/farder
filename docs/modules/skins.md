@@ -1,6 +1,6 @@
 # Skins and icons
 
-> **File(s):** `client/src/themes/{base,finish}.css`, `client/src/themes/<id>/theme.css`, `client/src-tauri/src/themes.rs`, `client/src/components/{Icon,IconEditor,MemberAvatar,Face}.tsx`, `client/src/lib/iconPictures.ts`
+> **File(s):** `client/src/themes/{base,finish}.css`, `client/src/themes/<id>/theme.css`, `client/src-tauri/src/themes.rs`, `client/src/components/{Icon,IconEditor,MemberAvatar,Face,Dialog,ChatWindow}.tsx`, `client/src/components/settings/{More,SettingsModal}.tsx`, `client/src/lib/iconPictures.ts`
 > **Last reviewed:** 2026-12-26
 
 ## One base, small skins
@@ -33,3 +33,14 @@ Escape or "Done" ends it. Buttons do nothing else meanwhile, and `MessageInput` 
 
 `MemberAvatar` draws a profile picture, or the first letter in a colour made from the name (`hueOf`); names in the chat take the same colour. `Face` does it for a row of the buddy list,
 also for people from a chat service.
+
+## Dialogs and settings
+
+- A small dialog is `<Dialog title onClose>` (`Dialog.tsx`): title, cross, a body that scrolls when the window is low. No overlay or card styles of its own.
+- The way out (`Cancel`, `Back`, `Close`) is `className="xp-button quiet"`; the thing the dialog is for is `xp-button`.
+- Your settings, server settings and channel settings share one window: `.modal-dialog.settings-modal`, sections on the left (`.settings-nav-item`, in groups), cards on the right
+  (`.connect-section` or `SettingsSection`, heading `.connect-section-title`). A new section goes in a group in `SettingsModal.tsx` or `ServerSettingsDialog.tsx` (`TABS`).
+- A tick box in a dialog is a `<label><input type="checkbox" /> <span>words</span></label>`: `finish.css` draws it as a switch at the end of the line. Keep the words in one element.
+- Explanations: one short line in `.settings-help`; the rest in `<More>` (`settings/More.tsx`), closed at first. **What somebody must know before they switch something on (an account at risk,
+  who can read along, a download) stays outside `More`.**
+- Small chat windows (`ChatWindow.tsx`): the others left, oneself right in another tint, the name once above a run of lines.

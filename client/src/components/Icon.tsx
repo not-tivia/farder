@@ -21,6 +21,9 @@ const LINES = {
   screen: "M4 5h16v11H4zM9 20h6M12 16v4",
   window: "M4 5h16v14H4zM4 9h16",
   leave: "M6 6l12 12M18 6L6 18",
+  up: "M6 14.500l6-6 6 6",
+  down: "M6 9.500l6 6 6-6",
+  remove: "M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500",
 } as const;
 export type IconName = keyof typeof LINES;
 

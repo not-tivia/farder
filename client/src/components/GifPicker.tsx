@@ -201,7 +201,7 @@ export default function GifPicker({ serverId, channelId, onClose }: Props) {
           Content filter is set to "{settings?.content_filter}". Adult content may appear.
         </div>
       )}
-      {error && <div style={{ color: "#a00", fontSize: 10 }}>{error}</div>}
+      {error && <div style={{ color: "var(--f-danger, #a00)", fontSize: 10 }}>{error}</div>}
       <div
         onScroll={handleScroll}
         style={{ overflowY: "auto", display: "flex", flexWrap: "wrap", gap: 4 }}

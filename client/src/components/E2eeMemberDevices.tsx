@@ -1,25 +1,7 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { E2eeConfirmDialog } from "./ConfirmDialog";
-
-const overlay: CSSProperties = {
-  position: "fixed",
-  inset: 0,
-  background: "rgba(0,0,0,0.4)",
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "center",
-  zIndex: 2400,
-};
-
-const card: CSSProperties = {
-  background: "var(--xp-window-bg, #ECE9D8)",
-  color: "var(--xp-text-normal, #000)",
-  border: "2px solid var(--xp-blue-dark, #003C74)",
-  padding: 20,
-  width: 420,
-  fontFamily: "var(--xp-font, Tahoma, sans-serif)",
-};
+import Dialog from "./Dialog";
 
 /**
  * The devices of one member that can read this encrypted channel, with a revoke
@@ -80,9 +62,7 @@ export function E2eeMemberDevices({
 
   return (
     <>
-      <div style={overlay} onClick={onClose}>
-        <div style={card} onClick={(e) => e.stopPropagation()}>
-          <h3 style={{ margin: "0 0 4px", fontSize: 14 }}>{memberName}&apos;s devices</h3>
+      <Dialog title={<>{memberName}&apos;s devices</>} onClose={onClose} width={420}>
           <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 12, lineHeight: 1.5 }}>
             Devices, not accounts, hold a channel&apos;s keys. These are the ones that can read
             this channel right now.
@@ -111,10 +91,9 @@ export function E2eeMemberDevices({
           ))}
 
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
-            <button className="xp-button" onClick={onClose}>Close</button>
+            <button className="xp-button quiet" onClick={onClose}>Close</button>
           </div>
-        </div>
-      </div>
+      </Dialog>
 
       {confirming && (
         <E2eeConfirmDialog

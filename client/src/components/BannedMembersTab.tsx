@@ -58,9 +58,8 @@ export default function BannedMembersTab({ serverId }: Props) {
 
   return (
     <div style={{ padding: 12 }}>
-      <h3 style={{ marginTop: 0 }}>Banned Members</h3>
       {loading && <div>Loading…</div>}
-      {error && <div style={{ color: "#a00" }}>{error}</div>}
+      {error && <div style={{ color: "var(--f-danger, #a00)" }}>{error}</div>}
       {!loading && entries.length === 0 && (
         <div style={{ color: "var(--xp-text-muted, #666)", fontSize: 11 }}>
           No banned members.
@@ -76,7 +75,7 @@ export default function BannedMembersTab({ serverId }: Props) {
           </div>
           <button
             onClick={() => void unban(e)}
-            style={{ font: "inherit", padding: "4px 10px" }}
+            className="settings-btn"
           >
             Unban
           </button>

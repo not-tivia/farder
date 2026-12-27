@@ -4,6 +4,7 @@ import { publicKeyToString } from "../lib/types";
 import { loadHistory } from "../lib/history";
 import Message from "./Message";
 import MessageInput from "./MessageInput";
+import Icon from "./Icon";
 
 export default function DmPanel() {
   const { dispatch } = useApp();
@@ -43,7 +44,7 @@ export default function DmPanel() {
     <div className="dm-panel">
       <div className="dm-panel-header">
         <span>{dm.participant.display_name}</span>
-        <button className="modal-close" onClick={() => dispatch({ type: "CLOSE_DM_PANEL", serverId: serverId! })}>X</button>
+        <button className="modal-close" onClick={() => dispatch({ type: "CLOSE_DM_PANEL", serverId: serverId! })} aria-label="Close"><Icon name="leave" slot="close" /></button>
       </div>
       <div className="dm-panel-messages">
         {dmMessages.map((msg, i) => {

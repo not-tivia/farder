@@ -34,7 +34,7 @@ export default function UpdateSettings() {
       <h2 className="settings-panel-title">Updates</h2>
       <SettingsSection label={`You have Farder ${status.current}`}>
         {blocked
-          ? <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>{status.unavailable}</div>
+          ? <div className="settings-help">{status.unavailable}</div>
           : <button className="xp-button" disabled={!!busy} onClick={check}>{busy === "check" ? "Checking..." : "Check now"}</button>}
         {note && <div style={{ marginTop: 8 }}>{note}</div>}
         {error && <div className="error-text" style={{ marginTop: 8 }}>{error}</div>}
@@ -46,7 +46,7 @@ export default function UpdateSettings() {
           <button className="xp-button" disabled={!!busy} onClick={() => run(o.version, () => api.installUpdate(o.version))}>
             {busy === o.version ? "Updating..." : o.ready ? "Restart now" : "Update now"}
           </button>
-          <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 6 }}>
+          <div className="settings-help">
             Farder closes, updates and opens again by itself. A call you are in ends, and servers you host on this computer pause until it is back.
           </div>
         </SettingsSection>
@@ -56,7 +56,7 @@ export default function UpdateSettings() {
           <RadioOption key={m.id} selected={status.mode === m.id} label={m.label} description={m.description}
             onSelect={() => void run("mode", async () => setStatus(await api.setUpdateMode(m.id)))} />
         ))}
-        <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 6 }}>
+        <div className="settings-help">
           Farder asks farder.xyz for the newest version number. Every update is signed, and a changed or older one is refused.
         </div>
       </SettingsSection>

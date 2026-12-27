@@ -4,6 +4,7 @@ import type { ChannelInfo, RoleInfo, WebhookInfo, WebhookTokenResult } from "../
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { isE2eeChannel } from "../lib/types";
 import { E2eeConfirmDialog } from "./ConfirmDialog";
+import Icon from "./Icon";
 
 interface Props {
   channel: ChannelInfo;
@@ -152,17 +153,18 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
 
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ minWidth: 400 }}>
+      <div className="modal-dialog settings-modal small" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
-          <span>Channel Settings — #{channel.name}</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <span>#{channel.name}: settings</span>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
-        <div className="modal-body">
-          <div className="settings-tabs">
-            <button className={`settings-tab${activeTab === "general" ? " active" : ""}`} onClick={() => setActiveTab("general")}>General</button>
-            <button className={`settings-tab${activeTab === "permissions" ? " active" : ""}`} onClick={() => setActiveTab("permissions")}>Permissions</button>
-            <button className={`settings-tab${activeTab === "webhooks" ? " active" : ""}`} onClick={() => setActiveTab("webhooks")}>Webhooks</button>
-          </div>
+        <div className="settings-layout">
+          <nav className="settings-sidebar">
+            <button className={`settings-tab settings-nav-item${activeTab === "general" ? " active" : ""}`} onClick={() => setActiveTab("general")}>General</button>
+            <button className={`settings-tab settings-nav-item${activeTab === "permissions" ? " active" : ""}`} onClick={() => setActiveTab("permissions")}>Permissions</button>
+            <button className={`settings-tab settings-nav-item${activeTab === "webhooks" ? " active" : ""}`} onClick={() => setActiveTab("webhooks")}>Webhooks</button>
+          </nav>
+        <div className="modal-body settings-content server-settings">
 
           {activeTab === "general" && (
             <div className="settings-tab-content">
@@ -183,8 +185,8 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
               </div>
 
               {isE2ee && (
-                <div className="connect-section" style={{ marginTop: 16, borderTop: "1px solid var(--xp-border)", paddingTop: 12 }}>
-                  <label className="connect-label">🔒 Encryption</label>
+                <div className="connect-section">
+                  <div className="connect-section-title">Encryption</div>
                   <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8, lineHeight: 1.5 }}>
                     This channel is end-to-end encrypted: the server stores only ciphertext and
                     the host cannot read it. Keys refresh automatically as people talk — these are
@@ -206,8 +208,8 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
 
           {activeTab === "permissions" && (
             <div className="settings-tab-content">
-              <p style={{ fontSize: 11, color: "#666", marginBottom: 8 }}>
-                Set permission overrides per role. Check to allow, uncheck to deny, leave empty to inherit.
+              <p className="settings-help">
+                What each role may do in this channel. Inherit means: as set for the whole server.
               </p>
               {roles.map((role) => (
                 <RolePermissionRow
@@ -282,7 +284,7 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
                       title="Delete webhook"
                       onClick={() => void handleDeleteWebhook(wh.id)}
                     >
-                      x
+                      <Icon name="remove" />
                     </button>
                   </div>
                 </div>
@@ -313,6 +315,7 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
               </div>
             </div>
           )}
+        </div>
         </div>
       </div>
 
@@ -408,7 +411,7 @@ function RolePermissionRow({ role, channelId: _channelId, onSet }: { role: RoleI
             <option value="deny">Deny</option>
           </select>
         </label>
-        <button className="xp-button" onClick={apply} style={{ fontSize: 10, padding: "2px 6px" }}>Apply</button>
+        <button className="xp-button" onClick={apply}>Apply</button>
       </div>
     </div>
   );

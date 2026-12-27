@@ -81,15 +81,15 @@ export default function BookItemDetail({ item, onClose, onChanged }: Props) {
             </div>
           </div>
         </div>
-        {error && <div style={{ color: "#a00", marginTop: 8, fontSize: 11 }}>{error}</div>}
+        {error && <div style={{ color: "var(--f-danger, #a00)", marginTop: 8, fontSize: 11 }}>{error}</div>}
         <div style={{ display: "flex", justifyContent: "space-between", marginTop: 16 }}>
           <button
             onClick={del}
             style={{
               font: "inherit",
-              color: "#a00",
+              color: "var(--f-danger, #a00)",
               background: "transparent",
-              border: "1px solid #a00",
+              border: "1px solid var(--f-danger, #a00)",
               padding: "4px 12px",
               cursor: "pointer",
             }}

@@ -15,6 +15,7 @@ import { useActiveServerId } from "../context/ServerContext";
 import { useDataSaver } from "../context/DataSaverContext";
 import { getEmbedConsent, setEmbedConsent } from "../lib/embedPlayer";
 import { getAlwaysFloat, setAlwaysFloat } from "../lib/floatAnchor";
+import More from "./settings/More";
 import SettingsSection from "./settings/SettingsSection";
 
 export default function PrivacyDataSettings() {
@@ -157,7 +158,7 @@ export default function PrivacyDataSettings() {
           />
           Data Saver
         </label>
-        <div style={{ marginLeft: 22, opacity: ds.enabled ? 1 : 0.5 }}>
+        <div style={{ opacity: ds.enabled ? 1 : 0.5 }}>
           <label className="settings-row">
             <input
               type="checkbox"
@@ -186,7 +187,7 @@ export default function PrivacyDataSettings() {
             Freeze animated avatars
           </label>
           <label className="settings-row">
-            Auto-load media up to&nbsp;
+            <span>Auto-load media up to (MB)</span>
             <input
               type="number"
               min={0}
@@ -196,17 +197,15 @@ export default function PrivacyDataSettings() {
               onChange={(e) => updateDs({ thresholdMB: Math.max(0, parseFloat(e.target.value) || 0) })}
               style={{ width: 56 }}
             />
-            &nbsp;MB
           </label>
         </div>
-        <p className="settings-help">
+        <More>
           When on, large images show a &ldquo;Load image&rdquo; button instead of
           downloading automatically, link previews wait for a click, and animated
           avatars are shown as a still frame. Small files load normally.
-        </p>
+        </More>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Profile Effects">
         <label className="settings-row">
           <input
@@ -216,19 +215,18 @@ export default function PrivacyDataSettings() {
           />
           Show other people's profile effects
         </label>
-        <p className="settings-help">
+        <More>
           Effects are drawn by your own client from a fixed set &mdash; a profile
           carries the NAME of one, never a file &mdash; so viewing someone's
           profile downloads nothing and tells them nothing. This switch is about
           motion and battery, not privacy. Your system's
           &ldquo;reduce motion&rdquo; setting turns them off regardless.
-        </p>
+        </More>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Large Files">
         <label className="settings-row">
-          Always ask before downloading files over&nbsp;
+          <span>Always ask before downloading files over (MB)</span>
           <input
             type="number"
             min={0}
@@ -237,19 +235,17 @@ export default function PrivacyDataSettings() {
             onChange={(e) => updateDs({ askAboveMB: Math.max(0, parseFloat(e.target.value) || 0) })}
             style={{ width: 64 }}
           />
-          &nbsp;MB
         </label>
-        <p className="settings-help">
+        <More>
           This one applies whether Data Saver is on or off, and to every kind of
           file. Anything larger shows its name and size with an
           &ldquo;Accept and download&rdquo; button, and nothing crosses your
           connection until you press it &mdash; so a 2&nbsp;GB clip someone drops
           in a channel cannot start arriving because you scrolled past it. Set it
           to 0 to be asked about everything.
-        </p>
+        </More>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Embeds &amp; Players">
         <label className="settings-row">
           <input
@@ -267,18 +263,17 @@ export default function PrivacyDataSettings() {
           />
           Allow Spotify embeds (sends your IP to Spotify when you watch)
         </label>
-        <p className="settings-help">
+        <More>
           When off, the first time you click &ldquo;Watch here&rdquo; on a YouTube or
           Spotify card Farder asks before connecting. Turn on to skip that prompt for
           that provider. You can turn it back off here at any time.
-        </p>
+        </More>
         <label className="settings-row">
           <input type="checkbox" checked={alwaysFloat} onChange={(e) => chooseAlwaysFloat(e.target.checked)} />
           Always play videos in a floating player (instead of inline)
         </label>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Activity">
         <label className="settings-row">
           <input type="checkbox" checked={presenceEnabled} onChange={(e) => choosePresenceEnabled(e.target.checked)} />
@@ -294,7 +289,6 @@ export default function PrivacyDataSettings() {
         </p>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Blocked Members">
         {!activeServerId && (
           <p className="settings-help">
@@ -319,13 +313,12 @@ export default function PrivacyDataSettings() {
             </button>
           </div>
         ))}
-        <p className="settings-help">
+        <More>
           A blocked member cannot DM you and you cannot DM them. They are not told,
           and this list is only ever your own.
-        </p>
+        </More>
       </SettingsSection>
 
-      <div className="settings-divider" />
       <SettingsSection label="Delete My Data">
         {!activeServerId && (
           <p className="settings-help">

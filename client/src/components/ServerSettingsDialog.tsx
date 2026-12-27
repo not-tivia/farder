@@ -11,11 +11,19 @@ import PowersTab from "./PowersTab";
 import BackupCopyTab from "./BackupCopyTab";
 import RecoveryTab from "./RecoveryTab";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
+import Icon from "./Icon";
 
 // Module-level cache for own public key (same pattern as MemberSidebar)
 let cachedOwnPk: string | null = null;
 
 interface Props { onClose: () => void; }
+
+type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup";
+const TABS: { name: string; tabs: { id: Tab; label: string }[] }[] = [
+  { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "bots", label: "Bots" }] },
+  { name: "People", tabs: [{ id: "powers", label: "Powers" }, { id: "reports", label: "Reports" }, { id: "banned", label: "Banned Members" }, { id: "audit", label: "Audit Log" }] },
+  { name: "Safety", tabs: [{ id: "recovery", label: "Recovery" }, { id: "backup", label: "Backup copy" }] },
+];
 
 export default function ServerSettingsDialog({ onClose }: Props) {
   const activeServer = useActiveServer();
@@ -57,7 +65,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
   const [newRoleColor, setNewRoleColor] = useState("#3169C6");
   const [error, setError] = useState<string | null>(null);
   const [serverAvatarUrl, setServerAvatarUrl] = useState<string | null>(null);
-  const [activeTab, setActiveTab] = useState<"general" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup">("general");
+  const [activeTab, setActiveTab] = useState<Tab>("general");
   // -- Retire this device (sub-5b G4) -------------------------------------
   const logServerId = activeServer?.logServerId ?? null;
   const [showRetire, setShowRetire] = useState(false);
@@ -205,8 +213,8 @@ export default function ServerSettingsDialog({ onClose }: Props) {
       <div key={ch.id} className="organizer-row organizer-channel">
         <span className="organizer-name">{prefix} {ch.name}</span>
         <div className="organizer-actions">
-          <button className="organizer-btn" disabled={index === 0} onClick={() => swapChannels(siblings, index, -1)} title="Move up">^</button>
-          <button className="organizer-btn" disabled={index === siblings.length - 1} onClick={() => swapChannels(siblings, index, 1)} title="Move down">v</button>
+          <button className="organizer-btn" disabled={index === 0} onClick={() => swapChannels(siblings, index, -1)} title="Move up"><Icon name="up" /></button>
+          <button className="organizer-btn" disabled={index === siblings.length - 1} onClick={() => swapChannels(siblings, index, 1)} title="Move down"><Icon name="down" /></button>
           <select className="organizer-move" value="" onChange={(e) => {
             if (e.target.value === "__none__") moveChannelToCategory(ch.id, null);
             else if (e.target.value) moveChannelToCategory(ch.id, Number(e.target.value));
@@ -219,15 +227,20 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           </select>
           <button className="organizer-btn organizer-delete" onClick={() => {
             setPendingDelete({ kind: "channel", id: ch.id, name: ch.name });
-          }} title="Delete">x</button>
+          }} title="Delete"><Icon name="remove" /></button>
         </div>
       </div>
     );
   }
 
+  const isOwner = !!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null);
+  const shown: Partial<Record<Tab, boolean>> = {
+    banned: canBan, reports: canManageMessages, audit: canManageServer, bots: canManageServer, powers: !!logServerId && isOwner, recovery: !!logServerId,
+  };
+
   return (
     <div className="modal-overlay" onClick={onClose}>
-      <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ minWidth: 480, maxHeight: "80vh", display: "flex", flexDirection: "column" }}>
+      <div className="modal-dialog settings-modal" onClick={(e) => e.stopPropagation()}>
         {pendingDelete && (
           <ConfirmDialog
             title={
@@ -263,77 +276,26 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           />
         )}
         <div className="modal-titlebar">
-          <span>Server Settings{serverName ? ` — ${serverName}` : ""}</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <span>{serverName ? `${serverName}: settings` : "Server settings"}</span>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
-        {/* Tab bar. `settings-tab` / `.active`, NOT the class these used to
-            carry: that one has no CSS in any theme, so every tab here was
-            rendering as a bare browser button while an identical, themed tab
-            style already existed a few lines away in every theme file. */}
-        <div className="settings-tabs" style={{ padding: "0 12px", flexWrap: "wrap", whiteSpace: "nowrap" }}>
-          <button
-            className={`settings-tab${activeTab === "general" ? " active" : ""}`}
-            onClick={() => setActiveTab("general")}
-          >
-            General
-          </button>
-          {canBan && (
-            <button
-              className={`settings-tab${activeTab === "banned" ? " active" : ""}`}
-              onClick={() => setActiveTab("banned")}
-            >
-              Banned Members
-            </button>
-          )}
-          {canManageMessages && (
-            <button
-              className={`settings-tab${activeTab === "reports" ? " active" : ""}`}
-              onClick={() => setActiveTab("reports")}
-            >
-              Reports
-            </button>
-          )}
-          {canManageServer && (
-            <button
-              className={`settings-tab${activeTab === "audit" ? " active" : ""}`}
-              onClick={() => setActiveTab("audit")}
-            >
-              Audit Log
-            </button>
-          )}
-          {canManageServer && (
-            <button
-              className={`settings-tab${activeTab === "bots" ? " active" : ""}`}
-              onClick={() => setActiveTab("bots")}
-            >
-              Bots
-            </button>
-          )}
-          {logServerId && ownPk && ownPk === (activeServer?.ownerPublicKey ?? null) && (
-            <button
-              className={`settings-tab${activeTab === "powers" ? " active" : ""}`}
-              onClick={() => setActiveTab("powers")}
-            >
-              Powers
-            </button>
-          )}
-          {logServerId && (
-            <button
-              className={`settings-tab${activeTab === "recovery" ? " active" : ""}`}
-              onClick={() => setActiveTab("recovery")}
-            >
-              Recovery
-            </button>
-          )}
-          <button
-            className={`settings-tab${activeTab === "backup" ? " active" : ""}`}
-            onClick={() => setActiveTab("backup")}
-          >
-            Backup copy
-          </button>
-        </div>
+        <div className="settings-layout">
+          <nav className="settings-sidebar">
+            {TABS.map((g) => {
+              const tabs = g.tabs.filter((t) => shown[t.id] !== false);
+              return tabs.length > 0 && (
+                <div key={g.name} role="group" aria-label={g.name}>
+                  <div className="settings-nav-group-label">{g.name}</div>
+                  {tabs.map((t) => (
+                    <button key={t.id} className={`settings-tab settings-nav-item${activeTab === t.id ? " active" : ""}`} onClick={() => setActiveTab(t.id)}>{t.label}</button>
+                  ))}
+                </div>
+              );
+            })}
+          </nav>
 
-        <div className="modal-body" style={{ overflowY: "auto", flex: 1 }}>
+        <div className="modal-body settings-content server-settings">
+          <h2 className="settings-panel-title">{TABS.flatMap((g) => g.tabs).find((t) => t.id === activeTab)!.label}</h2>
           {activeTab === "banned" && serverId && (
             <BannedMembersTab serverId={serverId} />
           )}
@@ -360,13 +322,14 @@ export default function ServerSettingsDialog({ onClose }: Props) {
               ownPk={ownPk ?? null}
             />
           )}
+          {(activeTab === "general" || activeTab === "channels" || activeTab === "roles") && error && <div className="error-text" style={{ marginBottom: 8 }}>{error}</div>}
           {activeTab === "general" && <>
             {/* Encryption & devices (sub-5b G4). Per-server, because device
                 revocation is recorded in THAT server's log. */}
             {logServerId && (
-              <div className="organizer-create" style={{ marginTop: 8, marginBottom: 16, borderBottom: "1px solid var(--xp-border)", paddingBottom: 12 }}>
-                <label className="connect-label">🔒 Encryption &amp; devices</label>
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)", margin: "4px 0 8px", lineHeight: 1.5 }}>
+              <div className="connect-section">
+                <div className="connect-section-title">Encryption and devices</div>
+                <div className="settings-help">
                   Encrypted channels are read by <em>devices</em>, not accounts. If you lose a
                   machine, retire its access here — your account and your other devices are
                   unaffected.
@@ -378,12 +341,10 @@ export default function ServerSettingsDialog({ onClose }: Props) {
               </div>
             )}
 
-          {error && <div className="error-text" style={{ marginBottom: 8 }}>{error}</div>}
-
           {/* Server Icon */}
-          <div className="organizer-create" style={{ marginBottom: 12 }}>
-            <div className="connect-section-title">Server Icon</div>
-            <div style={{ display: "flex", alignItems: "center", gap: 12, marginTop: 8 }}>
+          <div className="connect-section">
+            <div className="connect-section-title">Server icon</div>
+            <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
               <div className="server-avatar-preview">
                 {serverAvatarUrl ? (
                   <img src={serverAvatarUrl} alt="Server icon" style={{ width: "100%", height: "100%", borderRadius: 6, objectFit: "cover" }} />
@@ -400,10 +361,12 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             </div>
           </div>
 
+          </>}
+          {activeTab === "channels" && <>
           <div className="organizer-section">
             {uncategorized.length > 0 && (
               <div className="organizer-group">
-                <div className="organizer-group-header">Uncategorized</div>
+                <div className="organizer-group-header">No category</div>
                 {uncategorized.map((ch, i) => renderChannelRow(ch, uncategorized, i))}
               </div>
             )}
@@ -415,11 +378,11 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                   <div className="organizer-row organizer-category-row">
                     <span className="organizer-category-name">{cat.name}</span>
                     <div className="organizer-actions">
-                      <button className="organizer-btn" disabled={catIdx === 0} onClick={() => swapCategories(catIdx, -1)} title="Move up">^</button>
-                      <button className="organizer-btn" disabled={catIdx === sortedCategories.length - 1} onClick={() => swapCategories(catIdx, 1)} title="Move down">v</button>
+                      <button className="organizer-btn" disabled={catIdx === 0} onClick={() => swapCategories(catIdx, -1)} title="Move up"><Icon name="up" /></button>
+                      <button className="organizer-btn" disabled={catIdx === sortedCategories.length - 1} onClick={() => swapCategories(catIdx, 1)} title="Move down"><Icon name="down" /></button>
                       <button className="organizer-btn organizer-delete" onClick={() => {
                         setPendingDelete({ kind: "category", id: cat.id, name: cat.name });
-                      }} title="Delete">x</button>
+                      }} title="Delete"><Icon name="remove" /></button>
                     </div>
                   </div>
                   {catChannels.map((ch, i) => renderChannelRow(ch, catChannels, i))}
@@ -431,7 +394,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             })}
           </div>
 
-          <div className="organizer-create" style={{ marginTop: 16, borderTop: "1px solid var(--xp-border)", paddingTop: 12 }}>
+          <div className="organizer-create connect-section">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "flex-end" }}>
               <div style={{ flex: "1 1 160px" }}>
                 <label className="connect-label">New Channel</label>
@@ -492,6 +455,8 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                 </>
               )}
             </div>
+          </div>
+          <div className="organizer-create connect-section">
             <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
               <div style={{ flex: 1 }}>
                 <label className="connect-label">New Category</label>
@@ -501,9 +466,9 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             </div>
           </div>
 
-          {/* Roles Section */}
-          <div className="organizer-create" style={{ marginTop: 16, borderTop: "1px solid var(--xp-border)", paddingTop: 12 }}>
-            <div className="connect-section-title" style={{ marginBottom: 8 }}>Roles</div>
+          </>}
+          {activeTab === "roles" && <>
+          <div className="organizer-create connect-section">
 
             {/* Existing roles — sorted by position descending (highest rank at top) */}
             {(() => {
@@ -543,7 +508,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                         } catch (e) { setError(String(e)); }
                       }}
                       title="Move up"
-                    >^</button>
+                    ><Icon name="up" /></button>
                     <button
                       className="organizer-btn"
                       disabled={index === sortedRoles.length - 1}
@@ -561,10 +526,10 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                         } catch (e) { setError(String(e)); }
                       }}
                       title="Move down"
-                    >v</button>
+                    ><Icon name="down" /></button>
                     <button className="organizer-btn organizer-delete" onClick={() => {
                       setPendingDelete({ kind: "role", id: r.id, name: r.name });
-                    }} title="Delete">x</button>
+                    }} title="Delete"><Icon name="remove" /></button>
                   </div>
                 </div>
               ));
@@ -584,6 +549,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             </div>
           </div>
           </>}
+        </div>
         </div>
       </div>
 

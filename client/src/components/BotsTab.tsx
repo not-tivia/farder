@@ -210,8 +210,7 @@ export default function BotsTab({ serverId }: Props) {
   }
 
   return (
-    <div className="organizer-create" style={{ marginTop: 8 }}>
-      <div className="connect-section-title" style={{ marginBottom: 8 }}>Bots</div>
+    <div>
 
       {error && <div className="error-text" style={{ marginBottom: 8 }}>{error}</div>}
 
@@ -227,7 +226,7 @@ export default function BotsTab({ serverId }: Props) {
           />
         </div>
         <button
-          className="organizer-btn"
+          className="settings-btn"
           onClick={async () => {
             try { await api.setBotPollInterval(serverId, Math.max(30, Math.floor(interval))); }
             catch (e) { console.error("[bots:set-interval]", e); }
@@ -346,8 +345,8 @@ export default function BotsTab({ serverId }: Props) {
       })}
 
       {/* Add bot */}
-      <div style={{ marginTop: 12, borderTop: "1px solid var(--xp-border)", paddingTop: 10 }}>
-        <div className="connect-section-title" style={{ marginBottom: 6, fontSize: 12 }}>Add Ticker Bot</div>
+      <div className="connect-section">
+        <div className="connect-section-title">Add Ticker Bot</div>
         <div style={{ color: "var(--xp-text-muted)", marginBottom: 8, fontSize: 12 }}>
           A new bot shows &ldquo;fetching price&#x2026;&rdquo; until its first price update (up to ~60s). For a Custom coin, use the exact CoinGecko ID (lowercase, e.g. &ldquo;solana&rdquo;) &mdash; an unknown ID will stay blank.
         </div>
@@ -405,8 +404,8 @@ export default function BotsTab({ serverId }: Props) {
       </div>
 
       {/* Add Custom Monitor */}
-      <div style={{ marginTop: 12, borderTop: "1px solid var(--xp-border)", paddingTop: 10 }}>
-        <div className="connect-section-title" style={{ marginBottom: 6, fontSize: 12 }}>Add Custom Monitor</div>
+      <div className="connect-section">
+        <div className="connect-section-title">Add Custom Monitor</div>
         <div style={{ color: "var(--xp-text-muted)", marginBottom: 8, fontSize: 12 }}>
           Polls any JSON API and broadcasts the extracted value as the bot&apos;s presence. The value path is a dot-separated key chain (e.g. <code>data.players</code>).
         </div>
@@ -459,8 +458,8 @@ export default function BotsTab({ serverId }: Props) {
         </div>
       </div>
       {/* Slash Commands */}
-      <div style={{ marginTop: 12, borderTop: "1px solid var(--xp-border)", paddingTop: 10 }}>
-        <div className="connect-section-title" style={{ marginBottom: 6, fontSize: 12 }}>Slash Commands</div>
+      <div className="connect-section">
+        <div className="connect-section-title">Slash Commands</div>
         <div style={{ color: "var(--xp-text-muted)", marginBottom: 8, fontSize: 12 }}>
           Commands are invoked with <code>/trigger</code> (or <code>/trigger arg</code>) in any channel.
         </div>

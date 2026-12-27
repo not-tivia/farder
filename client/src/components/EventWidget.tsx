@@ -251,7 +251,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
               <button className="xp-button" onClick={() => setEditOpen(true)} disabled={busy}>
                 Edit
               </button>
-              <button className="xp-button" onClick={handleCancel} disabled={busy}>
+              <button className="xp-button quiet" onClick={handleCancel} disabled={busy}>
                 Cancel
               </button>
             </>

@@ -115,7 +115,7 @@ export default function VoiceRecorder({ onRecorded, onCancel }: Props) {
         return (
             <div className="voice-recorder">
                 <span style={{ color: "var(--danger, #cc0000)", flex: 1 }}>Recording failed: {error}</span>
-                <button className="xp-button" onClick={onCancel}>Close</button>
+                <button className="xp-button quiet" onClick={onCancel}>Close</button>
             </div>
         );
     }
@@ -127,7 +127,7 @@ export default function VoiceRecorder({ onRecorded, onCancel }: Props) {
                     <span className="voice-recording-dot" />
                     <span className="voice-timer">{formatDuration(duration)}</span>
                     <button className="xp-button" onClick={handleStop}>Stop</button>
-                    <button className="xp-button" onClick={handleCancel}>Cancel</button>
+                    <button className="xp-button quiet" onClick={handleCancel}>Cancel</button>
                 </>
             ) : (
                 <>

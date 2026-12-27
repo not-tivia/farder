@@ -1,5 +1,6 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
+import Icon from "./Icon";
 
 // Duration is REQUIRED for giveaways (server syntax: /<trigger> <duration> <prize>).
 const DURATIONS: { value: string; label: string }[] = [
@@ -81,7 +82,7 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>Start Giveaway</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           <div className="connect-section">
@@ -137,7 +138,7 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
             <button className="xp-button" onClick={handleCreate} disabled={submitting}>
               {submitting ? "Starting…" : "Create"}
             </button>
-            <button className="xp-button" onClick={onClose} disabled={submitting}>Cancel</button>
+            <button className="xp-button quiet" onClick={onClose} disabled={submitting}>Cancel</button>
           </div>
         </div>
       </div>

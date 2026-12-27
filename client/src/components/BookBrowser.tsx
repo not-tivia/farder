@@ -150,7 +150,7 @@ export default function BookBrowser({ onClose }: Props) {
 
         {/* Body */}
         <div style={{ padding: 12, overflowY: "auto", flex: 1 }}>
-          {error && <div style={{ color: "#a00", marginBottom: 8 }}>{error}</div>}
+          {error && <div style={{ color: "var(--f-danger, #a00)", marginBottom: 8 }}>{error}</div>}
           {visible.length === 0 && !error && (
             <div style={{ textAlign: "center", padding: 32, color: "var(--xp-text-muted, #666)" }}>
               {items.length === 0 ? "Your book is empty. Upload an image to start." : "No items match your filter."}

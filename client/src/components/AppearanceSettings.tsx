@@ -228,6 +228,7 @@ export default function AppearanceSettings({ onClose }: { onClose: () => void })
                   style={{
                     textAlign: "left",
                     padding: 12,
+                    borderRadius: 12,
                     border: isDropTarget
                       ? "2px dashed var(--xp-blue, #0058E6)"
                       : isActive
@@ -308,8 +309,9 @@ export default function AppearanceSettings({ onClose }: { onClose: () => void })
                       <div
                         key={i}
                         style={{
-                          width: 28,
-                          height: 18,
+                          width: 22,
+                          height: 22,
+                          borderRadius: "50%",
                           background: c,
                           border: "1px solid var(--xp-border, #888)",
                         }}
@@ -341,7 +343,7 @@ export default function AppearanceSettings({ onClose }: { onClose: () => void })
                         title="Delete this theme"
                         style={{
                           fontSize: 10,
-                          color: "#a00",
+                          color: "var(--f-danger, #a00)",
                           textDecoration: "underline",
                           cursor: "pointer",
                         }}
