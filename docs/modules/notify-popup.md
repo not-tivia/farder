@@ -58,7 +58,7 @@ one. In the lower half the pile is held at its bottom edge and grows upwards. It
 - **One card per conversation**, with a count and the newest words. The conversation is title + reply target + service, so a reply can
   never go to somebody else with the same name; with contents hidden all is one card.
 - **At most `popupMost` cards** (1 to 4, default 2; 3 with a picture). The oldest makes room, but not one being read or answered.
-- **Somebody who keeps writing** is on the screen for 12 seconds at most. Then their pop-ups rest until they were silent for 20 seconds,
+- **Somebody who keeps writing** (four messages or more, and still going when the time is up) is on the screen for 12 seconds at most. Then their pop-ups rest until they were silent for 20 seconds,
   or two minutes have passed. Closing a card by hand does the same. Unread marks still count.
 - **In a game** (`popupInGame`, default `"small"`): when the window in front covers the monitor of the pop-ups and has no title bar
   (full-screen, borderless, or full-screen video), one line with only who it is from, and clicks go through it. `"nothing"`: no pop-up;
