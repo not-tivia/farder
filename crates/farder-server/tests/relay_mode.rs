@@ -575,9 +575,10 @@ async fn the_member_list_says_who_is_online() {
             Some((ep, c, streams))
         } else { None };
         let ServerResponse::Members { members } = request(&mut send, &mut recv, id, ServerRequest::GetMembers).await else { panic!("no members") };
-        let of = |pk| members.iter().find(|m| m.public_key == pk).and_then(|m| m.online);
-        assert_eq!(of(owner.public_key()), Some(true));
-        online.push(of(guest.public_key()));
+        assert_eq!(members.iter().map(|m| m.online).collect::<Vec<_>>(), [Some(true)], "the owner asks, so they are there");
+        // The guest is a member of the database only, not of the signed history, so the list leaves them out: read their entry itself.
+        let entry = farder_server::handlers::build_member_info(&state.db.lock().unwrap(), &state, &guest.public_key()).unwrap();
+        online.push(entry.online);
         if let Some((_ep, c, _s)) = guest_conn {
             c.close(0u32.into(), b"bye");
             for _ in 0..100 {
