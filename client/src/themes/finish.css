@@ -299,3 +299,31 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .compact-list .server-name .ico { width: 13px; height: 13px; vertical-align: -2px; }
 .buddy-bar-words { white-space: nowrap; }
 @media (max-width: 270px) { .buddy-bar-words { display: none; } }
+
+/* private calls: the same line in every window */
+.call-bar { flex: none; display: flex; align-items: center; gap: 8px; padding: 7px 12px; background: var(--f-box); color: var(--f-ink); border-bottom: 1px solid var(--f-line); font-size: 12px; }
+.call-bar.in { background: color-mix(in srgb, #2f9e55 24%, var(--f-box)); }
+.call-bar .ico { width: 16px; height: 16px; }
+.call-words { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.call-btn { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 10px; flex: none; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.call-btn:hover:not(:disabled) { border-color: var(--xp-blue); }
+.call-btn:disabled { opacity: 0.5; cursor: default; }
+.call-btn[aria-pressed="true"] { background: var(--xp-blue); color: var(--f-on); }
+.call-btn.yes { background: #23783f; border-color: transparent; color: #f7f7f7; }
+.call-btn.no { background: #b3363f; border-color: transparent; color: #f7f7f7; }
+.call-btn .ico { width: 14px; height: 14px; }
+
+/* the buddy list's tabs, and what can be done with somebody */
+.buddy-tabs { flex: none; display: flex; gap: 2px; padding: 2px 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.buddy-tabs button { display: inline-flex; align-items: center; gap: 5px; padding: 6px 8px; border: none; border-bottom: 2px solid transparent; background: transparent; color: inherit; opacity: 0.75; font: inherit; font-size: 12px; cursor: pointer; }
+@media (max-width: 290px) { .buddy-tabs { padding: 2px 3px 0; gap: 0; } .buddy-tabs button { padding: 6px 5px; gap: 3px; font-size: 11px; } }
+.buddy-tabs button:hover { opacity: 1; }
+.buddy-tabs button[aria-selected="true"] { opacity: 1; font-weight: 600; border-bottom-color: currentColor; }
+.buddy-picked { margin: 1px 6px; border-radius: calc(8px * var(--f-soft, 1)); background: color-mix(in srgb, currentColor 11%, transparent); }
+.buddy-picked .channel-item { margin: 0; }
+.buddy-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; padding: 3px 8px 8px 10px; }
+.buddy-sure { flex: 1 0 100%; font-size: 12px; line-height: 1.4; }
+.buddy-none { padding: 14px; font-size: 12px; line-height: 1.45; opacity: 0.85; }
+.buddy-other { display: flex; align-items: center; gap: 6px; margin: 2px 8px; padding: 6px; font-size: 13px; }
+.buddy-other-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-chat-who { flex: 1; }

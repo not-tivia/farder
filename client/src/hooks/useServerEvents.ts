@@ -165,6 +165,9 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
   });
 }
 
+/** The person turned pop-ups off: a call shows in Farder's windows, without a sound. */
+export const popupsAreOff = (): boolean => notifPrefs?.popupStyle === "off";
+
 /** True when Farder is minimised, behind another program, or on another desktop. */
 function appIsInBackground(): boolean {
   const bg = typeof document !== "undefined" && !document.hasFocus();

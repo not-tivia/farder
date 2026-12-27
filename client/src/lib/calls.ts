@@ -1,0 +1,57 @@
+// Private calls: what is going on, and the rules for it. No Tauri and no DOM in here, so it can be tested.
+// `hooks/useCalls.ts` does the work in the main window; every window draws `CallView` and asks with `CALL_DO_EVENT`.
+
+export const CALL_DO_EVENT = "call:do";
+/** Nobody picks up: give up after this. The one who is called stops a little later, in case the caller vanished. */
+export const RING_MS = 45_000;
+
+/** `out`: ringing at theirs. `in`: they call you. `on`: talking. `over`: a last word about why it ended. */
+export type CallPhase = "out" | "in" | "on" | "over";
+export interface CallView {
+  server_id: string;
+  channel_id: number;
+  name: string;
+  phase: CallPhase;
+  /** Milliseconds, when they picked up. */
+  since?: number;
+  muted?: boolean;
+  /** With `over`: what happened. */
+  words?: string;
+}
+
+export type CallAction = "call" | "answer" | "hangup" | "mute";
+/** `channel_id` 0 with a `key`: somebody without a conversation yet. */
+export interface CallRequest { action: CallAction; server_id: string; channel_id: number; key?: string; name: string }
+
+/** Requests come from other windows: check them. */
+export function parseCallRequest(v: unknown): CallRequest | null {
+  const o = v as Record<string, unknown> | null;
+  if (!o || typeof o.server_id !== "string" || !o.server_id || o.server_id.length > 1024) return null;
+  if (typeof o.channel_id !== "number" || !Number.isInteger(o.channel_id) || o.channel_id < 0) return null;
+  const action = (["call", "answer", "hangup", "mute"] as const).find((a) => a === o.action);
+  if (!action || (o.channel_id === 0 && typeof o.key !== "string")) return null;
+  return { action, server_id: o.server_id, channel_id: o.channel_id, name: typeof o.name === "string" ? o.name.slice(0, 80) : "", ...(typeof o.key === "string" ? { key: o.key } : {}) };
+}
+
+export const sameCall = (c: CallView | null | undefined, server_id: string, channel_id: number): boolean => !!c && c.server_id === server_id && c.channel_id === channel_id;
+/** Ringing or talking: nobody else gets through, and no second call is started. */
+export const isBusy = (c: CallView | null | undefined): boolean => !!c && c.phase !== "over";
+
+/** Why it ended, in the words of the one who is still there. */
+export function overWords(c: CallView): string {
+  if (c.phase === "out") return `${c.name} did not pick up.`;
+  if (c.phase === "in") return `You missed a call from ${c.name}.`;
+  return "The call has ended.";
+}
+
+export function clock(ms: number): string {
+  const s = Math.max(0, Math.floor(ms / 1000)), h = Math.floor(s / 3600), two = (n: number) => String(n).padStart(2, "0");
+  return h > 0 ? `${h}:${two(Math.floor((s % 3600) / 60))}:${two(s % 60)}` : `${Math.floor(s / 60)}:${two(s % 60)}`;
+}
+
+// The one call of this Farder.
+let now: CallView | null = null;
+const watchers = new Set<() => void>();
+export const getCall = (): CallView | null => now;
+export function setCall(c: CallView | null): void { now = c; watchers.forEach((f) => f()); }
+export function onCall(f: () => void): () => void { watchers.add(f); return () => { watchers.delete(f); }; }

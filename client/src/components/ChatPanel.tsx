@@ -1,3 +1,5 @@
+import { CALL_DO_EVENT } from "../lib/calls";
+import { emit } from "@tauri-apps/api/event";
 import Icon from "./Icon";
 import ChatNotices from "./ChatNotices";
 import SessionBanner from "./SessionBanner";
@@ -218,6 +220,9 @@ export default function ChatPanel() {
         )}
         {currentChannel?.topic && (
           <span className="channel-header-topic">{currentChannel.topic}</span>
+        )}
+        {currentChannel?.channel_type === "Dm" && (
+          <button className="search-toggle" title="Call" aria-label="Call" onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" /></button>
         )}
         {currentChannel?.channel_type === "Dm" && (
           <button className="xp-button" style={{ fontSize: 10, marginLeft: 8, padding: "2px 8px" }}

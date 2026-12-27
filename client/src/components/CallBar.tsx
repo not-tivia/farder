@@ -1,0 +1,37 @@
+import { useEffect, useState } from "react";
+import { emit } from "@tauri-apps/api/event";
+import { CALL_DO_EVENT, clock, getCall, onCall, type CallAction, type CallView } from "../lib/calls";
+import Icon from "./Icon";
+
+/** A private call, wherever it is shown: in the main window, the buddy list and the chat window of that person. */
+export default function CallBar({ call }: { call: CallView }) {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (call.phase !== "on") return;
+    const t = window.setInterval(() => tick((n) => n + 1), 1000);
+    return () => window.clearInterval(t);
+  }, [call.phase]);
+  const ask = (action: CallAction) => void emit(CALL_DO_EVENT, { action, server_id: call.server_id, channel_id: call.channel_id, name: call.name });
+  return (
+    <div className={`call-bar ${call.phase}`} role="status">
+      <Icon name="phone" slot="call-bar" />
+      <span className="call-words">
+        {call.phase === "in" && <><b>{call.name}</b> is calling</>}
+        {call.phase === "out" && <>Calling <b>{call.name}</b>...</>}
+        {call.phase === "on" && <><b>{call.name}</b> {clock(Date.now() - (call.since ?? Date.now()))}</>}
+        {call.phase === "over" && call.words}
+      </span>
+      {call.phase === "in" && <button className="call-btn yes" onClick={() => ask("answer")}>Answer</button>}
+      {call.phase === "in" && <button className="call-btn no" onClick={() => ask("hangup")}>Decline</button>}
+      {call.phase === "on" && <button className="call-btn" aria-pressed={!!call.muted} aria-label={call.muted ? "Unmute" : "Mute"} title={call.muted ? "Unmute" : "Mute"} onClick={() => ask("mute")}><Icon name={call.muted ? "mic-off" : "mic"} slot={call.muted ? "call-mic-off" : "call-mic"} /></button>}
+      {(call.phase === "on" || call.phase === "out") && <button className="call-btn no" onClick={() => ask("hangup")}>Hang up</button>}
+    </div>
+  );
+}
+
+/** The call of this Farder, for the main window. */
+export function useCall(): CallView | null {
+  const [call, set] = useState(getCall);
+  useEffect(() => onCall(() => set(getCall())), []);
+  return call;
+}

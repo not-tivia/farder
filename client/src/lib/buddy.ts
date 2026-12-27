@@ -9,6 +9,7 @@ import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, Sea
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
 import { formatPresence } from "./presence";
+import type { CallView } from "./calls";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
 export const BUDDY_READY_EVENT = "buddy:ready";
@@ -61,6 +62,34 @@ export interface BuddyState {
   entries: BuddyEntry[];
   /** Messenger mode: the list is the whole app, with you on top. */
   me?: { name: string; server_id: string; key: string | null; profile: string | null };
+  /** Messenger mode: who waits for your yes, and whom you blocked. */
+  pending?: BuddyOther[];
+  blocked?: BuddyOther[];
+  /** A private call, ringing or going on. */
+  call?: CallView;
+}
+
+/** Somebody the list shows in the tabs Pending and Blocked. */
+export interface BuddyOther { server_id: string; key: string; name: string; server_name: string }
+
+/** What the list may ask about a person (`buddy:do`). */
+export const BUDDY_DO_EVENT = "buddy:do";
+export type BuddyAction = "approve" | "deny" | "block" | "unblock";
+export function parseBuddyDo(v: unknown): { action: BuddyAction; server_id: string; key: string } | null {
+  const o = v as Record<string, unknown> | null;
+  const action = (["approve", "deny", "block", "unblock"] as const).find((a) => a === o?.action);
+  return action && typeof o?.server_id === "string" && o.server_id.length <= 1024 && typeof o.key === "string" && /^vk_[0-9a-f]{64}$/.test(o.key) ? { action, server_id: o.server_id, key: o.key } : null;
+}
+
+export const BUDDY_TABS = [["online", "Online"], ["all", "All"], ["pending", "Pending"], ["blocked", "Blocked"]] as const;
+export type BuddyTab = (typeof BUDDY_TABS)[number][0];
+/** `online`: only who is there for sure, and who wrote. Nobody knows that about the people of other apps, so they are under All. */
+export function tabGroups(groups: BuddyGroup[], tab: BuddyTab): BuddyGroup[] {
+  return tab === "online" ? groups.filter((g) => g.id === "new" || g.id === "online") : tab === "all" ? groups : [];
+}
+/** Blocked people are under Blocked and nowhere else. */
+export function withoutBlocked(entries: BuddyEntry[], blocked: BuddyOther[]): BuddyEntry[] {
+  return entries.filter((e) => !e.who || !blocked.some((b) => b.key === e.who!.key && b.server_id === e.server_id));
 }
 
 /** The buddy list asks the main window for one of its screens (`messenger:show`), or to start a conversation. */
@@ -235,6 +264,8 @@ export interface ChatState {
   notice?: string;
   /** Who it is with, when that is one Farder person. */
   who?: { key: string; profile: string | null; online?: boolean; doing?: string };
+  /** The call with them, ringing or going on. */
+  call?: CallView;
   lines: ChatLine[];
   /** Highest message id in the conversation (the window asks to mark up to it as read). */
   last_id: number;

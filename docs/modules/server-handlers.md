@@ -234,7 +234,7 @@ member panel). They do not start media streams; that is `JoinStream`.
 | `ServerRequest` variant | What it does | Permission checked | DB effect | Events broadcast (target) |
 |---|---|---|---|---|
 | `JoinChannelMedia` | Atomically leaves all other voice channels, then joins `channel_id` | `CONNECT` (channel); timeout gate; must be a `Voice` channel type | `channels::leave_all_voice`, `channels::join_voice` | `MediaLeft { channel_id }` → `All` for each prior channel; `MediaJoined` → `All` |
-| `LeaveChannelMedia` | Remove the caller from a voice channel's presence list | None | `channels::leave_voice` | `MediaLeft` → `All`; if a DM call and no participants remain, `StreamCallEnded` → `Members([other_participant])` |
+| `LeaveChannelMedia` | Remove the caller from a voice channel's presence list | None | `channels::leave_voice` | `MediaLeft` → `All`; in a DM: `MediaLeft` → its two people, and always `StreamCallEnded` → the other one (see `calls.md`) |
 | `GetMediaState` | List current voice-channel participants with joined timestamps | None | Read only | None |
 
 ### Media stream — WebRTC session layer

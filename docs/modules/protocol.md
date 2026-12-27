@@ -468,8 +468,8 @@ These events fall into two categories in `bridge.rs`: some are re-emitted to the
 | `TrackDisabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer deactivated a track. Routed to `VoiceController::on_peer_track_disabled`. |
 | `TrackActivityChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind`, `active: bool` | Voice activity detection fired for a peer's track (speaking indicator). Routed to `VoiceController::on_peer_activity`. |
 | `StreamStateChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `muted: bool`, `deafened: bool` | A peer changed their mute/deafen state. Routed to `VoiceController::on_peer_stream_state`. |
-| `StreamCallIncoming` | `channel_id: u64`, `caller: PublicKey`, `caller_name: String` | A DM voice call is incoming. Currently a no-op in `bridge.rs` (no UI wired yet). |
-| `StreamCallEnded` | `channel_id: u64` | An incoming DM call ended or was declined. Currently a no-op in `bridge.rs`. |
+| `StreamCallIncoming` | `channel_id: u64`, `caller: PublicKey`, `caller_name: String` | A DM voice call is incoming, sent to the one who is called. `server:call_incoming`; see `calls.md`. |
+| `StreamCallEnded` | `channel_id: u64` | The other one of a DM call left, gave up or declined. `server:call_ended`; see `calls.md`. |
 | `StreamKeyOffer` | `channel_id: u64`, `sender: PublicKey`, `session_id: [u8; 16]`, `kind: TrackKind`, `wrapped_key: Vec<u8>` | A peer is distributing their per-session E2EE media key, wrapped for this client. Routed to `VoiceController::on_stream_key_offer`. |
 
 ### Session events (v2-only)

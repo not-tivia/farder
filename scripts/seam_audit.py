@@ -3,8 +3,8 @@
 
 Cross-checks three surfaces that have no compile-time link:
   1. every invoke("X") in tauri-bridge.ts  <->  a registered #[tauri::command] in lib.rs (the app library; main.rs only calls it)
-  2. every listen("server:...") in useServerEvents.ts  <->  an emit("server:...") in bridge.rs
-  3. every emit("server:...") in bridge.rs  <->  a listen in useServerEvents.ts (no orphan emit)
+  2. every listen("server:...") in useServerEvents.ts or useCalls.ts  <->  an emit("server:...") in bridge.rs
+  3. every emit("server:...") in bridge.rs  <->  a listen in one of those (no orphan emit)
 Exits non-zero on any hard mismatch.
 """
 import re, sys, pathlib
@@ -13,6 +13,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 bridge_ts = (ROOT / "client/src/lib/tauri-bridge.ts").read_text()
 main_rs = (ROOT / "client/src-tauri/src/lib.rs").read_text()
 use_events = (ROOT / "client/src/hooks/useServerEvents.ts").read_text()
+use_events += (ROOT / "client/src/hooks/useCalls.ts").read_text()  # private calls listen in their own hook
 bridge_rs = (ROOT / "client/src-tauri/src/bridge.rs").read_text()
 
 # 1. invoke("...") names

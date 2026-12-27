@@ -1,0 +1,156 @@
+import { useEffect, useRef } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { useApp } from "../context/ServerContext";
+import * as api from "../lib/tauri-bridge";
+import { CALL_DO_EVENT, RING_MS, getCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
+import { memberDisplayName, publicKeyToString } from "../lib/types";
+import { getOwnPk, popupsAreOff } from "./useServerEvents";
+
+const HANG_UP = "farder:hang-up";
+/** Before joining a voice channel: a private call ends first. */
+export async function endCallFirst(): Promise<void> {
+  if (!isBusy(getCall())) return;
+  await new Promise<void>((done) => window.dispatchEvent(new CustomEvent(HANG_UP, { detail: done })));
+}
+
+/** Two soft notes. The caller hears them slower and quieter than the one who is called. */
+function ringOnce(ctx: AudioContext, loud: number) {
+  [523, 659].forEach((f, i) => {
+    const o = ctx.createOscillator(), g = ctx.createGain(), t = ctx.currentTime + i * 0.22;
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(loud, t + 0.03); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+    o.connect(g).connect(ctx.destination); o.start(t); o.stop(t + 0.55);
+  });
+}
+
+/**
+ * Private calls (docs/modules/calls.md): a direct message is also a call between its two people. Lives in the main window, once.
+ * The microphone is opened when BOTH are there, never while it rings.
+ */
+export function useCalls(): void {
+  const { state, dispatch } = useApp();
+  const stateRef = useRef(state);
+  stateRef.current = state;
+
+  // The server is gone, and the call with it.
+  const call = getCall();
+  const lost = !!call && isBusy(call) && (!state.servers[call.server_id] || !state.servers[call.server_id].connected || !!state.servers[call.server_id].connectionLost);
+
+  useEffect(() => {
+    let ring: number | undefined, giveUp: number | undefined, fade: number | undefined, ctx: AudioContext | undefined;
+    const quiet = () => { window.clearInterval(ring); window.clearTimeout(giveUp); void ctx?.close().catch(() => {}); ctx = undefined; };
+    const ringing = (every: number, loud: number) => {
+      quiet();
+      try { ctx = new AudioContext(); const c = ctx; ringOnce(c, loud); ring = window.setInterval(() => ringOnce(c, loud), every); } catch { /* no sound, then */ }
+    };
+    const over = (words: string) => {
+      const c = getCall();
+      quiet();
+      if (!c) return;
+      if (c.phase === "on") api.voiceLeave().catch(() => {});
+      setCall({ server_id: c.server_id, channel_id: c.channel_id, name: c.name, phase: "over", words });
+      window.clearTimeout(fade);
+      fade = window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000);
+    };
+    const leave = async (words?: string) => {
+      const c = getCall();
+      if (!c || !isBusy(c)) return;
+      over(words ?? "The call has ended.");
+      if (!words) setCall(null);
+      await api.leaveVoice(c.server_id, c.channel_id).catch(() => {});
+    };
+    const talk = async () => {
+      const c = getCall();
+      if (!c || c.phase === "on" || c.phase === "over") return;
+      quiet();
+      setCall({ ...c, phase: "on", since: Date.now(), muted: false });
+      try { await api.voiceJoin(c.server_id, c.channel_id); } catch (e) {
+        console.warn("[call] no sound:", e);
+        if (sameCall(getCall(), c.server_id, c.channel_id)) await leave(`The call did not work: ${e}`);
+      }
+    };
+    /** Out of any voice channel first: one microphone, one conversation. */
+    const leaveChannels = async () => {
+      for (const [sid, v] of Object.entries(stateRef.current.servers)) if (v.currentVoiceChannelId != null) {
+        await api.voiceLeave().catch(() => {});
+        await api.leaveVoice(sid, v.currentVoiceChannelId).catch(() => {});
+        dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: sid });
+      }
+    };
+    const run = async (r: CallRequest) => {
+      const c = getCall();
+      if (r.action === "call") {
+        if (isBusy(c)) return;
+        let id = r.channel_id, name = r.name;
+        const view = stateRef.current.servers[r.server_id];
+        if (!view) return;
+        try {
+          if (id === 0) {
+            const { channel } = await api.openDm(r.server_id, r.key!);
+            dispatch({ type: "SET_DMS", serverId: r.server_id, payload: await api.listDms(r.server_id) });
+            id = channel.id;
+          }
+          const dm = view.dms.find((d) => d.channel.id === id);
+          name = memberDisplayName(dm?.participant.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
+          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out" });
+          await leaveChannels();
+          await api.joinVoice(r.server_id, id);
+        } catch (e) {
+          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out" });
+          // An older server only knows voice channels.
+          over(/not a voice channel/i.test(String(e)) ? "This server is too old for calls. It needs an update." : `Could not call ${name}: ${e}`);
+          return;
+        }
+        if (!sameCall(getCall(), r.server_id, id) || getCall()?.phase !== "out") return; // hung up, or picked up, meanwhile
+        ringing(3600, 0.04);
+        giveUp = window.setTimeout(() => void leave(`${name} did not pick up.`), RING_MS);
+        return;
+      }
+      if (!c || !sameCall(c, r.server_id, r.channel_id)) return;
+      if (r.action === "hangup") { if (c.phase === "over") setCall(null); else await leave(); return; }
+      if (r.action === "answer" && c.phase === "in") {
+        try { await leaveChannels(); await api.joinVoice(c.server_id, c.channel_id); } catch (e) { over(`Could not answer: ${e}`); return; }
+        await talk();
+        return;
+      }
+      if (r.action === "mute" && c.phase === "on") {
+        await api.voiceSetMute(!c.muted).catch(() => {});
+        setCall({ ...c, muted: !c.muted });
+      }
+    };
+
+    const un: (() => void)[] = [];
+    let gone = false;
+    const keep = (p: Promise<() => void>) => p.then((u) => { if (gone) u(); else un.push(u); });
+    keep(listen(CALL_DO_EVENT, (e) => { const r = parseCallRequest(e.payload); if (r) void run(r); }));
+    keep(listen("server:call_incoming", (e) => {
+      const p = e.payload as { server_id: string; channel_id: number; caller_name: string };
+      if (isBusy(getCall())) { if (!sameCall(getCall(), p.server_id, p.channel_id)) void api.leaveVoice(p.server_id, p.channel_id).catch(() => {}); return; }
+      const name = memberDisplayName(p.caller_name);
+      setCall({ server_id: p.server_id, channel_id: p.channel_id, name, phase: "in" });
+      giveUp = undefined;
+      if (!popupsAreOff()) {
+        ringing(2600, 0.09);
+        api.showNotification(`${name} is calling`, "Click to answer in Farder.", null, null).catch(() => {});
+      }
+      giveUp = window.setTimeout(() => over(`You missed a call from ${name}.`), RING_MS + 5000);
+    }));
+    keep(listen("server:call_ended", (e) => {
+      const p = e.payload as { server_id: string; channel_id: number }, c = getCall();
+      if (!c || !isBusy(c) || !sameCall(c, p.server_id, p.channel_id)) return;
+      over(overWords(c));
+      // They hung up: this end leaves too, or the next call would not ring.
+      if (c.phase !== "in") void api.leaveVoice(p.server_id, p.channel_id).catch(() => {});
+    }));
+    keep(listen("server:voice_joined", (e) => {
+      const p = e.payload as { server_id: string; channel_id: number; public_key: string }, c = getCall();
+      if (!c || c.phase !== "out" || !sameCall(c, p.server_id, p.channel_id)) return;
+      void getOwnPk().then((own) => { if (own && p.public_key !== own) void talk(); });
+    }));
+    const hang = (e: Event) => { void leave().then(() => (e as CustomEvent<() => void>).detail()); };
+    window.addEventListener(HANG_UP, hang);
+    return () => { gone = true; un.forEach((u) => u()); window.removeEventListener(HANG_UP, hang); quiet(); window.clearTimeout(fade); };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => { if (lost && call) { api.voiceLeave().catch(() => {}); setCall({ ...call, phase: "over", words: "The connection was lost." }); window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000); } }, [lost]); // eslint-disable-line react-hooks/exhaustive-deps
+}

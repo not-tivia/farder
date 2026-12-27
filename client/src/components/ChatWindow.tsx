@@ -8,6 +8,8 @@ import { shortClock } from "../lib/density";
 import Icon from "./Icon";
 import MemberAvatar, { hueOf } from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
+import CallBar from "./CallBar";
+import { CALL_DO_EVENT } from "../lib/calls";
 import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } from "../lib/buddy";
 
 // The view rendered inside one chat window (see src-tauri/src/buddy.rs): the recent
@@ -91,7 +93,9 @@ export default function ChatWindow() {
           <span>{chat === undefined ? "..." : chat === null ? "Conversation not found" : chat.title}</span>
           {chat?.who && <PersonLine serverId={chat.server_id} who={chat.who} />}
         </span>
+        {chat?.who && !chat.call && <button className="composer-btn" aria-label="Call" title={`Call ${chat.title}`} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: chat.server_id, channel_id: chat.channel_id, name: chat.title })}><Icon name="phone" slot="call" /></button>}
       </div>
+      {chat?.call && <CallBar call={chat.call} />}
       <div className="mini-chat-log" ref={logRef}>
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}
         {chat === null && <div className="mini-chat-note">This conversation is not available any more. Open Farder and check you are still connected.</div>}
