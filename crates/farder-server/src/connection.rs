@@ -812,9 +812,18 @@ pub(crate) async fn authenticate(
 // Session cleanup (shared by direct + relay paths)
 // ---------------------------------------------------------------------------
 
+/// A connection ended: its voice route goes, unless a newer connection of the same person already put its own there.
+pub(crate) async fn forget_voice_sink(state: &Arc<ServerState>, pk_bytes: &[u8; 32], ended: &crate::state::VoiceSink) {
+    let mut routes = state.voice_connections.write().await;
+    if routes.get(pk_bytes).is_some_and(|now| now.is_same(ended)) {
+        routes.remove(pk_bytes);
+    }
+}
+
 /// Tear down per-client registry state when the primary session ends: remove the
 /// session token, evict from `state.clients` (only if still ours), drop all
-/// subscriptions, and broadcast `MemberLeft`. Does NOT touch `voice_connections`
+/// subscriptions, and broadcast `MemberLeft`. When a newer connection of the same
+/// person has taken over, only the token goes. Does NOT touch `voice_connections`
 /// (direct-mode only).
 pub(crate) async fn cleanup_session(
     state: &Arc<ServerState>,
@@ -828,12 +837,10 @@ pub(crate) async fn cleanup_session(
     // Only remove from the clients map if WE'RE still the registered sender —
     // otherwise a newer connection from the same identity has taken over and
     // we'd evict its entry, killing the live session.
-    let gone = {
+    let (gone, replaced) = {
         let mut clients = state.clients.write().await;
-        let still_ours = clients
-            .get(&pk_bytes)
-            .map(|existing| existing.same_channel(event_tx))
-            .unwrap_or(false);
+        let now = clients.get(&pk_bytes).map(|existing| existing.same_channel(event_tx));
+        let still_ours = now == Some(true);
         if still_ours {
             clients.remove(&pk_bytes);
             state.online.write().unwrap().remove(&pk_bytes);
@@ -845,15 +852,18 @@ pub(crate) async fn cleanup_session(
             // stop receiving sealed messages with nothing to retry.
             state.client_protocol.write().unwrap().remove(&pk_bytes);
         }
-        still_ours
+        (still_ours, now == Some(false))
     };
-    {
+    // They are back on a newer connection (a line that dropped is only noticed after a while, often after the
+    // reconnect). All of this belongs to that one now: taking their subscriptions away here left them
+    // connected but without a single new message, and shown as offline to everybody.
+    if !replaced {
         let mut subs = state.subscriptions.write().await;
         for (_channel_id, subscribers) in subs.iter_mut() {
             subscribers.remove(&pk_bytes);
         }
+        state.presences.write().unwrap().remove(&pk_bytes);
     }
-    { state.presences.write().unwrap().remove(&pk_bytes); }
     // Gone in the middle of a private call (or while it rang): the other one must not wait for ever.
     let mut calls = Vec::new();
     if gone {
@@ -879,6 +889,9 @@ pub(crate) async fn cleanup_session(
                 tracing::warn!(error = %e, "could not record session_ended");
             }
         }
+    }
+    if replaced {
+        return; // still here, for everybody else too
     }
     broadcast_event(
         state,
@@ -1009,7 +1022,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection)
 
     // Step 11: Cleanup on disconnect.
     // Direct-only: drop the voice connection registration.
-    state.voice_connections.write().await.remove(&pk_bytes);
+    forget_voice_sink(&state, &pk_bytes, &crate::state::VoiceSink::Direct(conn.clone())).await;
     cleanup_session(&state, &public_key, pk_bytes, &event_tx, &session_token).await;
 
     // Close for real: the server ends a connection (an ended session's member) rather than leaving it to the app.
@@ -2069,6 +2082,41 @@ mod voice_relay_tests {
         let server = server_fut.await.unwrap();
         std::mem::forget(cep);
         (client, server)
+    }
+
+    /// Found by the Windows self-test (2026-12-26): a line that dropped was noticed only after the person was back on a
+    /// new one, and clearing up after the old one left them connected without messages and without sound.
+    #[tokio::test]
+    async fn the_end_of_an_old_connection_takes_nothing_from_the_new_one() {
+        use crate::state::{ServerState, VoiceSink};
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let (pk_bytes, token) = ([0xaa; 32], [7u8; 32]);
+        let pk = farder_crypto::identity::PublicKey::from_bytes(pk_bytes);
+        let (relay, _keep) = loopback_pair().await;
+        let subscribed = || async { state.subscriptions.read().await.get(&5).is_some_and(|who| who.contains(&pk_bytes)) };
+        let line = |handle| VoiceSink::Relayed { relay: relay.clone(), handle };
+        let (old, _old_rx) = tokio::sync::mpsc::channel(8);
+        let (new, mut new_rx) = tokio::sync::mpsc::channel(8);
+        // They are back: the new connection has registered, subscribed, and has its own line for sound.
+        state.clients.write().await.insert(pk_bytes, new.clone());
+        state.online.write().unwrap().insert(pk_bytes);
+        state.subscriptions.write().await.entry(5).or_default().insert(pk_bytes);
+        state.voice_connections.write().await.insert(pk_bytes, line(2));
+
+        // Only now the server notices that the old one is dead.
+        forget_voice_sink(&state, &pk_bytes, &line(1)).await;
+        cleanup_session(&state, &pk, pk_bytes, &old, &token).await;
+        assert!(subscribed().await, "messages still arrive");
+        assert!(state.voice_connections.read().await.contains_key(&pk_bytes), "sound still arrives");
+        assert!(state.online.read().unwrap().contains(&pk_bytes));
+        assert!(new_rx.try_recv().is_err(), "nobody is told that they left");
+
+        // The new one ends: now everything goes.
+        forget_voice_sink(&state, &pk_bytes, &line(2)).await;
+        cleanup_session(&state, &pk, pk_bytes, &new, &token).await;
+        assert!(!subscribed().await);
+        assert!(!state.voice_connections.read().await.contains_key(&pk_bytes));
+        assert!(!state.online.read().unwrap().contains(&pk_bytes));
     }
 
     #[tokio::test]

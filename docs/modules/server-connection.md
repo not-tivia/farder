@@ -97,6 +97,8 @@ When the main loop exits (clean EOF or error), `handle_connection`:
 5. Writes a `session_ended` activity row (if activity logging is on).
 6. Broadcasts `ServerEvent::MemberLeft` to all remaining clients.
 
+When a newer connection of the same person has already taken over (a dropped line is often noticed only after the reconnect), steps 3, 4 and 6 are skipped: the voice route, the subscriptions and the online mark belong to the new one.
+
 ---
 
 ## Public interface
