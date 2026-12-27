@@ -9,7 +9,7 @@ import { useMemberProfile } from "../hooks/useMemberProfile";
 import ProfileEffect, { PROFILE_EFFECTS } from "./ProfileEffect";
 import { useDataSaver } from "../context/DataSaverContext";
 import { toast } from "../lib/toast";
-import { formatPresence } from "../lib/presence";
+import PresenceLine from "./PresenceLine";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 
 interface Props {
@@ -306,7 +306,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
           )}
           <div className="profile-card-id">{pkStr.slice(0, 18)}...</div>
 
-          {member.presence && <div className="profile-presence">{formatPresence(member.presence)}</div>}
+          {member.presence && <div className="profile-presence"><PresenceLine presence={member.presence} /></div>}
 
           {(isSelf || remoteStatus) && (
             <div className="profile-card-status">

@@ -297,3 +297,29 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/*@ .channel-sidebar */
+
+/* ── Channel Sidebar ────────────────────────────────────── */
+.channel-sidebar {
+  width: 200px;
+  min-width: 200px;
+  background: radial-gradient(130% 55% at 0 0, color-mix(in srgb, var(--xp-blue) 20%, transparent), transparent), var(--xp-sidebar);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--xp-border);
+  box-shadow: none;
+}
+/*@ .chat-panel */
+
+/* ── Chat Panel ─────────────────────────────────────────── */
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: radial-gradient(80% 45% at 100% 0, color-mix(in srgb, var(--xp-blue) 9%, transparent), transparent), var(--xp-panel-bg);
+  position: relative;
+}
+/*@ .channel-item.active */
+.channel-item.active { background: color-mix(in srgb, var(--xp-blue) 26%, transparent); color: var(--xp-text-normal); font-weight: bold; box-shadow: none; }

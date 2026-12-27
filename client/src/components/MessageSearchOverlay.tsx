@@ -1,5 +1,6 @@
 // client/src/components/MessageSearchOverlay.tsx
 import { useEffect, useMemo, useRef, useState } from "react";
+import Icon from "./Icon";
 import { useActiveServer, useActiveServerId, useApp } from "../context/ServerContext";
 import { publicKeyToString, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
@@ -365,7 +366,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
                     {msg.is_e2ee && (
                       <span title="Found in this device's copy — the server cannot search encrypted channels">
                         {" "}
-                        🔒 on this device
+                        <Icon name="lock" /> on this device
                       </span>
                     )}
                   </div>

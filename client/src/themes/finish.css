@@ -245,3 +245,12 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .modal-body .connect-actions { margin-top: 14px; gap: 8px; }
 .modal-body .connect-actions .quiet { order: -1; }
 .profile-card { border-width: 1px; border-radius: 14px; }
+
+/* icons inside a line of words */
+:is(.message-edited, .member-presence, .profile-presence, .member-device-count, .message-content, .attachment-name, .attachment-loading, .error-text, .channel-class-explainer) > .ico,
+.message-content em > .ico { width: 1.15em; height: 1.15em; margin-right: 3px; vertical-align: -0.2em; }
+
+/* the list of names and commands above the message box */
+.mention-autocomplete { padding: 4px; border: 1px solid var(--f-line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
+.mention-autocomplete-item { padding: 6px 10px; border-radius: 8px; font-size: 12px; }
+.mention-autocomplete-item:hover, .mention-autocomplete-item.active { background: var(--f-hover); color: var(--f-ink); }

@@ -44,3 +44,9 @@ also for people from a chat service.
 - Explanations: one short line in `.settings-help`; the rest in `<More>` (`settings/More.tsx`), closed at first. **What somebody must know before they switch something on (an account at risk,
   who can read along, a download) stays outside `More`.**
 - Small chat windows (`ChatWindow.tsx`): the others left, oneself right in another tint, the name once above a run of lines.
+
+## What each skin is
+
+Velvet: a warm light from the corner. Nocturne: neon, the chosen things glow. Dark: greys only. Candy: sprinkles. Hello Kitty: gingham. Luna: Windows XP, with its buttons.
+That lives in the skin's own `theme.css` (backgrounds of the lists, `.channel-item.active`, `.xp-button`); sizes and places are the same in all six and belong in `finish.css`.
+Words on the accent colour take `--f-on`, never white: on the pinks white cannot be read.

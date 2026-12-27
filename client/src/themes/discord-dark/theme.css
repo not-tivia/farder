@@ -195,3 +195,5 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/*@ .channel-item.active */
+.channel-item.active { background: rgba(255,255,255,0.1); color: #f2f3f5; font-weight: bold; box-shadow: none; }

@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import Icon from "./Icon";
 import { useDensity } from "../hooks/useDensity";
 import { foldsRepeatedAuthors, shortClock } from "../lib/density";
 import type { MessageInfo, AttachmentInfo, SealedDecryptEntry, SealedAttachmentRef } from "../lib/types";
@@ -685,7 +686,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
               `.message-edited` keeps it styled in every theme; a new class with
               no CSS would render raw. */}
           {message.pinned && (
-            <span className="message-edited" title="Pinned message">📌 pinned</span>
+            <span className="message-edited" title="Pinned message"><Icon name="pin" /> pinned</span>
           )}
         </div>
       )}
@@ -737,12 +738,12 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
           {deleted ? (
             <em>This message has been deleted.</em>
           ) : isSealed ? (
-            <em title="Encrypted message — awaiting decryption">🔒 Encrypted message</em>
+            <em title="Encrypted message — awaiting decryption"><Icon name="lock" /> Encrypted message</em>
           ) : undecryptable ? (
             isSealedBeforeJoined(sealedDecrypt) ? (
-              <em title={sealedDecrypt?.kind === "undecryptable" ? sealedDecrypt.reason : undefined}>🔒 Sent before you could read this channel</em>
+              <em title={sealedDecrypt?.kind === "undecryptable" ? sealedDecrypt.reason : undefined}><Icon name="lock" /> Sent before you could read this channel</em>
             ) : (
-              <em title={sealedDecrypt?.kind === "undecryptable" ? sealedDecrypt.reason : undefined}>🔒 Encrypted message — couldn't decrypt</em>
+              <em title={sealedDecrypt?.kind === "undecryptable" ? sealedDecrypt.reason : undefined}><Icon name="lock" /> Encrypted message — couldn't decrypt</em>
             )
           ) : editing ? (
             <div className="message-edit-area">
@@ -815,7 +816,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
           {grouped && !editing && (message.edited_at || message.pinned) && (
             <div style={{ marginTop: 1 }}>
               {message.edited_at && <span className="message-edited">(edited)</span>}
-              {message.pinned && <span className="message-edited" title="Pinned message">📌 pinned</span>}
+              {message.pinned && <span className="message-edited" title="Pinned message"><Icon name="pin" /> pinned</span>}
             </div>
           )}
 
@@ -852,7 +853,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
           )}
           {sealedAttachmentsUnpairable && (
             <div className="error-text">
-              🔒 This message has a file, but its keys do not line up with what the server
+              <Icon name="lock" /> This message has a file, but its keys do not line up with what the server
               stored — it cannot be opened safely.
             </div>
           )}
@@ -1133,10 +1134,10 @@ function SealedAttachmentDisplay({
   }, [attachment.file_id, sealedRef.keyHex, gated]);
 
   if (state.kind === "loading") {
-    return <div className="attachment-loading">🔒 Opening encrypted file...</div>;
+    return <div className="attachment-loading"><Icon name="lock" /> Opening encrypted file...</div>;
   }
   if (state.kind === "refused") {
-    return <div className="error-text">🔒 {state.reason}</div>;
+    return <div className="error-text"><Icon name="lock" /> {state.reason}</div>;
   }
   if (state.kind === "idle") {
     return (
@@ -1163,7 +1164,7 @@ function SealedAttachmentDisplay({
     return (
       <div className="attachment-audio">
         <audio controls src={state.dataUrl} ref={attachLimiter} />
-        <div className="attachment-name">🔒 {state.fileName}</div>
+        <div className="attachment-name"><Icon name="lock" /> {state.fileName}</div>
       </div>
     );
   }
@@ -1171,14 +1172,14 @@ function SealedAttachmentDisplay({
     return (
       <div className="attachment-image">
         <img src={state.dataUrl} alt={state.fileName} />
-        <div className="attachment-name">🔒 {state.fileName}</div>
+        <div className="attachment-name"><Icon name="lock" /> {state.fileName}</div>
       </div>
     );
   }
   return (
     <div className="attachment-item">
       <div className="attachment-name">
-        🔒 {state.fileName}
+        <Icon name="lock" /> {state.fileName}
         {state.savedPath ? ` — saved to ${state.savedPath}` : ""}
       </div>
     </div>

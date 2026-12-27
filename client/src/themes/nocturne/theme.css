@@ -297,3 +297,37 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/*@ .channel-sidebar */
+
+/* ── Channel Sidebar ────────────────────────────────────── */
+.channel-sidebar {
+  width: 200px;
+  min-width: 200px;
+  background: linear-gradient(to bottom, var(--xp-sidebar), #0b1322);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--xp-border);
+  box-shadow: none;
+}
+/*@ .chat-panel */
+
+/* ── Chat Panel ─────────────────────────────────────────── */
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: linear-gradient(to bottom, var(--xp-panel-bg), #0d1524);
+  position: relative;
+}
+/*@ .channel-item.active */
+.channel-item.active { background: color-mix(in srgb, var(--xp-blue) 13%, transparent); color: var(--xp-text-normal); font-weight: bold; box-shadow: inset 2px 0 0 var(--xp-blue), 0 0 14px color-mix(in srgb, var(--xp-blue) 14%, transparent); }
+/*@ .server-icon.active */
+
+.server-icon.active {
+  background: var(--xp-blue);
+  border-color: rgba(255,255,255,0.5);
+  border-radius: 30%;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--xp-blue) 55%, transparent);
+}

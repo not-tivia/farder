@@ -318,49 +318,17 @@ body {
   box-shadow: inset 1px 1px 3px rgba(0,0,0,0.15), 0 0 0 1px rgba(0,88,230,0.2);
 }
 /*@ .xp-button */
-
-/* ── XP Button ──────────────────────────────────────────── */
 .xp-button {
-  padding: 3px 12px;
-  background: linear-gradient(to bottom, #fefdf8 0%, #f0ece0 40%, #dbd7c7 100%);
-  border-top: 1px solid #fff;
-  border-left: 1px solid #fff;
-  border-bottom: 1px solid #888;
-  border-right: 1px solid #888;
-  border-radius: 3px;
-  font-family: var(--xp-font);
-  font-size: var(--xp-font-size);
-  cursor: pointer;
-  white-space: nowrap;
-  color: #000;
-  box-shadow: 1px 1px 0 #555 inset;
-  outline: 1px solid var(--xp-border);
-  outline-offset: -2px;
+  padding: 4px 14px; background: linear-gradient(to bottom, #fdfcf9 0%, #f3f1ea 55%, #dcd8ca 100%);
+  border: 1px solid var(--xp-blue-dark); border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(255,255,255,0.6);
+  font-family: var(--xp-font); font-size: var(--xp-font-size); color: #1b1b1b; white-space: nowrap; cursor: pointer;
 }
 /*@ .xp-button:hover */
-
-.xp-button:hover {
-  background: linear-gradient(to bottom, #fffce8 0%, #f8f080 40%, #e8d840 100%);
-  outline-color: var(--xp-blue);
-}
+.xp-button:hover { background: linear-gradient(to bottom, #fffdf5 0%, #faf3df 55%, #ecdcb0 100%); box-shadow: inset 0 0 0 1px #f3b64c; }
 /*@ .xp-button:active */
-
-.xp-button:active {
-  background: linear-gradient(to bottom, #c8c4b4 0%, #dbd7c7 100%);
-  border-top-color: #888;
-  border-left-color: #888;
-  border-bottom-color: #fff;
-  border-right-color: #fff;
-  box-shadow: none;
-}
+.xp-button:active { background: linear-gradient(to bottom, #d5d0c0, #e6e2d6); box-shadow: none; }
 /*@ .xp-button:disabled */
-
-.xp-button:disabled {
-  color: #aaa;
-  background: linear-gradient(to bottom, #f0ece0, #e0dcd0);
-  cursor: not-allowed;
-  box-shadow: none;
-}
+.xp-button:disabled { background: #efece1; color: #94917f; border-color: #c4c0b0; box-shadow: none; cursor: not-allowed; }
 /*@ .member-item:hover */
 
 .member-item:hover {

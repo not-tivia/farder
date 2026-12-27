@@ -12,6 +12,8 @@ import { getActorPermissions, isModerator } from "../lib/permissions";
 import MemberAvatar from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
 import { formatPresence } from "../lib/presence";
+import PresenceLine from "./PresenceLine";
+import Icon from "./Icon";
 
 // Module-level cache for own public key
 let cachedOwnPk: string | null = null;
@@ -58,7 +60,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
       <span className="member-text">
         <span className="member-name" style={{ color: nameColor(member, roles) }}>{memberDisplayName(member.display_name)}</span>
         {member.presence
-          ? <span className="member-presence" title={formatPresence(member.presence)}>{formatPresence(member.presence)}</span>
+          ? <span className="member-presence" title={formatPresence(member.presence)}><PresenceLine presence={member.presence} /></span>
           : member.is_bot
             ? <span className="member-presence" style={{ opacity: 0.6 }}>fetching price&#x2026;</span>
             : status && <span className="member-status" title={status}>{status}</span>}
@@ -72,7 +74,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
               : `${deviceCount} devices of this member can read this encrypted channel`
           }
         >
-          {deviceCount === 1 ? "🔑" : `🔑${deviceCount}`}
+          <Icon name="key" />{deviceCount > 1 && deviceCount}
         </span>
       )}
       {member.is_bot && <span className="member-bot-badge">BOT</span>}
