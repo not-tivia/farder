@@ -139,6 +139,8 @@ export type AppAction =
   // App-level actions
   | { type: "SET_IDENTITY" }
   | { type: "SERVER_ADDED"; serverId: string; payload: ConnectResult }
+  /** In the saved list, but not connected (yet): shown, and brought in by `useReconnect`. */
+  | { type: "SERVER_OFFLINE"; serverId: string; name: string }
   | { type: "SERVER_REMOVED"; serverId: string }
   | { type: "SET_ACTIVE_SERVER"; serverId: string }
   | { type: "UPDATE_SERVER_LIST"; payload: ServerListEntry[] }
@@ -149,7 +151,7 @@ export type AppAction =
   | { type: "SERVER_REFRESHED"; serverId: string; payload: ServerInfoV2 }
   | { type: "DISCONNECTED"; serverId: string }
   | { type: "CONNECTION_LOST"; serverId: string }
-  | { type: "RECONNECTED"; serverId: string }
+  | { type: "RECONNECTED"; serverId: string; relayed?: boolean }
   | { type: "SET_MEMBERS"; serverId: string; payload: MemberInfo[] }
   | { type: "SELECT_CHANNEL"; serverId: string; payload: number }
   | { type: "HIGHLIGHT_MESSAGE"; serverId: string; payload: { messageId: number | null } }
@@ -240,7 +242,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     case "CONNECTION_LOST":
       return { ...state, connected: false, connectionLost: true };
     case "RECONNECTED":
-      return { ...state, connected: true, connectionLost: false };
+      return { ...state, connected: true, connectionLost: false, relayed: action.relayed ?? state.relayed };
     case "SET_MEMBERS":
       return { ...state, members: action.payload };
     case "MEMBER_TIMEOUT_CHANGED": {
@@ -761,6 +763,16 @@ function appReducer(state: AppState, action: AppAction): AppState {
         ...state,
         serverList,
         servers: { ...state.servers, [serverId]: newPerServer },
+      };
+    }
+
+    case "SERVER_OFFLINE": {
+      const { serverId, name } = action;
+      if (state.servers[serverId]) return state;
+      return {
+        ...state,
+        serverList: [...state.serverList, { id: serverId, name, connected: false, unreadCount: 0, hasMention: false }],
+        servers: { ...state.servers, [serverId]: { ...initialPerServerState, serverName: name, connected: false, connectionLost: true } },
       };
     }
 

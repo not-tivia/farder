@@ -2497,7 +2497,8 @@ directory (`pgrep -af` on Unix; a PowerShell `Get-CimInstance` + `Stop-Process`
 on Windows, `server_manager::reap_orphans_windows`), respawns each local server,
 and updates `servers.json`. A direct server tries its previous port first
 (`server_manager::pick_port`), so its address stays the same across restarts;
-it only changes if that port is taken. Remote servers are passed through unchanged.
+it only changes if that port is taken. Remote servers are passed through unchanged,
+and so is a local server that could not be started this time.
 **Side effects:** may kill orphan OS processes; spawns child processes;
 rewrites `servers.json`.
 **invoke name:** `"restart_local_servers"` → `restartLocalServers()`.

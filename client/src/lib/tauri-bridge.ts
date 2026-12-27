@@ -72,8 +72,8 @@ export async function listServers(): Promise<{ id: string; name: string }[]> {
   return invoke<{ id: string; name: string }[]>("list_servers");
 }
 
-export async function getSavedServers(): Promise<{ id: string; name: string }[]> {
-  return invoke<{ id: string; name: string }[]>("get_saved_servers");
+export async function getSavedServers(): Promise<{ id: string; name: string; local?: unknown }[]> {
+  return invoke<{ id: string; name: string; local?: unknown }[]>("get_saved_servers");
 }
 
 export async function restartLocalServers(): Promise<{ id: string; name: string }[]> {

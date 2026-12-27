@@ -155,7 +155,12 @@ An open thread is caught up the same way (`threadChannel` in `lib/history.ts` st
 Reconnects every server whose connection dropped (`connectionLost`), not only the one on screen, then reloads its info,
 members and DMs. The one on screen is retried every 3 s, the others with growing pauses up to 30 s; opening a server
 tries it at once. Ends a voice call on a lost server. A temporary member whose session is over is told and the server
-leaves the list. Pinned by the selftest `dropped` (B's app is frozen until the servers drop it).
+leaves the list. The same for a ban.
+
+At the start `App.tsx` puts every saved server in the list first (`SERVER_OFFLINE`), tries them all at once and waits at most 6 s; this
+hook goes on with whichever did not answer. Until such a server is reached, `AppShell` shows `UnreachableServer` in place of the chat
+(with "Remove it from my list", not for servers on this computer). `lib/connectOnce.ts` keeps it to one attempt at a time per server.
+Pinned by the selftests `offline-start` and `dropped` (B's app is frozen until the servers drop it).
 
 ## Gotchas
 

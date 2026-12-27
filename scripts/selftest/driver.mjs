@@ -181,6 +181,78 @@ async function relaunch() {
   await B.browser.close().catch(() => {});
 }
 
+// B starts Farder while A, whose computer runs both servers, is still at the PIN; a third server never comes back at all
+// (`offline-prepare` puts it in B's list). All three must be there, and the two that return must open by themselves.
+const bServers = () => {
+  const dir = `${process.env.DATAROOT}/b`;
+  const other = fs.existsSync(`${dir}/active-account`) ? fs.readFileSync(`${dir}/active-account`, "utf8").trim() : "";
+  return other ? `${dir}/accounts/${other}/servers.json` : `${dir}/servers.json`;
+};
+function offlinePrepare() {
+  const all = JSON.parse(fs.readFileSync(bServers(), "utf8")).filter((s) => s.name !== "Gone for good");
+  // In front: it must not hold up the ones behind it.
+  fs.writeFileSync(bServers(), JSON.stringify([{ id: "127.0.0.1:9", name: "Gone for good" }, ...all]));
+}
+async function offlineStart() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36);
+  const A = await attach(PORT_A, "A");
+  const B = await attach(PORT_B, "B");
+  const p = B.page, icon = (name) => p.locator(`.server-icon[title="${name}"]`);
+  const off = (name) => p.locator(".waiting-approval-heading", { hasText: `Can't reach ${name} right now` });
+  await check("B starts while every server is off: soon there, with all of them in the list and a plain word about it", async () => {
+    await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 60000 });
+    const t0 = Date.now();
+    await p.locator('input[aria-label="PIN entry"]').first().fill(PIN);
+    for (const name of ["Gone for good", `SelfTest ${stamp}`, `Direct ${stamp}`]) await icon(name).waitFor({ timeout: 30000 });
+    const ms = Date.now() - t0;
+    if (ms > 20000) throw new Error(`it took ${ms} ms`);
+    await icon(`Direct ${stamp}`).click(); await off(`Direct ${stamp}`).waitFor({ timeout: 5000 });
+    await icon(`SelfTest ${stamp}`).click(); await off(`SelfTest ${stamp}`).waitFor({ timeout: 5000 });
+    await shot(p, "B-unreachable");
+    return `${Math.round(ms / 1000)} s after the PIN`;
+  });
+  await check("A starts: the server on B's screen opens by itself, without a click, and messages go both ways", async () => {
+    await unlock(A);
+    const t0 = Date.now();
+    await p.waitForFunction(() => [...document.querySelectorAll(".channel-item")].some((e) => e.innerText.includes("general")), null, { timeout: 60000 });
+    const s = Math.round((Date.now() - t0) / 1000);
+    await off(`SelfTest ${stamp}`).waitFor({ state: "detached", timeout: 5000 });
+    for (const c of [A, B]) {
+      if (c === A) await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+      await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+    }
+    await sendText(A, "back on " + run); await seesText(B, "back on " + run);
+    await sendText(B, "there you are " + run); await seesText(A, "there you are " + run);
+    return `${s} s after A was ready`;
+  });
+  await check("the server B was not looking at came back too: a message there gives an unread dot", async () => {
+    await A.page.locator(`.server-icon[title="Direct ${stamp}"]`).click();
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+    for (let i = 0; ; i++) {
+      await sendText(A, `anybody ${run} ${i}`);
+      if (await icon(`Direct ${stamp}`).locator(".server-unread-dot").waitFor({ timeout: 5000 }).then(() => true, () => false)) break;
+      if (i >= 8) throw new Error("no unread dot");
+    }
+  });
+  await check("a server that stays away can be taken off the list, after a question, and stays off", async () => {
+    await icon("Gone for good").click();
+    const ask = p.getByRole("button", { name: "Remove it from my list" });
+    await ask.click();
+    await p.getByRole("button", { name: "Cancel" }).click();
+    if (!(await icon("Gone for good").count())) throw new Error("removed although Cancel was chosen");
+    await ask.click();
+    await shot(p, "B-remove-server");
+    await p.getByRole("button", { name: "Remove", exact: true }).click();
+    await icon("Gone for good").waitFor({ state: "detached", timeout: 10000 });
+    const left = JSON.parse(fs.readFileSync(bServers(), "utf8")).map((s) => s.name);
+    if (left.includes("Gone for good")) throw new Error("still in the saved list");
+    if (left.length < 2) throw new Error("other servers are gone from the saved list: " + left.join(", "));
+  });
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // A message sent at the worst moment must still show up (run after `core`):
 //  1. while B's history answer is on its way (the answer must not wipe the live message), and
 //  2. after B's history was read but before the server has B's subscription (nobody pushes it to B).
@@ -4378,6 +4450,8 @@ const scenario = process.argv[2] || "core";
 try {
   if (scenario === "core") await core();
   else if (scenario === "relaunch") await relaunch();
+  else if (scenario === "offline-prepare") offlinePrepare();
+  else if (scenario === "offline-start") await offlineStart();
   else if (scenario === "livegap") await livegap();
   else if (scenario === "dropped") await dropped();
   else if (scenario === "threads") await threads();

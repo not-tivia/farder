@@ -1,6 +1,8 @@
 import { useEffect, useRef } from "react";
 import { useApp, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { connectOnce } from "../lib/connectOnce";
+import { selectServer } from "../lib/selectServer";
 
 const ACTIVE_RETRY_MS = 3000;
 const MAX_RETRY_MS = 30000;
@@ -9,7 +11,7 @@ const MAX_RETRY_MS = 30000;
  * Brings back EVERY server whose connection dropped (a computer that slept, a network change), not only the one
  * on screen: a server left disconnected sends no messages, unread dots or pop-ups until someone clicks it.
  * The server on screen is tried every 3 s; the others ever less often, up to every 30 s, since one may be off
- * for good. Channel subscriptions are sent again by `useSubscriptions`. Mounted once, in `AppShell`.
+ * for good. The same for a server that did not answer when Farder started (`SERVER_OFFLINE`). Channel subscriptions are sent again by `useSubscriptions`. Mounted once, in `AppShell`.
  */
 export function useReconnect(): void {
   const { state, dispatch } = useApp();
@@ -48,13 +50,16 @@ export function useReconnect(): void {
     for (let n = 0; lost(); n++) {
       try {
         await api.getPublicKey();
-        await api.connectServer(serverId);
-        dispatch({ type: "RECONNECTED", serverId });
+        const fresh = now.current.state.servers[serverId]?.channels.length === 0;
+        const { relayed } = await connectOnce(serverId);
+        dispatch({ type: "RECONNECTED", serverId, relayed });
         dispatch({ type: "CONNECTED", serverId, payload: await api.getServerInfoV2(serverId) });
         dispatch({ type: "SET_MEMBERS", serverId, payload: await api.getMembers(serverId) });
         try {
           dispatch({ type: "SET_DMS", serverId, payload: await api.listDms(serverId) });
         } catch { /* a temporary member has none */ }
+        // Seen for the first time, and on screen: load the rest too (who is in which voice channel).
+        if (fresh && now.current.activeId === serverId) void selectServer(dispatch, serverId);
         return;
       } catch (e) {
         console.error(`[reconnect] ${serverId}:`, e);
@@ -63,6 +68,15 @@ export function useReconnect(): void {
         if (/session has ended/i.test(String(e))) {
           const serverName = now.current.state.servers[serverId]?.serverName ?? "the server";
           dispatch({ type: "SESSION_ENDED_FOR_ME", serverId, serverName });
+          api.disconnectServer(serverId).catch(() => {});
+          dispatch({ type: "SERVER_REMOVED", serverId });
+          return;
+        }
+        // Banned while this app was away: the same.
+        if (/member is banned/i.test(String(e))) {
+          const serverName = now.current.state.servers[serverId]?.serverName ?? "the server";
+          dispatch({ type: "YOU_WERE_BANNED", serverId, serverName, reason: null });
+          api.disconnectServer(serverId).catch(() => {});
           dispatch({ type: "SERVER_REMOVED", serverId });
           return;
         }

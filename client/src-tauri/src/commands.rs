@@ -5357,6 +5357,8 @@ pub fn restart_local_servers(
                 }
                 Err(e) => {
                     eprintln!("Failed to restart local server '{}': {}", entry.name, e);
+                    // Stays in the list, which is written below: one bad start must not lose the server for good.
+                    restarted.push(entry.clone());
                 }
             }
         } else {

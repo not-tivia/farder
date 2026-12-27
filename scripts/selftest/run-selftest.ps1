@@ -41,6 +41,16 @@ $env:RESULTS = Join-Path $DataRoot "results-messenger-relaunch.json"
 Assert-Screens; node "$here\driver.mjs" messenger-relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 & "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
+# B starts while the computer with its servers is still off.
+$env:DATAROOT = $DataRoot
+$env:RESULTS = Join-Path $DataRoot "results-offline-prepare.json"
+& "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+node "$here\driver.mjs" offline-prepare; if ($LASTEXITCODE -ne 0) { $bad++ }
+& "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
+$env:RESULTS = Join-Path $DataRoot "results-offline-start.json"
+Assert-Screens; node "$here\driver.mjs" offline-start; if ($LASTEXITCODE -ne 0) { $bad++ }
+& "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+& "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
 $env:RESULTS = Join-Path $DataRoot "results-relaunch.json"
 Assert-Screens; node "$here\driver.mjs" relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct-relaunch.json"

@@ -3,6 +3,7 @@ import { useReconnect } from "../hooks/useReconnect";
 import TitleBar from "./TitleBar";
 import ChannelSidebar from "./ChannelSidebar";
 import ChatPanel from "./ChatPanel";
+import UnreachableServer from "./UnreachableServer";
 import ScreenShareStage from "./ScreenShareStage";
 import { MessageSearchOverlay } from "./MessageSearchOverlay";
 import MemberSidebar from "./MemberSidebar";
@@ -95,6 +96,9 @@ export default function AppShell() {
     }).catch(() => {});
   }, [serverId, activeServer?.connected, activeServer?.logServerId]);
 
+  // Not reached since Farder started: there is nothing of it to show yet.
+  const unreached = !!activeServer?.connectionLost && !activeServer.ownerPublicKey && activeServer.channels.length === 0;
+
   // Render waiting/declined screens for pending/none membership states
   if (activeServer?.connected && activeServer?.logServerId) {
     if (activeServer.membershipStatus === "pending") {
@@ -140,11 +144,11 @@ export default function AppShell() {
         <ServerStrip />
         <ChannelSidebar voice={voice} />
         {layout === "small" && <CompactList voice={voice} />}
-        <ChatPanel />
+        {unreached && serverId ? <UnreachableServer serverId={serverId} name={activeServer!.serverName} /> : <ChatPanel />}
         <MemberSidebar />
         <ScreenShareStage voice={voice} />
         <DmPanel />
-        {activeServer?.connectionLost && (
+        {activeServer?.connectionLost && !unreached && (
           <div className="reconnect-overlay" role="status">
             <span className="reconnect-pill">Connection lost. Reconnecting... You can still read what is here and switch servers.</span>
           </div>
