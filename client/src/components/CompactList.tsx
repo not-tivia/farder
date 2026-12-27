@@ -126,7 +126,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         {server?.currentVoiceChannelId != null && (
           <button className="xp-button" onClick={() => void leaveVoice()}>Leave voice</button>
         )}
-        <button className="xp-button quiet" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
+        <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
       </div>
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}

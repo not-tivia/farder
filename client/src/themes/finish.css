@@ -272,6 +272,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .buddy-group { display: flex; align-items: center; gap: 4px; width: calc(100% - 12px); margin: 8px 6px 2px; padding: 4px 6px; border: none; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
 .buddy-group .ico { width: 14px; height: 14px; opacity: 0.75; }
 .buddy-list .connect-input { font-size: 13px; }
+.buddy-list .channel-item, .buddy-list .channel-item.unread { color: inherit; }
 .buddy-list.messenger .channel-item { min-height: 36px; padding-left: 10px; gap: 10px; }
 .buddy-list.messenger .dm-avatar-mini { width: 28px; height: 28px; font-size: 12px; }
 .buddy-words { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: normal; opacity: 0.75; }
