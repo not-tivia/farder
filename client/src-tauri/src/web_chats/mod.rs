@@ -659,6 +659,11 @@ mod window {
         ask(s, w, s.small_js?.replace("(ARGS)", &format!("({args})"))).await
     }
 
+    /// A person's name stands above a chat only once it is theirs.
+    fn small_title(s: S, p: &WebPerson) -> String {
+        if s.live.window.settled.load(Ordering::Relaxed) { p.name.clone() } else { format!("Opening {}...", p.name) }
+    }
+
     /// The service's own window as the small chat with this person. If its page is not built the way Farder knows, or nobody
     /// is signed in, the whole site is shown instead.
     pub async fn open_small(s: S, app: &AppHandle, p: WebPerson) -> Result<(), String> {
@@ -680,13 +685,14 @@ mod window {
                 let _ = w.set_min_size(Some(tauri::LogicalSize::new(300.0, 260.0)));
                 let _ = w.set_size(tauri::LogicalSize::new(SMALL.0, SMALL.1));
             }
-            let _ = w.set_title(&p.name);
+            if ok { s.live.window.settled.store(true, Ordering::Relaxed); }
+            let _ = w.set_title(&small_title(s, &p));
             if ok || (i == 8 && hidden) {
                 let _ = w.unminimize();
                 w.show().map_err(|e| e.to_string())?;
                 let _ = crate::test_window::focus(&w);
             }
-            if ok { s.live.window.settled.store(true, Ordering::Relaxed); break; }
+            if ok { break; }
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         }
         if !ok { eprintln!("[web-chat] no small chat from this page, showing the whole site"); whole(s, app).await; open(s, app, None)?; }
@@ -1081,7 +1087,7 @@ mod window {
                     t.push((w.label().to_string(), title.clone()));
                 }
                 let small = if w.label() == s.label { chat(s) } else { None };
-                let _ = w.set_title(small.as_ref().map_or(title.as_str(), |p| p.name.as_str()));
+                let _ = w.set_title(&small.as_ref().map_or_else(|| title.clone(), |p| small_title(s, p)));
                 let n = (s.read_title)(&title).0;
                 // Only the window that is always there counts: another one starts at 0 each time it is opened.
                 let before = if w.label() == s.label { s.live.unread.swap(n, Ordering::Relaxed) } else { n };

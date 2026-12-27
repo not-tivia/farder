@@ -17,7 +17,11 @@
   const each = (sel, f) => { for (const r of [document, mem.wall]) if (r) r.querySelectorAll(sel).forEach(f); };
   const MARKS = ["data-farder-off", "data-farder-way", "data-farder-pane", "data-farder-paper", "data-farder-bubble", "data-farder-row", "data-farder-foot"];
 
+  // Until the next person's chat is there, nobody can write into the one before.
+  const lock = (yes) => { if (document.documentElement.inert !== yes) document.documentElement.inert = yes; };
+
   if (!A.on) {
+    lock(false);
     if (mem.watch) { mem.watch.disconnect(); mem.watch = null; }
     if (mem.sheet) for (const r of [document, mem.wall]) if (r) r.adoptedStyleSheets = [...r.adoptedStyleSheets].filter((s) => s !== mem.sheet);
     for (const m of MARKS) each(`[${m}]`, (e) => e.removeAttribute(m));
@@ -25,6 +29,7 @@
   if (A.to && A.go) {
     const u = new URL(A.to, location.href);
     if (u.pathname + u.hash !== location.pathname + location.hash && !(A.id && F.here() === A.id)) {
+      lock(!!A.on);
       if (F.go) F.go(u); else location.assign(u.href);
       return "wait";
     }
@@ -111,6 +116,8 @@ ${F.css ? F.css(l) : ""}`;
   }
   // The proof that it worked: the messages and the box to write in fill the window.
   const p = parts.pane.getBoundingClientRect(), l = parts.log.getBoundingClientRect(), b = parts.box.getBoundingClientRect();
-  return p.left < 2 && p.top < 2 && p.width > innerWidth - 24 && p.height > innerHeight - 24 && l.width > innerWidth * 0.7 && l.height > innerHeight * 0.3
-    && b.width > 80 && b.bottom <= innerHeight + 2 && b.top > l.top ? "ok" : "wait";
+  const fits = p.left < 2 && p.top < 2 && p.width > innerWidth - 24 && p.height > innerHeight - 24 && l.width > innerWidth * 0.7 && l.height > innerHeight * 0.3
+    && b.width > 80 && b.bottom <= innerHeight + 2 && b.top > l.top;
+  if (fits) lock(false);
+  return fits ? "ok" : "wait";
 })

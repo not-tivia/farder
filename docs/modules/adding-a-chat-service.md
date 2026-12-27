@@ -85,6 +85,7 @@ Without the walk only the people drawn at the top of the list are known.
 | Frames around pictures and shifted text covered the words | the stand-in page has both now |
 | Signed out, or another layout: the wrong part is called the chat | "ok" only once the messages and the box were measured to fill the window; otherwise the whole site |
 | A site's rules for styles (CSP) stop an added `<style>` | a constructed style sheet (`adoptedStyleSheets`), which also reaches into a shadow root |
+| **A new name above the chat before, while the next one loads: words could go to the wrong person** | the title says "Opening ..." and the page takes no input (`inert`) until the script measured the right chat |
 | Rows stand in the page in another order than on screen | sort by where they are drawn |
 | Muted groups raise a pop-up for everything | a muted conversation counts as nothing new |
 | The service's own dark or light look does not follow the skin | the shared `small.js` paints background, words and bubbles itself |
