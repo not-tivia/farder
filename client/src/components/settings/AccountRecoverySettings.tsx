@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import SquareCode from "./SquareCode";
 import * as api from "../../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../../context/ServerContext";
 import { backupWarningText } from "../../lib/accountBackup";
@@ -7,18 +8,6 @@ import SettingsSection from "./SettingsSection";
 
 const note: React.CSSProperties = { fontSize: 12, color: "var(--xp-text-muted)", marginTop: 6 };
 const words: React.CSSProperties = { fontFamily: "monospace", padding: 10, borderRadius: 6, border: "1px solid var(--xp-border)", userSelect: "text", wordSpacing: 4, margin: "6px 0" };
-
-/** A square code, drawn as one path. Always dark on white with a white edge: cameras need that in every theme. */
-function SquareCode({ rows }: { rows: string[] }) {
-  const n = rows.length + 8;
-  let d = "";
-  rows.forEach((r, y) => { for (let x = 0; x < r.length; x++) if (r[x] === "1") d += `M${x + 4} ${y + 4}h1v1h-1z`; });
-  return (
-    <svg width={200} height={200} viewBox={`0 0 ${n} ${n}`} shapeRendering="crispEdges" role="img" aria-label="Square code for your authenticator app">
-      <rect width={n} height={n} fill="#fff" /><path d={d} fill="#000" />
-    </svg>
-  );
-}
 
 /** One page per server: an answer that comes late must never show up under another one. */
 export default function AccountRecoverySettings() {
@@ -135,7 +124,7 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
             {step === "scan" && setup && (
               <>
                 <div><b>2.</b> Scan this with your authenticator app:</div>
-                <div style={{ margin: "8px 0" }}><SquareCode rows={setup.qr} /></div>
+                <div style={{ margin: "8px 0" }}><SquareCode rows={setup.qr} label="Square code for your authenticator app" /></div>
                 <div style={note}>Cannot scan? Type this key into the app: <span style={{ userSelect: "text", fontFamily: "monospace", overflowWrap: "anywhere" }}>{setup.secret}</span></div>
                 <div style={{ marginTop: 10 }}><b>3.</b> Type the six digits it shows:</div>
                 <form style={{ display: "flex", gap: 8, marginTop: 6 }} onSubmit={(e) => { e.preventDefault(); if (code.length === 6) void save(); }}>

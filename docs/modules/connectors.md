@@ -1,12 +1,12 @@
 # Outside chat connectors
 
 **What it does:** lets chats from other services appear in the buddy list and open
-in the normal chat windows. So far there is one pretend service ("Test", an echo
-bot), switched on in Settings -> Buddy list. No real service is connected yet.
+in the normal chat windows: **Signal** (`signal.md`) and one pretend service ("Test", an echo
+bot), both switched on in Settings -> Buddy list.
 
 **Files:** `client/src/lib/connectors/`: `types.ts` (the `Connector` interface),
 `hub.ts` (pure: holds connectors, builds buddy rows and `ChatState`, read marks,
-checked send), `testConnector.ts`, `index.ts` (the main window's hub and the
+checked send), `testConnector.ts`, `signal.ts`, `index.ts` (the main window's hub and the
 on/off switch).
 
 ## How it connects
@@ -17,6 +17,9 @@ on/off switch).
   outside `ChatState`s from the hub, and republishes when the hub changes.
 - The `notify:reply` listener in `useServerEvents.ts` hands `ext:` sends to
   `hub.send`. They never reach `sendMessage` or a Farder server.
+
+- A connector may keep more itself: `last` (order), `read` with `markRead`, and `quiet` (only the search shows the chat).
+- An outside chat's window has the class `outside`: own messages right, in another tint (every theme).
 
 ## Adding a service
 
@@ -33,7 +36,7 @@ matches nothing in `capabilities/default.json`, so the page gets no Tauri comman
 
 ## Limits
 
-- Outside chats show only in the buddy list and chat windows, not the main window,
-  notifications or the edge strip.
+- Outside chats show only in the buddy list and chat windows, not the main window or the edge strip. Pop-ups are the
+  connector's own work (Signal has them, `signal.rs`).
 - Messages and read marks are held in memory and are gone when Farder closes.
 - The garble ("speak as") setting is not applied to outside chats.

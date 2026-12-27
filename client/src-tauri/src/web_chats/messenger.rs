@@ -11,17 +11,20 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_messenger",
     home: "https://www.facebook.com/",
     hosts: &["facebook.com"],
-    start: "messages/",
+    // Not `messages/`, which may open the newest conversation by itself and so mark it as seen.
+    start: "messages/new/",
     is_id,
     conversation,
     address: |id| match id.strip_prefix('e') { Some(id) => format!("messages/e2ee/t/{id}/"), None => format!("messages/t/{id}/") },
     read_title,
     is_direct: |_| true,
     silent: "To see who: click here and look for its switch for notifications.",
-    // Not yet: its page has to be looked at first.
-    read_js: None,
+    read_js: Some(concat!(include_str!("read.js"), include_str!("messenger/read.js"))),
+    // Never: on the user's main account nothing may look like a machine at work.
     sweep_js: "",
-    small_js: None,
+    small_js: Some(concat!(include_str!("small.js"), include_str!("messenger/small.js"))),
+    address_tells: true,
+    reloads: true,
     live: Live::new(),
 };
 
@@ -54,7 +57,7 @@ mod tests {
 
     #[test]
     fn addresses_there_and_back() {
-        for (a, id) in [("messages/t/123/", Some("123")), ("messages/e2ee/t/123/", Some("e123")), ("messages/t/123", Some("123")), ("messages/", None), ("messages/t/ann", None),
+        for (a, id) in [("messages/t/123/", Some("123")), ("messages/e2ee/t/123/", Some("e123")), ("messages/t/123", Some("123")), ("messages/", None), ("messages/new/", None), ("messages/t/ann", None),
             ("messages/x/123", None), ("messages/e2ee/123", None), ("groups/t/123", None), ("", None)] {
             let u = Url::parse(SERVICE.home).unwrap().join(a).unwrap();
             assert_eq!(conversation(&u).as_deref(), id, "{a}");

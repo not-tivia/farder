@@ -1,4 +1,4 @@
-# Adding another chat service (Messenger, Snapchat, ...)
+# Adding another chat service
 
 What we learned building Discord in Farder (December 2026), so that the next service does not go through it again.
 How it works: `web-chats.md`. Shared: `client/src-tauri/src/web_chats/mod.rs`. **A service is one file next to it** (`discord.rs`) that fills in `Service`, with up to three scripts for its page.
@@ -6,21 +6,29 @@ How it works: `web-chats.md`. Shared: `client/src-tauri/src/web_chats/mod.rs`. *
 ## Adding one
 
 1. `web_chats/<name>.rs` with a `static SERVICE: Service`, and its line in `SERVICES` (`mod.rs`). `key`, `label` (`web-...`) and `settings_key` never change afterwards.
-2. `<name>/read.js`, `sweep.js`, `small.js`: they answer what Discord's do. The shared code checks and uses the answers.
+2. `<name>/read.js` and `<name>/small.js`: a few lines each that say **where things are**; `web_chats/read.js` and `web_chats/small.js` do the work (Discord, the first one, has whole scripts of its own).
+   `address_tells`: false if the address does not always name the open conversation. `reloads`: true unless the site can go to a conversation without loading anew; **never change the address behind a site's back**: the page may still show, and send to, the person before.
 3. Its words in `WORDS` (`components/settings/WebChatSettings.tsx`). Its section in the settings, its rows, search and pop-ups come by themselves.
-4. A stand-in page (`FARDER_TEST_WEB_<KEY>` in `scripts/selftest/start-pair.ps1`) and a scenario in `driver.mjs`.
+4. A stand-in page in `scripts/selftest/stand-ins.mjs`, `FARDER_TEST_WEB_<KEY>` in `start-pair.ps1`, and its line in the loop of `web-chat` (`driver.mjs`).
+   First try the scripts without any app: `node --test scripts/web-chat-look/pages.test.mjs` (seconds).
 
 ## The list (decided 2026-12-26)
 
-Discord (done), Messenger (next), Snapchat, Telegram, Signal, Twitter/X direct messages. The way in, to be checked before each one is started:
+| Service | How | Where its page's names come from | Seen on the real service |
+|---|---|---|---|
+| Discord | website | measured | yes, by the user |
+| Messenger | `facebook.com/messages`; `messenger.com` closed in April 2026 | roles and addresses; Caprine's and Ferdium's notes, 2026-12 | only the sign-in page |
+| Telegram | `web.telegram.org/k` | its published source (tweb), 2026-12 | only the sign-in page |
+| Twitter/X | `x.com/i/chat`, inside an open shadow root | notes of other people's tools, 2026-12; the unread mark is a guess | only the sign-in page |
+| Snapchat | `www.snapchat.com/web` | notes of other people's tools, 2026-12 | only the sign-in page |
+| Signal | **no website**: a linked device, `signal.md` | signal-cli's documented interface | the helper starts and gives a real code; nobody linked yet |
 
-| Service | Way in | Known so far |
-|---|---|---|
-| Messenger | website, `facebook.com/messages` | started: signing in, window, rows, pop-ups (`messenger.rs`). `messenger.com` closed in April 2026; needs a Facebook account. Facebook's terms (3.2.3) forbid reading its pages with software, also when signed in; the account may be suspended or disabled for good (4.2) and no new one made (3.1) |
-| Snapchat | website | an experiment, with a spare account |
-| Telegram | website, or its own library for other apps | to check: the library would need no page reading |
-| Signal | **no website** | cannot use `web_chats`; to check: being a linked device, as its desktop app is |
-| Twitter/X | website | to check: how encrypted messages behave there |
+What their rules say (2026-12): Facebook 3.2.3 forbids reading its pages with software also when signed in, and may disable the account for good (4.2). Snapchat (section 8)
+forbids scripts, changing its services and other apps without written consent. Telegram forbids scraping. X's terms could not be opened by us. Signal's do not
+mention other programs, but it may refuse them at any time. The settings say it per service (`rules` in `WORDS`).
+
+**No scrolling on Messenger** (the user's decision for their main account), so `sweep_js` is empty; the newer services follow that.
+Without the walk only the people drawn at the top of the list are known.
 
 ## What people want (decided with Discord; the starting point for every service)
 
@@ -75,6 +83,12 @@ Discord (done), Messenger (next), Snapchat, Telegram, Signal, Twitter/X direct m
 | Someone who was removed came back | remember removed ids and names |
 | Page layouts are grids: hiding a column made the chat 0 wide | place the part that stays by hand; measure at the small size, not at the big one |
 | Frames around pictures and shifted text covered the words | the stand-in page has both now |
+| Signed out, or another layout: the wrong part is called the chat | "ok" only once the messages and the box were measured to fill the window; otherwise the whole site |
+| A site's rules for styles (CSP) stop an added `<style>` | a constructed style sheet (`adoptedStyleSheets`), which also reaches into a shadow root |
+| **A new name above the chat before, while the next one loads: words could go to the wrong person** | the title says "Opening ..." and the page takes no input (`inert`) until the script measured the right chat |
+| Rows stand in the page in another order than on screen | sort by where they are drawn |
+| Muted groups raise a pop-up for everything | a muted conversation counts as nothing new |
+| The service's own dark or light look does not follow the skin | the shared `small.js` paints background, words and bubbles itself |
 | Class names have a changing end (`avatar_2i8Bfm`) | match only the start, and prefer roles, ids and `data-` names |
 | The test copy had another skin than the user | copy the user's skin first |
 | Left at a person's chat, the site may take new messages for read | closing goes to a neutral page |

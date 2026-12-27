@@ -11,7 +11,7 @@ import {
   WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
   type BuddyEntry, type ChatRef,
 } from "../lib/buddy";
-import { connectorHub, isExternal } from "../lib/connectors";
+import { connectorHub, isExternal, startSignal } from "../lib/connectors";
 import * as api from "../lib/tauri-bridge";
 
 /**
@@ -104,6 +104,7 @@ export function useSmallWindows(): void {
   useEffect(() => { schedule(); }, [state]);
   // So may a message from an outside service.
   useEffect(() => connectorHub.onChange(schedule), []);
+  useEffect(() => startSignal(), []);
 
   useEffect(() => {
     const un: (() => void)[] = [];

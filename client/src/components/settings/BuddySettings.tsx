@@ -3,6 +3,7 @@ import * as api from "../../lib/tauri-bridge";
 import { setTestConnectorEnabled, testConnectorEnabled } from "../../lib/connectors";
 import type { BuddySettings as Buddy } from "../../lib/tauri-bridge";
 import WebChatSettings from "./WebChatSettings";
+import SignalSettings from "./SignalSettings";
 
 /**
  * The buddy list: a narrow list of your people and channels in its own small
@@ -50,6 +51,7 @@ export default function BuddySettings() {
                 {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
             </div>
             <WebChatSettings />
+            <SignalSettings />
         </div>
     );
 }

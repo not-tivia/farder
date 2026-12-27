@@ -56,6 +56,7 @@ mod autostart;
 mod edge_strip;
 mod buddy;
 mod web_chats;
+mod signal;
 mod notify_popup;
 mod screenshare;
 mod video_encoder;
@@ -191,6 +192,7 @@ pub fn run() {
             }
             // Discord, when the person turned it on: hidden, so its messages are noticed.
             web_chats::start(app.handle());
+            signal::start(app.handle());
             let tray_ok = match tray::setup_tray(&app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
@@ -412,6 +414,13 @@ pub fn run() {
             web_chats::rename_web_person,
             web_chats::remove_web_person,
             web_chats::open_web_chat,
+            signal::signal_state,
+            signal::signal_chats,
+            signal::signal_set_enabled,
+            signal::signal_link,
+            signal::signal_send,
+            signal::signal_read,
+            signal::signal_unlink,
             notify_popup::notify_layout,
             notify_popup::notify_activate,
             notify_popup::notify_focus,

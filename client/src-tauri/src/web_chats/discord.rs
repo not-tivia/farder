@@ -21,6 +21,8 @@ pub static SERVICE: Service = Service {
     read_js: Some(include_str!("discord/read.js")),
     sweep_js: include_str!("discord/sweep.js"),
     small_js: Some(include_str!("discord/small.js")),
+    address_tells: true,
+    reloads: false,
     live: Live::new(),
 };
 

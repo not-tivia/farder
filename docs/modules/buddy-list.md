@@ -61,3 +61,5 @@ apps: the selftest `buddy` and `dm` scenarios (the server on screen), and
 sending, live lines, and read lines not coming back as unread).
 
 **Search:** the box at the top finds people and channels by name (`findEntries` in `lib/buddy.ts`), also Discord people the list does not show.
+
+Without any server the settings (and so the buddy list and its chat services) open from the welcome window: **Your settings and chat services**.

@@ -1,6 +1,14 @@
-# Discord in a Farder window
+# Chat services' websites in Farder windows
 
-Another service (Messenger, Snapchat, ...)? Read `adding-a-chat-service.md` first.
+**Discord, Messenger, Telegram, Twitter and Snapchat**, each with its own switch, section, cookies and rows; all off by default. Signal has no website: `signal.md`.
+This page describes Discord, the first one. The others work the same, except:
+
+- They never scroll the list, so only the people the site has drawn are known (`sweep_js` is empty).
+- Telegram, Twitter and Snapchat give no names in their titles: people come from looking at the page (`read`), or from who writes.
+- The small chat of Messenger, Twitter and Snapchat loads the page for each person (Telegram's changes in place), and gives up after about 20 s instead of 10.
+- Their scripts are the shared `read.js` and `small.js` with a few lines per service, **never tried on the real signed-in sites** (2026-12-26).
+
+What each service's rules say, and how to add another one: `adding-a-chat-service.md`.
 
 **What it does:** Settings -> Buddy list -> "Show Discord in the buddy list" adds a **Discord** row. A click opens Discord's own
 website in a Farder window; the person signs in there. Anybody whose chat is opened there gets
@@ -9,7 +17,7 @@ Names can be changed and people removed in the settings, or with **Remove ... fr
 stays out until **Add ... to buddy list** there. When somebody writes, Farder's own pop-up shows it (a click opens that
 person's window) and their row says **new** until their conversation is looked at.
 
-**Files:** `client/src-tauri/src/web_chats/mod.rs` (shared by all chat services: windows, menu, list, commands), `web_chats/discord.rs` with `discord/read.js`, `sweep.js`, `small.js` (all that is particular to Discord and its page),, `components/settings/WebChatSettings.tsx`,
+**Files:** `client/src-tauri/src/web_chats/mod.rs` (shared by all chat services: windows, menu, list, commands), `web_chats/discord.rs` with `discord/read.js`, `sweep.js`, `small.js` (all that is particular to Discord and its page), `web_chats/read.js` and `small.js` (shared by the others), `components/settings/WebChatSettings.tsx`,
 `webEntries` in `client/src/lib/buddy.ts`, `useSmallWindows.ts` (puts the rows in the list).
 
 ## Why this way
@@ -96,5 +104,5 @@ a row comes from what Farder may see: the address and title of a conversation th
 
 `cargo test --lib web_chats` (addresses, titles, the saved list) and the self-test's `web-chat` scenario, with a stand-in page on
 the PC (`FARDER_TEST_WEB_DISCORD`, debug builds under the self-test only): the rows, the menu, one window per person, renaming, removing, a real page notification (with the window hidden, from two windows at once, from somebody without a row), the small chat,
-and nine tries of the page to reach Farder, all refused. The self-test's apps keep all web data in one folder, so the separate cookie folder
+the other services with stand-in pages of their own (`stand-ins.mjs`), and nine tries of the page to reach Farder, all refused. The self-test's apps keep all web data in one folder, so the separate cookie folder
 is not covered by it.

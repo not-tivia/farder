@@ -70,7 +70,7 @@ export default function ChatWindow() {
   }, [chat]);
 
   return (
-    <div className="mini-chat">
+    <div className={`mini-chat${serverId.startsWith("ext:") ? " outside" : ""}`}>
       <div className="mini-chat-head">{chat === undefined ? "..." : chat === null ? "Conversation not found" : chat.title}</div>
       <div className="mini-chat-log" ref={logRef}>
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}

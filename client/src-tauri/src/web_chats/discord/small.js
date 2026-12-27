@@ -88,11 +88,13 @@ ${p}main > form ${c("placeholder")} { color: ${l.ink} !important; opacity: .55; 
   }
   // Nobody signed in: stay where the page is.
   if (a.to && !document.querySelector('[data-list-item-id^="guildsnav"]')) return "wait";
-  if (a.to && location.pathname !== a.to) { history.pushState({}, "", a.to); dispatchEvent(new PopStateEvent("popstate", { state: {} })); return "wait"; }
-  if (!a.on) return "off";
+  if (a.to && location.pathname !== a.to) { document.documentElement.inert = !!a.on; history.pushState({}, "", a.to); dispatchEvent(new PopStateEvent("popstate", { state: {} })); return "wait"; }
+  if (!a.on) { document.documentElement.inert = false; return "off"; }
   // The proof that it worked: the messages and the box to write in fill the window.
   const log = document.querySelector('main [data-list-id="chat-messages"]'), box = document.querySelector('main form [role="textbox"]');
   if (!log || !box) return "wait";
   const main = log.closest("main").getBoundingClientRect();
-  return main.left < 8 && main.width > innerWidth - 24 && box.getBoundingClientRect().width > 80 ? "ok" : "wait";
+  const fits = main.left < 8 && main.width > innerWidth - 24 && box.getBoundingClientRect().width > 80;
+  if (fits) document.documentElement.inert = false; // locked above: nobody writes into the chat before
+  return fits ? "ok" : "wait";
 })(ARGS)

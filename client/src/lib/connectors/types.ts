@@ -17,6 +17,12 @@ export interface ExternalChat {
   id: string;
   title: string;
   messages: ExternalMessage[];
+  /** Unix seconds of the last thing written, if known before any message is here. */
+  last?: number;
+  /** Up to which message it was read, if the connector keeps that itself. */
+  read?: number;
+  /** Nothing new and not among the newest: only the buddy list's search shows it. */
+  quiet?: boolean;
 }
 
 export interface Connector {
@@ -27,6 +33,8 @@ export interface Connector {
   chats(): ExternalChat[];
   /** Rejects if the message did not go out. */
   send(chatId: string, text: string): Promise<void>;
+  /** This chat is on screen up to this message. */
+  markRead?(chatId: string, messageId: number): void;
   /** Start receiving; `onChange` is called whenever `chats()` would differ. Returns the stop function. */
   start(onChange: () => void): () => void;
 }

@@ -1002,7 +1002,18 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 
 /** A person from a chat service (Discord, ...) in the buddy list: the number of their conversation and a name. */
 export interface WebPerson { id: string; name: string; always: boolean }
-export interface WebChats { service: string; service_name: string; can_read: boolean; can_small: boolean; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
+export interface WebChats { service: string; service_name: string; can_read: boolean; can_small: boolean; scrolls: boolean; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
+
+/** Signal, as a linked device of the person's phone (signal.rs). */
+export interface SignalState { enabled: boolean; phase: "off" | "getting" | "starting" | "unlinked" | "linking" | "ready" | "trouble"; percent: number; qr: string[] | null; number: string | null; error: string | null }
+export interface SignalChat { id: string; title: string; messages: { id: number; author: string; mine: boolean; time: number; text: string }[]; last: number; read: number; quiet: boolean }
+export async function signalState(): Promise<SignalState> { return invoke("signal_state"); }
+export async function signalChats(): Promise<SignalChat[]> { return invoke("signal_chats"); }
+export async function signalSetEnabled(enabled: boolean): Promise<void> { return invoke("signal_set_enabled", { enabled }); }
+export async function signalLink(): Promise<void> { return invoke("signal_link"); }
+export async function signalSend(chat: string, message: string): Promise<void> { return invoke("signal_send", { chat, message }); }
+export async function signalRead(chat: string, line: number): Promise<void> { return invoke("signal_read", { chat, line }); }
+export async function signalUnlink(): Promise<void> { return invoke("signal_unlink"); }
 
 /** The websites of chat services in Farder windows, one entry each (see web_chats/mod.rs). `service` below is the entry's. */
 export async function getWebChats(): Promise<WebChats[]> {
