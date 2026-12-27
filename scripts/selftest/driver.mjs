@@ -1364,7 +1364,8 @@ async function messenger() {
   });
   await check("A blocks Bob: he is only under Blocked, and his call does not get through; unblocked, he is back", async () => {
     const card = () => list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" });
-    await card().click();
+    // Still picked since the call: a click would put his buttons away.
+    if (!(await list.locator(".buddy-actions").count())) await card().click();
     await list.getByRole("button", { name: "Block", exact: true }).click();
     await list.locator(".buddy-sure").waitFor(); await shot(list, "A-block");
     await list.locator(".buddy-actions .call-btn.no").click();
