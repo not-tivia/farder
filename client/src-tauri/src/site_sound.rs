@@ -1,20 +1,21 @@
 //! Farder's volume and loudness limit for the windows of other services (a Discord call): docs/modules/audio-limit.md.
 //!
 //! The page is never touched. Windows gives a program's sound to whoever asks for it (process loopback), AFTER that
-//! program's volume in the Windows mixer. So: that volume goes down to 1%, the copy is made 100 times louder again, goes
+//! program's volume in the Windows mixer. So: that volume goes down to 0.1%, the copy is made 1000 times louder again, goes
 //! through the same limiter as a voice call, and is played on the same output. What is heard is the limited copy.
 //!
 //! The trap: Windows remembers the mixer volume per program FILE, and every app built on WebView2 is the same file. Left at
-//! 1%, other apps would start silent, also after a crash of Farder. So right after turning a window down, the normal volume
+//! 0.1%, other apps would start silent, also after a crash of Farder. So right after turning a window down, the normal volume
 //! is written once more through a session of Farder's own window: the last one written is the one remembered.
 #![cfg_attr(not(windows), allow(dead_code))]
 
 /// The mixer volume of a window while its limited copy is played.
-const HUSH: f32 = 0.01;
+/// So little that even a scream at full scale is out of earshot; the copy loses nothing by it (it is caught as floats).
+const HUSH: f32 = 0.001;
 
 /// Turns the caught sound back into what the page played at the volume the person chose (`was`).
 /// Louder than a hushed window can be: the volume is not down yet (or was just moved in the mixer), and the real sound is
-/// still heard. Made 100 times louder that would be a bang, so it is left out.
+/// still heard. Made 1000 times louder that would be a bang, so it is left out.
 fn undo_hush(packet: &mut [f32], was: f32) {
     if packet.iter().any(|s| !s.is_finite() || s.abs() > HUSH * 1.6) {
         packet.fill(0.0);
@@ -26,7 +27,7 @@ fn undo_hush(packet: &mut [f32], was: f32) {
 
 /// The volume to go back to. One that is as good as nothing is what an interrupted run left behind, not somebody's choice.
 fn chosen(volume: f32) -> f32 {
-    if volume.is_finite() && volume > HUSH * 1.1 { volume.min(1.0) } else { 1.0 }
+    if volume.is_finite() && volume > 0.0101 { volume.min(1.0) } else { 1.0 }
 }
 
 fn wanted((master, ceiling): (f32, Option<f32>)) -> bool { master != 1.0 || ceiling.is_some() }
@@ -168,7 +169,7 @@ mod win {
     /// Farder's own window plays next to nothing (far below what can be heard) for some seconds, so that it has a session.
     const FAINT: &str = "(()=>{try{const c=new AudioContext(),s=c.createConstantSource(),g=c.createGain();g.gain.value=1e-6;s.connect(g).connect(c.destination);s.start();setTimeout(()=>c.close(),5000)}catch(e){console.warn('[site-sound]',e)}})()";
 
-    /// Down to 1%, without Windows remembering it (see the top). Err: not possible here, and then nothing was turned down.
+    /// Down to nearly nothing, without Windows remembering it (see the top). Err: not possible here, and then nothing was turned down.
     fn hush(app: &AppHandle, volume: &ISimpleAudioVolume, device: &str) -> Result<(), String> {
         let own = OWN.load(Ordering::Relaxed);
         if let Some(w) = app.get_webview_window("main") { let _ = w.eval(FAINT); }
@@ -253,7 +254,7 @@ mod win {
             if looked.elapsed() > Duration::from_millis(200) {
                 looked = Instant::now();
                 let now = unsafe { hushed.volume.GetMasterVolume() }.map_err(|e| e.to_string())?;
-                if (now - HUSH).abs() > 0.002 { hushed.was = now; hush(app, &hushed.volume, device)?; }
+                if (now - HUSH).abs() > 0.002 && now > HUSH { hushed.was = now; hush(app, &hushed.volume, device)?; }
             }
         }
         Ok(())
@@ -278,8 +279,8 @@ mod tests {
 
     #[test]
     fn sound_that_is_not_hushed_yet_is_never_made_louder() {
-        for bad in [0.5, 1.0, 0.02, f32::NAN, f32::INFINITY] {
-            let mut p = [0.001, bad, -0.001];
+        for bad in [0.5, 1.0, 0.002, f32::NAN, f32::INFINITY] {
+            let mut p = [0.0001, bad, -0.0001];
             undo_hush(&mut p, 1.0);
             assert_eq!(p, [0.0; 3]);
         }
@@ -287,7 +288,7 @@ mod tests {
 
     #[test]
     fn the_volume_to_go_back_to_is_never_the_hushed_one() {
-        assert_eq!([0.01, 0.0, f32::NAN, 1.0, 0.5].map(chosen), [1.0, 1.0, 1.0, 1.0, 0.5]);
+        assert_eq!([HUSH, 0.0, f32::NAN, 1.0, 0.5].map(chosen), [1.0, 1.0, 1.0, 1.0, 0.5]);
         assert!(!wanted((1.0, None)) && wanted((0.5, None)) && wanted((1.0, Some(0.1))));
     }
 
