@@ -1161,7 +1161,7 @@ async function webChat() {
       const part = A.page.locator(".connect-section", { hasText: "Signal has no website" });
       await part.getByRole("button", { name: "Unlink", exact: true }).click(); await part.getByRole("button", { name: "Yes, unlink" }).click();
       await row("(Signal)").first().waitFor({ state: "detached", timeout: 20000 });
-      if (fs.existsSync(`${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\a\\signal\\account`)) throw new Error("the keys are still there");
+      await until(() => !fs.existsSync(`${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\a\\signal\\account`), "the keys are deleted", 10000);
     });
     await check("A: the unread number follows the site while its window is closed; switched off, the site and all its rows go", async () => {
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor();

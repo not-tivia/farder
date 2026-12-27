@@ -11,8 +11,9 @@ test.after(() => browser.close());
 for (const s of ["messenger", "telegram", "twitter", "snapchat"]) test(s, async () => {
   const stop = await standIn(s), page = await browser.newPage({ viewport: { width: 1100, height: 760 } }), base = `http://127.0.0.1:${PORTS[s]}`;
   const read = () => page.evaluate(f("read.js") + f(`${s}/read.js`));
-  const small = (a) => page.evaluate((f("small.js") + f(`${s}/small.js`)).replace("(ARGS)", `(${JSON.stringify({ on: true, to: null, id: null, go: false, look, ...a })})`)).catch(() => null);
-  const go = async (id) => { let ok, first = true; for (let i = 0; i < 40; i++) { const a = await small({ to: PATHS[s](id), id, go: first }).catch((e) => { if (/context was destroyed/.test(e.message)) return "wait"; throw e; }); if (a) first = false; ok = a; if (a === "ok") break; await page.waitForTimeout(100); } return ok; };
+  const code = (a) => (f("small.js") + f(`${s}/small.js`)).replace("(ARGS)", `(${JSON.stringify({ on: true, to: null, id: null, go: false, look, ...a })})`);
+  const small = (a) => page.evaluate(code(a)).catch(() => null);
+  const go = async (id) => { let ok, first = true; for (let i = 0; i < 40; i++) { const a = await small({ to: PATHS[s](id), id, go: first }); if (a) first = false; ok = a; if (a === "ok") break; await page.waitForTimeout(100); } return ok; };
   try {
     await page.goto(base + PATHS[s]());
     assert.deepEqual((await read()).map((l) => [l[0], l[1], l[3]]), IDS[s].map((id, i) => [id, NAMES[i], i + 1]), "who is there, in the order shown");
@@ -25,12 +26,10 @@ for (const s of ["messenger", "telegram", "twitter", "snapchat"]) test(s, async 
       await page.setViewportSize({ width: 420, height: 520 });
       assert.equal(await go(id), "ok", `the small chat of ${id}`);
     }
-    // While the next chat loads (slowly here), nothing can be typed into the one before; then it can.
-    await page.route("**/*", async (r) => { await new Promise((d) => setTimeout(d, 700)); await r.continue().catch(() => {}); });
-    await small({ to: PATHS[s](IDS[s][0]), id: IDS[s][0], go: true });
-    if (s !== "telegram") assert.equal(await page.evaluate(() => document.documentElement.inert), true, "locked on the way");
+    // While the next chat loads, nothing can be typed into the one before; then it can.
+    assert.deepEqual(await page.evaluate(`[${code({ to: PATHS[s](IDS[s][0]), id: IDS[s][0], go: true }).replace(/^\s*\/\/.*$/gm, "")}, document.documentElement.inert]`), ["wait", true], "locked on the way");
     assert.equal(await go(IDS[s][0]), "ok"); assert.equal(await page.evaluate(() => document.documentElement.inert), false, "open again");
-    await page.unroute("**/*"); assert.equal(await go(IDS[s][1]), "ok");
+    assert.equal(await go(IDS[s][1]), "ok");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${s}.png` });
     const seen = await page.evaluate(() => {
       const all = []; const walk = (r) => r.querySelectorAll("*").forEach((e) => { all.push(e); if (e.shadowRoot) walk(e.shadowRoot); }); walk(document);
