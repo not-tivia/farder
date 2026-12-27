@@ -8,9 +8,11 @@ use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, W
 use windows::{core::Interface, Win32::{Media::Audio::*, System::Com::*}};
 type R<T> = Result<T, Box<dyn std::error::Error>>;
 
-fn peak(pid: u32, ch: usize, mask: Option<u32>, secs: f32) -> R<(f32, f32)> {
+fn peak(pid: u32, mix: &WaveFormat, secs: f32) -> R<(f32, f32)> {
     let mut c = AudioClient::new_application_loopback_client(pid, true)?;
-    let f = WaveFormat::new(32, 32, &SampleType::Float, 48000, ch, mask);
+    // As the output has it: a change of the rate alone would make peaks that were never played.
+    let ch = mix.get_nchannels() as usize;
+    let f = WaveFormat::new(32, 32, &SampleType::Float, mix.get_samplespersec() as usize, ch, if ch <= 2 { None } else { Some(mix.get_dwchannelmask()) });
     c.initialize_client(&f, &Direction::Capture, &StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 })?;
     let ev = c.set_get_eventhandle()?;
     let cap = c.get_audiocaptureclient()?;
@@ -26,7 +28,10 @@ fn peak(pid: u32, ch: usize, mask: Option<u32>, secs: f32) -> R<(f32, f32)> {
 }
 
 fn play(device: &str) -> R<()> {
-    let mut c = DeviceEnumerator::new()?.get_device(device)?.get_iaudioclient()?;
+    let all = DeviceEnumerator::new()?.get_device_collection(&Direction::Render)?;
+    let mut found = None;
+    for i in 0..all.get_nbr_devices()? { let d = all.get_device_at_index(i)?; if d.get_id()? == device { found = Some(d); } }
+    let mut c = found.ok_or("no such output")?.get_iaudioclient()?;
     let mix = c.get_mixformat()?;
     let ch = mix.get_nchannels() as usize;
     let f = WaveFormat::new(32, 32, &SampleType::Float, 48000, ch, if ch <= 2 { None } else { Some(mix.get_dwchannelmask()) });
@@ -50,7 +55,7 @@ fn main() -> R<()> {
     wasapi::initialize_mta().ok()?;
     match a.first().map(String::as_str) {
         Some("play") => play(&a[1])?,
-        Some("peak") => { let (p, r) = peak(a[1].parse()?, 8, Some(1599), 4.0)?; println!("peak {p:.6} rms {r:.6}"); }
+        Some("peak") => { let (p, r) = peak(a[1].parse()?, &DeviceEnumerator::new()?.get_default_device(&Direction::Render)?.get_iaudioclient()?.get_mixformat()?, 4.0)?; println!("peak {p:.6} rms {r:.6}"); }
         Some("outputs") => {
             let all = DeviceEnumerator::new()?.get_device_collection(&Direction::Render)?;
             for i in 0..all.get_nbr_devices()? {
@@ -59,7 +64,7 @@ fn main() -> R<()> {
                 let ch = mix.get_nchannels() as usize;
                 let mut c = std::process::Command::new(std::env::current_exe()?).args(["play", &id]).spawn()?;
                 std::thread::sleep(Duration::from_millis(700));
-                let p = peak(c.id(), ch, if ch <= 2 { None } else { Some(mix.get_dwchannelmask()) }, 2.0);
+                let p = peak(c.id(), &mix, 2.0);
                 let _ = c.kill(); let _ = c.wait();
                 match p { Ok((p, _)) => println!("{} {ch} channels, {} Hz: played 0.003000, caught {p:.6}  {name}", if (p - 0.003).abs() < 0.0001 { "PASS" } else { "FAIL" }, mix.get_samplespersec()), Err(e) => println!("FAIL {name}: {e}") }
             }

@@ -342,17 +342,27 @@ mod win {
         }
     }
 
+    /// Not `DeviceEnumerator::get_device`: in wasapi 0.23 it gives Windows the name after freeing it.
+    fn output(id: &str) -> Result<wasapi::Device, String> {
+        let all = wasapi::DeviceEnumerator::new().and_then(|d| d.get_device_collection(&wasapi::Direction::Render)).map_err(|e| e.to_string())?;
+        for i in 0..all.get_nbr_devices().map_err(|e| e.to_string())? {
+            if let Ok(d) = all.get_device_at_index(i) { if d.get_id().is_ok_and(|x| x == id) { return Ok(d); } }
+        }
+        Err("the output is gone".into())
+    }
+
     /// Catch, limit, play, until `stop` or an error.
     fn copy(app: &AppHandle, pid: u32, device: &str, stop: &AtomicBool) -> Result<(), String> {
         use wasapi::*;
         let e = |e: WasapiError| e.to_string();
         initialize_mta().ok().map_err(|e| e.to_string())?;
         let volume = sessions().map_err(|e| e.to_string())?.into_iter().find(|s| s.pid == pid && s.device == device).ok_or("the sound stopped")?.volume;
-        let out_dev = DeviceEnumerator::new().map_err(e)?.get_device(device).map_err(e)?;
+        let out_dev = output(device)?;
         let mut play = out_dev.get_iaudioclient().map_err(e)?;
         // The layout of the output itself: asking for two channels of an eight-channel one gives a quieter copy.
         let mix = play.get_mixformat().map_err(e)?;
-        let (ch, rate) = (mix.get_nchannels() as usize, 48_000usize);
+        // And its own rate: turned into another one after the limiter, the sound can end up a little over the ceiling.
+        let (ch, rate) = (mix.get_nchannels() as usize, mix.get_samplespersec() as usize);
         let mask = if ch <= 2 { None } else { Some(mix.get_dwchannelmask()) };
         let format = WaveFormat::new(32, 32, &SampleType::Float, rate, ch, mask);
         play.initialize_client(&format, &Direction::Render, &StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 200_000 }).map_err(e)?;
@@ -379,7 +389,7 @@ mod win {
         let mut hushed = Hushed { volume, was };
         hush(app, &hushed.volume, device)?;
         set_problem(None);
-        println!("[site-sound] a window's sound goes through the limiter ({ch} channels)");
+        println!("[site-sound] a window's sound goes through the limiter ({ch} channels, {rate} Hz)");
 
         let mut limiter = crate::audio_limit::Limiter::new((rate * ch) as u32, 150.0);
         let (mut raw, mut ready): (VecDeque<u8>, VecDeque<u8>) = Default::default();
