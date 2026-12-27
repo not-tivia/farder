@@ -17,8 +17,8 @@ keeps it in memory only, and makes no network request.
    than the one on screen OR the app window is not focused (`appIsInBackground`).
 2. `showNotification(title, body)` -> `show_notification` -> `notify_popup::push`
    emits the app event `notify:push` `{title, body}` to the `notify` window.
-3. `NotifyPopup` (page `index.html?notify=1`, branch in `main.tsx`) keeps up to 4
-   cards (3 if one has media), each auto-dismissed after 6 s (paused while
+3. `NotifyPopup` (page `index.html?notify=1`, branch in `main.tsx`) keeps the cards
+   (`lib/popupStack.ts`, see "Not in the way"), each auto-dismissed after 6 s (paused while
    hovered), and calls `notify_layout(count, measuredHeight)` so Rust sizes,
    positions and shows (or hides) the window.
    A card may carry `media_url`: a muted, looping preview of a direct video/image
@@ -46,6 +46,24 @@ Replying is offered only with the themed pop-up, only when the pop-up shows who 
 is from (not in "nothing" mode), and unless turned off (`popupReply`). Encrypted
 channels never raise pop-ups, and a reply to one is refused anyway.
 
+## Where they appear (`popup_place.rs`)
+
+Settings > Notifications: **Drag it into place** shows a sample card in the pop-up window (`notify_place_start`, event `notify:place`); it can
+be dragged to any screen, and "Put them here" keeps the place (`notify_place`). Or one of six spots from a list (`set_popup_place`). Kept
+as `popup_place` in `settings.json`, in shares of the monitor, so it survives another resolution; when that monitor is gone, on the main
+one. In the lower half the pile is held at its bottom edge and grows upwards. It never leaves the screen (`Place::corner`, tested).
+
+## Not in the way (`lib/popupStack.ts`)
+
+- **One card per conversation**, with a count and the newest words. The conversation is title + reply target + service, so a reply can
+  never go to somebody else with the same name; with contents hidden all is one card.
+- **At most `popupMost` cards** (1 to 4, default 2; 3 with a picture). The oldest makes room, but not one being read or answered.
+- **Somebody who keeps writing** is on the screen for 12 seconds at most. Then their pop-ups rest until they were silent for 20 seconds,
+  or two minutes have passed. Closing a card by hand does the same. Unread marks still count.
+- **In a game** (`popupInGame`, default `"small"`): when the window in front covers the monitor of the pop-ups and has no title bar
+  (full-screen, borderless, or full-screen video), one line with only who it is from, and clicks go through it. `"nothing"`: no pop-up;
+  `"normal"`: as usual. Only the outline of the window in front is read (`GetWindowRect`); nothing is put into the game. Above a game in EXCLUSIVE full-screen Windows shows no other window at all.
+
 ## Contracts to keep in step
 
 - `CARD_H`, `GAP`, `CARD_W` in `notify_popup.rs` must match the `.notify-popup-*`
@@ -63,6 +81,7 @@ While you are **Busy** nothing is raised, whatever is set here (`presence.md`).
 - `popupStyle` in `notifications.json`: `"skinned"` (default), `"system"` (the OS
   toast) or `"off"` (nothing is raised and the pop-up window is not kept: it is
   built only for `"skinned"`, at startup and when the setting is saved).
+- `popupMost`, `popupInGame`: see "Not in the way".
 - `popupContent`: `"full"` (sender, channel, words), `"sender"` (only who) or
   `"hidden"` (just "New message"). Decided in `lib/notificationText.ts`
   (`buildNotificationText`) BEFORE the text reaches either style, so no path can

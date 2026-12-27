@@ -1,7 +1,7 @@
 //! The skinned notification window.
 //!
-//! A small always-on-top, transparent, never-focused window at the top-centre of
-//! the primary monitor. It renders the app's own React view (`?notify=1`, see
+//! A small always-on-top, transparent, never-focused window, at the top-centre of
+//! the primary monitor unless the person put it elsewhere (`popup_place.rs`). It renders the app's own React view (`?notify=1`, see
 //! `NotifyPopup.tsx`) with the ACTIVE THEME's CSS, so a pop-up looks like the
 //! app whichever theme is running, and it shows even when Farder is minimised or
 //! another program has focus.
@@ -118,6 +118,10 @@ struct PushPayload {
     media_url: Option<String>,
     reply: Option<ReplyTarget>,
     web: Option<WebTarget>,
+    /// A game fills the screen: one line, and clicks go through it.
+    small: bool,
+    /// Most cards at once (`popupMost`).
+    most: u32,
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
@@ -176,6 +180,7 @@ pub(crate) fn hide_system_border(win: &tauri::WebviewWindow) {
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 /// Destroy the pop-up window, freeing its browser process. Safe if it is not there.
 pub fn close_window(app: &AppHandle) {
+    crate::popup_place::CHOOSING.store(false, std::sync::atomic::Ordering::Relaxed);
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
     }
@@ -195,19 +200,34 @@ pub fn push(
     reply: Option<ReplyTarget>,
     web: Option<WebTarget>,
 ) -> Result<(), String> {
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let small = crate::popup_place::desktop::now(app) == crate::popup_place::InGame::Small;
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let small = false;
+    let most = crate::commands::notification_prefs().and_then(|p| p.get("popupMost")?.as_u64()).unwrap_or(2).clamp(1, 4) as u32;
+    let payload = if small {
+        // Only who: nobody reads a message in the middle of a fight.
+        PushPayload { title, body: String::new(), media_url: None, reply: None, web: None, small, most }
+    } else {
+        PushPayload { title, body, media_url, reply, web, small, most }
+    };
+    emit_when_ready(app, "notify:push", payload)
+}
+
+/// Tell the pop-up page something, building its window first when it is not there.
+pub(crate) fn emit_when_ready<P: Serialize + Clone + Send + 'static>(app: &AppHandle, event: &'static str, payload: P) -> Result<(), String> {
     let freshly_built = ensure_window(app)?;
     let app = app.clone();
-    let payload = PushPayload { title, body, media_url, reply, web };
     if freshly_built {
         // Its page has not loaded yet; an event sent now would be lost. Only
         // happens if startup creation failed, so a short wait is enough.
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_millis(900));
-            let _ = app.emit_to(LABEL, "notify:push", payload);
+            let _ = app.emit_to(LABEL, event, payload);
         });
         Ok(())
     } else {
-        app.emit_to(LABEL, "notify:push", payload).map_err(|e| e.to_string())
+        app.emit_to(LABEL, event, payload).map_err(|e| e.to_string())
     }
 }
 
@@ -225,16 +245,27 @@ pub fn notify_layout(app: AppHandle, count: u32, height: f64) -> Result<(), Stri
         let _ = win.set_focusable(false);
         return win.hide().map_err(|e| e.to_string());
     }
-    let monitor = crate::test_window::overlay_monitor(&app)?;
-    let l = layout_for(
+    use crate::popup_place::{desktop, load, InGame, CHOOSING};
+    let place = load();
+    let monitor = desktop::monitor(&app, place.as_ref())?;
+    let mut l = layout_for(
         height,
         monitor.position().x,
         monitor.position().y,
         monitor.size().width,
         monitor.scale_factor(),
     );
+    if CHOOSING.load(std::sync::atomic::Ordering::Relaxed) && win.is_visible().unwrap_or(false) {
+        return Ok(()); // somebody is dragging it
+    }
+    if let Some(p) = &place {
+        let (w, h) = physical_size(l.width, l.height, monitor.scale_factor());
+        (l.x, l.y) = p.corner(desktop::rect(&monitor), w as i32, h as i32);
+    }
     place_window(&win, l.x, l.y, l.width, l.height, monitor.scale_factor())?;
-    win.set_ignore_cursor_events(false).map_err(|e| e.to_string())?;
+    // In a game a click meant for the game must reach it.
+    let through = !CHOOSING.load(std::sync::atomic::Ordering::Relaxed) && desktop::now(&app) == InGame::Small;
+    win.set_ignore_cursor_events(through).map_err(|e| e.to_string())?;
     // `focusable(false)` means this shows without activating.
     win.show().map_err(|e| e.to_string())
 }

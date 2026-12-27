@@ -4518,6 +4518,11 @@ pub(crate) fn deliver_notification(
     if style == "off" || crate::presence::availability::busy() {
         return Ok(());
     }
+    // A game fills the screen the pop-up would cover: nothing, or (in `push`) one small card.
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if crate::popup_place::desktop::now(app) == crate::popup_place::InGame::Nothing {
+        return Ok(());
+    }
     // Default: Farder's own skinned pop-up window (drawn locally, themed, never
     // copied into the OS notification history). `popupStyle: "system"` in the
     // notification prefs opts back into the OS toast below.
@@ -4598,12 +4603,11 @@ mod toast_tests {
 /// `"skinned"` (default), `"system"` or `"off"`, from `popupStyle` in
 /// notifications.json. Anything unreadable or unrecognised is the default.
 pub(crate) fn notification_popup_style() -> String {
-    popup_style_from(
-        std::fs::read_to_string(farder_data_dir().join("notifications.json"))
-            .ok()
-            .and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok())
-            .as_ref(),
-    )
+    popup_style_from(notification_prefs().as_ref())
+}
+
+pub(crate) fn notification_prefs() -> Option<serde_json::Value> {
+    std::fs::read_to_string(farder_data_dir().join("notifications.json")).ok().and_then(|s| serde_json::from_str(&s).ok())
 }
 
 /// The decision, separated from the file read so it can be tested.

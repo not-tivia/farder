@@ -1111,7 +1111,19 @@ export interface NotificationPrefs {
   /** Allow replying by typing into the pop-up (default on). Only offered when the
    *  pop-up shows who it is from. */
   popupReply?: boolean;
+  /** Most pop-ups at once, 1 to 4 (default 2). */
+  popupMost?: number;
+  /** While a game or video fills the screen: "small" (default: one line that clicks go through), "nothing", or "normal". */
+  popupInGame?: "small" | "nothing" | "normal";
 }
+
+/** Where pop-ups appear: "top-left" to "bottom-right", or "dragged" when they were put somewhere by hand. */
+export const getPopupPlace = () => invoke<string>("get_popup_place");
+export const setPopupPlace = (spot: string) => invoke<void>("set_popup_place", { spot });
+/** Shows a sample pop-up to drag. `popup-place-changed` says when the person is done. */
+export const startPopupPlace = () => invoke<void>("notify_place_start");
+/** Only for the pop-up window: the sample is up (`begin`), or done with, keeping its place (`save`) or not. */
+export const notifyPlace = (begin: boolean, save: boolean) => invoke<void>("notify_place", { begin, save });
 
 export async function getNotificationPrefs(): Promise<NotificationPrefs> {
   return invoke<NotificationPrefs>("get_notification_prefs");

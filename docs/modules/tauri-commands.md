@@ -2022,10 +2022,19 @@ toast route ignores it.
 **What it does:** called by the notification window (`NotifyPopup.tsx`) whenever
 what it shows changes. `0` hides the window; otherwise it is sized to `height`
 logical pixels (the page MEASURES it, since a card with a media preview is taller;
-clamped to 76+16 .. 900), centred at the top of the PRIMARY monitor, and shown
+clamped to 76+16 .. 900), placed where the person wants pop-ups (`popup_place.rs`; top middle of the PRIMARY monitor otherwise), and shown
 without taking focus. The geometry is the pure, unit-tested `notify_popup::layout_for`.
 **Errors:** the window is not running, or there is no primary monitor.
 **invoke name:** `"notify_layout"` -> `notifyLayout()`.
+
+---
+
+### `get_popup_place() -> String`, `set_popup_place(spot)`, `notify_place_start()`, `notify_place(begin, save)`
+
+**What they do:** where pop-ups appear (`notify-popup.md`). A spot is `"top-left"`, `"top-middle"`, `"top-right"` or the same with
+`bottom`; the reading also says `"dragged"`. `notify_place_start` shows the sample card to drag. `notify_place` is only called by the
+pop-up window: `begin` when the sample is up, then once more when done, with `save` to keep where the window is now; it emits `popup-place-changed`.
+**invoke names:** `getPopupPlace()`, `setPopupPlace(spot)`, `startPopupPlace()`, `notifyPlace(begin, save)`.
 
 ---
 

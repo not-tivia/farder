@@ -1045,7 +1045,7 @@ async function webChat() {
       // Both windows are Discord pages, and both raise the same notification.
       await Promise.all([say(web, "ann", "only once"), say(ann, "ann", "only once")]);
       await cards("only once").first().waitFor({ timeout: 10000 }); await new Promise((r) => setTimeout(r, 1500));
-      const n = await cards("only once").count(); if (n !== 1) throw new Error(n + " pop-ups for one message");
+      const n = await cards("only once").count(); if (n !== 1 || await cards("only once").locator(".notify-popup-count").count()) throw new Error(n + " pop-ups for one message, or counted twice");
       menu("(3) Discord | @ann", "close");
       await until(() => !A.ctx.pages().some((p) => p.url().endsWith(ANN)), "ann's window closed");
     });
@@ -1803,6 +1803,38 @@ async function popup() {
       await B.page.evaluate(() => { delete document.hasFocus; });
     }
   });
+  const inB = (cmd, args) => B.page.evaluate(([cmd, args]) => window.__TAURI_INTERNALS__.invoke(cmd, args), [cmd, args]);
+  const unfocused = async (job) => { await B.page.evaluate(() => { document.hasFocus = () => false; }); try { return await job(); } finally { await B.page.evaluate(() => { delete document.hasFocus; }); } };
+  await check("five messages in a row from one conversation are one pop-up with a count", () => unfocused(async () => {
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    for (let i = 1; i <= 5; i++) await sendText(A, `row ${i} ${stamp}`);
+    await pop.locator(".notify-popup-card", { hasText: "row 5 " + stamp }).waitFor({ timeout: 20000 });
+    const n = await pop.locator(".notify-popup-card").count(), c = await pop.locator(".notify-popup-count").textContent();
+    await shot(pop, "B-popup-count");
+    if (n !== 1 || c !== "5") throw new Error(`${n} pop-ups, count ${c}`);
+  }));
+  await check("pop-ups move to the spot that was picked, and to where the sample was put", () => unfocused(async () => {
+    const where = () => pop.evaluate(() => [window.screenX, window.screenY]);
+    await pop.locator(".notify-popup-card").first().waitFor({ state: "detached", timeout: 20000 });
+    const [x0, y0] = await where();
+    await inB("set_popup_place", { spot: "bottom-right" });
+    try {
+      await new Promise((r) => setTimeout(r, 1000));
+      await sendText(A, "bottom right " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "bottom right " + stamp }).waitFor({ timeout: 20000 });
+      await new Promise((r) => setTimeout(r, 500));
+      const [x1, y1] = await where();
+      if (x1 <= x0 || y1 <= y0) throw new Error(`stayed at ${x1},${y1} (was ${x0},${y0})`);
+      await inB("notify_place_start");
+      await pop.locator(".notify-popup-sample").waitFor({ timeout: 10000 });
+      await new Promise((r) => setTimeout(r, 500));
+      await shot(pop, "B-popup-sample");
+      await pop.getByRole("button", { name: "Put them here" }).click();
+      await pop.locator(".notify-popup-sample").waitFor({ state: "detached", timeout: 10000 });
+      const now = await inB("get_popup_place"); if (now !== "dragged") throw new Error("kept as " + now);
+      return `from ${x0},${y0} to ${x1},${y1}`;
+    } finally { await inB("set_popup_place", { spot: "top-middle" }); }
+  }));
   const dots = (c, kind) => c.page.locator(`.member-item .online-dot${kind}`);
   const say = async (c, name) => { await c.page.locator(".user-footer-me").click(); await c.page.getByRole("menuitemradio", { name }).click(); };
   await check("B says Busy: A sees it in the member list, and a message no longer pops up at B", async () => {

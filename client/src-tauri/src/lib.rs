@@ -59,6 +59,7 @@ mod buddy;
 mod web_chats;
 mod signal;
 mod notify_popup;
+mod popup_place;
 mod screenshare;
 mod video_encoder;
 mod voice;
@@ -414,6 +415,10 @@ pub fn run() {
             signal::signal_read,
             signal::signal_unlink,
             notify_popup::notify_layout,
+            popup_place::get_popup_place,
+            popup_place::set_popup_place,
+            popup_place::notify_place_start,
+            popup_place::notify_place,
             notify_popup::notify_activate,
             notify_popup::notify_focus,
             commands::get_notification_prefs,

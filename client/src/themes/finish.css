@@ -344,3 +344,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .status-note { font-weight: 400; opacity: 0.75; }
 .buddy-me-status { padding: 0; border: 0; background: none; cursor: pointer; }
 .buddy-me-status > .buddy-dot { right: 0; bottom: 0; width: 11px; height: 11px; }
+
+/* Pop-ups: the count of one conversation, the line in a game, and the sample to drag. */
+.notify-popup-count { flex: none; min-width: 20px; padding: 2px 6px; box-sizing: border-box; border-radius: 10px; font-size: 12px; font-weight: 700; text-align: center; }
+.notify-popup-card.is-small { min-height: 0; padding: 6px 12px; opacity: 0.85; width: fit-content; max-width: 100%; margin: 0 auto; }
+.notify-popup-sample { cursor: grab; }
+.notify-popup-sample-row { display: flex; gap: 8px; }
