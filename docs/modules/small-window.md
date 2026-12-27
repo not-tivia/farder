@@ -51,3 +51,7 @@ categories and drag-to-reorder.
 - The chat header and message box were designed for a wide window; at 380 px they
   may be tight. UNVERIFIED on Windows (checklist Part 10).
 - Tests: `client/tests/layout.test.mjs`, `window_behavior::tests` (plan_layout).
+
+## Calls
+
+The head of a person's chat has a Call button. While a call with them rings or goes on, `ChatState.call` is set and `CallBar` shows under the head. See `calls.md`.

@@ -6,7 +6,9 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import * as api from "../lib/tauri-bridge";
 import MemberAvatar from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
-import { BUDDY_ERROR_EVENT, BUDDY_READY_EVENT, BUDDY_START_EVENT, BUDDY_STATE_EVENT, MESSENGER_SHOW_EVENT, buddyGroups, findEntries, type BuddyEntry, type BuddyState, type MessengerScreen } from "../lib/buddy";
+import CallBar from "./CallBar";
+import { CALL_DO_EVENT, type CallView } from "../lib/calls";
+import { BUDDY_DO_EVENT, BUDDY_TABS, tabGroups, type BuddyAction, type BuddyOther, type BuddyTab, BUDDY_ERROR_EVENT, BUDDY_READY_EVENT, BUDDY_START_EVENT, BUDDY_STATE_EVENT, MESSENGER_SHOW_EVENT, buddyGroups, findEntries, type BuddyEntry, type BuddyState, type MessengerScreen } from "../lib/buddy";
 
 // The view rendered inside the buddy list window (see src-tauri/src/buddy.rs): your
 // people and channels in one narrow column, like MSN Messenger. It REUSES the
@@ -27,6 +29,10 @@ export default function BuddyList() {
   const [closed, setClosed] = useState(() => kept("farder.buddy.closed"));
   const [withServers, setWithServers] = useState(() => kept("farder.buddy.servers").length > 0);
   const [entries, setEntries] = useState<BuddyEntry[] | null>(null);
+  const [tab, setTab] = useState<BuddyTab>(() => (BUDDY_TABS.find(([id]) => id === kept("farder.buddy.tab")[0])?.[0]) ?? "all");
+  const [others, setOthers] = useState<{ pending: BuddyOther[]; blocked: BuddyOther[] }>({ pending: [], blocked: [] });
+  const [call, setCall] = useState<CallView | undefined>(undefined);
+  const [picked, setPicked] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [waited, setWaited] = useState(0);
   const [query, setQuery] = useState("");
@@ -49,6 +55,8 @@ export default function BuddyList() {
       } catch { /* keep the current look */ }
       setEntries(e.payload?.entries ?? []);
       setMe(e.payload?.me);
+      setOthers({ pending: e.payload?.pending ?? [], blocked: e.payload?.blocked ?? [] });
+      setCall(e.payload?.call);
     }).then((u) => { if (cancelled) u(); else unlisten = u; });
     let unError: (() => void) | null = null;
     getCurrentWebviewWindow().listen<string>(BUDDY_ERROR_EVENT, (e) => { setStatus(null); setError(e.payload); }).then((u) => { if (cancelled) u(); else unError = u; });
@@ -78,9 +86,14 @@ export default function BuddyList() {
   const unreadTotal = (entries ?? []).reduce((n, e) => n + e.unread, 0);
 
   const searching = query.trim() !== "";
-  const groups = me ? buddyGroups(shown, withServers || searching) : [];
+  const groups = me ? tabGroups(buddyGroups(shown, withServers || searching), searching ? "all" : tab) : [];
+  const list = !me || searching ? null : tab === "pending" || tab === "blocked" ? others[tab] : null;
+  const doTo = (action: BuddyAction, o: { server_id: string; key: string }) => { setError(null); void emit(BUDDY_DO_EVENT, { action, server_id: o.server_id, key: o.key }); };
   const toggle = (id: string) => { const next = closed.includes(id) ? closed.filter((x) => x !== id) : [...closed, id]; setClosed(next); keep("farder.buddy.closed", next); };
   const pick = (e: BuddyEntry) => { open(e); setQuery(""); };
+  const id = (r: BuddyEntry) => `${r.server_id}:${r.web?.person ?? r.who?.key ?? r.channel_id}`;
+  // One click shows what can be done, two open the chat. Whoever wrote is answered with one click, and a channel has no buttons.
+  const click = (r: BuddyEntry) => { if (r.kind !== "person" || r.unread > 0 || r.news) pick(r); else setPicked(picked === id(r) ? null : id(r)); };
 
   return (
     <div className={`channel-sidebar buddy-list${me ? " messenger" : ""}`} style={{ width: "100%", minWidth: 0, height: "100%", boxSizing: "border-box" }}>
@@ -88,7 +101,15 @@ export default function BuddyList() {
         <div className="server-name" style={{ flex: 1, minWidth: 0 }}>Farder{unreadTotal > 0 ? ` (${badge(unreadTotal)})` : ""}</div>
         <button className="server-invite-btn" onClick={() => api.stripOpen(null, null).catch(() => {})} title="Open the Farder window"><Icon name="window" /></button>
       </div>}
-      {entries !== null && entries.length > 0 && (
+      {call && <CallBar call={call} />}
+      {me && (
+        <div className="buddy-tabs" role="tablist">
+          {BUDDY_TABS.map(([id, name]) => (
+            <button key={id} role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setPicked(null); keep("farder.buddy.tab", [id]); }}>{name}{id === "pending" && others.pending.length > 0 && <span className="buddy-unread">{badge(others.pending.length)}</span>}</button>
+          ))}
+        </div>
+      )}
+      {entries !== null && entries.length > 0 && !list && (
         <div style={{ padding: "6px 8px" }}>
           <input
             className="connect-input"
@@ -114,15 +135,30 @@ export default function BuddyList() {
               : "Waiting for the main Farder window. Make sure Farder is open and unlocked."}
           </div>
         )}
-        {entries !== null && entries.length === 0 && (
+        {entries !== null && entries.length === 0 && !list && (
           <div style={{ padding: 10, color: "var(--xp-text-normal)" }}>{me ? "Nobody here yet. Add someone below." : "No conversations yet."}</div>
         )}
+        {list && list.length === 0 && <div className="buddy-none">{tab === "pending" ? "Nobody is waiting. When somebody asks to join your friends, you say yes or no here." : "You have not blocked anybody."}</div>}
+        {list?.map((o) => (
+          <div key={o.server_id + o.key} className="buddy-other">
+            <span className="buddy-other-name">{o.name}<span className="buddy-words">{o.server_name}</span></span>
+            {tab === "pending" && <button className="call-btn yes" onClick={() => doTo("approve", o)}>Let in</button>}
+            {tab === "pending" && <button className="call-btn" onClick={() => doTo("deny", o)}>No</button>}
+            {tab === "blocked" && <button className="call-btn" onClick={() => doTo("unblock", o)}>Unblock</button>}
+          </div>
+        ))}
+        {!list && me && !searching && groups.length === 0 && entries !== null && entries.length > 0 && <div className="buddy-none">Nobody is online. Everybody is under All.</div>}
         {groups.map((g) => {
           const folded = !searching && closed.includes(g.id);
           return (
             <div key={g.id} role="group" aria-label={g.name}>
               <button className="buddy-group" aria-expanded={!folded} onClick={() => toggle(g.id)}><Icon name={folded ? "right" : "down"} />{g.name} ({g.rows.length})</button>
-              {!folded && g.rows.map((r) => <BuddyRow key={`${r.server_id}:${r.web?.person ?? r.who?.key ?? r.channel_id}`} entry={r} plain={g.id.startsWith("app:")} rich onOpen={pick} />)}
+              {!folded && g.rows.map((r) => (
+                <div key={id(r)} className={picked === id(r) ? "buddy-picked" : undefined}>
+                  <BuddyRow entry={r} plain={g.id.startsWith("app:")} rich onClick={click} onOpen={pick} />
+                  {picked === id(r) && <Buttons entry={r} busy={!!call && call.phase !== "over"} onMessage={() => pick(r)} onBlock={() => { doTo("block", { server_id: r.server_id, key: r.who!.key }); setPicked(null); }} />}
+                </div>
+              ))}
             </div>
           );
         })}
@@ -153,6 +189,25 @@ export default function BuddyList() {
       )}
       {status && <div style={{ padding: 6, color: "var(--xp-text-normal)" }}>{status}</div>}
       {error && <div className="error-text" style={{ padding: 6 }}>{error}</div>}
+    </div>
+  );
+}
+
+/** Under the person somebody clicked: what can be done with them. */
+function Buttons({ entry, busy, onMessage, onBlock }: { entry: BuddyEntry; busy: boolean; onMessage: () => void; onBlock: () => void }) {
+  const [sure, setSure] = useState(false);
+  if (sure) return (
+    <div className="buddy-actions">
+      <span className="buddy-sure">Block {entry.label}? No messages or calls between you. They are not told.</span>
+      <button className="call-btn no" onClick={onBlock}>Block</button>
+      <button className="call-btn" onClick={() => setSure(false)}>Cancel</button>
+    </div>
+  );
+  return (
+    <div className="buddy-actions">
+      <button className="call-btn" onClick={onMessage}><Icon name="message" />Message</button>
+      {entry.who && <button className="call-btn" disabled={busy || entry.online === false} title={entry.online === false ? "They are not online" : undefined} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: entry.server_id, channel_id: entry.channel_id, key: entry.who!.key, name: entry.label })}><Icon name="phone" slot="call" />Call</button>}
+      {entry.who && <button className="call-btn" aria-label="Block" title="Block" onClick={() => setSure(true)}><Icon name="block" /></button>}
     </div>
   );
 }
@@ -193,7 +248,7 @@ function Words({ entry }: { entry: BuddyEntry }) {
 }
 
 /** `rich`: as in messenger mode, with a second line and a dot. `plain`: the group already says which app they are from. */
-function BuddyRow({ entry, onOpen, rich, plain }: { entry: BuddyEntry; onOpen: (e: BuddyEntry) => void; rich?: boolean; plain?: boolean }) {
+function BuddyRow({ entry, onOpen, onClick, rich, plain }: { entry: BuddyEntry; onOpen: (e: BuddyEntry) => void; onClick?: (e: BuddyEntry) => void; rich?: boolean; plain?: boolean }) {
   const label = plain ? entry.label.replace(` (${entry.server_name})`, "") : entry.label;
   const person = entry.kind === "person";
   return (
@@ -202,7 +257,8 @@ function BuddyRow({ entry, onOpen, rich, plain }: { entry: BuddyEntry; onOpen: (
       role="button"
       tabIndex={0}
       title={entry.web ? `Click to open it on ${entry.server_name}'s website, in a window of its own` : "Click to open a chat window"}
-      onClick={() => onOpen(entry)}
+      onClick={() => (onClick ?? onOpen)(entry)}
+      onDoubleClick={onClick && (() => onOpen(entry))}
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(entry); } }}
     >
       {person

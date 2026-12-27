@@ -16,6 +16,7 @@ import AccountMenu from "./AccountMenu";
 import SettingsModal from "./settings/SettingsModal";
 import { ConfirmDialog } from "./ConfirmDialog";
 import VoiceControlBar from "./VoiceControlBar";
+import { endCallFirst } from "../hooks/useCalls";
 import VoiceParticipantContextMenu from "./VoiceParticipantContextMenu";
 import { getLastChannel } from "../lib/lastChannel";
 import { selectChannel } from "../lib/selectChannel";
@@ -432,6 +433,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
               // otherwise a silent audio failure leaves a zombie: marked in the
               // channel, on everyone's roster, but with no working control bar.
               try {
+                await endCallFirst();
                 await api.joinVoice(serverId, ch.id);
                 await voice.join(serverId, ch.id);
               } catch (err) {

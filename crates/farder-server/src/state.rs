@@ -17,6 +17,15 @@ pub enum VoiceSink {
 }
 
 impl VoiceSink {
+    /// The same connection (and, through a relay, the same person's line on it)?
+    pub fn is_same(&self, other: &VoiceSink) -> bool {
+        match (self, other) {
+            (VoiceSink::Direct(a), VoiceSink::Direct(b)) => a.stable_id() == b.stable_id(),
+            (VoiceSink::Relayed { relay: a, handle: x }, VoiceSink::Relayed { relay: b, handle: y }) => x == y && a.stable_id() == b.stable_id(),
+            _ => false,
+        }
+    }
+
     pub fn send_datagram(&self, frame: bytes::Bytes) -> Result<(), quinn::SendDatagramError> {
         match self {
             VoiceSink::Direct(c) => c.send_datagram(frame),

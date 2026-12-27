@@ -165,6 +165,20 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
   });
 }
 
+/**
+ * Somebody calls: tell about it by the same rules as a message, and say whether it may ring. A muted person, a silenced server and
+ * pop-ups that are off stay quiet; the call still shows in Farder's own windows. ("Only mentions" lets it through: a call is meant for you.)
+ */
+export function announceCall(serverId: string, channelId: number, caller: string, name: string): boolean {
+  if (notifPrefs?.popupStyle === "off" || notifPrefs?.mutedUsers.includes(caller) || notifPrefs?.servers[serverId]?.mode === "none") return false;
+  const mode = normalizePopupContent(notifPrefs?.popupContent), shown = buildNotificationText(mode, { sender: name, channel: null, text: "is calling you" });
+  if (stripEnabled) {
+    strip.note({ serverId, channelId, mode, sender: name, channel: null, isDm: true, title: shown.title, body: shown.body, reply: null });
+    publishStrip();
+  } else api.showNotification(shown.title, shown.body, null, null).catch((e) => console.warn("[notify] pop-up failed:", e));
+  return true;
+}
+
 /** True when Farder is minimised, behind another program, or on another desktop. */
 function appIsInBackground(): boolean {
   const bg = typeof document !== "undefined" && !document.hasFocus();

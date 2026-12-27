@@ -166,3 +166,20 @@ test("only the known screens can be asked for", () => {
   assert.equal(b.parseScreen("settings"), "settings");
   for (const bad of ["", "Settings", null, {}, "constructor"]) assert.equal(b.parseScreen(bad), null);
 });
+
+test("the tabs: Online only holds who is there for sure and who wrote; blocked people are nowhere else", () => {
+  const row = (label, x) => ({ server_id: "a", channel_id: 1, label, kind: "person", server_name: "Home", unread: 0, encrypted: false, ...x });
+  const rows = [row("Tw", { web: { service: "twitter", person: "1" }, server_id: "web:twitter" }), row("On", { online: true, who: { key: hex(5), profile: null } }), row("Off", { online: false }), row("Wrote", { online: false, unread: 1 })];
+  const groups = b.buddyGroups(rows, true), ids = (t) => b.tabGroups(groups, t).map((g) => g.id);
+  assert.deepEqual(ids("online"), ["new", "online"]);
+  assert.equal(b.tabGroups(groups, "all").length, groups.length);
+  assert.deepEqual([ids("pending"), ids("blocked")], [[], []]);
+  const names = (server_id) => b.withoutBlocked(rows, [{ server_id, key: hex(5), name: "On", server_name: "Home" }]).map((e) => e.label);
+  assert.deepEqual(names("a"), ["Tw", "Off", "Wrote"]);
+  assert.equal(names("other").length, 4, "a block counts on its own server only");
+});
+
+test("what a small window asks about a person is checked", () => {
+  assert.deepEqual(b.parseBuddyDo({ action: "block", server_id: "a", key: hex(5) }), { action: "block", server_id: "a", key: hex(5) });
+  for (const bad of [null, {}, { action: "ban", server_id: "a", key: hex(5) }, { action: "block", server_id: "a", key: "vk_1" }, { action: "block", key: hex(5) }]) assert.equal(b.parseBuddyDo(bad), null);
+});

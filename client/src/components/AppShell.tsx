@@ -13,6 +13,8 @@ import { useLayout } from "../hooks/useLayout";
 import KickedBannedDialog from "./KickedBannedDialog";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { useVoice } from "../hooks/useVoice";
+import { useCalls } from "../hooks/useCalls";
+import CallBar, { useCall } from "./CallBar";
 import * as api from "../lib/tauri-bridge";
 
 let openSearchRef: (() => void) | null = null;
@@ -81,6 +83,8 @@ export default function AppShell() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useReconnect();
+  useCalls();
+  const call = useCall();
 
   // Fetch membership status when connected to a log-mode (invite/join) server.
   // Default is "member" so the normal flow is never gated until explicitly fetched.
@@ -131,6 +135,7 @@ export default function AppShell() {
   return (
     <>
       <TitleBar />
+      {call && <CallBar call={call} />}
       <div className="main-layout" style={{ position: "relative" }}>
         <ServerStrip />
         <ChannelSidebar voice={voice} />

@@ -81,7 +81,8 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | `MemberPresenceUpdated` | `server:member_presence_updated` | `public_key, presence` | `useServerEvents` → `UPDATE_MEMBER_PRESENCE` (updates `member.presence` in `ServerContext`; `null` clears it) |
 | `MediaJoined` | `server:voice_joined` | `channel_id, public_key, display_name` | `VOICE_JOINED` (roster) |
 | `MediaLeft` | `server:voice_left` | `channel_id, public_key` | `VOICE_LEFT` (roster) |
-| `StreamCallIncoming` / `StreamCallEnded` | — (no-op) | — | DM-call signaling; no UI yet |
+| `StreamCallIncoming` | `server:call_incoming` | `{ server_id, channel_id, caller, caller_name }` | a private call rings (`calls.md`) |
+| `StreamCallEnded` | `server:call_ended` | `{ server_id, channel_id }` | the other one left, gave up or declined |
 | `MembershipChanged` | `server:membership_changed` | `public_key` | `useServerEvents` → `membership_changed` listener re-fetches caller's membership status, member list, and pending queue |
 | `PollUpdated` | `server:poll_updated` | `poll` (`PollInfo` — counts/closed state, never voter identities) | `useServerEvents` → `POLL_UPDATED` (dropped for background servers; widgets re-hydrate via `getPoll` on next mount) |
 | `GiveawayUpdated` | `server:giveaway_updated` | `giveaway` (frontend JSON shape via `commands::giveaway_json` — `winner` as `"vk_<hex>"` string/null, `entry_count`, `status`; never entrant identities) | `useServerEvents` → `GIVEAWAY_UPDATED` (dropped for background servers; widgets re-hydrate via `getGiveaway` on next mount) |

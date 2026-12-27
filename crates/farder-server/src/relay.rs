@@ -187,7 +187,7 @@ async fn run_relay_primary(state: Arc<ServerState>, relay_conn: quinn::Connectio
         Arc::clone(&state), outcome.public_key.clone(), outcome.is_owner, &mut send, &mut recv, outcome.event_rx,
     ).await;
 
-    state.voice_connections.write().await.remove(&pk_bytes);
+    crate::connection::forget_voice_sink(&state, &pk_bytes, &crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle }).await;
     state.relay_voice_handles.write().await.remove(&handle);
     cleanup_session(&state, &outcome.public_key, outcome.pk_bytes, &outcome.event_tx, &outcome.session_token).await;
     loop_result

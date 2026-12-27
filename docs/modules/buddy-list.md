@@ -76,6 +76,10 @@ wants MSN back and not a Discord: servers and channels are out of sight, the mai
   a click asks the main window (`buddy:start`) to open the direct message first; `buddy:error` says when that failed. In servers of
   more than `SMALL_CIRCLE` people the ones you never wrote with are found by the search only. `useSmallWindows` asks every connected
   server for its members, because the app otherwise only keeps the open one up to date.
+- **Tabs** (`tabGroups`): Online (who wrote, who is there for sure), All, Pending (people waiting to be let in on your servers, `getPendingMembers`),
+  Blocked (they are in no other tab). A search looks through everybody. The choice is kept in `farder.buddy.tab`.
+- **A click on a person** shows Message, Call and Block under them; two clicks, or Enter, open the chat, and so does one click on somebody who just wrote.
+  `buddy:do` (checked by `parseBuddyDo`) lets in, turns away, blocks and unblocks. Calls: `calls.md`.
 - **Buttons:** Add someone, servers and channels, Show everything (the full window until it is closed: calls, encrypted channels),
   settings. They send `messenger:show` with a `MessengerScreen`; `useMessengerScreen` sizes and shows the main window, `Messenger.tsx`
   draws the screen. "Make a link" makes a friends' server on this computer if you have none, called your circle there.

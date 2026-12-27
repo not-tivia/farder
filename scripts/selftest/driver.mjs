@@ -1302,6 +1302,7 @@ async function messenger() {
   });
   await check("A: a click on Bob opens his chat with who he is on top, and a line goes both ways", async () => {
     await bob().click();
+    await list.locator(".buddy-actions").getByRole("button", { name: "Message" }).click();
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-state", { hasText: "Online" }).waitFor();
     await chat.locator(".mini-chat-input").fill("from messenger mode " + stamp);
@@ -1323,6 +1324,62 @@ async function messenger() {
     await list.locator(".buddy-me input").press("Enter");
     await list.locator(".buddy-me-words", { hasText: "busy testing " + stamp }).waitFor();
     await B.page.locator(".member-item", { hasText: "busy testing " + stamp }).waitFor({ timeout: 30000 });
+  });
+  await check("A calls Bob with the button under his name: it rings at B only, B answers, and each one hears the other", async () => {
+    const call = (page, cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+    await list.locator('[role="tab"]', { hasText: "Online" }).click();
+    // He wrote just now: read it first, so that a click picks him instead of opening his chat.
+    await bob().click();
+    const chat = await chatWithHead(A, "Bob");
+    await chat.locator(".mini-chat-input").click();
+    await list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" }).click({ timeout: 30000 });
+    await list.locator(".buddy-actions").getByRole("button", { name: "Call" }).click();
+    await list.locator(".call-bar.out", { hasText: "Bob" }).waitFor();
+    const ringing = B.page.locator(".call-bar.in", { hasText: "Alice is calling" });
+    await ringing.waitFor({ timeout: 20000 });
+    await shot(B.page, "B-call-ringing");
+    const low = await B.page.evaluate(() => { const r = document.querySelector(".message-input-area")?.getBoundingClientRect(); return r ? r.bottom - window.innerHeight : null; });
+    if (low === null || low > 1) throw new Error("the message box is cut off under the call: " + low);
+    if ((await call(A.page, "voice_get_state")).channel_id) throw new Error("A's microphone is open before B answered");
+    await ringing.getByRole("button", { name: "Answer" }).click();
+    await list.locator(".call-bar.on").waitFor(); await chat.locator(".call-bar.on").waitFor(); await B.page.locator(".call-bar.on").waitFor();
+    await new Promise((r) => setTimeout(r, 6000));
+    const heard = [];
+    for (const c of [A, B]) heard.push(Math.max(0, ...((await call(c.page, "voice_get_state")).peers || []).map((p) => p.frames_heard || 0)));
+    await shot(chat, "A-call");
+    if (heard.some((n) => n < 50)) throw new Error("frames heard: " + heard);
+    await B.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click();
+    await list.locator(".call-bar.over", { hasText: "ended" }).waitFor();
+    for (const c of [A, B]) if ((await call(c.page, "voice_get_state")).channel_id) throw new Error(c.who + "'s microphone is still open");
+    await list.locator(".call-bar").waitFor({ state: "hidden" });
+    await chat.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: window.__TAURI_INTERNALS__.metadata.currentWindow.label })).catch(() => {});
+    return `frames heard: A ${heard[0]}, B ${heard[1]}`;
+  });
+  await check("B calls A from the direct message; A declines in the list; a second call rings again and B gives up", async () => {
+    await B.page.locator(".channel-header").getByRole("button", { name: "Call" }).click();
+    await list.locator(".call-bar.in", { hasText: "Bob is calling" }).getByRole("button", { name: "Decline" }).click();
+    await B.page.locator(".call-bar.over", { hasText: "did not pick up" }).waitFor();
+    await B.page.locator(".channel-header").getByRole("button", { name: "Call" }).click();
+    await list.locator(".call-bar.in").waitFor();
+    await B.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click();
+    await list.locator(".call-bar.over", { hasText: "missed a call from Bob" }).waitFor();
+  });
+  await check("A blocks Bob: he is only under Blocked, and his call does not get through; unblocked, he is back", async () => {
+    const card = () => list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" });
+    // Still picked since the call: a click would put his buttons away.
+    if (!(await list.locator(".buddy-actions").count())) await card().click();
+    await list.getByRole("button", { name: "Block", exact: true }).click();
+    await list.locator(".buddy-sure").waitFor(); await shot(list, "A-block");
+    await list.locator(".buddy-actions .call-btn.no").click();
+    await card().waitFor({ state: "hidden" });
+    await B.page.locator(".channel-header").getByRole("button", { name: "Call" }).click();
+    await B.page.locator(".call-bar.over", { hasText: "Could not call" }).waitFor();
+    if (await list.locator(".call-bar.in").count()) throw new Error("a blocked person's call rings");
+    await list.locator('[role="tab"]', { hasText: "Blocked" }).click();
+    await list.locator(".buddy-other", { hasText: "Bob" }).getByRole("button", { name: "Unblock" }).click();
+    await list.locator(".buddy-other").waitFor({ state: "hidden" });
+    await list.locator('[role="tab"]', { hasText: "All" }).click();
+    await card().waitFor();
   });
   await check("A: settings and Add someone come up from the list and go away again; Show everything is the full window until it is closed", async () => {
     await list.getByRole("button", { name: "Your settings" }).click();
@@ -1349,6 +1406,11 @@ async function messengerRelaunch() {
     await mainBecomes(A, false);
     await list.locator('[aria-label="Offline"] .channel-item', { hasText: "Bob" }).waitFor({ timeout: 60000 });
     await shot(list, "A-messenger-relaunch");
+  });
+  await check("A: a call can be heard although nobody ever clicked in the hidden main window, which makes the sound", async () => {
+    const [state, clicked] = await A.page.evaluate(async () => { const c = new AudioContext(); await new Promise((r) => setTimeout(r, 1500)); const s = c.state; void c.close(); return [s, navigator.userActivation?.hasBeenActive]; });
+    if (state !== "running") throw new Error("the ring would be silent: " + state);
+    return `clicked there before: ${clicked}`;
   });
   await check("A: back to the full window: it returns and the buddy list goes", async () => {
     const list = await pageMatching(A, /[?&]buddy=1/);

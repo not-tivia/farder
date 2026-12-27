@@ -5,14 +5,15 @@ import { useApp } from "../context/ServerContext";
 import { getOwnPk } from "./useServerEvents";
 import { loadHistory as loadChannel } from "../lib/history";
 import { setWatched } from "../lib/watchedChannels";
-import { publicKeyToString } from "../lib/types";
+import { memberDisplayName, publicKeyToString } from "../lib/types";
 import {
   BUDDY_READY_EVENT, BUDDY_STATE_EVENT, CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT,
   BUDDY_ERROR_EVENT, BUDDY_START_EVENT, WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
-  type BuddyEntry, type ChatRef,
+  BUDDY_DO_EVENT, parseBuddyDo, withoutBlocked, type BuddyEntry, type BuddyOther, type ChatRef,
 } from "../lib/buddy";
 import { connectorHub, isExternal, startSignal } from "../lib/connectors";
 import * as api from "../lib/tauri-bridge";
+import { getCall, onCall, sameCall } from "../lib/calls";
 import { LAYOUT_CHANGED, getLayout, showsEverything } from "../lib/layout";
 
 /** Messenger mode with the main window out of sight: nothing in it is being read. */
@@ -36,6 +37,7 @@ export function useSmallWindows(): void {
   const timer = useRef<number | null>(null);
   const web = useRef<BuddyEntry[]>([]);
   const asked = useRef(new Set<string>());
+  const others = useRef(new Map<string, { pending: BuddyOther[]; blocked: BuddyOther[] }>());
   const startedAt = useRef(new Map<string, number>());
 
   async function exists(label: string): Promise<boolean> {
@@ -60,6 +62,17 @@ export function useSmallWindows(): void {
     try { dispatch({ type: "SET_DMS", serverId: sid, payload: await api.listDms(sid) }); } catch { /* a temporary member may not use them */ }
   }
 
+  /** Who waits to be let in (only the server's owner and helpers are told) and whom you blocked there. */
+  async function askOthers(sid: string) {
+    const server_name = stateRef.current.servers[sid]?.serverName ?? "";
+    const [pending, blocked] = await Promise.all([api.getPendingMembers(sid).catch(() => []), api.listBlocked(sid).catch(() => [])]);
+    others.current.set(sid, {
+      pending: pending.map((m) => ({ server_id: sid, server_name, key: publicKeyToString(m.public_key), name: memberDisplayName(m.display_name) })),
+      blocked: blocked.map((b) => ({ server_id: sid, server_name, key: b.public_key, name: b.display_name ? memberDisplayName(b.display_name) : "Somebody who left" })),
+    });
+    schedule();
+  }
+
   /** The channel that is open in the hidden main window: what it held when messenger mode began was seen, what comes after is new. */
   function settleHidden() {
     const st = stateRef.current, sid = st.activeServerId, v = sid ? st.servers[sid] : undefined;
@@ -74,14 +87,16 @@ export function useSmallWindows(): void {
     const st = stateRef.current;
     const own = await getOwnPk();
     const messenger = getLayout() === "messenger";
-    if (messenger) for (const s of st.serverList) if (st.servers[s.id]?.connected && !asked.current.has(s.id)) { asked.current.add(s.id); void askServer(s.id); }
+    if (messenger) for (const s of st.serverList) if (st.servers[s.id]?.connected && !asked.current.has(s.id)) { asked.current.add(s.id); void askServer(s.id); void askOthers(s.id); }
     if (messengerOnly()) settleHidden(); else startedAt.current.clear();
     // The buddy list.
     if (await exists("buddy")) {
       const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, messengerOnly() ? null : st.activeServerId, messenger);
       const mine = messenger ? Object.entries(st.servers).flatMap(([sid, v]) => v.members.filter((m) => publicKeyToString(m.public_key) === own).map((m) => ({ sid, m }))).sort((a, b) => Number(!!b.m.profile_hash) - Number(!!a.m.profile_hash))[0] : undefined;
       // Outside chats (connectors) go above the Farder ones.
-      const bs = { entries: [...web.current, ...connectorHub.buddyEntries(), ...farder.entries], ...(messenger ? { me: { name: (await api.getDisplayName().catch(() => null)) ?? "You", server_id: mine?.sid ?? "", key: own, profile: mine?.m.profile_hash ?? null } } : {}) };
+      const there = [...others.current].filter(([sid]) => st.servers[sid]).map(([, o]) => o), blocked = there.flatMap((o) => o.blocked);
+      const call = getCall();
+      const bs = { entries: withoutBlocked([...web.current, ...connectorHub.buddyEntries(), ...farder.entries], messenger ? blocked : []), ...(messenger ? { pending: there.flatMap((o) => o.pending), blocked } : {}), ...(call ? { call } : {}), ...(messenger ? { me: { name: (await api.getDisplayName().catch(() => null)) ?? "You", server_id: mine?.sid ?? "", key: own, profile: mine?.m.profile_hash ?? null } } : {}) };
       const json = JSON.stringify(bs);
       if (lastSent.current.get("buddy") !== json) {
         lastSent.current.set("buddy", json);
@@ -97,6 +112,8 @@ export function useSmallWindows(): void {
       const cs = isExternal(ref.serverId)
         ? connectorHub.chatState(ref.serverId, ref.channelId)
         : buildChatState(st.servers[ref.serverId], ref.serverId, ref.channelId, own);
+      const call = getCall();
+      if (cs && call && sameCall(call, ref.serverId, ref.channelId)) cs.call = call;
       const json = JSON.stringify(cs);
       if (lastSent.current.get(label) === json) continue;
       lastSent.current.set(label, json);
@@ -130,6 +147,13 @@ export function useSmallWindows(): void {
   useEffect(() => { schedule(); }, [state]);
   // So may a message from an outside service.
   useEffect(() => connectorHub.onChange(schedule), []);
+  useEffect(() => onCall(schedule), []);
+  // Blocked or unblocked anywhere in Farder.
+  useEffect(() => {
+    const f = (e: Event) => { const sid = (e as CustomEvent<string>).detail; if (asked.current.has(sid)) void askOthers(sid); };
+    window.addEventListener("farder:blocks", f);
+    return () => window.removeEventListener("farder:blocks", f);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => startSignal(), []);
 
   useEffect(() => {
@@ -149,6 +173,24 @@ export function useSmallWindows(): void {
     keep(listen("server:member_left", again));
     keep(listen("server:member_profile_updated", again));
     keep(listen("server:dm_created", again));
+    keep(listen("server:membership_changed", (e) => { const sid = (e.payload as { server_id?: string }).server_id; if (sid && asked.current.has(sid)) void askOthers(sid); }));
+    // Let somebody in or not, block or unblock.
+    keep(listen(BUDDY_DO_EVENT, (e) => {
+      const r = parseBuddyDo(e.payload), v = r ? stateRef.current.servers[r.server_id] : undefined;
+      if (!r || !v) return;
+      void (async () => {
+        try {
+          if (r.action === "block") await api.blockUser(r.server_id, r.key);
+          else if (r.action === "unblock") await api.unblockUser(r.server_id, r.key);
+          else if (!v.logServerId) throw new Error("this server does not ask before letting people in");
+          else await (r.action === "approve" ? api.approveMember : api.denyMember)(r.server_id, v.logServerId, r.key);
+        } catch (err) {
+          // Somebody else was faster: it is as it should be.
+          if (!/not pending|already a member/i.test(String(err))) void emitTo("buddy", BUDDY_ERROR_EVENT, `That did not work: ${err}`);
+        }
+        await askOthers(r.server_id); await askServer(r.server_id);
+      })();
+    }));
     // A person without a conversation was clicked: start it, then open its window.
     keep(listen(BUDDY_START_EVENT, (e) => {
       const p = e.payload as { server_id?: unknown; key?: unknown } | null;

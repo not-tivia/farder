@@ -459,6 +459,18 @@ pub fn list_dm_channels(conn: &Connection, user: &farder_crypto::identity::Publi
     Ok(result)
 }
 
+/// The two people of a direct message; empty for any other channel.
+pub fn dm_people(conn: &Connection, channel_id: u64) -> Result<Vec<farder_crypto::identity::PublicKey>> {
+    let mut stmt = conn.prepare("SELECT user_key FROM dm_participants WHERE channel_id = ?1")?;
+    let rows = stmt.query_map(params![channel_id as i64], |row| row.get::<_, Vec<u8>>(0))?;
+    let mut people = Vec::new();
+    for row in rows {
+        let key: [u8; 32] = row?.try_into().map_err(|_| anyhow::anyhow!("user_key blob wrong length"))?;
+        people.push(farder_crypto::identity::PublicKey::from_bytes(key));
+    }
+    Ok(people)
+}
+
 /// Check whether `user` is a participant in the given DM channel.
 pub fn is_dm_participant(conn: &Connection, channel_id: u64, user: &farder_crypto::identity::PublicKey) -> Result<bool> {
     let count: i64 = conn.query_row(
