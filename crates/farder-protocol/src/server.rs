@@ -338,6 +338,9 @@ pub struct MemberInfo {
     /// Set for a TEMPORARY member: the open session they joined (`docs/modules/sessions.md`). Appended last.
     #[serde(default)]
     pub session_id: Option<u64>,
+    /// Connected right now. `None` from a server that does not say (made before this field).
+    #[serde(default)]
+    pub online: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

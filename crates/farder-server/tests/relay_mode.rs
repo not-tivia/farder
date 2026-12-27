@@ -554,6 +554,41 @@ async fn invite_preview_over_relay_stamp_zero() {
     }
 }
 
+/// The member list says who is connected, and stops saying it when they go.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_member_list_says_who_is_online() {
+    ensure_provider();
+    let (relay, _conns) = start_relay().await;
+    let (server_id, state) = start_relay_server(relay).await;
+    let (owner, guest) = (Keypair::generate(), Keypair::generate());
+    let (_ep, conn) = client_via_relay(relay, &server_id).await;
+    let (mut send, mut recv, _t) = login_primary(&conn, &owner).await;
+    {
+        let db = state.db.lock().unwrap();
+        farder_server::members::register_member(&db, &guest.public_key(), "Guest").unwrap();
+    }
+    let mut online = Vec::new();
+    for (step, id) in [("before", 1u32), ("connected", 2), ("gone", 3)] {
+        let guest_conn = if step == "connected" {
+            let (ep, c) = client_via_relay(relay, &server_id).await;
+            let streams = login_primary(&c, &guest).await;
+            Some((ep, c, streams))
+        } else { None };
+        let ServerResponse::Members { members } = request(&mut send, &mut recv, id, ServerRequest::GetMembers).await else { panic!("no members") };
+        let of = |pk| members.iter().find(|m| m.public_key == pk).and_then(|m| m.online);
+        assert_eq!(of(owner.public_key()), Some(true));
+        online.push(of(guest.public_key()));
+        if let Some((_ep, c, _s)) = guest_conn {
+            c.close(0u32.into(), b"bye");
+            for _ in 0..100 {
+                if state.online.read().unwrap().len() == 1 { break; }
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            }
+        }
+    }
+    assert_eq!(online, [Some(false), Some(true), Some(false)]);
+}
+
 /// Strip a single 4-byte length prefix if present, returning the inner payload
 /// (used only to attempt-decode whatever, if anything, the rejected stream sent).
 fn strip_frame(bytes: &[u8]) -> Vec<u8> {

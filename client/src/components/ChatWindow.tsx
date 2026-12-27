@@ -6,7 +6,8 @@ import { useReplySender } from "../hooks/useReplySender";
 import { MAX_REPLY_CHARS } from "../lib/quickReply";
 import { shortClock } from "../lib/density";
 import Icon from "./Icon";
-import { hueOf } from "./MemberAvatar";
+import MemberAvatar, { hueOf } from "./MemberAvatar";
+import { useMemberProfile } from "../hooks/useMemberProfile";
 import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } from "../lib/buddy";
 
 // The view rendered inside one chat window (see src-tauri/src/buddy.rs): the recent
@@ -15,6 +16,13 @@ import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } f
 // this page draws it, asks the main window to mark it read, and sends a line by
 // ASKING the main window (the same `notify:reply` path as the pop-up), so a DM is
 // encrypted before it leaves and an encrypted channel is refused.
+
+/** Under the name: online or not, then what they do or say about themselves. */
+function PersonLine({ serverId, who }: { serverId: string; who: NonNullable<ChatState["who"]> }) {
+  const { status } = useMemberProfile(serverId, who.key, who.profile);
+  const words = [who.online === undefined ? null : who.online ? "Online" : "Offline", who.doing ?? status].filter(Boolean).join(" \u00b7 ");
+  return words ? <span className="mini-chat-state">{words}</span> : null;
+}
 
 export default function ChatWindow() {
   const params = new URLSearchParams(window.location.search);
@@ -77,7 +85,13 @@ export default function ChatWindow() {
 
   return (
     <div className={`mini-chat${serverId.startsWith("ext:") ? " outside" : ""}`}>
-      <div className="mini-chat-head">{chat === undefined ? "..." : chat === null ? "Conversation not found" : chat.title}</div>
+      <div className="mini-chat-head">
+        {chat?.who && <MemberAvatar className="mini-chat-face" serverId={chat.server_id} publicKey={chat.who.key} profileHash={chat.who.profile} name={chat.title} />}
+        <span className="mini-chat-who">
+          <span>{chat === undefined ? "..." : chat === null ? "Conversation not found" : chat.title}</span>
+          {chat?.who && <PersonLine serverId={chat.server_id} who={chat.who} />}
+        </span>
+      </div>
       <div className="mini-chat-log" ref={logRef}>
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}
         {chat === null && <div className="mini-chat-note">This conversation is not available any more. Open Farder and check you are still connected.</div>}

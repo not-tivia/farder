@@ -20,6 +20,9 @@ pub const BUDDY_LABEL: &str = "buddy";
 /// Logical pixels.
 pub const BUDDY_W: f64 = 250.0;
 pub const BUDDY_H: f64 = 480.0;
+/// As the whole app (messenger mode) it also holds you, your status and the buttons.
+pub const MESSENGER_W: f64 = 310.0;
+pub const MESSENGER_H: f64 = 620.0;
 pub const CHAT_W: f64 = 360.0;
 pub const CHAT_H: f64 = 340.0;
 
@@ -29,11 +32,15 @@ const SETTINGS_KEY: &str = "buddy_list";
 pub struct BuddySettings {
     /// Open the buddy list when Farder starts. Off by default: it is an extra window.
     pub open_at_start: bool,
+    /// Messenger mode: the buddy list IS Farder. The main window stays out of sight and only comes up for the PIN,
+    /// the settings and "Show everything".
+    #[serde(default)]
+    pub messenger: bool,
 }
 
 impl Default for BuddySettings {
     fn default() -> Self {
-        BuddySettings { open_at_start: false }
+        BuddySettings { open_at_start: false, messenger: false }
     }
 }
 
@@ -76,9 +83,10 @@ pub fn open_buddy_window(app: &AppHandle) -> Result<(), String> {
         let _ = w.show();
         return crate::test_window::focus(&w);
     }
+    let (w, h) = if load().messenger { (MESSENGER_W, MESSENGER_H) } else { (BUDDY_W, BUDDY_H) };
     let win = WebviewWindowBuilder::new(app, BUDDY_LABEL, WebviewUrl::App("index.html?buddy=1".into()))
         .title("Farder")
-        .inner_size(BUDDY_W, BUDDY_H)
+        .inner_size(w, h)
         .min_inner_size(190.0, 220.0)
         .resizable(true)
         // The self-test moves it first, then shows it without giving it the keyboard.
@@ -108,6 +116,68 @@ pub fn set_buddy_settings(settings: BuddySettings) -> Result<BuddySettings, Stri
     let value = serde_json::to_value(&settings).map_err(|e| e.to_string())?;
     crate::commands::settings_set(SETTINGS_KEY, value)?;
     Ok(settings)
+}
+
+/// The PIN was right, so the buddy list has something to show. Before that, opening Farder means the main window.
+static UNLOCKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Is the buddy list what somebody means by "Farder" right now?
+pub fn is_the_app() -> bool {
+    UNLOCKED.load(std::sync::atomic::Ordering::Acquire) && load().messenger
+}
+
+/// The tray icon, the shortcut and a notification: the buddy list in messenger mode, otherwise the main window.
+pub fn open_app(app: &AppHandle) {
+    if is_the_app() && open_buddy_window(app).is_ok() {
+        return;
+    }
+    crate::window_behavior::show_main(app);
+}
+
+/// The main window's page says it is unlocked. In messenger mode the buddy list takes over from it.
+#[tauri::command]
+pub async fn messenger_ready(app: AppHandle) -> Result<bool, String> {
+    UNLOCKED.store(true, std::sync::atomic::Ordering::Release);
+    if !load().messenger {
+        return Ok(false);
+    }
+    // First the list, then the main window goes: there is never nothing on screen.
+    open_buddy_window(&app)?;
+    show_main_window(app, false)?;
+    Ok(true)
+}
+
+/// Turn messenger mode on or off and change windows accordingly.
+#[tauri::command]
+pub async fn set_messenger(app: AppHandle, on: bool) -> Result<(), String> {
+    let settings = set_buddy_settings(BuddySettings { messenger: on, ..load() })?;
+    if on {
+        return messenger_ready(app).await.map(|_| ());
+    }
+    show_main_window(app.clone(), true)?;
+    if !settings.open_at_start {
+        if let Some(w) = app.get_webview_window(BUDDY_LABEL) {
+            let _ = w.close();
+        }
+    }
+    Ok(())
+}
+
+/// Show the main window, or put it away. Only messenger mode puts it away, and only while the buddy list is there.
+#[tauri::command]
+pub fn show_main_window(app: AppHandle, show: bool) -> Result<(), String> {
+    if show {
+        crate::window_behavior::show_main(&app);
+        return Ok(());
+    }
+    if !is_the_app() || app.get_webview_window(BUDDY_LABEL).is_none() {
+        return Ok(());
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(w) = app.get_webview_window("main") {
+        w.hide().map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Open (or bring forward) the buddy list. (async on purpose: on Windows a window
@@ -230,5 +300,8 @@ mod tests {
         let back: BuddySettings = serde_json::from_value(serde_json::to_value(&d).unwrap()).unwrap();
         assert_eq!(back, d);
         assert!(serde_json::from_value::<BuddySettings>(serde_json::json!({})).is_err());
+        // Saved before messenger mode existed: the choice that was made stays.
+        let old: BuddySettings = serde_json::from_value(serde_json::json!({ "open_at_start": true })).unwrap();
+        assert_eq!(old, BuddySettings { open_at_start: true, messenger: false });
     }
 }

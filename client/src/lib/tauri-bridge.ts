@@ -935,13 +935,28 @@ export async function notifyFocus(focusable: boolean): Promise<void> {
 }
 
 /** A notification card was clicked: bring the main Farder window forward. */
-export async function notifyActivate(): Promise<void> {
-  return invoke<void>("notify_activate");
+export async function notifyActivate(chat?: { server_id: string; channel_id: number } | null, title?: string): Promise<void> {
+  return invoke<void>("notify_activate", { serverId: chat?.server_id ?? null, channelId: chat?.channel_id ?? null, title: title ?? null });
 }
 
-/** Switch the main window between the full layout and the small single-window layout (changes its minimum size and, if needed, its size). */
-export async function setWindowLayout(small: boolean): Promise<void> {
-  return invoke<void>("set_window_layout", { small });
+/** Size the main window for the full layout, the small single-window layout, or messenger mode's settings ("panel") (changes its minimum size and, if needed, its size). */
+export async function setWindowLayout(kind: "full" | "small" | "panel"): Promise<void> {
+  return invoke<void>("set_window_layout", { kind });
+}
+
+/** Messenger mode on or off: which window is Farder, the buddy list or the main window. */
+export async function setMessenger(on: boolean): Promise<void> {
+  return invoke<void>("set_messenger", { on });
+}
+
+/** The PIN was right. True in messenger mode: the buddy list is open and this window is put away. */
+export async function messengerReady(): Promise<boolean> {
+  return invoke<boolean>("messenger_ready");
+}
+
+/** Show the main window, or (messenger mode only) put it away. */
+export async function showMainWindow(show: boolean): Promise<void> {
+  return invoke<void>("show_main_window", { show });
 }
 
 /** The edge strip's saved settings (see `edge_strip.rs`). */
@@ -980,6 +995,7 @@ export async function stripOpen(serverId: string | null, channelId: number | nul
 /** The buddy list's saved settings (see `buddy.rs`). */
 export interface BuddySettings {
   open_at_start: boolean;
+  messenger: boolean;
 }
 
 export async function getBuddySettings(): Promise<BuddySettings> {

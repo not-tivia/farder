@@ -105,6 +105,7 @@ pub fn build_member_info(
         presence: state.presences.read().unwrap().get(pk.as_bytes()).cloned(),
         is_bot: record.is_bot,
         session_id: crate::sessions::open_session_id(conn, pk),
+        online: Some(record.is_bot || state.online.read().unwrap().contains(pk.as_bytes())),
     })
 }
 
@@ -1831,6 +1832,7 @@ fn handle_request_inner(
                 let profile_hash = m.profile_hash.clone();
                 let presence = presences.get(m.public_key.as_bytes()).cloned();
                 let is_bot = m.is_bot;
+                let online = Some(is_bot || state.online.read().unwrap().contains(m.public_key.as_bytes()));
                 let session_id = crate::sessions::open_session_id(conn, &m.public_key);
                 member_infos.push(MemberInfo {
                     public_key: m.public_key,
@@ -1843,6 +1845,7 @@ fn handle_request_inner(
                     presence,
                     is_bot,
                     session_id,
+                    online,
                 });
             }
             ok(ServerResponse::Members {
@@ -1872,6 +1875,7 @@ fn handle_request_inner(
                         presence: None,
                         is_bot: rec.is_bot,
                         session_id: None,
+                        online: None,
                     });
                 }
             }
@@ -2136,6 +2140,7 @@ fn handle_request_inner(
                     presence: state.presences.read().unwrap().get(other_key.as_bytes()).cloned(),
                     is_bot: other_record.is_bot,
                     session_id: None,
+                    online: Some(other_record.is_bot || state.online.read().unwrap().contains(other_key.as_bytes())),
                 };
                 let ch_id = ch.id;
                 let last_msgs = messages::fetch_history(conn, ch_id, None, 1, member)?;

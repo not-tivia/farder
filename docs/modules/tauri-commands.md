@@ -2015,15 +2015,16 @@ also resets it to unfocusable when the window hides.
 
 ---
 
-### `notify_activate() -> Result<(), String>`
+### `notify_activate(server_id?, channel_id?, title?) -> Result<(), String>`
 
 **What it does:** a notification card was clicked: un-minimises, shows and
-focuses the `main` window.
+focuses the `main` window. In messenger mode it opens the chat window of that
+conversation instead, or the buddy list when the card names none.
 **invoke name:** `"notify_activate"` -> `notifyActivate()`.
 
 ---
 
-### `set_window_layout(small) -> Result<(), String>`
+### `set_window_layout(kind) -> Result<(), String>`
 
 **What it does:** switches the `main` window between the full layout and the
 small single-window layout (a conversation list and one chat). It changes the
@@ -2033,6 +2034,7 @@ grows one below the full minimum to 1200 x 800; a window the person already made
 small is left alone). A maximised window is restored first. The page decides what
 to draw (`lib/layout.ts`, `CompactList.tsx`). The planning is the pure,
 unit-tested `window_behavior::plan_layout`.
+`kind` is `full`, `small` or `panel` (messenger mode's settings and "Add someone": always 860 x 620, minimum 560 x 420).
 **invoke name:** `"set_window_layout"` -> `setWindowLayout()`. See `small-window.md`.
 
 ---
@@ -2081,10 +2083,21 @@ and channel or DM. Both ids may be absent (just open the app).
 
 ### `get_buddy_settings() -> BuddySettings` / `set_buddy_settings(settings) -> Result<BuddySettings, String>`
 
-**What it does:** reads/writes the buddy list's saved setting (`open_at_start`,
-default off) under the `buddy_list` settings key. Opening at start is done in
+**What it does:** reads/writes the buddy list's saved settings (`open_at_start` and
+`messenger`, both default off) under the `buddy_list` settings key. Opening at start is done in
 `main.rs` setup.
 **invoke names:** `"get_buddy_settings"` -> `getBuddySettings()`, `"set_buddy_settings"` -> `setBuddySettings()`.
+
+---
+
+### `set_messenger(on)`, `messenger_ready() -> bool`, `show_main_window(show)`
+
+**What they do:** messenger mode (`buddy-list.md`). `set_messenger` saves the choice and changes the windows: on, the buddy list
+opens and `main` hides; off, `main` returns and the list closes unless it opens at start. `messenger_ready` is called by the main
+page when the PIN was right: from then on the tray icon, the shortcut and notifications mean the buddy list; it returns whether the
+mode is on. `show_main_window(false)` hides `main` only in messenger mode and only while the buddy list exists, so there is never
+nothing left on screen.
+**invoke names:** `"set_messenger"` -> `setMessenger()`, `"messenger_ready"` -> `messengerReady()`, `"show_main_window"` -> `showMainWindow()`. UI: Settings > Window layout, the welcome window, the buddy list's buttons.
 
 ---
 

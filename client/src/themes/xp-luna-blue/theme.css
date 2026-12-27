@@ -3,6 +3,8 @@
 
 :root {
   --xp-blue: #0058E6;
+  --f-badge: #ffd45c;
+  --f-badge-ink: #1b1b1b;
   --xp-blue-light: #3389FF;
   --xp-blue-dark: #003C74;
   --xp-sidebar: #2E6FD0;
@@ -1199,3 +1201,5 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/*@ .buddy-list */
+.buddy-list { color: #f1f5ff; }

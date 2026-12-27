@@ -4366,3 +4366,6 @@ body {
 .session-banner { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: center; padding: 6px 12px; border-radius: 6px; background: var(--xp-panel-bg); color: var(--xp-text-normal); border: 1px solid var(--xp-border); font-size: var(--xp-font-size-small); }
 /*@ .session-banner .session-banner-note */
 .session-banner .session-banner-note { color: var(--xp-text-muted); }
+
+/*@ .buddy-list */
+.buddy-list { color: var(--xp-text-normal); }

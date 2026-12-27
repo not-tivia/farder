@@ -8,11 +8,15 @@ import { setWatched } from "../lib/watchedChannels";
 import { publicKeyToString } from "../lib/types";
 import {
   BUDDY_READY_EVENT, BUDDY_STATE_EVENT, CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT,
-  WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
+  BUDDY_ERROR_EVENT, BUDDY_START_EVENT, WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
   type BuddyEntry, type ChatRef,
 } from "../lib/buddy";
 import { connectorHub, isExternal, startSignal } from "../lib/connectors";
 import * as api from "../lib/tauri-bridge";
+import { LAYOUT_CHANGED, getLayout, showsEverything } from "../lib/layout";
+
+/** Messenger mode with the main window out of sight: nothing in it is being read. */
+const messengerOnly = () => getLayout() === "messenger" && !showsEverything();
 
 /**
  * Feeds the buddy list and the chat windows (see lib/buddy.ts, buddy.rs).
@@ -31,6 +35,8 @@ export function useSmallWindows(): void {
   const lastSent = useRef(new Map<string, string>());
   const timer = useRef<number | null>(null);
   const web = useRef<BuddyEntry[]>([]);
+  const asked = useRef(new Set<string>());
+  const startedAt = useRef(new Map<string, number>());
 
   async function exists(label: string): Promise<boolean> {
     // If the lookup itself fails we cannot tell, so assume the window is there
@@ -48,14 +54,34 @@ export function useSmallWindows(): void {
     for (const sid of new Set<string>([...bySrv.keys(), ...Object.keys(stateRef.current.servers)])) setWatched(sid, bySrv.get(sid) ?? []);
   }
 
+  /** Messenger mode lists the people of EVERY server, but only the open one is kept up to date: ask the others. */
+  async function askServer(sid: string) {
+    try { dispatch({ type: "SET_MEMBERS", serverId: sid, payload: await api.getMembers(sid) }); } catch (e) { console.warn("[buddy] no members from", sid, e); }
+    try { dispatch({ type: "SET_DMS", serverId: sid, payload: await api.listDms(sid) }); } catch { /* a temporary member may not use them */ }
+  }
+
+  /** The channel that is open in the hidden main window: what it held when messenger mode began was seen, what comes after is new. */
+  function settleHidden() {
+    const st = stateRef.current, sid = st.activeServerId, v = sid ? st.servers[sid] : undefined;
+    if (!sid || !v || v.currentChannelId === null) return;
+    const key = `${sid}:${v.currentChannelId}`, last = (v.messages[v.currentChannelId] ?? []).reduce((m, x) => Math.max(m, x.id), 0);
+    if (last === 0 || startedAt.current.has(key)) return;
+    startedAt.current.set(key, last);
+    if (last > (v.readState[v.currentChannelId] ?? 0)) dispatch({ type: "MARK_READ", serverId: sid, payload: { channelId: v.currentChannelId, lastMessageId: last } });
+  }
+
   async function publish() {
     const st = stateRef.current;
     const own = await getOwnPk();
+    const messenger = getLayout() === "messenger";
+    if (messenger) for (const s of st.serverList) if (st.servers[s.id]?.connected && !asked.current.has(s.id)) { asked.current.add(s.id); void askServer(s.id); }
+    if (messengerOnly()) settleHidden(); else startedAt.current.clear();
     // The buddy list.
     if (await exists("buddy")) {
-      const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, st.activeServerId);
+      const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, messengerOnly() ? null : st.activeServerId, messenger);
+      const mine = messenger ? Object.entries(st.servers).flatMap(([sid, v]) => v.members.filter((m) => publicKeyToString(m.public_key) === own).map((m) => ({ sid, m }))).sort((a, b) => Number(!!b.m.profile_hash) - Number(!!a.m.profile_hash))[0] : undefined;
       // Outside chats (connectors) go above the Farder ones.
-      const bs = { entries: [...web.current, ...connectorHub.buddyEntries(), ...farder.entries] };
+      const bs = { entries: [...web.current, ...connectorHub.buddyEntries(), ...farder.entries], ...(messenger ? { me: { name: (await api.getDisplayName().catch(() => null)) ?? "You", server_id: mine?.sid ?? "", key: own, profile: mine?.m.profile_hash ?? null } } : {}) };
       const json = JSON.stringify(bs);
       if (lastSent.current.get("buddy") !== json) {
         lastSent.current.set("buddy", json);
@@ -114,6 +140,33 @@ export function useSmallWindows(): void {
     const readWeb = () => api.getWebChats().then((w) => { web.current = w.flatMap(webEntries); schedule(); }).catch((e) => console.warn("[buddy] could not read the rows of chat services:", e));
     void readWeb();
     keep(listen(WEB_CHATS_EVENT, () => void readWeb()));
+    // Somebody of a server that is not open came, went, changed or wrote for the first time.
+    const again = (e: { payload: unknown }) => {
+      const sid = (e.payload as { server_id?: unknown } | null)?.server_id;
+      if (getLayout() === "messenger" && typeof sid === "string" && sid !== stateRef.current.activeServerId && stateRef.current.servers[sid]) void askServer(sid);
+    };
+    keep(listen("server:member_joined", again));
+    keep(listen("server:member_left", again));
+    keep(listen("server:member_profile_updated", again));
+    keep(listen("server:dm_created", again));
+    // A person without a conversation was clicked: start it, then open its window.
+    keep(listen(BUDDY_START_EVENT, (e) => {
+      const p = e.payload as { server_id?: unknown; key?: unknown } | null;
+      const server = typeof p?.server_id === "string" ? stateRef.current.servers[p.server_id] : undefined;
+      const member = server?.members.find((m) => publicKeyToString(m.public_key) === p?.key);
+      if (!server || !member) return;
+      const sid = p!.server_id as string;
+      void (async () => {
+        try {
+          const { channel } = await api.openDm(sid, p!.key as string);
+          dispatch({ type: "SET_DMS", serverId: sid, payload: await api.listDms(sid) });
+          await api.chatOpen(sid, channel.id, member.display_name);
+        } catch (err) { console.warn("[buddy] could not start the conversation:", err); void emitTo("buddy", BUDDY_ERROR_EVENT, `Could not open a chat with ${member.display_name}: ${err}`); }
+      })();
+    }));
+    const redo = () => { lastSent.current.delete("buddy"); schedule(); };
+    window.addEventListener(LAYOUT_CHANGED, redo);
+    un.push(() => window.removeEventListener(LAYOUT_CHANGED, redo));
     keep(listen(BUDDY_READY_EVENT, () => { console.log("[buddy] list asked for its state"); lastSent.current.delete("buddy"); schedule(); }));
     keep(listen(CHAT_READY_EVENT, (e) => {
       const ref = parseChatRef(e.payload);

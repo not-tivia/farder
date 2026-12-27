@@ -3,6 +3,7 @@ import SettingsModal from "./settings/SettingsModal";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
+import { changeLayout } from "../lib/layoutWindow";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 
@@ -250,6 +251,9 @@ export default function ConnectDialog() {
             <div className="connect-footer-links">
               <button className="connect-link" onClick={handleChangeName}>
                 Change display name
+              </button>
+              <button className="connect-link" onClick={() => changeLayout("messenger")}>
+                Use Farder as a messenger, without servers
               </button>
               {/* The buddy list and its chat services work without any server. */}
               <button className="connect-link" onClick={() => setShowSettings(true)}>

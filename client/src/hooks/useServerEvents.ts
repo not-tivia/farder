@@ -722,7 +722,9 @@ export function useServerEvents(): void {
         api.showNotification("Farder", "A member left the server").catch(() => {});
       }
       if (serverId !== activeRef.current) return;
-      dispatch({ type: "MEMBER_LEFT", serverId, payload: { publicKey: data.public_key as string } });
+      // The server says this both when somebody disconnects and when they are gone for good: ask which.
+      api.getMembers(serverId).then((members) => dispatch({ type: "SET_MEMBERS", serverId, payload: members }))
+        .catch(() => dispatch({ type: "MEMBER_LEFT", serverId, payload: { publicKey: data.public_key as string } }));
     }).then(safePush);
 
     // A member's data deletion was executed server-side: their messages were

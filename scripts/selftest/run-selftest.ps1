@@ -30,10 +30,15 @@ $env:RESULTS = Join-Path $DataRoot "results-edit.json"
 Assert-Screens; node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct.json"
 Assert-Screens; node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
-foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "accounts", "account-setup", "report", "livegap", "dropped", "themes")) {
+foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "garble", "admin-garble", "powers", "voice", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "accounts", "account-setup", "report", "livegap", "dropped", "themes", "messenger")) {
     $env:RESULTS = Join-Path $DataRoot "results-$extra.json"
     Assert-Screens; node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
 }
+# Farder starting in messenger mode, with the other person still away.
+& "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
+& "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
+$env:RESULTS = Join-Path $DataRoot "results-messenger-relaunch.json"
+Assert-Screens; node "$here\driver.mjs" messenger-relaunch; if ($LASTEXITCODE -ne 0) { $bad++ }
 & "$here\stop-pair.ps1" -DataRoot $DataRoot | Out-Null
 & "$here\start-pair.ps1" -DataRoot $DataRoot | Out-Null
 $env:RESULTS = Join-Path $DataRoot "results-relaunch.json"

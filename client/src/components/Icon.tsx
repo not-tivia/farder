@@ -27,6 +27,7 @@ const LINES = {
   key: "M8 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12h9M18 12v3.500M15 12v2.500",
   up: "M6 14.500l6-6 6 6",
   down: "M6 9.500l6 6 6-6",
+  right: "M9.500 6l6 6-6 6",
   remove: "M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500",
 } as const;
 export type IconName = keyof typeof LINES;

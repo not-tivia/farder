@@ -22,7 +22,7 @@
 }
 .connect-input { padding: 7px 10px; border-radius: 8px; background: var(--f-box); color: var(--f-ink); border: 1px solid var(--f-line); }
 .connect-input::placeholder { color: var(--f-dim); opacity: 1; }
-.buddy-unread { background: var(--xp-blue); color: var(--f-on); }
+.buddy-unread { background: var(--f-badge, var(--xp-blue)); color: var(--f-badge-ink, var(--f-on)); }
 :where(input, textarea, select, button):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
 
 /* icons */
@@ -254,3 +254,45 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .mention-autocomplete { padding: 4px; border: 1px solid var(--f-line); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
 .mention-autocomplete-item { padding: 6px 10px; border-radius: 8px; font-size: 12px; }
 .mention-autocomplete-item:hover, .mention-autocomplete-item.active { background: var(--f-hover); color: var(--f-ink); }
+
+/* the buddy list */
+.buddy-face { position: relative; display: inline-grid; flex: none; }
+.buddy-face.away { opacity: 0.55; }
+.buddy-dot { position: absolute; right: -3px; bottom: -3px; box-sizing: content-box; width: 8px; height: 8px; border-radius: 50%; background: #35b85a; border: 2px solid var(--xp-sidebar); }
+.member-item.offline { opacity: 0.55; }
+
+/* messenger mode: the list is the whole app */
+.buddy-me { flex: none; display: flex; align-items: center; gap: 11px; padding: 12px 12px 8px; }
+.buddy-me-face { width: 46px; height: 46px; border-radius: 12px; display: inline-grid; place-items: center; font-size: 19px; font-weight: bold; flex: none; box-shadow: 0 0 0 2px var(--xp-blue); }
+.buddy-me-text { flex: 1; min-width: 0; }
+.buddy-me-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.buddy-me-words { display: block; max-width: 100%; margin: 2px 0 0 -6px; padding: 2px 6px; border: none; border-radius: 6px; background: transparent; color: inherit; opacity: 0.8; font: inherit; font-size: 12px; text-align: left; cursor: text; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.buddy-me-words:hover, .buddy-group:hover, .buddy-bar button:hover, .buddy-bar button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
+.buddy-me .connect-input { width: 100%; box-sizing: border-box; margin: 2px 0 0; padding: 3px 7px; font-size: 12px; }
+.buddy-group { display: flex; align-items: center; gap: 4px; width: calc(100% - 12px); margin: 8px 6px 2px; padding: 4px 6px; border: none; border-radius: 6px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.buddy-group .ico { width: 14px; height: 14px; opacity: 0.75; }
+.buddy-list .connect-input { font-size: 13px; }
+.buddy-list.messenger .channel-item { min-height: 36px; padding-left: 10px; gap: 10px; }
+.buddy-list.messenger .dm-avatar-mini { width: 28px; height: 28px; font-size: 12px; }
+.buddy-words { display: block; overflow: hidden; text-overflow: ellipsis; font-size: 11px; font-weight: normal; opacity: 0.75; }
+.buddy-list.messenger .channel-item.unread::after { display: none; }
+.buddy-bar { flex: none; display: flex; align-items: center; gap: 2px; padding: 6px; border-top: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
+.buddy-bar button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 8px; border: none; border-radius: 8px; background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.mini-chat-head { display: flex; align-items: center; gap: 10px; }
+.mini-chat-face { width: 34px; height: 34px; border-radius: 9px; display: inline-grid; place-items: center; flex: none; font-weight: bold; }
+.mini-chat-who { min-width: 0; display: grid; }
+.mini-chat-who > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mini-chat-state { font-size: 11px; font-weight: normal; color: var(--f-dim); }
+
+/* messenger mode: the main window's few screens */
+.messenger-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; height: 100%; background: var(--xp-panel-bg); color: var(--f-ink); }
+.messenger-idle { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; font-size: 13px; }
+.messenger-add { flex: 1; min-height: 0; overflow-y: auto; width: 100%; max-width: 520px; box-sizing: border-box; margin: 0 auto; padding: 12px 20px; font-size: 13px; line-height: 1.45; }
+.messenger-add h2 { margin: 0 0 9px; font-size: 18px; color: var(--f-head); }
+.messenger-add h3 { margin: 0 0 6px; font-size: 13px; }
+.messenger-add p { margin: 0 0 9px; color: var(--f-dim); }
+.messenger-add section { margin-bottom: 9px; padding: 11px 15px; border: 1px solid var(--f-line); border-radius: 12px; background: var(--f-box); }
+.messenger-row { display: flex; gap: 8px; }
+.messenger-row .connect-input { flex: 1; min-width: 0; margin: 0; }
+.messenger-foot { display: flex; justify-content: flex-end; }
+.compact-list .server-name .ico { width: 13px; height: 13px; vertical-align: -2px; }

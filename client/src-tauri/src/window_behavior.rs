@@ -65,8 +65,10 @@ pub fn plan_second_launch(args: &[String]) -> SecondLaunch {
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn on_second_launch(app: &AppHandle, args: &[String]) {
     let plan = plan_second_launch(args);
-    if plan.show_window {
-        show_main(app);
+    if plan.deep_link.is_some() {
+        show_main(app); // the question about the link is asked there
+    } else if plan.show_window {
+        crate::buddy::open_app(app);
     }
     if let Some(url) = plan.deep_link {
         let _ = tauri::Emitter::emit(app, "deep-link", url);
@@ -124,6 +126,13 @@ pub fn quit_app(app: &AppHandle) {
 /// The main window's close handler.
 pub fn handle_main_close(window: &Window, api: &tauri::CloseRequestApi) {
     let app = window.app_handle();
+    // In messenger mode this window is only a helper: closing it goes back to the buddy list.
+    if crate::buddy::is_the_app() && app.get_webview_window(crate::buddy::BUDDY_LABEL).is_some() && !QUITTING.load(Ordering::Acquire) {
+        api.prevent_close();
+        let _ = window.hide();
+        let _ = tauri::Emitter::emit_to(app, "main", "messenger:show", "nothing");
+        return;
+    }
     match decide_close(close_to_tray_setting(), QUITTING.load(Ordering::Acquire), tray_available()) {
         CloseAction::HideToTray => {
             api.prevent_close();
@@ -140,6 +149,19 @@ pub fn handle_main_close(window: &Window, api: &tauri::CloseRequestApi) {
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn handle_main_close(window: &Window, api: &tauri::CloseRequestApi) {
     
+}
+
+/// The buddy list was closed. In messenger mode it is the app's own window, so closing it means what closing the main
+/// window means otherwise; with the main window on screen, or in the other modes, it is just a window that goes away.
+pub fn handle_list_close(app: &AppHandle) {
+    let main_visible = app.get_webview_window("main").and_then(|w| w.is_visible().ok()).unwrap_or(false);
+    if !crate::buddy::is_the_app() || main_visible {
+        return;
+    }
+    match decide_close(close_to_tray_setting(), QUITTING.load(Ordering::Acquire), tray_available()) {
+        CloseAction::HideToTray => tell_once_it_is_still_running(app),
+        CloseAction::Quit => quit_app(app),
+    }
 }
 
 /// The first time the window hides to the tray, say so (once, ever) -- otherwise
@@ -172,6 +194,9 @@ pub const FULL_MIN: (f64, f64) = (900.0, 560.0);
 pub const FULL_DEFAULT: (f64, f64) = (1200.0, 800.0);
 pub const SMALL_MIN: (f64, f64) = (380.0, 280.0);
 pub const SMALL_DEFAULT: (f64, f64) = (560.0, 380.0);
+/// Messenger mode: what the main window needs for the settings and "Add someone".
+pub const PANEL_MIN: (f64, f64) = (560.0, 420.0);
+pub const PANEL_DEFAULT: (f64, f64) = (860.0, 620.0);
 
 #[derive(Debug, PartialEq)]
 pub struct LayoutPlan {
@@ -185,8 +210,11 @@ pub struct LayoutPlan {
 /// Pure so it can be tested. Going small shrinks a big window but never touches
 /// one the person already made small; going full grows a window that is now below
 /// the full layout's minimum.
-pub fn plan_layout(small: bool, cur_w: f64, cur_h: f64) -> LayoutPlan {
-    if small {
+pub fn plan_layout(kind: &str, cur_w: f64, cur_h: f64) -> LayoutPlan {
+    if kind == "panel" {
+        return LayoutPlan { min: PANEL_MIN, size: (cur_w != PANEL_DEFAULT.0 || cur_h != PANEL_DEFAULT.1).then_some(PANEL_DEFAULT) };
+    }
+    if kind == "small" {
         let too_big = !(cur_w <= 700.0 && cur_h <= 520.0);
         LayoutPlan { min: SMALL_MIN, size: if too_big { Some(SMALL_DEFAULT) } else { None } }
     } else {
@@ -196,10 +224,10 @@ pub fn plan_layout(small: bool, cur_w: f64, cur_h: f64) -> LayoutPlan {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-/// Switch the main window between the full and the small layout: change its
+/// Switch the main window between the "full", "small" and "panel" (messenger mode) sizes: change its
 /// minimum size and, if needed, its size. The page changes what it draws.
 #[tauri::command]
-pub fn set_window_layout(app: AppHandle, small: bool) -> Result<(), String> {
+pub fn set_window_layout(app: AppHandle, kind: String) -> Result<(), String> {
     let main = app
         .get_webview_window("main")
         .ok_or_else(|| "main window not found".to_string())?;
@@ -209,7 +237,7 @@ pub fn set_window_layout(app: AppHandle, small: bool) -> Result<(), String> {
     }
     let scale = main.scale_factor().map_err(|e| e.to_string())?;
     let phys = main.inner_size().map_err(|e| e.to_string())?;
-    let plan = plan_layout(small, phys.width as f64 / scale, phys.height as f64 / scale);
+    let plan = plan_layout(&kind, phys.width as f64 / scale, phys.height as f64 / scale);
     // Minimum first: lowering it must come before shrinking, raising it before growing.
     main.set_min_size(Some(tauri::LogicalSize::new(plan.min.0, plan.min.1))).map_err(|e| e.to_string())?;
     if let Some((w, h)) = plan.size {
@@ -220,7 +248,7 @@ pub fn set_window_layout(app: AppHandle, small: bool) -> Result<(), String> {
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-pub fn set_window_layout(app: AppHandle, small: bool) -> Result<(), String> {
+pub fn set_window_layout(app: AppHandle, kind: String) -> Result<(), String> {
     Ok(())
 }
 
@@ -282,22 +310,29 @@ mod tests {
 
     #[test]
     fn going_small_shrinks_a_big_window_but_leaves_a_small_one() {
-        let p = plan_layout(true, 1200.0, 800.0);
+        let p = plan_layout("small", 1200.0, 800.0);
         assert_eq!((p.min, p.size), (SMALL_MIN, Some(SMALL_DEFAULT)));
         // Already small (the person dragged it): do not touch the size.
-        assert_eq!(plan_layout(true, 480.0, 400.0).size, None);
+        assert_eq!(plan_layout("small", 480.0, 400.0).size, None);
         // Wide but short, or narrow but tall: still too big on one side.
-        assert_eq!(plan_layout(true, 1200.0, 300.0).size, Some(SMALL_DEFAULT));
-        assert_eq!(plan_layout(true, 400.0, 900.0).size, Some(SMALL_DEFAULT));
+        assert_eq!(plan_layout("small", 1200.0, 300.0).size, Some(SMALL_DEFAULT));
+        assert_eq!(plan_layout("small", 400.0, 900.0).size, Some(SMALL_DEFAULT));
     }
 
     #[test]
     fn going_full_grows_a_window_that_is_below_the_full_minimum() {
-        let p = plan_layout(false, 560.0, 380.0);
+        let p = plan_layout("full", 560.0, 380.0);
         assert_eq!((p.min, p.size), (FULL_MIN, Some(FULL_DEFAULT)));
-        assert_eq!(plan_layout(false, 1300.0, 900.0).size, None);
+        assert_eq!(plan_layout("full", 1300.0, 900.0).size, None);
         // One dimension short is enough to need growing.
-        assert_eq!(plan_layout(false, 1300.0, 500.0).size, Some(FULL_DEFAULT));
+        assert_eq!(plan_layout("full", 1300.0, 500.0).size, Some(FULL_DEFAULT));
+    }
+
+    #[test]
+    fn a_panel_is_always_its_own_size() {
+        assert_eq!(plan_layout("panel", 1200.0, 800.0), LayoutPlan { min: PANEL_MIN, size: Some(PANEL_DEFAULT) });
+        assert_eq!(plan_layout("panel", 860.0, 620.0).size, None);
+        assert_eq!(plan_layout("full", 860.0, 620.0).size, Some(FULL_DEFAULT), "and everything again is the full window");
     }
 
     #[test]

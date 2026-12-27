@@ -720,6 +720,7 @@ pub(crate) async fn authenticate(
     {
         let mut clients = state.clients.write().await;
         clients.insert(pk_bytes, event_tx);
+        state.online.write().unwrap().insert(pk_bytes);
     }
 
     // A temporary member's broadcasts are filtered to their session (`sessions::may_see_broadcast`).
@@ -835,6 +836,7 @@ pub(crate) async fn cleanup_session(
             .unwrap_or(false);
         if still_ours {
             clients.remove(&pk_bytes);
+            state.online.write().unwrap().remove(&pk_bytes);
             // Drop the negotiated version with the connection that negotiated it,
             // so a reconnecting client must negotiate again (absent = v1 = fail
             // closed). Guarded by `still_ours` for the opposite reason: if this

@@ -269,20 +269,20 @@ pub fn notify_focus(app: AppHandle, focusable: bool) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
-/// A card was clicked: bring the real app forward.
+/// A card was clicked: bring the real app forward. In messenger mode that is the chat window of that conversation,
+/// or the buddy list when the card is about something else.
 #[tauri::command]
-pub fn notify_activate(app: AppHandle) -> Result<(), String> {
-    let main = app
-        .get_webview_window("main")
-        .ok_or_else(|| "main window not found".to_string())?;
-    let _ = main.unminimize();
-    let _ = main.show();
-    crate::test_window::focus(&main)
+pub async fn notify_activate(app: AppHandle, server_id: Option<String>, channel_id: Option<u64>, title: Option<String>) -> Result<(), String> {
+    if let (true, Some(server), Some(channel)) = (crate::buddy::is_the_app(), server_id, channel_id) {
+        return crate::buddy::chat_open(app, server, channel, title.unwrap_or_default()).await;
+    }
+    crate::buddy::open_app(&app);
+    Ok(())
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]
 #[tauri::command]
-pub fn notify_activate(app: AppHandle) -> Result<(), String> {
+pub async fn notify_activate(app: AppHandle, server_id: Option<String>, channel_id: Option<u64>, title: Option<String>) -> Result<(), String> {
     Ok(())
 }
 

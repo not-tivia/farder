@@ -68,14 +68,14 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
           onClick={() => setPickServer((v) => !v)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPickServer((v) => !v); } }}
         >
-          {server?.serverName ?? "Farder"} {pickServer ? "▴" : "▾"}
+          {server?.serverName ?? "Farder"} <Icon name={pickServer ? "up" : "down"} />
         </div>
         <button className="server-invite-btn" onClick={() => setShowSettings(true)} title="Settings"><Icon name="settings" /></button>
       </div>
       <div className="channel-list">
         {pickServer && (
           <>
-            <div className="channel-category">SERVERS</div>
+            <div className="channel-category">Servers</div>
             {state.serverList.map((s) => (
               <div
                 key={s.id}
@@ -86,7 +86,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
               </div>
             ))}
             <div className="channel-item" onClick={() => { setPickServer(false); setShowAdd(true); }}>
-              <span>+ Add server</span>
+              <span className="channel-prefix"><Icon name="plus" /></span><span>Add server</span>
             </div>
           </>
         )}
@@ -126,7 +126,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         {server?.currentVoiceChannelId != null && (
           <button className="xp-button" onClick={() => void leaveVoice()}>Leave voice</button>
         )}
-        <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
+        <button className="xp-button quiet" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
       </div>
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}

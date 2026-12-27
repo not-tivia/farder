@@ -20,9 +20,12 @@ import AlertSubscriptions from "./AlertSubscriptions";
 import MyReminders from "./MyReminders";
 import HostedServers from "./HostedServers";
 import Icon from "../Icon";
+import { CLOSE_SETTINGS } from "../../lib/layoutWindow";
 
 interface Props {
   onClose: () => void;
+  /** The section to open at. */
+  start?: SectionId;
 }
 
 type SectionId = "appearance" | "layout" | "density" | "strip" | "buddy" | "gif" | "translation" | "voice" | "notifications" | "garble" | "autoplay" | "sound" | "startup" | "updates" | "recovery" | "privacy" | "hosted" | "alerts" | "reminders";
@@ -35,8 +38,10 @@ const GROUPS: { name: string; sections: { id: SectionId; label: string }[] }[] =
   { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }] },
 ];
 
-export default function SettingsModal({ onClose }: Props) {
-  const [active, setActive] = useState<SectionId>("appearance");
+export default function SettingsModal({ onClose, start = "appearance" }: Props) {
+  const [active, setActive] = useState<SectionId>(start);
+
+  useEffect(() => { window.addEventListener(CLOSE_SETTINGS, onClose); return () => window.removeEventListener(CLOSE_SETTINGS, onClose); }, [onClose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

@@ -665,7 +665,7 @@ async function report() {
     if (attachCopy) await d.locator("input[type=checkbox]").check();
     await d.getByRole("button", { name: "Send report" }).click();
     await d.getByText("moderators can see it now").waitFor({ timeout: 15000 });
-    await d.getByRole("button", { name: "Close" }).click();
+    await d.getByRole("button", { name: "Close" }).last().click(); // the first is the cross
   };
   const row = (why) => A.page.locator(".modal-dialog:visible .connect-section", { hasText: why }).last();
   await check("B reports A's message with a copy; a report without a reason is not sent", async () => {
@@ -1262,12 +1262,105 @@ async function chatWithHead(c, head, ms = 30000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
     for (const p of c.ctx.pages().filter((x) => /[?&]chat=1/.test(x.url()))) {
-      const t = await p.locator(".mini-chat-head").first().innerText().catch(() => "");
+      const t = await p.locator(".mini-chat-who > span").first().innerText().catch(() => "");
       if (t.trim() === head) { p.setDefaultTimeout(15000); return p; }
     }
     await new Promise((r) => setTimeout(r, 400));
   }
   throw new Error("no chat window titled " + head);
+}
+
+// Messenger mode: the buddy list is the whole app and the main window only comes up when it is asked for. A stays in that mode, for
+// `messenger-relaunch`, which starts Farder that way and goes back to the full window. After `dm`.
+const mainShown = (c) => c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|is_visible", { label: "main" }));
+async function mainBecomes(c, want) {
+  for (let i = 0; i < 40; i++) { if ((await mainShown(c)) === want) return; await new Promise((r) => setTimeout(r, 250)); }
+  throw new Error(`the main window is ${want ? "not " : ""}on screen`);
+}
+async function messenger() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  for (const c of [A, B]) if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+  let list;
+  if (!(await check("A: Settings > Window layout > Messenger: the buddy list opens and the main window goes away", async () => {
+    await A.page.getByRole("button", { name: "Your settings" }).click();
+    await A.page.locator(".settings-nav-item", { hasText: "Window layout" }).click();
+    await A.page.locator(".settings-option", { hasText: "Messenger" }).first().click();
+    list = await pageMatching(A, /[?&]buddy=1/);
+    await list.locator(".buddy-me-name", { hasText: "Alice" }).waitFor({ timeout: 30000 });
+    await mainBecomes(A, false);
+  }))) return shot(A.page, "A-messenger-fail");
+  const bob = () => list.locator(".buddy-list .channel-item", { hasText: "Bob" }).first();
+  await check("A: Bob is in the list, online; servers and channels only when asked for", async () => {
+    await list.locator('[role="group"]', { hasText: "Bob" }).first().waitFor();
+    await bob().locator(".buddy-dot").waitFor({ timeout: 20000 });
+    if (await list.locator(".channel-item", { hasText: "general" }).count()) throw new Error("a channel is in the list");
+    await list.getByRole("button", { name: "Servers and channels" }).click();
+    await list.locator(".channel-item", { hasText: "general" }).first().waitFor();
+    await list.getByRole("button", { name: "Servers and channels" }).click();
+    await shot(list, "A-messenger");
+  });
+  await check("A: a click on Bob opens his chat with who he is on top, and a line goes both ways", async () => {
+    await bob().click();
+    const chat = await chatWithHead(A, "Bob");
+    await chat.locator(".mini-chat-state", { hasText: "Online" }).waitFor();
+    await chat.locator(".mini-chat-input").fill("from messenger mode " + stamp);
+    await chat.locator(".mini-chat-input").press("Enter");
+    await B.page.locator(".dm-item", { hasText: "Alice" }).first().click();
+    await seesText(B, "from messenger mode " + stamp, 30000);
+    await sendText(B, "back to messenger mode " + stamp);
+    await chat.locator(".mini-chat-text", { hasText: "back to messenger mode " + stamp }).waitFor({ timeout: 30000 });
+    await shot(chat, "A-messenger-chat");
+    await chat.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: window.__TAURI_INTERNALS__.metadata.currentWindow.label })).catch(() => {});
+  });
+  await check("A: with the main window away, a new line is unread in the list, also in the conversation that was open there", async () => {
+    await sendText(B, "are you there " + stamp);
+    await list.locator('[aria-label="New messages"] .channel-item', { hasText: "Bob" }).locator(".buddy-unread").waitFor({ timeout: 30000 });
+  });
+  await check("A: words typed under the own name are there again and reach B", async () => {
+    await list.locator(".buddy-me-words").click();
+    await list.locator(".buddy-me input").fill("busy testing " + stamp);
+    await list.locator(".buddy-me input").press("Enter");
+    await list.locator(".buddy-me-words", { hasText: "busy testing " + stamp }).waitFor();
+    await B.page.locator(".member-item", { hasText: "busy testing " + stamp }).waitFor({ timeout: 30000 });
+  });
+  await check("A: settings and Add someone come up from the list and go away again; Show everything is the full window until it is closed", async () => {
+    await list.getByRole("button", { name: "Your settings" }).click();
+    await A.page.locator(".settings-modal").waitFor(); await mainBecomes(A, true); await shot(A.page, "A-messenger-settings");
+    await A.page.locator(".modal-dialog:visible .modal-close").first().click(); await mainBecomes(A, false);
+    await list.getByRole("button", { name: "Add someone" }).click();
+    await A.page.locator(".messenger-add").waitFor(); await mainBecomes(A, true); await shot(A.page, "A-messenger-add");
+    await A.page.getByRole("button", { name: "Done", exact: true }).click(); await mainBecomes(A, false);
+    await list.getByRole("button", { name: "Show everything" }).click();
+    await A.page.locator(".server-strip").waitFor(); await mainBecomes(A, true); await shot(A.page, "A-messenger-everything");
+    await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: "main" })); await mainBecomes(A, false);
+    await A.page.locator(".server-strip").waitFor({ state: "hidden" });
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+async function messengerRelaunch() {
+  const A = await attach(PORT_A, "A");
+  await check("A: started in messenger mode, the PIN is asked first; then there is only the buddy list, with Bob offline", async () => {
+    await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 30000 });
+    await mainBecomes(A, true);
+    if (A.ctx.pages().some((p) => /[?&]buddy=1/.test(p.url()))) throw new Error("the list is there before the PIN");
+    await A.page.locator('input[aria-label="PIN entry"]').first().click();
+    await A.page.keyboard.type("1234");
+    const list = await pageMatching(A, /[?&]buddy=1/);
+    await mainBecomes(A, false);
+    await list.locator('[aria-label="Offline"] .channel-item', { hasText: "Bob" }).waitFor({ timeout: 60000 });
+    await shot(list, "A-messenger-relaunch");
+  });
+  await check("A: back to the full window: it returns and the buddy list goes", async () => {
+    const list = await pageMatching(A, /[?&]buddy=1/);
+    await list.getByRole("button", { name: "Your settings" }).click();
+    await A.page.locator(".settings-nav-item", { hasText: "Window layout" }).click();
+    await A.page.locator(".settings-option", { hasText: "Full window" }).first().click();
+    await A.page.locator(".server-strip").waitFor(); await mainBecomes(A, true);
+    for (let i = 0; i < 40 && A.ctx.pages().some((p) => /[?&]buddy=1/.test(p.url())); i++) await new Promise((r) => setTimeout(r, 250));
+    if (A.ctx.pages().some((p) => /[?&]buddy=1/.test(p.url()))) throw new Error("the buddy list is still open");
+  });
+  await A.browser.close().catch(() => {});
 }
 
 // Direct messages: A messages B from the member list, then the same conversation
@@ -4160,7 +4253,7 @@ async function e2ee() {
     await d.locator("textarea").fill(`sealed report ${stamp}`);
     await d.getByRole("button", { name: "Send report" }).click();
     await d.getByText("moderators can see it now").waitFor({ timeout: 15000 });
-    await d.getByRole("button", { name: "Close" }).click();
+    await d.getByRole("button", { name: "Close" }).last().click(); // the first is the cross
     await A.page.getByText(/New report/).first().waitFor({ timeout: 8000 });
     await A.page.getByTitle("Server Settings").click();
     await A.page.locator(".settings-tab", { hasText: "Reports" }).click();
@@ -4233,6 +4326,8 @@ try {
   else if (scenario === "web-link") await webLink();
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();
+  else if (scenario === "messenger") await messenger();
+  else if (scenario === "messenger-relaunch") await messengerRelaunch();
   else if (scenario === "connectors") await connectors();
   else if (scenario === "web-chat") await webChat();
   else if (scenario === "chat-other") await chatOther();

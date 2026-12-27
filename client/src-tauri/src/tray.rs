@@ -25,13 +25,13 @@ pub fn setup_tray(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         // right click.
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| match event.id().as_ref() {
-            "show" => crate::window_behavior::show_main(app),
+            "show" => crate::buddy::open_app(app),
             "quit" => crate::window_behavior::quit_app(app),
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
             if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
-                crate::window_behavior::show_main(tray.app_handle());
+                crate::buddy::open_app(tray.app_handle());
             }
         });
     // Without an icon the tray entry can be invisible. The window icon is baked in
