@@ -31,6 +31,7 @@ Never for shared screens (`RecvTaskConfig.clean`): only voices would be left of 
 ## Delay
 
 The queue to the speakers is 4 chunks, 80 ms (`PLAYBACK_QUEUE`). It was half a second, and always full, so everybody was heard that much later. The mixer and the send task run at a higher priority than ordinary programs, because a smaller queue forgives less.
+So do the threads the sound card calls (`audio_cpal.rs` `Urgent`): measured on Windows with twice as many busy threads as the processor has, 3 to 5% of the sound was lost without that and none with it.
 
 ## Settings
 

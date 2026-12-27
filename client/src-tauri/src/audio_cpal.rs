@@ -312,6 +312,21 @@ fn choose_stream_config(
     ))
 }
 
+/// The first time the sound card calls a stream: puts its thread before those of a game that uses the whole processor. cpal
+/// leaves it at ordinary priority, and then a few percent of the sound was lost under full load. The thread ends with the stream.
+struct Urgent(bool);
+
+impl Urgent {
+    fn once(&mut self) {
+        if std::mem::replace(&mut self.0, true) { return; }
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_TIME_CRITICAL};
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
+        }
+    }
+}
+
 /// Build (and start) an input stream of device sample type `T`, converting each
 /// device sample to f32 before handing interleaved frames to `process`.
 fn run_input_stream<T>(
@@ -324,10 +339,12 @@ where
     f32: cpal::FromSample<T>,
 {
     let mut scratch: Vec<f32> = Vec::new();
+    let mut urgent = Urgent(false);
     let stream = device
         .build_input_stream(
             config,
             move |raw: &[T], _: &cpal::InputCallbackInfo| {
+                urgent.once();
                 scratch.clear();
                 scratch.extend(raw.iter().map(|&s| f32::from_sample(s)));
                 process(&scratch);
@@ -352,10 +369,12 @@ where
     T: cpal::SizedSample + cpal::FromSample<f32> + Send + 'static,
 {
     let mut scratch: Vec<f32> = Vec::new();
+    let mut urgent = Urgent(false);
     let stream = device
         .build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
+                urgent.once();
                 scratch.clear();
                 scratch.resize(out.len(), 0.0);
                 fill(&mut scratch);
