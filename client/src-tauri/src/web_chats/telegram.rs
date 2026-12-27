@@ -10,6 +10,7 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats_telegram",
     home: "https://web.telegram.org/",
     hosts: &["web.telegram.org"],
+    pictures: &[],
     start: "k/",
     is_id,
     conversation,

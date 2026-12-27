@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
+import More from "./More";
 import type { WindowBehavior } from "../../lib/tauri-bridge";
 
 /**
@@ -51,13 +52,13 @@ export default function StartupSettings() {
                     <span>Start Farder when I sign in to Windows (in the tray)</span>
                 </label>
                 {b.autostart_unavailable && (
-                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>{b.autostart_unavailable}</div>
+                    <div className="settings-help">{b.autostart_unavailable}</div>
                 )}
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 8 }}>
+                <More>
                     Click the tray icon to open Farder; right-click it for Open / Quit. While it is in the
                     tray, messages still raise pop-ups (see Notifications), so you can reply without opening
                     the window. &ldquo;Sign in&rdquo; adds one entry to your own Windows startup list and turning it off removes it.
-                </div>
+                </More>
             </div>
             {error && <div className="error-text">{error}</div>}
         </div>

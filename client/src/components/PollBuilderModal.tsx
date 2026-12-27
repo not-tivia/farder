@@ -1,5 +1,6 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
+import Icon from "./Icon";
 
 // The server's /poll arg syntax uses "|" as the segment delimiter
 // (question | option | option [| duration]). A literal pipe typed into the
@@ -119,7 +120,7 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>Create Poll</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           <div className="connect-section">
@@ -159,7 +160,7 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
               </div>
             ))}
             {options.length < 10 && (
-              <button className="xp-button" onClick={addOption}>+ Add option</button>
+              <button className="xp-button quiet" onClick={addOption}>+ Add option</button>
             )}
           </div>
           <div className="connect-section">
@@ -203,7 +204,7 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
             <button className="xp-button" onClick={handleCreate} disabled={submitting}>
               {submitting ? "Creating…" : "Create"}
             </button>
-            <button className="xp-button" onClick={onClose} disabled={submitting}>Cancel</button>
+            <button className="xp-button quiet" onClick={onClose} disabled={submitting}>Cancel</button>
           </div>
         </div>
       </div>

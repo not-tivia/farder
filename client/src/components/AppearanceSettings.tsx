@@ -1,5 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
+import { editIcons } from "../lib/iconPictures";
 import CustomizeModal from "./CustomizeModal";
 
 // Reorder a theme list according to the user's saved preference.
@@ -52,7 +53,7 @@ const chromeButton: CSSProperties = {
   whiteSpace: "nowrap",
 };
 
-export default function AppearanceSettings() {
+export default function AppearanceSettings({ onClose }: { onClose: () => void }) {
   const [themes, setThemes] = useState<api.ThemeMeta[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [swatchByCss, setSwatchByCss] = useState<Record<string, string[]>>({});
@@ -177,6 +178,10 @@ export default function AppearanceSettings() {
   return (
     <div className="settings-panel">
       <h2 className="settings-panel-title">Appearance</h2>
+      <div className="settings-row">
+        <span>Put your own pictures in place of Farder's icons</span>
+        <button className="settings-btn" onClick={() => { onClose(); editIcons(); }}>Change icons</button>
+      </div>
       {loading && <div>Loading themes...</div>}
       {error && <div className="settings-error">{error}</div>}
       {!loading && (
@@ -223,6 +228,7 @@ export default function AppearanceSettings() {
                   style={{
                     textAlign: "left",
                     padding: 12,
+                    borderRadius: 12,
                     border: isDropTarget
                       ? "2px dashed var(--xp-blue, #0058E6)"
                       : isActive
@@ -303,8 +309,9 @@ export default function AppearanceSettings() {
                       <div
                         key={i}
                         style={{
-                          width: 28,
-                          height: 18,
+                          width: 22,
+                          height: 22,
+                          borderRadius: "50%",
                           background: c,
                           border: "1px solid var(--xp-border, #888)",
                         }}
@@ -336,7 +343,7 @@ export default function AppearanceSettings() {
                         title="Delete this theme"
                         style={{
                           fontSize: 10,
-                          color: "#a00",
+                          color: "var(--f-danger, #a00)",
                           textDecoration: "underline",
                           cursor: "pointer",
                         }}

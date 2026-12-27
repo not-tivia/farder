@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { MODES, MODE_LABELS, MAX_PHRASE, garbleText, makeTransform, type GarbleMode } from "../../lib/garble";
 import { GARBLE_CHANGED, getGarble, setGarble, type GarbleSettings as Settings } from "../../lib/garbleSettings";
+import More from "./More";
 import * as api from "../../lib/tauri-bridge";
 import { useApp, useActiveServer } from "../../context/ServerContext";
 import { useGarbleState } from "../../hooks/useGarbleState";
@@ -55,14 +56,14 @@ export default function GarbleSettings() {
                         placeholder="What every word becomes" value={s.phrase}
                         onChange={e => save({ ...s, phrase: e.target.value })} />
                 )}
-                <div style={{ marginTop: 10, fontSize: 11, color: "var(--xp-text-muted)" }}>Preview</div>
+                <div className="settings-help">Preview</div>
                 <div style={{ marginTop: 2, color: "var(--xp-text-normal)" }}>{preview}</div>
-                <div style={{ marginTop: 10, fontSize: 11, color: "var(--xp-text-muted)" }}>
+                <More>
                     This changes the words of your own messages, on this device, just before they are sent.
                     Everyone, including you, sees the garbled version. Links, @mentions, :emoji: and code
                     are left alone, and slash commands are never changed. A badge above the message box
                     shows while this is on, with a button to turn it off.
-                </div>
+                </More>
             </div>
         </div>
     );
@@ -103,7 +104,7 @@ function GarbledByOthers() {
         <div className="connect-section">
             <div className="connect-section-title">Being garbled by others (on {server.serverName})</div>
             {onMe.length === 0 && (
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>Nobody is garbling you right now.</div>
+                <div className="settings-help">Nobody is garbling you right now.</div>
             )}
             {onMe.map((r) => (
                 <div key={r.by + r.mode} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
@@ -118,7 +119,7 @@ function GarbledByOthers() {
             ))}
 
             <div style={{ marginTop: 10, fontWeight: "bold" }}>Let someone garble me</div>
-            <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 6 }}>
+            <div className="settings-help">
                 They can then garble up to this many of your messages at a time. You can stop it or take
                 the permission back at any moment.
             </div>

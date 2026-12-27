@@ -12,8 +12,8 @@ interface Props {
 
 const popover: CSSProperties = {
   position: "absolute",
-  bottom: "calc(100% + 4px)",
-  left: 0,
+  bottom: "calc(100% + 10px)",
+  right: 0,
   background: "var(--xp-panel-bg, #fff)",
   color: "var(--xp-text-normal, #000)",
   border: "1px solid var(--xp-border, #888)",
@@ -194,14 +194,14 @@ export default function GifPicker({ serverId, channelId, onClose }: Props) {
         placeholder="Search Tenor…"
         value={search}
         onChange={(e) => setSearch(e.target.value)}
-        style={{ font: "inherit", padding: "2px 6px" }}
+        style={{ font: "inherit", padding: "6px 8px" }}
       />
       {showNsfwWarning && (
         <div style={{ fontSize: 10, color: "#a60", background: "#fff8e1", padding: "2px 6px", border: "1px solid #e0c060" }}>
           Content filter is set to "{settings?.content_filter}". Adult content may appear.
         </div>
       )}
-      {error && <div style={{ color: "#a00", fontSize: 10 }}>{error}</div>}
+      {error && <div style={{ color: "var(--f-danger, #a00)", fontSize: 10 }}>{error}</div>}
       <div
         onScroll={handleScroll}
         style={{ overflowY: "auto", display: "flex", flexWrap: "wrap", gap: 4 }}

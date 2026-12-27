@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import ChatNotices from "./ChatNotices";
 import SessionBanner from "./SessionBanner";
 import { useSessions } from "../hooks/useSessions";
@@ -173,7 +174,7 @@ export default function ChatPanel() {
       <div className="chat-panel">
         <div className="channel-header">
           <span className="channel-header-name"># {currentChannel?.name ?? "unknown"}</span>
-          <span className="channel-header-e2ee" title="End-to-end encrypted channel">🔒 Encrypted</span>
+          <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
         </div>
         <ChatNotices />
         <div className="e2ee-interstitial">
@@ -213,7 +214,7 @@ export default function ChatPanel() {
             : `# ${currentChannel?.name ?? "unknown"}`}
         </span>
         {isE2eeChannel(currentChannel) && (
-          <span className="channel-header-e2ee" title="End-to-end encrypted channel">🔒 Encrypted</span>
+          <span className="channel-header-e2ee" title="End-to-end encrypted channel"><Icon name="lock" /> Encrypted</span>
         )}
         {currentChannel?.topic && (
           <span className="channel-header-topic">{currentChannel.topic}</span>
@@ -235,7 +236,7 @@ export default function ChatPanel() {
           title="Search messages (Ctrl+K)"
           aria-label="Search messages"
         >
-          🔍
+          <Icon name="search" />
         </button>
       </div>
       {/* Server-wide notices sit in the page flow under the header, pushing the messages down rather than

@@ -1,4 +1,5 @@
 import type { NoticeRow } from "../lib/tauri-bridge";
+import Icon from "./Icon";
 
 /**
  * An in-channel transparency notice: someone's device gained or lost the ability
@@ -31,7 +32,7 @@ export function E2eeLeafNotice({
       title={`${notice.identity} / ${notice.device}`}
     >
       <span className="e2ee-leaf-notice-icon" aria-hidden="true">
-        {gained ? "🔑" : "🚫"}
+        <Icon name={gained ? "key" : "leave"} />
       </span>
       <span className="e2ee-leaf-notice-text">
         {gained ? (

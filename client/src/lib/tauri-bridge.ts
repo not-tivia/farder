@@ -935,13 +935,28 @@ export async function notifyFocus(focusable: boolean): Promise<void> {
 }
 
 /** A notification card was clicked: bring the main Farder window forward. */
-export async function notifyActivate(): Promise<void> {
-  return invoke<void>("notify_activate");
+export async function notifyActivate(chat?: { server_id: string; channel_id: number } | null, title?: string): Promise<void> {
+  return invoke<void>("notify_activate", { serverId: chat?.server_id ?? null, channelId: chat?.channel_id ?? null, title: title ?? null });
 }
 
-/** Switch the main window between the full layout and the small single-window layout (changes its minimum size and, if needed, its size). */
-export async function setWindowLayout(small: boolean): Promise<void> {
-  return invoke<void>("set_window_layout", { small });
+/** Size the main window for the full layout, the small single-window layout, or messenger mode's settings ("panel") (changes its minimum size and, if needed, its size). */
+export async function setWindowLayout(kind: "full" | "small" | "panel"): Promise<void> {
+  return invoke<void>("set_window_layout", { kind });
+}
+
+/** Messenger mode on or off: which window is Farder, the buddy list or the main window. */
+export async function setMessenger(on: boolean): Promise<void> {
+  return invoke<void>("set_messenger", { on });
+}
+
+/** The PIN was right. True in messenger mode: the buddy list is open and this window is put away. */
+export async function messengerReady(): Promise<boolean> {
+  return invoke<boolean>("messenger_ready");
+}
+
+/** Show the main window, or (messenger mode only) put it away. */
+export async function showMainWindow(show: boolean): Promise<void> {
+  return invoke<void>("show_main_window", { show });
 }
 
 /** The edge strip's saved settings (see `edge_strip.rs`). */
@@ -980,6 +995,7 @@ export async function stripOpen(serverId: string | null, channelId: number | nul
 /** The buddy list's saved settings (see `buddy.rs`). */
 export interface BuddySettings {
   open_at_start: boolean;
+  messenger: boolean;
 }
 
 export async function getBuddySettings(): Promise<BuddySettings> {
@@ -1001,7 +1017,7 @@ export async function chatOpen(serverId: string, channelId: number, title: strin
 }
 
 /** A person from a chat service (Discord, ...) in the buddy list: the number of their conversation and a name. */
-export interface WebPerson { id: string; name: string; always: boolean }
+export interface WebPerson { id: string; name: string; always: boolean; picture: string }
 export interface WebChats { service: string; service_name: string; can_read: boolean; can_small: boolean; scrolls: boolean; enabled: boolean; read: boolean; show_all: boolean; recent: number; small: boolean; people: WebPerson[]; unread: number; news: string[]; waiting: ({ id: string; name: string } & { news: boolean })[] }
 
 /** Signal, as a linked device of the person's phone (signal.rs). */
@@ -1055,6 +1071,16 @@ export async function renameWebPerson(service: string, id: string, name: string)
 
 export async function removeWebPerson(service: string, id: string): Promise<WebChats> {
   return invoke<WebChats>("remove_web_person", { service, id });
+}
+
+/** Their picture there as a `data:` address, or null. */
+export async function webPicture(service: string, id: string): Promise<string | null> {
+  return invoke<string | null>("web_picture", { service, id });
+}
+
+/** A picture file for an icon, as a `data:` address. */
+export async function readIconPicture(path: string): Promise<string> {
+  return invoke<string>("read_icon_picture", { path });
 }
 
 /** Open the service, or with `id` the window of one saved person. */

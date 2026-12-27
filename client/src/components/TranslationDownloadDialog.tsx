@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { displayName } from "../lib/translation/lang";
 import type { DownloadProgress } from "../lib/translation/types";
+import Dialog from "./Dialog";
 
 interface Props {
   pair: { src: string; trg: string };
@@ -27,17 +28,15 @@ export function TranslationDownloadDialog({ pair, onConfirm, onCancel, inProgres
   }, [inProgress, pair.src, pair.trg]);
 
   return (
-    <div className="modal-overlay" style={overlayStyle}>
-      <div className="modal" style={modalStyle}>
-        <h3>Download translation model?</h3>
+    <Dialog title="Download translation model?" width={440} zIndex={1000}>
         <p>
           Downloading the {displayName(pair.src)} ↔ {displayName(pair.trg)} model from
           Mozilla's servers (storage.googleapis.com).
         </p>
-        <p style={{ fontSize: "0.9em", color: "var(--text-muted, #888)" }}>
+        <p style={{ fontSize: "0.9em", color: "var(--xp-text-muted, #666)" }}>
           Mozilla will see your IP address and the language pair you're requesting.
         </p>
-        <p style={{ fontSize: "0.9em", color: "var(--text-muted, #888)" }}>
+        <p style={{ fontSize: "0.9em", color: "var(--xp-text-muted, #666)" }}>
           Once downloaded, all translation runs entirely on your device — no chat
           content is ever sent anywhere.
         </p>
@@ -52,26 +51,10 @@ export function TranslationDownloadDialog({ pair, onConfirm, onCancel, inProgres
           </div>
         )}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 16 }}>
-          <button onClick={onCancel} disabled={inProgress}>Cancel</button>
-          <button onClick={onConfirm} disabled={inProgress}>Download</button>
+          <button className="xp-button quiet" onClick={onCancel} disabled={inProgress}>Cancel</button>
+          <button className="xp-button" onClick={onConfirm} disabled={inProgress}>Download</button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }
 
-const overlayStyle: React.CSSProperties = {
-  position: "fixed", inset: 0,
-  background: "rgba(0,0,0,0.5)",
-  display: "flex", alignItems: "center", justifyContent: "center",
-  zIndex: 1000,
-};
-
-const modalStyle: React.CSSProperties = {
-  background: "var(--bg-elevated, #fff)",
-  color: "var(--text, #000)",
-  padding: 20,
-  borderRadius: 8,
-  maxWidth: 480,
-  width: "90%",
-};

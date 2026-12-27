@@ -32,7 +32,8 @@ const menuStyle: CSSProperties = {
   background: "var(--xp-panel-bg, #fff)",
   color: "var(--xp-text-normal, #000)",
   border: "1px solid var(--xp-border, #888)",
-  boxShadow: "2px 2px 8px rgba(0,0,0,0.3)",
+  borderRadius: 10,
+  boxShadow: "0 8px 24px rgba(0,0,0,0.35)",
   padding: 4,
   minWidth: 180,
   zIndex: 2500,
@@ -44,7 +45,8 @@ const itemStyle: CSSProperties = {
   display: "block",
   width: "100%",
   textAlign: "left",
-  padding: "4px 10px",
+  padding: "5px 10px",
+  borderRadius: 7,
   background: "transparent",
   border: "none",
   cursor: "pointer",
@@ -458,7 +460,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
           return (
             <button
               key={`item-${i}`}
-              style={{ ...itemStyle, color: row.danger ? "#a00" : itemStyle.color }}
+              style={{ ...itemStyle, color: row.danger ? "var(--f-danger, #a00)" : itemStyle.color }}
               onClick={row.onClick}
             >
               {row.label}
@@ -468,7 +470,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
         {error && (
           <div
             style={{
-              color: "#a00",
+              color: "var(--f-danger, #a00)",
               fontSize: 10,
               padding: "4px 10px",
               borderTop: "1px solid var(--xp-border, #ccc)",

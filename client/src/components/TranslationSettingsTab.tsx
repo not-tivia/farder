@@ -41,7 +41,7 @@ export function TranslationSettingsTab() {
       <h2 className="settings-panel-title">Translation</h2>
 
       <SettingsSection>
-        <label style={{ display: "block", margin: "6px 0" }}>
+        <label>
           <input
             type="checkbox"
             checked={settings.enabled}
@@ -51,10 +51,10 @@ export function TranslationSettingsTab() {
               setSettings(next);
             }}
           />
-          {" "}Enable translation
+          Enable translation
         </label>
-        <label style={{ display: "block", margin: "10px 0" }}>
-          Default target language:{" "}
+        <label className="settings-row">
+          Translate into
           <select
             value={settings.default_target}
             onChange={async (e) => {

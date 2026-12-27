@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { useInvitePreview } from "../hooks/useInvitePreview";
+import Icon from "./Icon";
 
 export default function JoinConfirmModal({
   relayed,
@@ -19,7 +20,7 @@ export default function JoinConfirmModal({
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>Join server</span>
-          <button className="modal-close" onClick={onCancel}>X</button>
+          <button className="modal-close" onClick={onCancel} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           <p>
@@ -46,7 +47,7 @@ export default function JoinConfirmModal({
           )}
           <div className="connect-actions">
             <button className="xp-button" onClick={onConfirm}>Join</button>
-            <button className="xp-button" onClick={onCancel}>Cancel</button>
+            <button className="xp-button quiet" onClick={onCancel}>Cancel</button>
           </div>
         </div>
       </div>

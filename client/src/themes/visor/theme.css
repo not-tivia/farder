@@ -1,0 +1,331 @@
+/*@ :root */
+/* Visor: olive armour, a gold visor, thin lines like on a helmet display */
+
+:root {
+  --xp-blue:               #f6b933;
+  --xp-blue-light:         #f6b933;
+  --xp-blue-dark:          #d09801;
+  --xp-sidebar:            #283117;
+  --xp-sidebar-dark:       #1a2208;
+  --xp-window-bg:          #333c21;
+  --xp-panel-bg:           #283117;
+  --xp-white:              #333c21;
+  --xp-border:             #434d31;
+  --xp-border-dark:        #1a2208;
+  --xp-input-border:       #434d31;
+  --xp-text-muted:         #9ba192;
+  --xp-text-secondary:     #c4caba;
+  --f-soft: 0.2; /* nearly square corners */
+  --xp-font:           "Bahnschrift", "Segoe UI", "Helvetica Neue", Arial, sans-serif;
+  --xp-font-size:      14px;
+  --xp-font-size-small: 12px;
+  --xp-text-normal:        #edf3e3;
+  --xp-live:               #ED4245;
+  --xp-e2ee:               #3BA55D;
+  --xp-e2ee-error:         #ED4245;
+  --xp-e2ee-error-soft:    rgba(237,66,69,0.12);
+}
+/*@ #root */
+
+/* ── App Window Shell ────────────────────────────────────── */
+#root {
+  border: 1px solid #434d31;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: hidden;
+}
+/*@ .titlebar-btn */
+
+.titlebar-btn {
+  width: 21px;
+  height: 21px;
+  border: none;
+  border-radius: 3px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: bold;
+  color: #c4caba;
+  text-shadow: none;
+  background: transparent;
+  transition: background 0.1s, color 0.1s;
+}
+/*@ .titlebar-btn.close */
+
+.titlebar-btn.close {
+  background: transparent;
+  color: #c4caba;
+}
+/*@ .reaction.me */
+
+.reaction.me {
+  border-color: var(--xp-blue);
+  background: rgba(246,185,51,0.2);
+}
+/*@ .reaction.me:hover */
+
+.reaction.me:hover {
+  background: rgba(246,185,51,0.3);
+}
+/*@ .xp-button:disabled */
+
+.xp-button:disabled {
+  color: rgba(255,255,255,0.4);
+  background: rgba(246,185,51,0.4);
+  cursor: not-allowed;
+  box-shadow: none;
+}
+/*@ .connect-input */
+
+.connect-input {
+  padding: 6px 8px;
+  border: 1px solid var(--xp-input-border);
+  border-radius: 3px;
+  font-family: var(--xp-font);
+  font-size: var(--xp-font-size);
+  background: #434d31;
+  color: var(--xp-text-normal);
+  outline: none;
+  user-select: text;
+}
+/*@ .search-input */
+
+.search-input {
+  flex: 1;
+  padding: 5px 8px;
+  border: 1px solid var(--xp-border);
+  border-radius: 3px;
+  background: #434d31;
+  color: var(--xp-text-normal);
+  font-family: var(--xp-font);
+  font-size: var(--xp-font-size);
+  box-shadow: none;
+  outline: none;
+}
+/*@ .voice-avatar */
+
+/* ── Voice avatars + live state ── */
+.voice-avatar {
+  width: 18px; height: 18px; border-radius: 50%;
+  background: rgba(255,255,255,0.12);
+  display: inline-flex; align-items: center; justify-content: center;
+  font-size: 10px; color: #edf3e3; flex: 0 0 auto;
+}
+/*@ .vcb-signal-bar */
+.vcb-signal-bar { width: 3px; border-radius: 1px; background: #434d31; opacity: 0.4; }
+/*@ .vcb-signal-unknown .vcb-signal-bar */
+.vcb-signal-unknown .vcb-signal-bar { background: #434d31; opacity: 0.4; }
+/*@ .vcb-self */
+.vcb-self { display: flex; align-items: center; gap: 8px; padding: 7px 0 3px; font-size: 12px; color: #edf3e3; }
+/*@ .vcb-btn */
+.vcb-btn {
+  flex: 1; background: rgba(255,255,255,0.08); border: none; border-radius: 5px;
+  color: #edf3e3; padding: 8px 0; font-size: 15px; cursor: pointer;
+}
+/*@ .server-choice-card:hover */
+
+.server-choice-card:hover {
+  border-color: var(--xp-blue);
+  background: rgba(246,185,51,0.1);
+}
+/*@ .template-card.selected */
+
+.template-card.selected {
+  border-color: var(--xp-blue);
+  background: rgba(246,185,51,0.1);
+}
+/*@ .relay-card.selected */
+
+.relay-card.selected {
+  border-color: var(--xp-blue);
+  background: rgba(246,185,51,0.1);
+}
+/*@ .relay-badge.recommended */
+
+.relay-badge.recommended {
+  background: rgba(246,185,51,0.2);
+  color: var(--xp-blue-light);
+}
+/*@ .settings-option-radio */
+.settings-option-radio {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  margin-top: 1px;
+  border: 2px solid var(--xp-text-muted);
+  border-radius: 50%;
+  box-sizing: border-box;
+}
+/*@ .profile-card-status-input */
+.profile-card-status-input {
+  width: 100%;
+  font-family: var(--xp-font);
+  font-size: 12px;
+  padding: 2px 6px;
+  border: 1px solid var(--xp-input-border);
+  border-radius: 3px;
+  background: #434d31;
+  color: var(--xp-text-normal);
+  outline: none;
+}
+/*@ .e2ee-leaf-notice */
+
+/* --- E2EE leaf-change transparency notice (sub-5b G1) ---------------------
+   A change to WHO can read a private channel is the fact a compromise would
+   most want to slip past you, so this renders in the timeline where it
+   happened and cannot be dismissed. Colours come from theme variables only. */
+.e2ee-leaf-notice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 12px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: var(--xp-panel-bg, #283117);
+  border-left: 3px solid var(--xp-blue, #f6b933);
+  color: var(--xp-text-muted, #9ba192);
+}
+/*@ .e2ee-leaf-notice-gained */
+
+.e2ee-leaf-notice-gained {
+  border-left-color: var(--xp-blue, #f6b933);
+}
+/*@ .e2ee-leaf-notice-lost */
+
+.e2ee-leaf-notice-lost {
+  border-left-color: var(--xp-text-muted, #9ba192);
+  opacity: 0.85;
+}
+/*@ .e2ee-leaf-notice-device */
+
+.e2ee-leaf-notice-device {
+  color: var(--xp-text-muted, #9ba192);
+  font-family: monospace;
+  font-size: 11px;
+}
+/*@ .e2ee-no-history-banner */
+
+/* --- Empty encrypted channel: the no-history explainer as an in-list banner.
+   Distinct from .e2ee-interstitial, which is a full-panel takeover — this one
+   sits ABOVE the composer so the channel stays usable (a channel with no
+   composer could never receive its first message). */
+.e2ee-no-history-banner {
+  margin: 12px;
+  padding: 16px;
+  border-radius: 4px;
+  background: var(--xp-panel-bg, #283117);
+  border: 1px solid var(--xp-border, #434d31);
+  text-align: center;
+}
+/*@ .member-device-count */
+
+/* --- Per-member device count in an encrypted channel (sub-5b G2).
+   Devices read a channel, not accounts, so a member with more than one device
+   holding a key is a fact worth surfacing rather than hiding. */
+.member-device-count {
+  flex: 0 0 auto;
+  margin-left: 4px;
+  font-size: 10px;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 3px;
+  color: var(--xp-text-muted, #9ba192);
+  background: var(--xp-panel-bg, #283117);
+  cursor: default;
+}
+/*@ .channel-class-explainer */
+
+/* --- Channel-class explainer at creation (owner decision, 2026-08-28).
+   A server is not fully encrypted; specific channels are. That choice is only
+   defensible if the difference is legible where the choice is made. */
+.channel-class-explainer {
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--xp-text-normal);
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: var(--xp-panel-bg, #283117);
+  border-left: 3px solid var(--xp-blue, #f6b933);
+}
+/*@ .channel-class-cost */
+
+.channel-class-cost {
+  color: var(--xp-text-muted, #9ba192);
+}
+/*@ .e2ee-state */
+
+/* --- Encryption state shown at the composer (sub-5b G3).
+   These are real conditions with real remedies, so they get a readable block
+   with an action rather than a line of red error text. */
+.e2ee-state {
+  margin: 4px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  font-size: 11px;
+  line-height: 1.5;
+  background: var(--xp-panel-bg, #283117);
+  border-left: 3px solid var(--xp-blue, #f6b933);
+  color: var(--xp-text-normal);
+}
+/*@ .e2ee-state-detail */
+
+.e2ee-state-detail {
+  color: var(--xp-text-muted, #9ba192);
+}
+/*@ .e2ee-device-row */
+
+/* --- Member device rows in the encryption device list (sub-5b G3). */
+.e2ee-device-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  margin-bottom: 4px;
+  border-radius: 3px;
+  background: var(--xp-panel-bg, #283117);
+}
+/*@ .e2ee-device-id */
+
+.e2ee-device-id {
+  font-family: monospace;
+  font-size: 11px;
+  color: var(--xp-text-muted, #9ba192);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/*@ .channel-sidebar */
+/* ── Channel Sidebar ────────────────────────────────────── */
+.channel-sidebar {
+  width: 200px;
+  min-width: 200px;
+  background: repeating-linear-gradient(to bottom, color-mix(in srgb, var(--xp-blue) 3%, transparent) 0 1px, transparent 1px 4px), linear-gradient(160deg, color-mix(in srgb, var(--xp-text-normal) 9%, var(--xp-sidebar)), var(--xp-sidebar) 45%, var(--xp-sidebar-dark));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-right: 1px solid var(--xp-border);
+  box-shadow: none;
+}
+/*@ .chat-panel */
+/* ── Chat Panel ─────────────────────────────────────────── */
+.chat-panel {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background: radial-gradient(90% 60% at 50% 0, color-mix(in srgb, var(--xp-blue) 7%, transparent), transparent), var(--xp-panel-bg);
+  position: relative;
+}
+/*@ .channel-item.active */
+.channel-item.active { background: linear-gradient(90deg, color-mix(in srgb, var(--xp-blue) 24%, transparent), transparent); color: var(--xp-text-normal); font-weight: bold; box-shadow: inset 3px 0 0 var(--xp-blue); }
+/*@ .server-icon.active */
+.server-icon.active {
+  background: var(--xp-blue);
+  border-color: rgba(255,255,255,0.5);
+  border-radius: 3px;
+  box-shadow: 0 0 14px color-mix(in srgb, var(--xp-blue) 55%, transparent);
+}

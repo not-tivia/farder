@@ -69,30 +69,19 @@ next person reads the implementation instead.
 
 ## UI must be styled and theme-compatible (REQUIRED)
 
-Farder's component styling lives in the **per-theme CSS files**
-(`client/src/themes/<id>/theme.css` — `xp-luna-blue`, `discord-dark`,
-`hello-kitty`, …), not in one global stylesheet. There is **no default fallback
-styling**: a new element with a `className` that no theme defines renders **raw and
-unstyled** (this is exactly how the create-server relay choice shipped looking
-broken — floating radios, squished inputs, run-together text). New UI is not "done"
-until it is styled in the themes the user actually runs.
+Read `docs/modules/skins.md` first. All rules live once in `client/src/themes/base.css` and
+`finish.css`; a skin (`client/src/themes/<id>/theme.css`: `xp-luna-blue`, `discord-dark`,
+`hello-kitty`, `velvet`, `nocturne`, `candy`, `bubblegum`, `visor`, `messenger-2005`) holds only its variables and the parts it changes.
+There is **no fallback styling**: a `className` without a rule renders raw.
 
-When you add or restructure any UI:
-- **Prefer existing classes and theme CSS variables.** Reuse the app's established
-  classes (`.template-card`, `.connect-input`, `.connect-section`, `.privacy-option`,
-  …) and color variables (`var(--xp-blue)`, `var(--xp-panel-bg)`,
-  `var(--xp-text-normal)`, `var(--xp-border)`, `var(--xp-sidebar)`, …). UI built from
-  these inherits **every** theme automatically. Match an existing component's pattern
-  rather than inventing a new look.
-- **If you must add a new class, add its CSS to EVERY file in
-  `client/src/themes/*/theme.css`**, driven by the theme's CSS variables — never
-  hard-coded colors — so it looks right in all themes (including future ones).
-- **Never ship a `className` with no CSS, and never hard-code colors.** Inline
-  styles are acceptable for *layout* (flex, spacing, sizing) but every color,
-  border, and background must come from a `var(--xp-…)` so it adapts to the theme.
-- Before marking UI work complete, confirm the new elements render correctly across
-  themes (e.g. `grep -l "<your-class>" client/src/themes/*/theme.css` should list
-  all of them). An unstyled or hard-coded-color control is a bug, not a detail.
+- **Prefer existing classes, `<Icon>` and `<MemberAvatar>`.** A new class gets its rule in
+  `finish.css`, once, driven by variables (`var(--xp-...)`, `var(--f-...)`). A literal colour
+  belongs in a skin and nowhere else. Inline styles are for layout only.
+- **Plain class selectors in `finish.css`, nothing heavier:** what people chose in the
+  customizer (background pictures, colours) must keep winning.
+- No emoji or plain characters as icons; every icon can be replaced by the user, by its `slot`.
+- Before marking UI work complete, look at it in all six skins, and in a small window.
+  An unstyled or hard-coded-color control is a bug, not a detail.
 
 ## Build / test commands
 

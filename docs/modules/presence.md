@@ -22,7 +22,7 @@
 
 ## Purpose
 
-Shows what a member is currently doing — automatically — in the member list: "🎵 Listening to Song – Artist" (music phase), later "🎮 Playing Game" (games phase). Privacy-first: opt-in, off by default, no persistence.
+Shows what a member is currently doing — automatically — in the member list: "Listening to Song – Artist" (music phase), later "Playing Game" (games phase). Privacy-first: opt-in, off by default, no persistence.
 
 The architecture is source-agnostic: the `PresenceSource` trait is the only contract a new source must satisfy. Adding game detection requires no protocol or UI changes.
 
@@ -183,9 +183,9 @@ The bridge (`client/src-tauri/src/bridge.rs`) maps the `ServerEvent::MemberPrese
 export function formatPresence(p: Presence): string
 ```
 
-- `{ kind: "Music", details: "Song", state: "Artist" }` → `"🎵 Listening to Song – Artist"`
-- `{ kind: "Music", details: "Song", state: null }` → `"🎵 Listening to Song"`
-- `{ kind: "Game", details: "Valorant", state: null }` → `"🎮 Playing Valorant"`
+- `{ kind: "Music", details: "Song", state: "Artist" }` → `"Listening to Song – Artist"`
+- `{ kind: "Music", details: "Song", state: null }` → `"Listening to Song"`
+- `{ kind: "Game", details: "Valorant", state: null }` → `"Playing Valorant"`
 
 ### Member list (`MemberSidebar.tsx`)
 
@@ -247,3 +247,10 @@ Pause / toggle off / disconnect
 - **Server unit tests** (`crates/farder-server/src/handlers.rs`): `test_update_presence_some_stores_and_broadcasts`, `test_update_presence_none_removes_and_broadcasts`, `test_update_presence_details_too_long_returns_error`, `test_update_presence_state_too_long_returns_error`, `test_get_members_includes_stored_presence`, `test_update_presence_keyed_to_authenticated_sender`.
 - **Client dedup tests** (`client/src-tauri/src/presence/mod.rs`): `compute_returns_first_some`, `presence_equality_for_dedup`, `dedup_record_and_read`.
 - **Runtime (UNVERIFIED):** requires owner, Windows, 2 clients, server sidecar rebuild. See task-7-brief for the full runtime checklist.
+
+## Online or not
+
+`MemberInfo.online: Option<bool>`: connected right now (`ServerState::online`, the keys of `clients`); bots always; `None` from a server
+made before the field, and then no dot is drawn. There is no event of its own: `MemberJoined` and `MemberLeft` go out at every connect
+and disconnect, and the app asks for the member list again. Shown as the green dot and a dimmed row in the member list, and in the buddy
+list and the chat windows. The music or game line gets its icon from `PresenceLine.tsx`.

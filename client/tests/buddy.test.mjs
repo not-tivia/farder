@@ -137,3 +137,32 @@ test("requests from another window are checked", () => {
   assert.equal(b.parseChatRead({ ...ok, last_id: -1 }), null);
   assert.equal(b.parseChatRead({ ...ok, last_id: "5" }), null);
 });
+
+test("messenger mode lists everybody of a server once, never me, a bot, or somebody already written with", () => {
+  const BO = pk(3), ROBOT = pk(4);
+  const members = [{ public_key: MARA, display_name: "Mara", online: true }, { public_key: ME, display_name: "chris", online: true }, { public_key: BO, display_name: "Bo", online: false }, { public_key: ROBOT, display_name: "Robo", is_bot: true, online: true }];
+  const servers = { a: view({ members }), b: view({ serverName: "Other", members, dms: [], channels: [] }) };
+  const people = b.buildBuddyState(servers, ["a", "b"], hex(1), null, true).entries.filter((e) => e.kind === "person");
+  assert.deepEqual(people.map((e) => [e.label, e.online, !!e.fresh]), [["Mara", true, false], ["Bo", false, true]]);
+  assert.deepEqual(b.buildBuddyState(servers, ["a", "b"], hex(1)).entries.filter((e) => e.kind === "person").map((e) => e.label), ["Mara"]);
+});
+
+test("in a big server the people you never wrote with are only found by searching", () => {
+  const members = Array.from({ length: b.SMALL_CIRCLE + 1 }, (_, i) => ({ public_key: pk(i + 20), display_name: `Person ${i}`, online: true }));
+  const all = b.buildBuddyState({ a: view({ members, dms: [] }) }, ["a"], hex(1), null, true).entries;
+  assert.equal(b.findEntries(all, "").filter((e) => e.kind === "person").length, 0);
+  assert.ok(b.findEntries(all, "person 7").some((e) => e.label === "Person 7"));
+});
+
+test("messenger mode's groups: new first, nobody twice, channels only when wanted", () => {
+  const row = (label, x) => ({ server_id: "a", channel_id: 1, label, kind: "person", server_name: "Home", unread: 0, encrypted: false, ...x });
+  const rows = [row("Tw", { web: { service: "twitter", person: "1" }, server_name: "Twitter", server_id: "web:twitter" }), row("On", { online: true }), row("Off", { online: false }), row("Wrote", { online: false, unread: 2 }), row("Unknown"), row("general", { kind: "channel", unread: 3 })];
+  const names = (c) => b.buddyGroups(rows, c).map((g) => [g.name, g.rows.map((r) => r.label).join()]);
+  assert.deepEqual(names(false), [["New messages", "Wrote"], ["Online", "On"], ["Twitter", "Tw"], ["People", "Unknown"], ["Offline", "Off"]]);
+  assert.deepEqual(names(true).at(-1), ["Home", "general"]);
+});
+
+test("only the known screens can be asked for", () => {
+  assert.equal(b.parseScreen("settings"), "settings");
+  for (const bad of ["", "Settings", null, {}, "constructor"]) assert.equal(b.parseScreen(bad), null);
+});

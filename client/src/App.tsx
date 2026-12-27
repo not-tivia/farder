@@ -10,10 +10,15 @@ import { useMlsSteward } from "./hooks/useMlsSteward";
 import { useSealedDecrypt } from "./hooks/useSealedDecrypt";
 import { useLocalHistory } from "./hooks/useLocalHistory";
 import { useHistoryRetention } from "./hooks/useHistoryRetention";
+import Messenger from "./components/Messenger";
+import { useMessengerScreen } from "./hooks/useMessengerScreen";
+import { getLayout, setLayout } from "./lib/layout";
+import { useLayout } from "./hooks/useLayout";
 import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
 import IdentityGate from "./components/IdentityGate";
 import { TranslationFirstRunModal } from "./components/TranslationFirstRunModal";
+import IconEditor from "./components/IconEditor";
 import ToastContainer from "./components/ToastContainer";
 import { toast } from "./lib/toast";
 import { selectServer } from "./lib/selectServer";
@@ -21,6 +26,17 @@ import JoinConfirmModal from "./components/JoinConfirmModal";
 import * as api from "./lib/tauri-bridge";
 import { parseInviteLink } from "./lib/invite";
 import { refreshServerClasses } from "./lib/refreshServerClasses";
+
+/** This page and the app each keep the choice (one draws, the other decides about windows). The app's one counts: it is in a file at once,
+ *  while the web view writes this page's a few seconds later, so a Farder that was killed in between comes back with the old one here. */
+async function startMessenger(): Promise<void> {
+  const on = (await api.getBuddySettings()).messenger;
+  if (on !== (getLayout() === "messenger")) {
+    setLayout(on ? "messenger" : "full");
+    await api.setWindowLayout(on ? "panel" : "full");
+  }
+  await api.messengerReady();
+}
 
 // Module-level guard: React StrictMode in dev mounts the root twice, which
 // would otherwise run init() twice — spawning duplicate local servers and
@@ -33,6 +49,8 @@ function AppInner() {
   const [initializing, setInitializing] = useState(true);
   const [unlocked, setUnlocked] = useState(false);
   const [pendingInvite, setPendingInvite] = useState<string | null>(null);
+  const layout = useLayout();
+  const [screen, go] = useMessengerScreen();
   useServerEvents();
   useSmallWindows();
   useSubscriptions();
@@ -103,6 +121,9 @@ function AppInner() {
     init().catch(() => setInitializing(false));
   }, [unlocked]);
 
+  // Messenger mode: once the PIN is right, the buddy list takes over from this window.
+  useEffect(() => { if (unlocked) startMessenger().catch((e) => console.warn("[messenger] could not open the buddy list:", e)); }, [unlocked]);
+
   /** A refused join in plain words; the server's own reason otherwise. */
   function joinErrorText(reason: string): string {
     if (/banned/i.test(reason)) return "You are banned from this server, so you cannot join it again. Ask its owner if you think that is a mistake.";
@@ -160,6 +181,7 @@ function AppInner() {
   }
 
   // Still loading — show nothing (or a splash screen later)
+  if (initializing && layout === "messenger") return <Messenger alone screen={screen} go={go} />;
   if (initializing) {
     return (
       <div className="connect-screen">
@@ -180,7 +202,7 @@ function AppInner() {
     <JoinConfirmModal
       relayed={/^farder:\/\/relayd?\//i.test(parseInviteLink(state.joinConfirmLink).address ?? "")}
       link={state.joinConfirmLink}
-      onConfirm={() => { const u = state.joinConfirmLink!; dispatch({ type: "CLOSE_JOIN_CONFIRM" }); void joinFromInvite(u); }}
+      onConfirm={() => { const u = state.joinConfirmLink!; dispatch({ type: "CLOSE_JOIN_CONFIRM" }); void joinFromInvite(u).then(() => { if (layout === "messenger") go("nothing"); }); }}
       onCancel={() => dispatch({ type: "CLOSE_JOIN_CONFIRM" })}
     />
   ) : null;
@@ -199,7 +221,7 @@ function AppInner() {
   if (state.serverList.length === 0) {
     return (
       <>
-        <ConnectDialog />
+        {layout === "messenger" ? <Messenger alone screen={screen} go={go} /> : <ConnectDialog />}
         {confirmModal}
       </>
     );
@@ -209,6 +231,7 @@ function AppInner() {
   return (
     <>
       <AppShell />
+      {layout === "messenger" && <Messenger screen={screen} go={go} />}
       <TranslationFirstRunModal />
       {confirmModal}
     </>
@@ -224,6 +247,7 @@ export default function App() {
         </DataSaverProvider>
       </MediaPlayersProvider>
       <ToastContainer />
+      <IconEditor />
     </AppProvider>
   );
 }

@@ -1,7 +1,7 @@
 // The shared half of every service's "look at the page" but Discord's; the service's own read.js follows and says where things are.
 // It only looks: nothing is clicked, scrolled, sent, changed or left behind, and no message is read.
-// Answer: the conversations on the page, [[id, name, unread, place in the list or 0], ...], or null while there is none.
-// F = {rows(find), id(row), name(row), unread(row, name) -> number or true, muted(row), list(row) the box that scrolls}
+// Answer: the conversations on the page, [[id, name, unread, place in the list or 0, picture or ""], ...], or null while there is none.
+// F = {face: selector of the picture (any img otherwise), rows(find), id(row), name(row), unread(row, name) -> number or true, muted(row), list(row) the box that scrolls}
 ((F) => {
   // Also inside a part of the page that is walled off (an open shadow root).
   const find = (sel, from) => {
@@ -18,6 +18,14 @@
     for (let n = walk.nextNode(); n; n = walk.nextNode()) s += n.nodeType === 3 ? n.data : n.tagName === "IMG" ? n.alt || "" : "";
     return s.replace(/\s+/g, " ").trim();
   };
+  // Their picture: its address, or, if only the page can open it (blob:), a small copy. Not for more than the first 40.
+  const face = (row, i) => {
+    const e = [...(F.face ? row.querySelectorAll(F.face) : row.querySelectorAll("img"))].find((x) => x.getBoundingClientRect().width >= 20 && x.naturalWidth);
+    if (!e) return "";
+    if (!/^blob:/.test(e.src)) return e.src.length <= 2000 ? e.src : "";
+    if (i >= 40) return "";
+    try { const c = document.createElement("canvas"); c.width = c.height = 64; c.getContext("2d").drawImage(e, 0, 0, 64, 64); return c.toDataURL("image/webp", 0.8); } catch { return ""; }
+  };
   const bold = (e) => !!e && (parseInt(getComputedStyle(e).fontWeight, 10) || 400) >= 600;
   const seen = new Set(), all = [];
   for (const row of F.rows(find)) {
@@ -31,5 +39,5 @@
   const means = all.some((l) => !l.bold);
   const box = F.list(all[0].row), atTop = !box || box.scrollTop < 20;
   all.sort((a, b) => a.top - b.top);
-  return all.slice(0, 200).map((l, i) => [l.id, l.name.slice(0, 200), l.told === true ? 1 : l.told || (means && l.bold ? 1 : 0), atTop ? i + 1 : 0]);
+  return all.slice(0, 200).map((l, i) => [l.id, l.name.slice(0, 200), l.told === true ? 1 : l.told || (means && l.bold ? 1 : 0), atTop ? i + 1 : 0, face(l.row, i)]);
 })

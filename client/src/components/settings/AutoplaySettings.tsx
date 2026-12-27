@@ -3,6 +3,7 @@ import { useActiveServer } from "../../context/ServerContext";
 import { useDataSaver } from "../../context/DataSaverContext";
 import { useAutoplaySettings } from "../../hooks/useAutoplay";
 import { setAutoplay, setTrusted, MAX_TRUSTED } from "../../lib/autoplay";
+import More from "./More";
 import { publicKeyToString } from "../../lib/types";
 
 /**
@@ -36,24 +37,22 @@ export default function AutoplaySettings() {
                         onChange={(e) => setAutoplay({ ...s, inPopups: e.target.checked })} />
                     <span>Also show it in the pop-up at the top of the screen</span>
                 </label>
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>
-                    Videos start muted, only when they are on screen, and pause when you scroll away.
-                    Clicking one hands it back to you. Nothing autoplays for anyone not on this list, in
-                    pop-ups only direct video or image links are shown, and the system's reduce-motion
-                    setting always wins.
+                <div className="settings-help">
+                    Videos start muted and pause when you scroll away.
                     {dataSaver.enabled && " Data Saver is on right now, so nothing will autoplay until it is off."}
                 </div>
+                <More>They play only while they are on screen, and clicking one hands it back to you. Nothing plays by itself for anyone not on this list. In pop-ups only direct video or image links are shown, and the system's reduce-motion setting always wins.</More>
             </div>
 
             <div className="connect-section">
                 <div className="connect-section-title">People I trust ({s.trusted.length})</div>
                 {s.trusted.length === 0 && (
-                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>Nobody yet.</div>
+                    <div className="settings-help">Nobody yet.</div>
                 )}
                 {s.trusted.map((pk) => (
                     <div key={pk} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 4 }}>
                         <span style={{ flex: 1 }}>{nameOf(pk)}</span>
-                        <button className="xp-button" onClick={() => setAutoplay(setTrusted(s, pk, false))}>Remove</button>
+                        <button className="settings-btn" onClick={() => setAutoplay(setTrusted(s, pk, false))}>Remove</button>
                     </div>
                 ))}
                 {server && (
@@ -69,7 +68,7 @@ export default function AutoplaySettings() {
                             onClick={() => { setAutoplay(setTrusted(s, pick, true)); setPick(""); }}>Add</button>
                     </div>
                 )}
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 6 }}>
+                <div className="settings-help">
                     You can also right-click anyone in the member list and choose &ldquo;Autoplay their media&rdquo;.
                 </div>
             </div>

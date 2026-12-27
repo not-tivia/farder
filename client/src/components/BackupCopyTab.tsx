@@ -68,14 +68,14 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
         </div>
       </div>
       <div className="connect-section">
-        <label className="connect-label" htmlFor="backup-addresses">Backup addresses</label>
+        <label className="connect-section-title" htmlFor="backup-addresses">Backup addresses</label>
         <textarea id="backup-addresses" className="connect-input" rows={4} value={text} aria-label="Backup addresses"
           onChange={(e) => setText(e.target.value)} style={{ width: "100%", boxSizing: "border-box", fontFamily: "monospace" }} />
       </div>
       <button className="xp-button" disabled={busy} onClick={save}>Save</button>
       {isOwner && (
         <div className="connect-section" style={{ marginTop: 16 }}>
-          <label className="connect-label">Who may keep a full copy of this server</label>
+          <label className="connect-section-title">Who may keep a full copy of this server</label>
           <div style={{ fontSize: 11, marginBottom: 6 }}>
             A machine that keeps a copy sees <b>everything the host sees</b>, including channels others cannot open and
             invite codes. Only allow computers you trust as much as the host. The copy program is <code>farder-replica</code>.
@@ -86,12 +86,11 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
             return (
               // The key is shown because a copy machine (farder-replica) has no name of its own: it prints its
               // key when it starts, and the owner matches that key here.
-              <label key={pk} style={{ display: "block" }} data-key={pk}>
+              <label key={pk} data-key={pk}>
                 <input type="checkbox" checked={replicas.includes(pk)} disabled={busy}
                   aria-label={`${memberDisplayName(m.display_name)} (${pk.slice(0, 11)}) keeps a copy`}
                   onChange={(e) => toggleReplica(pk, e.target.checked)} />
-                {" "}{memberDisplayName(m.display_name)}{" "}
-                <code style={{ fontSize: 10, opacity: 0.7 }}>{pk.slice(0, 11)}...</code>
+                <span>{memberDisplayName(m.display_name)} <code style={{ fontSize: 10, opacity: 0.7 }}>{pk.slice(0, 11)}...</code></span>
               </label>
             );
           })}
@@ -99,7 +98,7 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
       )}
       {isOwner && (
         <div className="connect-section" style={{ marginTop: 16 }}>
-          <label className="connect-label" htmlFor="promote-copy">Make a copy the host</label>
+          <label className="connect-section-title" htmlFor="promote-copy">Make a copy the host</label>
           <div style={{ fontSize: 11, marginBottom: 6 }}>
             When the host's computer is gone for a long time, a machine keeping a copy can take over. Type its
             address (one of the backup addresses above). Only one machine is ever the host: the old one becomes

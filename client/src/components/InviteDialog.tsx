@@ -4,6 +4,7 @@ import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { useAutoWebName } from "../hooks/useAutoWebName";
 import SessionStartSection from "./SessionStartSection";
 import { savedWebName, saveWebName, toWebName } from "../lib/invite";
+import Icon from "./Icon";
 
 interface Props {
   onClose: () => void;
@@ -94,7 +95,7 @@ export default function InviteDialog({ onClose }: Props) {
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>Create Invite</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           {!link ? (

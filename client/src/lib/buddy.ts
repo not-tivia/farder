@@ -8,6 +8,7 @@
 import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, SealedDecryptEntry } from "./types";
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
+import { formatPresence } from "./presence";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
 export const BUDDY_READY_EVENT = "buddy:ready";
@@ -45,12 +46,34 @@ export interface BuddyEntry {
   hidden?: boolean;
   encrypted: boolean;
   /** Not a Farder conversation: a click opens a chat service's website, at this saved person or (null) at its start. */
-  web?: { service: string; person: string | null };
+  web?: { service: string; person: string | null; picture?: string };
+  /** A Farder person, for their picture. */
+  who?: { key: string; profile: string | null };
+  /** Connected right now; missing when nobody knows. */
+  online?: boolean;
+  /** What they are doing (the song or game they share). */
+  doing?: string;
+  /** Somebody from a server you never wrote to: there is no conversation yet, a click starts one (`channel_id` is 0). */
+  fresh?: boolean;
 }
 
 export interface BuddyState {
   entries: BuddyEntry[];
+  /** Messenger mode: the list is the whole app, with you on top. */
+  me?: { name: string; server_id: string; key: string | null; profile: string | null };
 }
+
+/** The buddy list asks the main window for one of its screens (`messenger:show`), or to start a conversation. */
+export const MESSENGER_SHOW_EVENT = "messenger:show";
+export const BUDDY_START_EVENT = "buddy:start";
+/** ... and hears when that did not work. */
+export const BUDDY_ERROR_EVENT = "buddy:error";
+export type MessengerScreen = "nothing" | "settings" | "apps" | "look" | "add" | "everything";
+export function parseScreen(v: unknown): MessengerScreen | null {
+  return (["nothing", "settings", "apps", "look", "add", "everything"] as const).find((s) => s === v) ?? null;
+}
+/** Servers bigger than this only show the people you wrote with; the others are found by the search. */
+export const SMALL_CIRCLE = 60;
 
 /** `viewing`: this server is the one on screen in the main window, so its current
  *  channel is being read. Another server's last-opened channel is NOT on screen. */
@@ -83,13 +106,21 @@ function lastId(view: ServerView, channelId: number): number {
   return (view.messages[channelId] ?? []).reduce((m, x) => Math.max(m, x.id), 0);
 }
 
+/** Whether they are online, and what they are doing, as far as the server says. */
+function stateOf(m: MemberInfo): { online?: boolean; doing?: string } {
+  return { ...(typeof m.online === "boolean" ? { online: m.online } : {}), ...(m.presence ? { doing: formatPresence(m.presence) } : {}) };
+}
+
 /** Every person (direct message) and text channel across the connected servers. */
-export function buildBuddyState(servers: Record<string, ServerView>, order: string[], ownPk: string | null, activeServerId: string | null = null): BuddyState {
+export function buildBuddyState(servers: Record<string, ServerView>, order: string[], ownPk: string | null, activeServerId: string | null = null, everybody = false): BuddyState {
   const people: (BuddyEntry & { last: number })[] = [];
   const channels: BuddyEntry[] = [];
+  const known = new Set(everybody ? order.flatMap((sid) => (servers[sid]?.dms ?? []).map((d) => publicKeyToString(d.participant.public_key))) : []);
+  const fresh: BuddyEntry[] = [];
   for (const sid of order) {
     const v = servers[sid];
     if (!v) continue;
+    const byKey = new Map(v.members.map((m) => [publicKeyToString(m.public_key), m]));
     for (const dm of v.dms) {
       people.push({
         server_id: sid,
@@ -99,7 +130,17 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
         server_name: v.serverName,
         unread: unreadCount(v, dm.channel.id, ownPk, sid === activeServerId),
         encrypted: false,
+        who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null },
+        ...stateOf(byKey.get(publicKeyToString(dm.participant.public_key)) ?? dm.participant),
         last: lastId(v, dm.channel.id),
+      });
+    }
+    if (everybody) for (const [key, m] of byKey) {
+      if (key === ownPk || known.has(key) || m.is_bot || isDeletedUser(m.public_key)) continue;
+      known.add(key);
+      fresh.push({
+        server_id: sid, channel_id: 0, label: memberDisplayName(m.display_name), kind: "person", server_name: v.serverName, unread: 0, encrypted: false,
+        fresh: true, who: { key, profile: m.profile_hash ?? null }, ...(v.members.length > SMALL_CIRCLE ? { hidden: true } : {}), ...stateOf(m),
       });
     }
     for (const ch of [...v.channels].sort((a, b) => a.position - b.position)) {
@@ -117,14 +158,14 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
   }
   // People first, the one who wrote last on top; then channels in server order.
   people.sort((a, b) => b.last - a.last);
-  return { entries: [...people.map(({ last: _l, ...e }) => e), ...channels] };
+  return { entries: [...people.map(({ last: _l, ...e }) => e), ...fresh.sort((a, b) => a.label.localeCompare(b.label)), ...channels] };
 }
 
 export const WEB_CHATS_EVENT = "web-chats:changed";
 
 /** A chat service and the people from it (web_chats/mod.rs), as rows. Only the service's total is known, so only its row
  *  counts; a person's row says whether they wrote. */
-export function webEntries(w: { service: string; service_name: string; enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
+export function webEntries(w: { service: string; service_name: string; enabled: boolean; show_all: boolean; recent: number; people: { id: string; name: string; always: boolean; picture?: string }[]; unread: number; news: string[]; waiting: { id: string; name: string; news: boolean }[] }): BuddyEntry[] {
   if (!w.enabled) return [];
   const row = (n: number, label: string, person: string | null, unread: number): BuddyEntry => ({
     server_id: `web:${w.service}`, channel_id: n, label, kind: "person", server_name: w.service_name, unread, encrypted: false, web: { service: w.service, person },
@@ -134,7 +175,7 @@ export function webEntries(w: { service: string; service_name: string; enabled: 
     // Wrote just now, but their conversation was never opened here: a row until it is.
     ...[...w.waiting].reverse().map((p, i) => ({ ...row(w.people.length + i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: p.news, hidden: !w.show_all && !p.news })),
     // As Rust keeps them: the newest conversation first.
-    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (${w.service_name})`, p.id, 0), news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
+    ...w.people.map((p, i) => ({ ...row(i + 1, `${p.name} (${w.service_name})`, p.id, 0), web: { service: w.service, person: p.id, picture: p.picture }, news: w.news.includes(p.id), hidden: !w.show_all && i >= w.recent && !p.always && !w.news.includes(p.id) })),
   ];
 }
 
@@ -151,6 +192,24 @@ export function findEntries(entries: BuddyEntry[], query: string): BuddyEntry[] 
   const hits = entries.filter((e) => { const t = plain(`${e.label} ${e.server_name}`); return words.every((w) => t.includes(w)); });
   // Names that begin with it first; otherwise the list's own order. Nobody reads more than 50.
   return [...hits.filter(starts), ...hits.filter((e) => !starts(e))].slice(0, 50);
+}
+
+export interface BuddyGroup { id: string; name: string; rows: BuddyEntry[] }
+
+/** Messenger mode's groups, in order: who wrote, each chat service, who is online, who is not, and (when wanted) the servers' channels.
+ *  A person with something new stands on top once, not in two places. */
+export function buddyGroups(rows: BuddyEntry[], channels: boolean): BuddyGroup[] {
+  const isNew = (e: BuddyEntry) => e.kind === "person" && (e.unread > 0 || !!e.news);
+  const rest = rows.filter((e) => !isNew(e)), people = rest.filter((e) => e.kind === "person" && !e.web);
+  const by = (list: BuddyEntry[], prefix: string) => [...new Set(list.map((e) => e.server_name))].map((name) => ({ id: prefix + name, name, rows: list.filter((e) => e.server_name === name) }));
+  return [
+    { id: "new", name: "New messages", rows: rows.filter(isNew) },
+    { id: "online", name: "Online", rows: people.filter((e) => e.online) },
+    ...by(rest.filter((e) => e.web || e.server_id.startsWith("ext:")), "app:"),
+    { id: "people", name: "People", rows: people.filter((e) => e.online === undefined && !e.server_id.startsWith("ext:")) },
+    { id: "offline", name: "Offline", rows: people.filter((e) => e.online === false) },
+    ...(channels ? by(rest.filter((e) => e.kind === "channel"), "server:") : []),
+  ].filter((g) => g.rows.length > 0);
 }
 
 // --- chat windows -----------------------------------------------------------
@@ -174,6 +233,8 @@ export interface ChatState {
   reason: string | null;
   /** A standing note about the conversation, shown above the message box. */
   notice?: string;
+  /** Who it is with, when that is one Farder person. */
+  who?: { key: string; profile: string | null; online?: boolean; doing?: string };
   lines: ChatLine[];
   /** Highest message id in the conversation (the window asks to mark up to it as read). */
   last_id: number;
@@ -228,6 +289,7 @@ export function buildChatState(view: ServerView | undefined, serverId: string, c
     channel_id: channelId,
     title: dm ? memberDisplayName(dm.participant.display_name) : `#${channel!.name}`,
     kind: dm ? "person" : "channel",
+    ...(dm ? { who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null, ...stateOf(view.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(dm.participant.public_key)) ?? dm.participant) } } : {}),
     can_send: !encrypted,
     reason: encrypted ? "This channel is encrypted. Reply from the Farder window." : null,
     lines,

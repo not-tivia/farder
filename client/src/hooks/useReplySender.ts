@@ -13,9 +13,9 @@ export type ReplyState = "idle" | "sending" | "sent" | "error";
  * It does NOT send anything itself: it asks the main window (`notify:reply`),
  * which checks the request and sends it the way the message box does (encrypting
  * a DM first), then answers with `notify:reply-result`. `onSent` runs shortly
- * after a successful answer so "Sent" is visible for a moment.
+ * after a successful answer so "Sent" is visible for a moment (`sentMs`; a chat window shows the line itself and does not wait).
  */
-export function useReplySender(onSent: () => void) {
+export function useReplySender(onSent: () => void, sentMs = 900) {
   const [state, setState] = useState<ReplyState>("idle");
   const [error, setError] = useState<string | null>(null);
   const pending = useRef<{ timer: number; unlisten: () => void } | null>(null);
@@ -39,7 +39,7 @@ export function useReplySender(onSent: () => void) {
       finish();
       if (e.payload.ok) {
         setState("sent");
-        window.setTimeout(() => onSentRef.current(), 900);
+        window.setTimeout(() => onSentRef.current(), sentMs);
       } else {
         setState("error");
         setError(e.payload.error ?? "Could not send.");

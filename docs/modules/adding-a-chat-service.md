@@ -61,6 +61,7 @@ Without the walk only the people drawn at the top of the list are known.
 | the list, removing, renaming, Always, recent, search, settings | how the title gives a name and an unread number |
 | pop-ups, **new**, telling a message once, never twice | whose message a notification is; what it raises on Do Not Disturb (`read.js`) |
 | the small window, its menu, going back to the whole site | where the list is and how it scrolls (`sweep.js`) |
+| pictures of people in the list (`web_picture`) | the hosts its pictures come from (`Service.pictures`); which `img` is the person (`F.face`) |
 | skin colours, bubbles, sides | which parts to hide, and how to tell one's own messages (`small.js`) |
 
 ## Order of work

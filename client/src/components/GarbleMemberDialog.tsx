@@ -1,6 +1,7 @@
-import { useMemo, useState, type CSSProperties } from "react";
+import { useMemo, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { MODES, MODE_LABELS, MAX_PHRASE, displayGarble, type GarbleMode } from "../lib/garble";
+import Dialog from "./Dialog";
 
 interface Props {
   serverId: string;
@@ -17,16 +18,6 @@ interface Props {
 }
 
 const MODERATION_MAX = 50; // keep in step with GARBLE_MODERATION_MAX_MESSAGES
-
-const overlay: CSSProperties = {
-  position: "fixed", inset: 0, background: "rgba(0,0,0,0.4)",
-  display: "flex", alignItems: "center", justifyContent: "center", zIndex: 2400,
-};
-const card: CSSProperties = {
-  background: "var(--xp-window-bg)", color: "var(--xp-text-normal)",
-  border: "2px solid var(--xp-blue-dark)", padding: 20, width: 440,
-  fontFamily: "var(--xp-font)",
-};
 
 /**
  * Garble another member's next few messages. Two kinds, never confusable:
@@ -72,10 +63,7 @@ export default function GarbleMemberDialog({
   }
 
   return (
-    <div style={overlay} onClick={onClose}>
-      <div style={card} onClick={(e) => e.stopPropagation()}>
-        <h3 style={{ marginTop: 0 }}>Garble {targetName}</h3>
-
+    <Dialog title={<>Garble {targetName}</>} onClose={onClose} width={440}>
         {canModerate && consentMax > 0 && (
           <div style={{ display: "flex", flexDirection: "column", gap: 4, marginBottom: 8, fontSize: 11 }}>
             <label><input type="radio" checked={kind === "moderation"} onChange={() => setKind("moderation")} />{" "}
@@ -109,10 +97,9 @@ export default function GarbleMemberDialog({
         {error && <div className="error-text" style={{ marginTop: 8 }}>{error}</div>}
         <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 14 }}>
           {running && <button className="xp-button" disabled={busy} onClick={() => void stop()}>Stop garbling</button>}
-          <button className="xp-button" onClick={onClose}>Cancel</button>
+          <button className="xp-button quiet" onClick={onClose}>Cancel</button>
           <button className="xp-button" disabled={busy || !phraseOk || limit < 1} onClick={() => void start()}>Start</button>
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 }

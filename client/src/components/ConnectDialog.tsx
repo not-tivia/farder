@@ -3,6 +3,7 @@ import SettingsModal from "./settings/SettingsModal";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
+import { changeLayout } from "../lib/layoutWindow";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 
@@ -251,6 +252,9 @@ export default function ConnectDialog() {
               <button className="connect-link" onClick={handleChangeName}>
                 Change display name
               </button>
+              <button className="connect-link" onClick={() => changeLayout("messenger")}>
+                Use Farder as a messenger, without servers
+              </button>
               {/* The buddy list and its chat services work without any server. */}
               <button className="connect-link" onClick={() => setShowSettings(true)}>
                 Your settings and chat services
@@ -292,7 +296,7 @@ export default function ConnectDialog() {
                   Choose Image...
                 </button>
                 {serverIcon && (
-                  <span style={{ fontSize: 11, color: "#666", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
+                  <span style={{ fontSize: 11, color: "var(--xp-text-muted, #666)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
                     {serverIcon.split(/[/\\]/).pop()}
                   </span>
                 )}
@@ -302,7 +306,7 @@ export default function ConnectDialog() {
             {error && <div className="error-text">{error}</div>}
 
             <div className="connect-actions">
-              <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+              <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
                 Back
               </button>
               <button
@@ -371,7 +375,7 @@ export default function ConnectDialog() {
             {error && <div className="error-text">{error}</div>}
 
             <div className="connect-actions">
-              <button className="xp-button" onClick={() => { setError(null); setStep("create-1"); }}>
+              <button className="xp-button quiet" onClick={() => { setError(null); setStep("create-1"); }}>
                 Back
               </button>
               <button className="xp-button" onClick={handleCreateServer} disabled={loading}>
@@ -406,7 +410,7 @@ export default function ConnectDialog() {
           {error && <div className="error-text">{error}</div>}
 
           <div className="connect-actions">
-            <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+            <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
               Back
             </button>
             <button className="xp-button" onClick={handleJoin} disabled={loading}>

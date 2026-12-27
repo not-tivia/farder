@@ -1,3 +1,5 @@
+import Icon from "./Icon";
+import MemberAvatar from "./MemberAvatar";
 import { useState } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
@@ -66,14 +68,14 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
           onClick={() => setPickServer((v) => !v)}
           onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setPickServer((v) => !v); } }}
         >
-          {server?.serverName ?? "Farder"} {pickServer ? "▴" : "▾"}
+          {server?.serverName ?? "Farder"} <Icon name={pickServer ? "up" : "down"} />
         </div>
-        <button className="server-invite-btn" onClick={() => setShowSettings(true)} title="Settings">&#9881;</button>
+        <button className="server-invite-btn" onClick={() => setShowSettings(true)} title="Settings"><Icon name="settings" /></button>
       </div>
       <div className="channel-list">
         {pickServer && (
           <>
-            <div className="channel-category">SERVERS</div>
+            <div className="channel-category">Servers</div>
             {state.serverList.map((s) => (
               <div
                 key={s.id}
@@ -84,13 +86,13 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
               </div>
             ))}
             <div className="channel-item" onClick={() => { setPickServer(false); setShowAdd(true); }}>
-              <span>+ Add server</span>
+              <span className="channel-prefix"><Icon name="plus" /></span><span>Add server</span>
             </div>
           </>
         )}
         {!pickServer && dms.length > 0 && (
           <>
-            <div className="channel-category">DIRECT MESSAGES</div>
+            <div className="channel-category">Direct messages</div>
             {dms.map((dm) => (
               <div
                 key={dm.channel.id}
@@ -98,7 +100,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
                 onClick={() => open(dm.channel)}
                 title={publicKeyToString(dm.participant.public_key).slice(0, 12)}
               >
-                <span className="dm-avatar-mini">{(dm.participant.display_name || "?").charAt(0).toUpperCase()}</span>
+                <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />
                 <span>{dm.participant.display_name}</span>
               </div>
             ))}
@@ -106,14 +108,14 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         )}
         {!pickServer && (
           <>
-            <div className="channel-category">CHANNELS</div>
+            <div className="channel-category">Channels</div>
             {textChannels.map((ch) => (
               <div
                 key={ch.id}
                 className={`channel-item${currentChannelId === ch.id ? " active" : ""}${unread(ch.id) ? " unread" : ""}`}
                 onClick={() => open(ch)}
               >
-                <span className="channel-prefix">{isE2eeChannel(ch) ? "🔒" : "#"}</span>
+                <span className="channel-prefix"><Icon name={isE2eeChannel(ch) ? "lock" : "channel"} /></span>
                 <span>{ch.name}</span>
               </div>
             ))}

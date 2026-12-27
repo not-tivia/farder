@@ -1,0 +1,44 @@
+import { useIconPicture } from "../lib/iconPictures";
+
+// Farder's icons: one set of lines, drawn in the colour of the text around them. Anybody can put a picture of their own in place of
+// one (IconEditor.tsx). A new icon needs a name here and nothing else.
+const LINES = {
+  attach: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 8v8M8 12h8",
+  gif: "M6 5h12a3 3 0 0 1 3 3v8a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3M10 10a2 2 0 1 0 0 4v-2H9M13 9.500v5M16 14.500v-5h2.500M16 12h2",
+  sticker: "M20 13V7a3 3 0 0 0-3-3H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h6zM20 13h-4a3 3 0 0 0-3 3v4M9 9v.010M15 9v.010M9 12.500a3 3 0 0 0 3 1.500",
+  book: "M12 6.500C10 5 7 4.500 4 5v13c3-.500 6 0 8 1.500 2-1.500 5-2 8-1.500V5c-3-.500-6 0-8 1.500zv13",
+  mic: "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21",
+  "mic-off": "M12 3a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0V6a3 3 0 0 1 3-3M5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21M4 3l16 18",
+  send: "M4 12L20 4l-6 16-3-7z",
+  search: "M11 17a6 6 0 1 0 0-12 6 6 0 0 0 0 12M20 20l-4.700-4.700",
+  settings: "M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6M12 3v3M12 18v3M3 12h3M18 12h3M5.600 5.600l2.100 2.100M16.300 16.300l2.100 2.100M18.400 5.600l-2.100 2.100M7.700 16.300l-2.100 2.100",
+  plus: "M12 5v14M5 12h14",
+  channel: "M9.500 4L7.500 20M16.500 4l-2 16M4.500 9h15.500M4 15h15.500",
+  "voice-channel": "M4 10v4h4l5 4V6L8 10zM16.500 9a4 4 0 0 1 0 6M19 6.500a7.500 7.500 0 0 1 0 11",
+  news: "M4 10v4h3l9 4V6l-9 4zM8 14l1 5h2.500l-1-4.500M19 10a3 3 0 0 1 0 4",
+  lock: "M6 11h12v9H6zM8.500 11V8a3.500 3.500 0 0 1 7 0v3",
+  headphones: "M4 15v-2a8 8 0 0 1 16 0v2M4 14h3v6H5.500A1.500 1.500 0 0 1 4 18.500zM20 14h-3v6h1.500a1.500 1.500 0 0 0 1.500-1.500z",
+  screen: "M4 5h16v11H4zM9 20h6M12 16v4",
+  window: "M4 5h16v14H4zM4 9h16",
+  leave: "M6 6l12 12M18 6L6 18",
+  pin: "M9 4h6l-1 6 3.500 3.500h-11L10 10zM12 13.500V20",
+  music: "M9 18V6l10-2v12M9 18a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0M19 16a2.500 2.500 0 1 1-5 0 2.500 2.500 0 0 1 5 0",
+  game: "M8 8h8a5 5 0 0 1 5 5v1.500a2.500 2.500 0 0 1-4.500 1.500L15 14.500H9L7.500 16A2.500 2.500 0 0 1 3 14.500V13a5 5 0 0 1 5-5M8 10v3M6.500 11.500h3M16 11.500v.010",
+  key: "M8 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12h9M18 12v3.500M15 12v2.500",
+  up: "M6 14.500l6-6 6 6",
+  down: "M6 9.500l6 6 6-6",
+  right: "M9.500 6l6 6-6 6",
+  remove: "M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500",
+} as const;
+export type IconName = keyof typeof LINES;
+
+/** `slot` is the place, when the same drawing stands in several: a picture put on one of them must not change the others. It is what
+ *  people's pictures are saved under, so do not rename one. */
+export default function Icon({ name, slot = name }: { name: IconName; slot?: string }) {
+  const own = useIconPicture(slot);
+  return (
+    <span className="ico" data-icon={slot} aria-hidden="true">
+      {own ? <img src={own} alt="" draggable={false} /> : <svg viewBox="0 0 24 24"><path d={LINES[name]} /></svg>}
+    </span>
+  );
+}

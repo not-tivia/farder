@@ -1,5 +1,6 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
+import Icon from "./Icon";
 
 /**
  * Report a message to the server's moderators.
@@ -67,7 +68,7 @@ export default function ReportMessageDialog({
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()} style={{ minWidth: 420, maxWidth: 520 }}>
         <div className="modal-titlebar">
           <span>Report this message</span>
-          <button className="modal-close" onClick={onClose} disabled={busy}>X</button>
+          <button className="modal-close" onClick={onClose} disabled={busy} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
 
         <div className="modal-body">
@@ -77,7 +78,7 @@ export default function ReportMessageDialog({
                 Sent. The server's moderators can see it now. You will not be told
                 what they decide — a report is not a conversation.
               </p>
-              <button className="xp-button" onClick={onClose}>Close</button>
+              <button className="xp-button quiet" onClick={onClose}>Close</button>
             </>
           ) : (
             <>
@@ -141,7 +142,7 @@ export default function ReportMessageDialog({
               {error && <div className="error-text">{error}</div>}
 
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 12 }}>
-                <button className="xp-button" onClick={onClose} disabled={busy}>Cancel</button>
+                <button className="xp-button quiet" onClick={onClose} disabled={busy}>Cancel</button>
                 <button className="xp-button" onClick={() => { void submit(); }} disabled={busy}>
                   {busy ? "Sending…" : "Send report"}
                 </button>

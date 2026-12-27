@@ -2,8 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 const l = await import(process.env.LAYOUT_JS);
 
-test("only the two known layouts are accepted", () => {
-  assert.deepEqual([...l.LAYOUTS], ["full", "small"]);
+test("only the known layouts are accepted", () => {
+  assert.deepEqual([...l.LAYOUTS], ["full", "small", "messenger"]);
   for (const bad of [null, undefined, "", "Small", "tiny", 1, {}]) assert.equal(l.isLayout(bad), false);
   assert.equal(l.isLayout("full"), true);
   assert.equal(l.isLayout("small"), true);
@@ -28,6 +28,7 @@ test("the stylesheet hides the wide-layout parts only in the small layout, and k
   // Everything is scoped to the small layout: nothing may change the full layout.
   for (const line of css.split("\n").filter((x) => x.includes("{") || x.includes(","))) {
     if (line.trim().startsWith("@media")) continue;   // the media query only narrows WHEN the rules inside apply
+    if (line.trim() === 'html[data-layout="messenger"] .main-layout { display: none; }') continue; // the buddy list is a window of its own
     if (line.trim()) assert.ok(line.includes('html[data-layout="small"]'), line);
   }
   // On a phone-width screen the chat and the list never show together.
@@ -49,4 +50,12 @@ test("in the small window the message box gets its own line and the buttons wrap
   // Seen in the two-app suite at 560x380: the box was a sliver and Send was cut off.
   assert.match(l.LAYOUT_CSS, /html\[data-layout="small"\] \.message-input-row \{[^}]*flex-wrap: wrap/);
   assert.match(l.LAYOUT_CSS, /html\[data-layout="small"\] \.message-input-textwrap \{[^}]*flex: 1 0 100% !important/);
+});
+
+test("messenger mode stays itself at any width, and shows the full window only when asked", () => {
+  assert.equal(l.effectiveLayout("messenger", 400), "messenger");
+  assert.equal(l.effectiveLayout("messenger", 1200), "messenger");
+  assert.equal(l.effectiveLayout("messenger", 1200, true), "full");
+  assert.equal(l.effectiveLayout("messenger", 400, true), "small");
+  assert.equal(l.effectiveLayout("full", 1200, true), "full");
 });

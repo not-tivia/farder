@@ -63,3 +63,26 @@ sending, live lines, and read lines not coming back as unread).
 **Search:** the box at the top finds people and channels by name (`findEntries` in `lib/buddy.ts`), also Discord people the list does not show.
 
 Without any server the settings (and so the buddy list and its chat services) open from the welcome window: **Your settings and chat services**.
+
+## Messenger mode: the list is the whole app
+
+Settings > Window layout > **Messenger** (or "Use Farder as a messenger, without servers" in the welcome window). For somebody who
+wants MSN back and not a Discord: servers and channels are out of sight, the main window only appears for the PIN and when asked for.
+
+- **On top you:** picture, name, and the words under your name (`set_profile_status`), changed by clicking them.
+- **Groups** (`buddyGroups`): New messages, Online, each chat service, People (their server does not say whether they are online),
+  Offline. A click folds one; kept in `farder.buddy.closed`. The `#` button adds the servers' channels (`farder.buddy.servers`).
+- **Everybody you share a server with is a buddy**, also without a conversation: such a row has `fresh: true` and `channel_id: 0`, and
+  a click asks the main window (`buddy:start`) to open the direct message first; `buddy:error` says when that failed. In servers of
+  more than `SMALL_CIRCLE` people the ones you never wrote with are found by the search only. `useSmallWindows` asks every connected
+  server for its members, because the app otherwise only keeps the open one up to date.
+- **Buttons:** Add someone, servers and channels, Show everything (the full window until it is closed: calls, encrypted channels),
+  settings. They send `messenger:show` with a `MessengerScreen`; `useMessengerScreen` sizes and shows the main window, `Messenger.tsx`
+  draws the screen. "Make a link" makes a friends' server on this computer if you have none, called your circle there.
+- **Nothing in the hidden main window counts as being read**, so its open channel gets unread numbers too.
+- **The choice is kept twice**, by the page (`farder.layout`) and by the app (`BuddySettings.messenger`); at the start the app's one counts (`startMessenger`).
+- **Closing the list** does what closing the main window does in the other modes: Farder stays in the tray, or quits
+  (`handle_list_close`). The tray icon, the shortcut and notifications open the list (`buddy::open_app`); an invite link still opens
+  the main window, which asks about it.
+
+Farder people still meet on a server: two of them without a common one cannot write to each other.

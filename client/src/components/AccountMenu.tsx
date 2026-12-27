@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import * as api from "../lib/tauri-bridge";
+import { editIcons } from "../lib/iconPictures";
 import { useAccounts } from "../lib/accounts";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { ConfirmDialog } from "./ConfirmDialog";
@@ -61,6 +62,7 @@ export default function AccountMenu({ position, onProfile, onClose }: {
           <div className="context-menu-item" role="menuitem" style={{ paddingLeft: 24 }} onClick={() => start(null)}>+ Add an account</div>
         </>
       )}
+      <div className="context-menu-item" role="menuitem" onClick={() => { onClose(); editIcons(); }}>Change icons</div>
       <div className="context-menu-separator" />
       <div className="context-menu-item" role="menuitem" onClick={() => current && start(current.id, true)}>Log out</div>
     </div>, document.body);

@@ -19,37 +19,29 @@ import UpdateSettings from "./UpdateSettings";
 import AlertSubscriptions from "./AlertSubscriptions";
 import MyReminders from "./MyReminders";
 import HostedServers from "./HostedServers";
+import Icon from "../Icon";
+import { CLOSE_SETTINGS } from "../../lib/layoutWindow";
 
 interface Props {
   onClose: () => void;
+  /** The section to open at. */
+  start?: SectionId;
 }
 
 type SectionId = "appearance" | "layout" | "density" | "strip" | "buddy" | "gif" | "translation" | "voice" | "notifications" | "garble" | "autoplay" | "sound" | "startup" | "updates" | "recovery" | "privacy" | "hosted" | "alerts" | "reminders";
 
-const SECTIONS: { id: SectionId; label: string }[] = [
-  { id: "appearance", label: "Appearance" },
-  { id: "layout", label: "Window layout" },
-  { id: "density", label: "Message density" },
-  { id: "strip", label: "Edge strip" },
-  { id: "buddy", label: "Buddy list" },
-  { id: "gif", label: "GIF Search" },
-  { id: "translation", label: "Translation" },
-  { id: "voice", label: "Voice" },
-  { id: "sound", label: "Sound" },
-  { id: "startup", label: "Startup & tray" },
-  { id: "updates", label: "Updates" },
-  { id: "recovery", label: "Account recovery" },
-  { id: "notifications", label: "Notifications" },
-  { id: "garble", label: "Speech Garbler" },
-  { id: "autoplay", label: "Autoplay" },
-  { id: "privacy", label: "Privacy & Data" },
-  { id: "hosted", label: "Hosted Servers" },
-  { id: "alerts", label: "Alerts" },
-  { id: "reminders", label: "Reminders" },
+const GROUPS: { name: string; sections: { id: SectionId; label: string }[] }[] = [
+  { name: "Look", sections: [{ id: "appearance", label: "Appearance" }, { id: "layout", label: "Window layout" }, { id: "density", label: "Message density" }] },
+  { name: "People and messages", sections: [{ id: "buddy", label: "Buddy list" }, { id: "notifications", label: "Notifications" }, { id: "strip", label: "Edge strip" }, { id: "alerts", label: "Alerts" }, { id: "reminders", label: "Reminders" }] },
+  { name: "Sound and media", sections: [{ id: "voice", label: "Voice" }, { id: "sound", label: "Sound" }, { id: "autoplay", label: "Autoplay" }, { id: "gif", label: "GIF Search" }] },
+  { name: "Language", sections: [{ id: "translation", label: "Translation" }, { id: "garble", label: "Speech Garbler" }] },
+  { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }] },
 ];
 
-export default function SettingsModal({ onClose }: Props) {
-  const [active, setActive] = useState<SectionId>("appearance");
+export default function SettingsModal({ onClose, start = "appearance" }: Props) {
+  const [active, setActive] = useState<SectionId>(start);
+
+  useEffect(() => { window.addEventListener(CLOSE_SETTINGS, onClose); return () => window.removeEventListener(CLOSE_SETTINGS, onClose); }, [onClose]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -69,26 +61,22 @@ export default function SettingsModal({ onClose }: Props) {
     <div className="modal-overlay" onClick={onClose}>
       <div className="modal-dialog settings-modal" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
-          <span>Your Settings &mdash; this device and identity</span>
-          <button className="modal-close" onClick={onClose} title="Close">
-            &#10005;
-          </button>
+          <span>Your settings</span>
+          <button className="modal-close" onClick={onClose} title="Close" aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="settings-layout">
           <nav className="settings-sidebar">
-            <div className="settings-nav-group-label">You</div>
-            {SECTIONS.map((s) => (
-              <button
-                key={s.id}
-                className={`settings-nav-item${active === s.id ? " active" : ""}`}
-                onClick={() => setActive(s.id)}
-              >
-                {s.label}
-              </button>
+            {GROUPS.map((g) => (
+              <div key={g.name} role="group" aria-label={g.name}>
+                <div className="settings-nav-group-label">{g.name}</div>
+                {g.sections.map((s) => (
+                  <button key={s.id} className={`settings-nav-item${active === s.id ? " active" : ""}`} onClick={() => setActive(s.id)}>{s.label}</button>
+                ))}
+              </div>
             ))}
           </nav>
           <section className="settings-content">
-            {active === "appearance" && <AppearanceSettings />}
+            {active === "appearance" && <AppearanceSettings onClose={onClose} />}
             {active === "layout" && <LayoutSettings />}
             {active === "density" && <DensitySettings />}
             {active === "strip" && <EdgeStripSettings />}

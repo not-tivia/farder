@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
+import More from "./More";
 import { AUDIO_LIMITS_CHANGED } from "../../lib/audioLimiter";
 
 // Keep in step with audio_limit.rs (CEILING_MIN_DB / CEILING_MAX_DB / MASTER_MAX).
@@ -61,7 +62,7 @@ export default function SoundSettings() {
                 <input type="range" min={0} max={MASTER_MAX} step={0.05} value={master} disabled={!loaded}
                     style={{ width: "100%" }} aria-label="Volume"
                     onChange={(e) => { const v = Number(e.target.value); setMaster(v); push(v, ceilOn, ceilDb); }} />
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>
+                <div className="settings-help">
                     {Math.round(master * 100)}% &mdash; turns everything Farder plays up or down.
                 </div>
             </div>
@@ -76,17 +77,17 @@ export default function SoundSettings() {
                 <input type="range" min={CEIL_MIN} max={CEIL_MAX} step={1} value={ceilDb} disabled={!loaded || !ceilOn}
                     style={{ width: "100%" }} aria-label="Max loudness in decibels"
                     onChange={(e) => { const v = Number(e.target.value); setCeilDb(v); push(master, ceilOn, v); }} />
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>
+                <div className="settings-help">
                     {ceilOn ? describeCeiling(ceilDb) : "Off: sound is as loud as it arrives."}
                 </div>
-                <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 8 }}>
+                <More>
                     Anything that would be louder than this is turned down until it is not &mdash; a
                     shout into a microphone, a clip with the volume cranked, someone&rsquo;s game
                     audio. Quiet sound is left alone. It applies to voice calls, shared-screen audio,
                     and videos and voice messages in chat. It cannot reach sound inside other
                     websites&rsquo; players (YouTube and Spotify), which keep their own volume.
                     Lower numbers are quieter; around &minus;18 dB is a comfortable starting point.
-                </div>
+                </More>
             </div>
             {error && <div className="error-text">{error}</div>}
         </div>

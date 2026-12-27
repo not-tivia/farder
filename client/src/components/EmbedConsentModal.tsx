@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { providerLabel, type EmbedProvider } from "../lib/embedPlayer";
+import Icon from "./Icon";
 
 export default function EmbedConsentModal({
   provider,
@@ -17,7 +18,7 @@ export default function EmbedConsentModal({
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>Watch in Farder?</span>
-          <button className="modal-close" onClick={onCancel}>X</button>
+          <button className="modal-close" onClick={onCancel} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           <p>
@@ -35,7 +36,7 @@ export default function EmbedConsentModal({
           </label>
           <div className="connect-actions">
             <button className="xp-button" onClick={() => onConfirm(alwaysAllow)}>Watch</button>
-            <button className="xp-button" onClick={onCancel}>Cancel</button>
+            <button className="xp-button quiet" onClick={onCancel}>Cancel</button>
           </div>
         </div>
       </div>

@@ -12,6 +12,8 @@ import { getActorPermissions, isModerator } from "../lib/permissions";
 import MemberAvatar from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
 import { formatPresence } from "../lib/presence";
+import PresenceLine from "./PresenceLine";
+import Icon from "./Icon";
 
 // Module-level cache for own public key
 let cachedOwnPk: string | null = null;
@@ -46,7 +48,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
   const pkStr = publicKeyToString(member.public_key);
   const { status } = useMemberProfile(serverId, pkStr, member.profile_hash);
   return (
-    <div className="member-item" onClick={onClick} onContextMenu={onContextMenu}>
+    <div className={`member-item${member.online === false ? " offline" : ""}`} onClick={onClick} onContextMenu={onContextMenu}>
       <MemberAvatar
         className="member-avatar-mini"
         serverId={serverId}
@@ -54,11 +56,11 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
         profileHash={member.profile_hash}
         name={memberDisplayName(member.display_name)}
       />
-      <span className="online-dot" />
+      {member.online && <span className="online-dot" title="Online" />}
       <span className="member-text">
         <span className="member-name" style={{ color: nameColor(member, roles) }}>{memberDisplayName(member.display_name)}</span>
         {member.presence
-          ? <span className="member-presence" title={formatPresence(member.presence)}>{formatPresence(member.presence)}</span>
+          ? <span className="member-presence" title={formatPresence(member.presence)}><PresenceLine presence={member.presence} /></span>
           : member.is_bot
             ? <span className="member-presence" style={{ opacity: 0.6 }}>fetching price&#x2026;</span>
             : status && <span className="member-status" title={status}>{status}</span>}
@@ -72,7 +74,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
               : `${deviceCount} devices of this member can read this encrypted channel`
           }
         >
-          {deviceCount === 1 ? "🔑" : `🔑${deviceCount}`}
+          <Icon name="key" />{deviceCount > 1 && deviceCount}
         </span>
       )}
       {member.is_bot && <span className="member-bot-badge">BOT</span>}
@@ -160,8 +162,9 @@ export default function MemberSidebar() {
     : { bits: 0n };
   const showModBadges = isModerator(viewerBits);
 
-  // Sort all members by display name within each section.
-  const nameSortedMembers = [...members].sort((a, b) =>
+  // Within each section: who is online first, then by display name.
+  const away = (m: MemberInfo) => (m.online === false ? 1 : 0);
+  const nameSortedMembers = [...members].sort((a, b) => away(a) - away(b) ||
     memberDisplayName(a.display_name).localeCompare(memberDisplayName(b.display_name))
   );
 

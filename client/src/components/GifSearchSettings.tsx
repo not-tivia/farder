@@ -57,7 +57,7 @@ export default function GifSearchSettings() {
             Tenor is owned by Google. Searches are sent to Google's servers; your IP and search terms are visible to them.
           </p>
 
-          <SettingsSection label="Content Filter">
+          <SettingsSection>
             <div className="settings-row">
               <label htmlFor="gif-filter">Content filter</label>
               <select

@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import type { EventInfo } from "../lib/types";
+import Icon from "./Icon";
 
 // The server's event arg syntax uses "|" as the segment delimiter
 // (title | when [| location] [| description] [| remind 1h]). A literal pipe
@@ -121,7 +122,7 @@ export default function EventBuilderModal({ serverId, channelId, trigger, editin
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>{editing ? "Edit Event" : "Create Event"}</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
           <div className="connect-section">
@@ -193,7 +194,7 @@ export default function EventBuilderModal({ serverId, channelId, trigger, editin
             <button className="xp-button" onClick={handleSubmit} disabled={submitting}>
               {submitting ? (editing ? "Saving…" : "Creating…") : (editing ? "Save" : "Create")}
             </button>
-            <button className="xp-button" onClick={onClose} disabled={submitting}>Cancel</button>
+            <button className="xp-button quiet" onClick={onClose} disabled={submitting}>Cancel</button>
           </div>
         </div>
       </div>

@@ -77,6 +77,8 @@ pub struct ServerState {
     pub db: Mutex<Connection>,
     pub sessions: RwLock<HashMap<[u8; 32], SessionInfo>>,
     pub clients: RwLock<HashMap<[u8; 32], EventSender>>,
+    /// The keys of `clients`, for the request handlers: they are not async. Changed only while `clients` is locked for writing.
+    pub online: StdRwLock<HashSet<[u8; 32]>>,
     pub voice_connections: RwLock<HashMap<[u8; 32], VoiceSink>>,
     pub relay_voice_handles: RwLock<HashMap<u32, [u8; 32]>>,
     pub subscriptions: RwLock<HashMap<u64, HashSet<[u8; 32]>>>,
@@ -167,6 +169,7 @@ impl ServerState {
             db: Mutex::new(conn),
             sessions: RwLock::new(HashMap::new()),
             clients: RwLock::new(HashMap::new()),
+            online: StdRwLock::new(HashSet::new()),
             voice_connections: RwLock::new(HashMap::new()),
             relay_voice_handles: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),

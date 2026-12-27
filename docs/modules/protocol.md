@@ -686,6 +686,7 @@ A server member, used in `Members` response and `MemberJoined` event.
 | `timeout_reason` | `Option<String>` | Human-readable reason for the timeout. Defaults to `None` via `#[serde(default)]`. |
 | `presence` | `Option<Presence>` | The member's current ephemeral activity (music, game, or ticker price), or `None`. Defaults to `None` via `#[serde(default)]` — backward-compatible. Populated from `ServerState.presences` at the time `GetMembers` is handled so late joiners see the full picture. For bots with `kind=Ticker`, the price poller keeps this field live. |
 | `is_bot` | `bool` | `true` for server-managed crypto-ticker bots (rows with `is_bot=1` in the `members` table). Defaults to `false` via `#[serde(default)]`. The client uses this flag to render the BOT badge and to suppress human-only context-menu actions on bot members. |
+| `online` | `Option<bool>` | Connected right now; bots always. `None` from a server made before the field: nobody knows. See `presence.md`. |
 
 ### `BannedMember`
 

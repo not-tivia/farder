@@ -136,7 +136,7 @@ export default function NotifyPopup() {
           }}
           onMouseLeave={() => { if (replyingId !== c.id) arm(c.id); }}
           onClick={() => {
-            (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate()).catch((e) => console.warn("[notify] could not open it:", e));
+            (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate(c.reply, c.title)).catch((e) => console.warn("[notify] could not open it:", e));
             remove(c.id);
           }}
         >

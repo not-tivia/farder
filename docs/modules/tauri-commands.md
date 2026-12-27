@@ -2015,15 +2015,16 @@ also resets it to unfocusable when the window hides.
 
 ---
 
-### `notify_activate() -> Result<(), String>`
+### `notify_activate(server_id?, channel_id?, title?) -> Result<(), String>`
 
 **What it does:** a notification card was clicked: un-minimises, shows and
-focuses the `main` window.
+focuses the `main` window. In messenger mode it opens the chat window of that
+conversation instead, or the buddy list when the card names none.
 **invoke name:** `"notify_activate"` -> `notifyActivate()`.
 
 ---
 
-### `set_window_layout(small) -> Result<(), String>`
+### `set_window_layout(kind) -> Result<(), String>`
 
 **What it does:** switches the `main` window between the full layout and the
 small single-window layout (a conversation list and one chat). It changes the
@@ -2033,6 +2034,7 @@ grows one below the full minimum to 1200 x 800; a window the person already made
 small is left alone). A maximised window is restored first. The page decides what
 to draw (`lib/layout.ts`, `CompactList.tsx`). The planning is the pure,
 unit-tested `window_behavior::plan_layout`.
+`kind` is `full`, `small` or `panel` (messenger mode's settings and "Add someone": always 860 x 620, minimum 560 x 420).
 **invoke name:** `"set_window_layout"` -> `setWindowLayout()`. See `small-window.md`.
 
 ---
@@ -2081,10 +2083,21 @@ and channel or DM. Both ids may be absent (just open the app).
 
 ### `get_buddy_settings() -> BuddySettings` / `set_buddy_settings(settings) -> Result<BuddySettings, String>`
 
-**What it does:** reads/writes the buddy list's saved setting (`open_at_start`,
-default off) under the `buddy_list` settings key. Opening at start is done in
+**What it does:** reads/writes the buddy list's saved settings (`open_at_start` and
+`messenger`, both default off) under the `buddy_list` settings key. Opening at start is done in
 `main.rs` setup.
 **invoke names:** `"get_buddy_settings"` -> `getBuddySettings()`, `"set_buddy_settings"` -> `setBuddySettings()`.
+
+---
+
+### `set_messenger(on)`, `messenger_ready() -> bool`, `show_main_window(show)`
+
+**What they do:** messenger mode (`buddy-list.md`). `set_messenger` saves the choice and changes the windows: on, the buddy list
+opens and `main` hides; off, `main` returns and the list closes unless it opens at start. `messenger_ready` is called by the main
+page when the PIN was right: from then on the tray icon, the shortcut and notifications mean the buddy list; it returns whether the
+mode is on. `show_main_window(false)` hides `main` only in messenger mode and only while the buddy list exists, so there is never
+nothing left on screen.
+**invoke names:** `"set_messenger"` -> `setMessenger()`, `"messenger_ready"` -> `messengerReady()`, `"show_main_window"` -> `showMainWindow()`. UI: Settings > Window layout, the welcome window, the buddy list's buttons.
 
 ---
 
@@ -2114,6 +2127,14 @@ refused.
 `web_chats` settings key (`unread` and `news`, the ids of people who wrote, are live, not saved), its switches (`read`: also look at the page for who wrote; `show_all`: everybody, not only the `recent` newest and people with news; `always`: this one stays; `small`: people open as a small chat window), and changing or removing a person. Every change emits
 `web-chats:changed` to the main window.
 **invoke names:** `getWebChats()`, `setWebChatsEnabled()`, `setWebChatsRead()`, `setWebChatsShowAll()`, `setWebChatsRecent()`, `setWebChatsSmall()`, `setWebPersonAlways()`, `renameWebPerson()`, `removeWebPerson()`.
+
+---
+
+### `web_picture(service, id) -> Result<Option<String>, String>`
+
+**What it does:** the picture of a person from a chat service, as a `data:` address, or null when none was seen this session (`web-chats.md`, "Their pictures"). Fetched without cookies
+or redirects, from the service's own picture hosts only, at most 600 KB; kept in memory, never on disk.
+**invoke name:** `"web_picture"` -> `webPicture()`. UI: the rows of the buddy list (`Face.tsx`).
 
 ---
 
@@ -2203,6 +2224,14 @@ belongs to a built-in theme.
 **What it does:** copies a file into a user theme's asset directory and returns
 a relative `url(...)` string suitable for use in CSS.
 **invoke name:** `"add_theme_asset"` → `addThemeAsset()`.
+
+---
+
+### `read_icon_picture(path) -> Result<String, String>`
+
+**What it does:** reads a picture the person chose or dropped on an icon (`skins.md`, "Icons") and returns it as a `data:` address. Refuses files above 10 MB and
+anything that is not a PNG, JPEG, WEBP or GIF by its first bytes.
+**invoke name:** `"read_icon_picture"` → `readIconPicture()`. UI: "Change icons" in the menu on your own name, and in Settings, Appearance.
 
 ---
 

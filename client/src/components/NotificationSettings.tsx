@@ -66,10 +66,8 @@ export default function NotificationSettings() {
                             <option value="system">System notification</option>
                             <option value="off">No pop-ups at all</option>
                         </select>
-                        <div style={{ fontSize: 11, marginTop: 6, color: "var(--xp-text-muted)" }}>
-                            The Farder pop-up is drawn on your screen and never stored anywhere. A system
-                            notification is kept by Windows in its notification history. Choosing
-                            &ldquo;No pop-ups&rdquo; also stops Farder from keeping the pop-up window in memory.
+                        <div className="settings-help">
+                            Windows keeps system notifications in its history. The Farder pop-up is never stored.
                         </div>
                         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                             <input type="checkbox" checked={prefs.popupReply !== false}
@@ -77,9 +75,8 @@ export default function NotificationSettings() {
                                 onChange={e => save({ ...prefs, popupReply: e.target.checked })} />
                             <span>Let me reply by typing into a pop-up</span>
                         </label>
-                        <div style={{ fontSize: 11, marginTop: 4, color: "var(--xp-text-muted)" }}>
-                            Adds a Reply button to pop-ups. Only available with the Farder pop-up, and not
-                            when pop-ups show nothing about who sent the message.
+                        <div className="settings-help">
+                            With the Farder pop-up only, and when it shows who wrote.
                         </div>
                         <div style={{ marginTop: 10, fontWeight: "bold" }}>What a pop-up may show</div>
                         <select className="connect-input" disabled={(prefs.popupStyle ?? "skinned") === "off"}
@@ -89,10 +86,8 @@ export default function NotificationSettings() {
                             <option value="sender">Only who sent it</option>
                             <option value="hidden">Nothing: just &ldquo;New message&rdquo;</option>
                         </select>
-                        <div style={{ fontSize: 11, marginTop: 6, color: "var(--xp-text-muted)" }}>
-                            Pop-ups show up over other programs and in screen shares and recordings. Pick
-                            less here if you do not want a message read off your screen. Previews of
-                            videos and images are only ever shown with the full message.
+                        <div className="settings-help">
+                            Pop-ups also show in screen shares and recordings. Previews of videos and images come only with the full message.
                         </div>
                     </div>
 
@@ -158,7 +153,7 @@ export default function NotificationSettings() {
                     {/* Keywords */}
                     <div className="connect-section">
                         <div className="connect-section-title">Notification Keywords</div>
-                        <p style={{ fontSize: 10, color: "#666", marginBottom: 4 }}>Get notified when these words appear in any message</p>
+                        <p className="settings-help">Get notified when these words appear in any message</p>
                         <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
                             {prefs.keywords.map((kw, i) => (
                                 <span key={i} className="profile-card-role" style={{ cursor: "pointer" }}
@@ -196,7 +191,7 @@ export default function NotificationSettings() {
                     {/* Custom Event Triggers */}
                     <div className="connect-section">
                         <div className="connect-section-title">Event Notifications</div>
-                        <p style={{ fontSize: 10, color: "#666", marginBottom: 6 }}>Get notified when these events happen</p>
+                        <p className="settings-help">Get notified when these events happen</p>
 
                         <label className="notif-toggle">
                             <input type="checkbox" checked={prefs.notifyOnMemberJoin ?? false}

@@ -8,16 +8,26 @@ interface Props {
   publicKey?: string;            // omit when unknown -> always letter fallback
   profileHash?: string | null;
   name: string;
+  /** A picture that is not from a profile (a chat service). */
+  picture?: string | null;
   className: string;             // keeps each site's existing class (member-avatar-mini, message-avatar, ...)
 }
 
-export default function MemberAvatar({ serverId, publicKey, profileHash, name, className }: Props) {
-  const { avatarUrl } = useMemberProfile(serverId, publicKey ?? "", publicKey ? profileHash : null);
+/** Without a picture everybody still has a colour of their own, the same everywhere. */
+export function hueOf(name: string): number {
+  let h = 2166136261;
+  for (const c of name.replace(/ \([^()]*\)$/, "")) h = Math.imul(h ^ c.codePointAt(0)!, 16777619);
+  return ((h ^ (h >>> 15)) >>> 0) % 360;
+}
+
+export default function MemberAvatar({ serverId, publicKey, profileHash, name, className, picture }: Props) {
+  const profile = useMemberProfile(serverId, publicKey ?? "", publicKey ? profileHash : null);
+  const avatarUrl = picture ?? profile.avatarUrl;
   const { settings } = useDataSaver();
   const freeze = settings.enabled && settings.freezeAvatars && isAnimatedDataUrl(avatarUrl);
 
   return (
-    <span className={className}>
+    <span className={`${className} face${avatarUrl ? "" : " letter"}`} style={avatarUrl ? undefined : { "--hue": hueOf(name) } as React.CSSProperties}>
       {!avatarUrl
         ? (name || "?").charAt(0).toUpperCase()
         : freeze

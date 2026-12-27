@@ -3,6 +3,7 @@ import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
+import Icon from "./Icon";
 
 type Step = "choice" | "create-1" | "create-2" | "join";
 
@@ -149,7 +150,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
       <div className="modal-dialog" onClick={(e) => e.stopPropagation()}>
         <div className="modal-titlebar">
           <span>{titleFor(step)}</span>
-          <button className="modal-close" onClick={onClose}>X</button>
+          <button className="modal-close" onClick={onClose} aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
         <div className="modal-body">
 
@@ -204,7 +205,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
                     Choose Image...
                   </button>
                   {serverIcon && (
-                    <span style={{ fontSize: 11, color: "#666", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
+                    <span style={{ fontSize: 11, color: "var(--xp-text-muted, #666)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 180 }}>
                       {serverIcon.split(/[/\\]/).pop()}
                     </span>
                   )}
@@ -214,7 +215,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
               {error && <div className="error-text">{error}</div>}
 
               <div className="connect-actions">
-                <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+                <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
                   Back
                 </button>
                 <button
@@ -376,7 +377,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
               {error && <div className="error-text">{error}</div>}
 
               <div className="connect-actions">
-                <button className="xp-button" onClick={() => { setError(null); setStep("create-1"); }}>
+                <button className="xp-button quiet" onClick={() => { setError(null); setStep("create-1"); }}>
                   Back
                 </button>
                 <button className="xp-button" onClick={handleCreate} disabled={loading}>
@@ -405,7 +406,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
               {error && <div className="error-text">{error}</div>}
 
               <div className="connect-actions">
-                <button className="xp-button" onClick={() => { setError(null); setStep("choice"); }}>
+                <button className="xp-button quiet" onClick={() => { setError(null); setStep("choice"); }}>
                   Back
                 </button>
                 <button className="xp-button" onClick={handleJoin} disabled={loading}>

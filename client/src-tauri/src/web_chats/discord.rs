@@ -10,6 +10,7 @@ pub static SERVICE: Service = Service {
     settings_key: "web_chats",
     home: "https://discord.com/",
     hosts: &["discord.com"],
+    pictures: &["cdn.discordapp.com", "media.discordapp.net"],
     start: "channels/@me",
     is_id,
     conversation,

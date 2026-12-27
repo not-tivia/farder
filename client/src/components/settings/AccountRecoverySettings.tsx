@@ -4,6 +4,7 @@ import * as api from "../../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../../context/ServerContext";
 import { backupWarningText } from "../../lib/accountBackup";
 import { PinField } from "../IdentityGate";
+import More from "./More";
 import SettingsSection from "./SettingsSection";
 
 const note: React.CSSProperties = { fontSize: 12, color: "var(--xp-text-muted)", marginTop: 6 };
@@ -110,7 +111,7 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
                 <div>{step === "pin" ? "Type your PIN to start:" : `Type your PIN to make ${serverName} forget the copy:`}</div>
                 <PinField value={pin} onChange={setPin} autoFocus onComplete={step === "pin" ? prepare : remove} />
                 {busy && <div style={note}>One moment...</div>}
-                <button className="xp-button" disabled={busy} onClick={back}>Cancel</button>
+                <button className="xp-button quiet" disabled={busy} onClick={back}>Cancel</button>
               </>
             )}
             {step === "words" && setup && (
@@ -118,7 +119,7 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
                 <div><b>1.</b> Write these six words down. They are shown only now, and the server never gets them.</div>
                 <div className="recovery-words" style={words}>{setup.words}</div>
                 <button className="xp-button" onClick={() => setStep("scan")}>I wrote them down</button>{" "}
-                <button className="xp-button" onClick={back}>Cancel</button>
+                <button className="xp-button quiet" onClick={back}>Cancel</button>
               </>
             )}
             {step === "scan" && setup && (
@@ -131,18 +132,18 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
                   <input className="connect-input" style={{ width: 110, margin: 0 }} inputMode="numeric" autoComplete="off" aria-label="Code from your authenticator app" placeholder="123456"
                     value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} />
                   <button className="xp-button" disabled={busy || code.length !== 6}>{busy ? "Saving..." : "Finish"}</button>
-                  <button type="button" className="xp-button" disabled={busy} onClick={back}>Cancel</button>
+                  <button type="button" className="xp-button quiet" disabled={busy} onClick={back}>Cancel</button>
                 </form>
                 <div style={note}>Your authenticator app also shows your recovery name, <b>{setup.recovery_name}</b>. You need it to come back.</div>
               </>
             )}
             {error && <div className="error-text" style={{ marginTop: 8 }}>{error}</div>}
-            <div style={note}>
+            <More label="What you need to come back, and what can go wrong">
               To come back you need: a link to this server, the recovery name, the digits, and the six words. Whoever runs the server (or a relay in between) can see the locked copy but
               cannot open it without your six words. If the server goes away, or you are removed from it, this way back is gone too, so keep the 24 words as well.
               Taking a server off your list does not turn this off: turn it off here first.
               Copies in the host's own old backups are not erased when you turn this off.
-            </div>
+            </More>
           </>
         )}
       </SettingsSection>

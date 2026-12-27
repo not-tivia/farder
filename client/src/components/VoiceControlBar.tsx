@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useState } from "react";
 import type { UseVoice } from "../hooks/useVoice";
 import ShareSetupPopover from "./ShareSetupPopover";
@@ -68,13 +69,13 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
           title={voice.muted ? "Unmute" : "Mute"}
           aria-pressed={voice.muted}
           onClick={() => voice.setMute(!voice.muted)}
-        >{voice.muted ? <span>&#x1F507;</span> : <span>&#x1F399;</span>}</button>
+        ><Icon name={voice.muted ? "mic-off" : "mic"} slot={voice.muted ? "call-mic-off" : "call-mic"} /></button>
         <button
           className={`vcb-btn${voice.deafened ? " active" : ""}`}
           title={voice.deafened ? "Undeafen" : "Deafen"}
           aria-pressed={voice.deafened}
           onClick={() => voice.setDeafen(!voice.deafened)}
-        ><span>&#x1F3A7;</span></button>
+        ><Icon name="headphones" /></button>
         {voice.isSharing ? (
           <button className="vcb-btn active vcb-live" title="Stop sharing your screen" onClick={() => { void voice.stopShare(); }}>
             <span className="vcb-live-dot" /> LIVE
@@ -85,11 +86,11 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
             title={voice.someoneElseSharing ? "Someone else is already sharing" : "Share your screen"}
             disabled={voice.someoneElseSharing}
             onClick={() => setSharePopover((v) => !v)}
-          ><span>&#x1F5A5;</span></button>
+          ><Icon name="screen" /></button>
         )}
-        <button className="vcb-btn leave" title="Disconnect" onClick={() => (onDisconnect ? onDisconnect() : voice.leave())}><span>&#x2716;</span></button>
+        <button className="vcb-btn leave" title="Disconnect" onClick={() => (onDisconnect ? onDisconnect() : voice.leave())}><Icon name="leave" /></button>
       </div>
-      <div className="vcb-e2e"><span>&#x1F512;</span> End-to-end encrypted</div>
+      <div className="vcb-e2e"><Icon name="lock" slot="call-lock" /> End-to-end encrypted</div>
       {sharePopover && !voice.isSharing && (
         <ShareSetupPopover voice={voice} onClose={() => setSharePopover(false)} />
       )}

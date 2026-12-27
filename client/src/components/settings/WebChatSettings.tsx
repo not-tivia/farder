@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "../../lib/tauri-bridge";
 import type { WebChats } from "../../lib/tauri-bridge";
+import More from "./More";
 import { WEB_CHATS_EVENT } from "../../lib/buddy";
 
 /** What differs between the services, in the words of the settings. `rules`: what looking at or restyling the page may lead to. */
@@ -69,11 +70,9 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
     return (
         <div className="connect-section" style={{ marginTop: 18 }}>
             <div className="connect-section-title">{name}</div>
-            <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginBottom: 8 }}>
-                Opens {name}'s own website in a Farder window. You sign in there, and Farder never sees your password.
-                While this is on, {name} stays open out of sight whenever Farder runs, so you show as online there and messages reach you.
-                Unless you say otherwise below, Farder reads only the window's title and address and shows the notifications {name} raises; it does not keep them.
-                These chats go through {name}, so Farder's encryption does not protect them. {words.official} {words.signIn}
+            <div className="settings-help">
+                Opens {name}'s own website in a Farder window. Farder never sees your password. While this is on, you show as online there, and
+                Farder's encryption does not protect these chats. {words.official}
             </div>
             <label style={{ display: "flex", alignItems: "center", gap: 8 }}>
                 <input type="checkbox" checked={w.enabled} onChange={(e) => void run(api.setWebChatsEnabled(s, e.target.checked))} />
@@ -84,11 +83,12 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                     <button className="connect-btn" style={{ marginTop: 10 }} onClick={() => { setError(null); api.openWebChat(s, null).catch((e) => setError(String(e))); }}>
                         Open {name}
                     </button>
+                    {words.signIn && w.people.length === 0 && <div className="settings-help">{words.signIn}</div>}
                     <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                         <input type="checkbox" checked={w.show_all} onChange={(e) => void run(api.setWebChatsShowAll(s, e.target.checked))} />
                         <span>Show everybody</span>
                     </label>
-                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
+                    <div className="settings-help">
                         Off, the buddy list has people with something new and your most recent ones. Its search finds everybody.
                     </div>
                     {!w.show_all && (
@@ -104,9 +104,8 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                         <input type="checkbox" checked={w.small} onChange={(e) => void run(api.setWebChatsSmall(s, e.target.checked))} />
                         <span>Open people in a small chat window</span>
                     </label>
-                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        Only the conversation, in Farder's colours; one at a time. "Show full {name}" at the top of it brings back the rest. It is
-                        still {name}'s page with parts put out of sight. {words.rules}
+                    <div className="settings-help">
+                        Only the conversation, in Farder's colours. {words.rules}
                     </div>
                     </>}
                     {w.can_read && <>
@@ -114,18 +113,14 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                         <input type="checkbox" checked={w.read} onChange={(e) => void run(api.setWebChatsRead(s, e.target.checked))} />
                         <span>Look at {name}'s page for who wrote and who you chat with (works on Do Not Disturb too)</span>
                     </label>
-                    <div style={{ fontSize: 11, color: "var(--xp-text-muted)", marginTop: 4 }}>
-                        {words.rules} Farder only looks at the names and
-                        unread marks in your message list{w.scrolls ? ", and scrolls through it once at the start" : ""}; it sends and clicks nothing.
+                    <div className="settings-help">
+                        Names, pictures and unread marks only; Farder sends and clicks nothing there. {words.rules}
                     </div>
                     </>}
-                    <div style={{ marginTop: 10 }}>
-                        To see who writes to you, {name}'s own switch must be on: {words.silent}
-                    </div>
-                    <div style={{ marginTop: 10 }}>
+                    <div className="settings-help" style={{ marginTop: 12 }}>
                         {w.people.length === 0
                             ? (w.can_read && !w.scrolls ? `Switch on looking at ${name}'s page above: the people you chat with then get their own rows. Without it, only people who write to you do.` : `Open ${name} and open your chat with somebody: they then get their own row in the buddy list.`)
-                            : `People from ${name} in your buddy list. Anybody whose chat you open in Farder's ${name} window is added; somebody you remove stays out. Tick Always to keep somebody in the list.`}
+                            : `People from ${name}. Always keeps somebody in the list; somebody you remove stays out.`}
                     </div>
                     <div style={{ maxHeight: 280, overflowY: "auto", marginTop: 4 }}>
                     {w.people.map((p) => (
@@ -154,6 +149,14 @@ function Service({ w, onChange }: { w: WebChats; onChange: (w: WebChats) => void
                     </div>
                 </>
             )}
+            <More>
+                While this is on, {name} stays open out of sight whenever Farder runs, so messages reach you. Unless you switch on more, Farder reads only the window's title and address and
+                shows the notifications {name} raises; it does not keep them.
+                <p>To see who writes to you, {name}'s own switch must be on: {words.silent}</p>
+                {w.can_small && <p>A small chat window is still {name}'s page with parts put out of sight, one at a time. "Show full {name}" at the top of it brings back the rest.</p>}
+                {w.scrolls && <p>To know everybody, Farder scrolls through your message list once at the start.</p>}
+                <p>Anybody whose chat you open in Farder's {name} window is added to the list.</p>
+            </More>
             {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
         </div>
     );

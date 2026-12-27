@@ -1,5 +1,7 @@
 # Small window layout
 
+(The third choice in the same place, **Messenger**, is described in `buddy-list.md`.)
+
 **What it does:** an opt-in layout for leaving Farder open in a corner like an old
 messenger (Skype / MSN): one narrow list of conversations (people first, then the
 channels of the current server) and one chat. The server column, the full channel

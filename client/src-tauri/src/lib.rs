@@ -122,6 +122,9 @@ pub fn run() {
         // Closing the main window hides it to the tray (or quits, per the setting);
         // see window_behavior.rs.
         .on_window_event(|window, event| {
+            if window.label() == buddy::BUDDY_LABEL && matches!(event, tauri::WindowEvent::CloseRequested { .. }) {
+                window_behavior::handle_list_close(window.app_handle());
+            }
             if window.label() == "main" {
                 if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                     window_behavior::handle_main_close(window, api);
@@ -184,8 +187,8 @@ pub fn run() {
                     eprintln!("[strip] could not create the strip window: {e}");
                 }
             }
-            // The buddy list, when the person wants it open at start.
-            if buddy::load().open_at_start {
+            // The buddy list, when the person wants it open at start. In messenger mode it waits for the PIN.
+            if buddy::load().open_at_start && !buddy::load().messenger {
                 if let Err(e) = buddy::open_buddy_window(&app.handle()) {
                     eprintln!("[buddy] could not open the buddy list: {e}");
                 }
@@ -403,6 +406,9 @@ pub fn run() {
             buddy::get_buddy_settings,
             buddy::set_buddy_settings,
             buddy::open_buddy_list,
+            buddy::messenger_ready,
+            buddy::set_messenger,
+            buddy::show_main_window,
             buddy::chat_open,
             web_chats::get_web_chats,
             web_chats::set_web_chats_enabled,
@@ -413,6 +419,8 @@ pub fn run() {
             web_chats::set_web_person_always,
             web_chats::rename_web_person,
             web_chats::remove_web_person,
+            web_chats::web_picture,
+            commands::read_icon_picture,
             web_chats::open_web_chat,
             signal::signal_state,
             signal::signal_chats,

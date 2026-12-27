@@ -9,7 +9,7 @@ import { useMemberProfile } from "../hooks/useMemberProfile";
 import ProfileEffect, { PROFILE_EFFECTS } from "./ProfileEffect";
 import { useDataSaver } from "../context/DataSaverContext";
 import { toast } from "../lib/toast";
-import { formatPresence } from "../lib/presence";
+import PresenceLine from "./PresenceLine";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 
 interface Props {
@@ -306,7 +306,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
           )}
           <div className="profile-card-id">{pkStr.slice(0, 18)}...</div>
 
-          {member.presence && <div className="profile-presence">{formatPresence(member.presence)}</div>}
+          {member.presence && <div className="profile-presence"><PresenceLine presence={member.presence} /></div>}
 
           {(isSelf || remoteStatus) && (
             <div className="profile-card-status">
@@ -360,7 +360,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                     placeholder="Tell people about yourself..."
                   />
                   <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
-                    <button className="xp-button" onClick={() => setEditingBio(false)} style={{ fontSize: 10, padding: "2px 8px" }}>Cancel</button>
+                    <button className="xp-button quiet" onClick={() => setEditingBio(false)} style={{ fontSize: 10, padding: "2px 8px" }}>Cancel</button>
                     <button className="xp-button" onClick={saveBio} style={{ fontSize: 10, padding: "2px 8px" }}>Save</button>
                   </div>
                 </div>
@@ -442,7 +442,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                   console.error("open dm failed:", e);
                 }
               }}>Message</button>
-              <button className="xp-button profile-action-btn profile-block-btn" onClick={async () => {
+              <button className="xp-button quiet profile-action-btn profile-block-btn" onClick={async () => {
                 try { await api.blockUser(serverId, pkStr); } catch {}
                 onClose();
               }}>Block</button>
