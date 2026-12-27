@@ -3,6 +3,11 @@ import Face from "./Face";
 import Icon from "./Icon";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
+import StatusDot from "./StatusDot";
+import StatusItems from "./StatusItems";
+import { availabilityName, useMyStatus } from "../lib/myStatus";
+import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
+import { createPortal } from "react-dom";
 import * as api from "../lib/tauri-bridge";
 import MemberAvatar from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
@@ -217,6 +222,8 @@ function Me({ me }: { me: NonNullable<BuddyState["me"]> }) {
   const [words, setWords] = useState("");
   const [typing, setTyping] = useState<string | null>(null);
   const [failed, setFailed] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const now = useMyStatus();
   useEffect(() => { api.getProfileStatus().then((s) => setWords(s ?? "")).catch(() => {}); }, [me.profile]);
   function save() {
     if (typing === null) return;
@@ -229,7 +236,11 @@ function Me({ me }: { me: NonNullable<BuddyState["me"]> }) {
   }
   return (
     <div className="buddy-me">
-      <MemberAvatar className="buddy-me-face" serverId={me.server_id} publicKey={me.key ?? undefined} profileHash={me.profile} name={me.name} />
+      <button className="buddy-face buddy-me-status" aria-haspopup="menu" aria-label={`You are ${now}. Change it`} title="Online, away or busy" onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })}>
+        <MemberAvatar className="buddy-me-face" serverId={me.server_id} publicKey={me.key ?? undefined} profileHash={me.profile} name={me.name} />
+        <StatusDot is={now} className="buddy-dot" />
+      </button>
+      {menu && <StatusMenu position={menu} onClose={() => setMenu(null)} />}
       <div className="buddy-me-text">
         <div className="buddy-me-name">{me.name}</div>
         {typing === null
@@ -240,10 +251,22 @@ function Me({ me }: { me: NonNullable<BuddyState["me"]> }) {
   );
 }
 
+function StatusMenu({ position, onClose }: { position: { x: number; y: number }; onClose: () => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const style = useClickAnchoredPosition(ref, position);
+  useEffect(() => {
+    const away = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) onClose(); };
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
+    document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
+    return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
+  }, [onClose]);
+  return createPortal(<div ref={ref} className="context-menu account-menu" role="menu" aria-label="Your status" style={style}><StatusItems onDone={onClose} /></div>, document.body);
+}
+
 /** What somebody does or says about themselves, small, under their name. */
 function Words({ entry }: { entry: BuddyEntry }) {
   const { status } = useMemberProfile(entry.server_id, entry.who?.key ?? "", entry.who?.profile);
-  const words = entry.doing ?? status;
+  const words = [entry.availability && availabilityName(entry.availability), entry.doing ?? status].filter(Boolean).join(" \u00b7 ");
   return words ? <span className="buddy-words">{words}</span> : null;
 }
 
@@ -262,7 +285,7 @@ function BuddyRow({ entry, onOpen, onClick, rich, plain }: { entry: BuddyEntry; 
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(entry); } }}
     >
       {person
-        ? <span className={`buddy-face${entry.online === false ? " away" : ""}`}><Face entry={entry} className="dm-avatar-mini" />{entry.online && <span className="buddy-dot" title="Online" />}</span>
+        ? <span className={`buddy-face${entry.online === false ? " away" : ""}`}><Face entry={entry} className="dm-avatar-mini" />{entry.online && <StatusDot is={entry.availability ?? "online"} className="buddy-dot" />}</span>
         : <span className="channel-prefix"><Icon name={entry.encrypted ? "lock" : "channel"} /></span>}
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}{rich && entry.who && <Words entry={entry} />}</span>
       {entry.unread > 0 && <span className="buddy-unread">{badge(entry.unread)}</span>}

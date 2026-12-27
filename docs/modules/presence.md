@@ -1,7 +1,9 @@
 # Rich Presence / Activity Status
 
 > **File(s):**
-> - `client/src-tauri/src/presence/mod.rs` — `PresenceSource` trait, `PresenceManager`, `push_presence_everywhere`
+> - `client/src-tauri/src/presence/mod.rs` — `PresenceSource` trait, `PresenceManager`, `push_presence_everywhere`, `run`
+> - `client/src-tauri/src/presence/availability.rs` — online, away, busy
+> - `client/src/lib/myStatus.ts`, `components/StatusItems.tsx`, `components/StatusDot.tsx` — choosing and showing it
 > - `client/src-tauri/src/presence/music_windows.rs` — Windows GSMTC music source (`#[cfg(windows)]`)
 > - `client/src-tauri/src/commands.rs` — presence settings commands
 > - `client/src-tauri/src/main.rs` — 5s poller setup, `generate_handler!` registration
@@ -25,6 +27,22 @@
 Shows what a member is currently doing — automatically — in the member list: "Listening to Song – Artist" (music phase), later "Playing Game" (games phase). Privacy-first: opt-in, off by default, no persistence.
 
 The architecture is source-agnostic: the `PresenceSource` trait is the only contract a new source must satisfy. Adding game detection requires no protocol or UI changes.
+
+---
+
+## Online, away, busy
+
+Chosen in the menu on your own name (`AccountMenu`; in messenger mode on your picture on top of the list). `availability` is `"away"`,
+`"busy"` or nothing (online) in `UpdatePresence`, `MemberPresenceUpdated` and `MemberInfo`; the server refuses any other word, and the
+app shows a word it does not know as online. In memory only, on both sides: it ends with the connection, and Farder always starts as online.
+
+- **Away** is only shown to others. **Busy** also keeps your own computer quiet: `deliver_notification` raises nothing (for every chat
+  service too), the edge strip counts but does not slide out, and a call does not ring. Unread marks and the call bar still show.
+- **Away by itself** after ten minutes without mouse or keyboard: setting `auto_away`, off by default because it tells others when
+  you are not there. Only the time since the last input is read (`GetLastInputInfo`), so Windows only; checked every 5 seconds.
+- Shown as a dot on the picture (`StatusDot`): green, a ring for away, a bar for busy, so not by colour alone. In the buddy list and
+  the chat windows also in words. The event `my-status` tells every window of this app about a change.
+- An older server or app leaves the field out: then somebody is simply online.
 
 ---
 
@@ -59,8 +77,8 @@ Presence uses its own lightweight channel, separate from the signed profile pipe
 
 ### Protocol messages
 
-- `ServerRequest::UpdatePresence { presence: Option<Presence> }` — the client sends this to set or clear its presence. `None` clears it.
-- `ServerEvent::MemberPresenceUpdated { public_key: PublicKey, presence: Option<Presence> }` — the server broadcasts this to all members when any member's presence changes (including clears). `public_key` is always the authenticated sender's key, never a value supplied by the client.
+- `ServerRequest::UpdatePresence { presence: Option<Presence>, availability: Option<String> }` — the client sends this to set or clear its presence. `None` clears it.
+- `ServerEvent::MemberPresenceUpdated { public_key: PublicKey, presence: Option<Presence>, availability: Option<String> }` — the server broadcasts this to all members when any member's presence changes (including clears). `public_key` is always the authenticated sender's key, never a value supplied by the client.
 - `MemberInfo.presence: Option<Presence>` — added to the roster struct (`#[serde(default)]`, backward-compatible). `GetMembers` includes each member's current presence so late joiners see the full picture immediately.
 
 ### Server storage
@@ -75,7 +93,7 @@ On `UpdatePresence` from an authenticated session:
 4. The map entry is set (Some) or removed (None).
 5. `MemberPresenceUpdated` is broadcast to all members.
 
-On disconnect/session cleanup: the member's map entry is removed and `MemberPresenceUpdated { presence: None }` is broadcast.
+On disconnect/session cleanup: the member's map entry is removed and `MemberPresenceUpdated { presence: None }` is broadcast. Somebody who returns before the old connection was noticed as dead starts from nothing too, and that is broadcast if the old one had said something.
 
 ### Why unsigned?
 
@@ -111,16 +129,10 @@ pub struct PresenceManager {
 
 Platform factory: on Windows, returns `[Box::new(MusicSource)]`; on non-Windows, returns an empty `Vec`. This is the only `cfg(windows)` branch in the manager — the trait, `PresenceManager`, and `push_presence_everywhere` are all cross-platform.
 
-### 5-second poller
+### `run`
 
-Spawned in `client/src-tauri/src/main.rs` setup:
-
-```rust
-let mgr = presence::PresenceManager::new(presence::default_sources());
-// tokio::spawn loop, 5s interval:
-let current = mgr.compute();
-presence::push_presence_everywhere(&state, current).await;
-```
+Spawned in `client/src-tauri/src/lib.rs` setup. Works out activity and availability, pushes them, then sleeps until `PRESENCE_WAKE`: a
+setting changed, a status was chosen, or a server was connected. Only with music sharing or `auto_away` on does it also look every 5 seconds.
 
 ### Settings gates
 
@@ -133,11 +145,10 @@ Two settings in `~/.farder/settings.json`:
 
 ### `push_presence_everywhere`
 
-```rust
-pub async fn push_presence_everywhere(state: &Arc<AppState>, presence: Option<Presence>)
-```
-
-Iterates all connected servers. Per-server dedup: if `presence == last_pushed_for(server_id)`, the request is skipped. On `ServerResponse::Ok`, the dedup entry is updated. On failure the entry is left unchanged so the next poll tick retries.
+Each server gets the pair (activity, availability) once per connection: the memory (`PUSHED`) is keyed by server and holds the session
+token, so a new connection is told again. Every push is a task of its own and is never cancelled (half a frame would garble the
+connection). A server whose connection ends during a push twice in a row gets no more of them until Farder restarts: one from before
+presence existed closes the connection each time.
 
 ---
 

@@ -2,6 +2,7 @@
 //! and pushes the computed presence to every connected server with per-server
 //! dedup so unchanged values are never re-sent.
 
+pub mod availability;
 #[cfg(windows)]
 pub mod music_windows;
 
@@ -101,56 +102,43 @@ pub fn default_sources() -> Vec<Box<dyn PresenceSource>> {
 // Per-server dedup state
 // ---------------------------------------------------------------------------
 
-// In-memory map: server_id -> last successfully pushed presence.
-// Uses OnceLock (std, stable since 1.70) consistent with profile_sync.rs.
-static PUSHED: std::sync::OnceLock<Mutex<HashMap<String, Option<Presence>>>> =
-    std::sync::OnceLock::new();
+/// What a server is told: the activity, and "away" or "busy" (nothing: online).
+type Told = (Option<Presence>, Option<String>);
 
-fn pushed_map() -> &'static Mutex<HashMap<String, Option<Presence>>> {
+// In-memory map: server_id -> (connection, what was last pushed on it). The server forgets it all when a connection
+// ends, so a new connection (another session token) starts from nothing.
+static PUSHED: std::sync::OnceLock<Mutex<HashMap<String, (Vec<u8>, Told)>>> = std::sync::OnceLock::new();
+
+fn pushed_map() -> &'static Mutex<HashMap<String, (Vec<u8>, Told)>> {
     PUSHED.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn last_pushed(server_id: &str) -> Option<Presence> {
-    pushed_map()
-        .lock()
-        .unwrap()
-        .get(server_id)
-        .cloned()
-        .flatten()
+fn last_pushed(server_id: &str, connection: &[u8]) -> Told {
+    pushed_map().lock().unwrap().get(server_id).filter(|(c, _)| c == connection).map(|(_, t)| t.clone()).unwrap_or_default()
 }
 
-fn record_pushed(server_id: &str, presence: Option<Presence>) {
-    pushed_map()
-        .lock()
-        .unwrap()
-        .insert(server_id.to_string(), presence);
+fn record_pushed(server_id: &str, connection: &[u8], told: Told) {
+    pushed_map().lock().unwrap().insert(server_id.to_string(), (connection.to_vec(), told));
 }
 
 // ---------------------------------------------------------------------------
 // Give-up guard (mirrors profile_sync.rs)
 // ---------------------------------------------------------------------------
 
-// Servers whose connection DROPPED while we pushed presence. A pre-presence
-// server cannot decode UpdatePresence and closes the WHOLE connection; because
-// the poller re-pushes every 5s while music plays, that would lock the app into
-// a disconnect/reconnect loop (the same class of bug as the profile-sync
-// "disco-ball"). After one transport-level push failure we stop auto-pushing
-// presence to that server for the rest of the session; an app restart, or a
-// server upgrade + restart, clears it.
-static SUPPRESSED: std::sync::OnceLock<Mutex<std::collections::HashSet<String>>> =
-    std::sync::OnceLock::new();
-
-fn suppressed() -> &'static Mutex<std::collections::HashSet<String>> {
-    SUPPRESSED.get_or_init(|| Mutex::new(std::collections::HashSet::new()))
-}
+// Servers whose connection DROPPED while we pushed presence, and how often in a row. A pre-presence
+// server cannot decode UpdatePresence and closes the WHOLE connection; pushing again after every
+// reconnect would lock the app into a disconnect/reconnect loop (the same class of bug as the
+// profile-sync "disco-ball"). Twice in a row and we stop pushing to that server for the rest of the
+// session. (Once can be an ordinary lost connection.)
+static DROPPED: std::sync::OnceLock<Mutex<HashMap<String, u8>>> = std::sync::OnceLock::new();
 
 fn is_suppressed(server_id: &str) -> bool {
-    suppressed().lock().map(|s| s.contains(server_id)).unwrap_or(false)
+    DROPPED.get_or_init(Default::default).lock().is_ok_and(|d| d.get(server_id).is_some_and(|n| *n >= 2))
 }
 
-fn suppress(server_id: &str) {
-    if let Ok(mut s) = suppressed().lock() {
-        s.insert(server_id.to_string());
+fn note_dropped(server_id: &str, dropped: bool) {
+    if let Ok(mut d) = DROPPED.get_or_init(Default::default).lock() {
+        if dropped { *d.entry(server_id.to_string()).or_default() += 1; } else { d.remove(server_id); }
     }
 }
 
@@ -158,55 +146,57 @@ fn suppress(server_id: &str) {
 // Push
 // ---------------------------------------------------------------------------
 
-/// Push presence to every connected server.
+/// Push activity and availability to every connected server that has not been told yet on its present
+/// connection. Returns whether anything was sent (the server takes two a second and drops the rest
+/// silently, so the caller pauses after a push).
 ///
-/// Dedup: if `presence` is identical to the last successfully pushed value for
-/// a given server, the request is skipped. This relies on `Presence: PartialEq`
-/// (derived in farder-protocol Task 1).
-///
-/// Failure handling: a transport error (dropped connection) suppresses presence
-/// to that server for the rest of the session (see SUPPRESSED) so an old,
-/// pre-presence server cannot trigger a reconnect storm. A non-Ok response (the
-/// server is alive but rejected the push) is logged but not suppressed, and the
-/// dedup entry is left unset so the next tick retries.
-pub async fn push_presence_everywhere(state: &Arc<AppState>, presence: Option<Presence>) {
-    let ids: Vec<String> = state.servers.lock().unwrap().keys().cloned().collect();
-    for id in ids {
-        // Skip servers we've given up on this session (see SUPPRESSED).
-        if is_suppressed(&id) {
-            continue;
+/// Each push runs by itself, so a server that hangs does not hold up the others. It is never cut
+/// short: half a message on the wire would garble that connection. It counts as told once it is on its
+/// way; if it fails, that connection is gone or the server refuses it, and saying it again would not help.
+pub fn push_presence_everywhere(state: &Arc<AppState>, presence: Option<Presence>, availability: Option<String>) -> bool {
+    let told: Told = (presence, availability);
+    let servers: Vec<_> = state.servers.lock().unwrap().iter().map(|(id, c)| (id.clone(), c.clone())).collect();
+    let mut sent = false;
+    for (id, conn) in servers {
+        if is_suppressed(&id) || last_pushed(&id, &conn.session_token) == told { continue; }
+        // A host that has been replaced is only read from.
+        if conn.moved_to.lock().unwrap().is_some() { continue; }
+        record_pushed(&id, &conn.session_token, told.clone());
+        sent = true;
+        let request = ServerRequest::UpdatePresence { presence: told.0.clone(), availability: told.1.clone() };
+        let state = state.clone();
+        tauri::async_runtime::spawn(async move {
+            match crate::bridge::send_request(&state, &id, request).await {
+                Ok(ServerResponse::Ok) => note_dropped(&id, false),
+                Ok(other) => eprintln!("[presence] push to {} rejected: {:?}", id, other),
+                Err(e) => {
+                    if conn.connection.close_reason().is_some() { note_dropped(&id, true); }
+                    eprintln!("[presence] push to {} failed ({})", id, e);
+                }
+            }
+        });
+    }
+    sent
+}
+
+/// Tells the servers what this person does and whether they are away or busy, and Farder's own windows
+/// the latter. Sleeps until a setting, a choice or a new connection wakes it; only while something has
+/// to be watched (a song, an idle computer) does it look every 5 s.
+pub async fn run(app: tauri::AppHandle, state: Arc<AppState>) {
+    let mgr = PresenceManager::new(default_sources());
+    let mut shown = "online";
+    loop {
+        let now = availability::shown();
+        if now != shown {
+            shown = now;
+            let _ = tauri::Emitter::emit(&app, "my-status", now);
         }
-        // Dedup: skip if the server already has this presence value.
-        // Comparing Option<Presence> via PartialEq handles None == None and
-        // Some(a) == Some(b) correctly.
-        if last_pushed(&id) == presence {
-            continue;
-        }
-        eprintln!("[presence] -> {}: {:?}", id, presence);
-        match crate::bridge::send_request(state, &id, ServerRequest::UpdatePresence {
-            presence: presence.clone(),
-        })
-        .await
-        {
-            Ok(ServerResponse::Ok) => {
-                // Record only on confirmed success so a transport failure retries.
-                record_pushed(&id, presence.clone());
-            }
-            Ok(other) => {
-                // Server is alive but did not return Ok (e.g. a validation
-                // rejection). Don't suppress; surface it so it isn't silent.
-                eprintln!("[presence] push to {} rejected: {:?}", id, other);
-            }
-            Err(e) => {
-                // Transport failure / dropped connection — the reconnect-storm
-                // trigger. Give up on this server for the session.
-                suppress(&id);
-                eprintln!(
-                    "[presence] push to {} dropped the connection ({}); the server may be \
-                     running an older Farder version — presence to it is paused until the app restarts",
-                    id, e
-                );
-            }
+        let sent = push_presence_everywhere(&state, mgr.compute(), availability::on_the_wire(now));
+        if sent { tokio::time::sleep(std::time::Duration::from_millis(600)).await; }
+        if polling_wanted() || availability::read_auto_away() {
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(5), PRESENCE_WAKE.notified()).await;
+        } else {
+            PRESENCE_WAKE.notified().await;
         }
     }
 }
@@ -261,27 +251,24 @@ mod tests {
     }
 
     #[test]
-    fn dedup_record_and_read() {
-        // record_pushed / last_pushed roundtrip.
-        let p = Presence { kind: PresenceKind::Music, details: "Song".into(), state: None };
-        // Not recorded yet for this test server.
-        // (PUSHED is global; use a unique server ID to avoid cross-test bleed.)
-        let sid = "test-dedup-server-1";
-        record_pushed(sid, Some(p.clone()));
-        assert_eq!(last_pushed(sid), Some(p.clone()));
-        // Overwrite with None (cleared presence).
-        record_pushed(sid, None);
-        assert_eq!(last_pushed(sid), None);
+    fn a_new_connection_has_been_told_nothing() {
+        // (PUSHED is global; a server id of its own keeps other tests out.)
+        let (sid, busy) = ("test-dedup-server-1", (None, Some("busy".to_string())));
+        assert_eq!(last_pushed(sid, b"one"), (None, None));
+        record_pushed(sid, b"one", busy.clone());
+        assert_eq!(last_pushed(sid, b"one"), busy);
+        assert_eq!(last_pushed(sid, b"two"), (None, None), "the server forgot it with the old connection");
     }
 
     #[test]
-    fn suppress_marks_server_for_session() {
-        // The give-up guard: once suppressed, a server stays suppressed (so the
-        // 5s poller stops re-pushing and can't drive a reconnect storm).
-        // (SUPPRESSED is global; use a unique server ID to avoid cross-test bleed.)
+    fn gives_up_on_a_server_only_after_two_drops_in_a_row() {
         let sid = "test-suppress-server-1";
+        note_dropped(sid, true);
         assert!(!is_suppressed(sid));
-        suppress(sid);
+        note_dropped(sid, false);
+        note_dropped(sid, true);
+        assert!(!is_suppressed(sid), "it worked in between");
+        note_dropped(sid, true);
         assert!(is_suppressed(sid));
     }
 }

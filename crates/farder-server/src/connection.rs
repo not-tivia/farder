@@ -717,10 +717,14 @@ pub(crate) async fn authenticate(
     // Step 6: Register client in state.clients
     let (event_tx, event_rx) = mpsc::channel::<ServerEvent>(64);
     let our_event_tx = event_tx.clone();
+    let left_over;
     {
         let mut clients = state.clients.write().await;
         clients.insert(pk_bytes, event_tx);
         state.online.write().unwrap().insert(pk_bytes);
+        // What an older connection of theirs said ended with it; the app says it again on this one.
+        let song = state.presences.write().unwrap().remove(&pk_bytes).is_some();
+        left_over = state.availabilities.write().unwrap().remove(&pk_bytes).is_some() || song;
     }
 
     // A temporary member's broadcasts are filtered to their session (`sessions::may_see_broadcast`).
@@ -797,6 +801,10 @@ pub(crate) async fn authenticate(
         },
     )
     .await;
+    if left_over {
+        // Others still see what the old connection said; nobody else will take it back.
+        broadcast_event(state, EventTarget::All, ServerEvent::MemberPresenceUpdated { public_key: public_key.clone(), presence: None, availability: None }).await;
+    }
 
     Ok(AuthOutcome {
         public_key,
@@ -863,6 +871,7 @@ pub(crate) async fn cleanup_session(
             subscribers.remove(&pk_bytes);
         }
         state.presences.write().unwrap().remove(&pk_bytes);
+        state.availabilities.write().unwrap().remove(&pk_bytes);
     }
     // Gone in the middle of a private call (or while it rang): the other one must not wait for ever.
     let mut calls = Vec::new();
@@ -899,6 +908,7 @@ pub(crate) async fn cleanup_session(
         ServerEvent::MemberPresenceUpdated {
             public_key: public_key.clone(),
             presence: None,
+            availability: None,
         },
     )
     .await;

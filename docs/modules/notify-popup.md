@@ -58,6 +58,8 @@ channels never raise pop-ups, and a reply to one is refused anyway.
 
 ## Settings (Settings -> Notifications -> Pop-ups)
 
+While you are **Busy** nothing is raised, whatever is set here (`presence.md`).
+
 - `popupStyle` in `notifications.json`: `"skinned"` (default), `"system"` (the OS
   toast) or `"off"` (nothing is raised and the pop-up window is not kept: it is
   built only for `"skinned"`, at startup and when the setting is saved).

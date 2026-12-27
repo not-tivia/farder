@@ -818,6 +818,33 @@ pub fn set_presence_enabled(enabled: bool) -> Result<(), String> {
     r
 }
 
+/// Online, away or busy, as others see this person now (`presence/availability.rs`).
+#[tauri::command]
+pub fn get_my_status() -> &'static str {
+    crate::presence::availability::shown()
+}
+
+#[tauri::command]
+pub fn set_my_status(app: tauri::AppHandle, status: String) -> Result<(), String> {
+    crate::presence::availability::choose(&status)?;
+    // Farder's own windows at once; the servers follow (`presence::run`).
+    let _ = tauri::Emitter::emit(&app, "my-status", crate::presence::availability::shown());
+    Ok(())
+}
+
+/// Away by itself after ten minutes without mouse or keyboard. Off unless switched on: it tells others when you are not there.
+#[tauri::command]
+pub fn get_auto_away() -> bool {
+    crate::presence::availability::read_auto_away()
+}
+
+#[tauri::command]
+pub fn set_auto_away(enabled: bool) -> Result<(), String> {
+    let r = settings_set("auto_away", serde_json::json!(enabled));
+    crate::presence::PRESENCE_WAKE.notify_one();
+    r
+}
+
 #[tauri::command]
 pub fn get_presence_music() -> bool {
     read_presence_music()
@@ -1322,6 +1349,8 @@ pub async fn connect_server(
             // `get_server_info_v2`, which the server refuses with
             // `UPGRADE_REQUIRED` unless this connection has already negotiated.
             negotiate_protocol(&state, &address).await;
+            // This server does not know yet whether this person is away or busy.
+            crate::presence::PRESENCE_WAKE.notify_one();
 
             // Promotion fencing: what term does the machine we reached hold, against the highest
             // this device has seen? Equal (and > 0): it is the current host, writable, even if it
@@ -4484,8 +4513,9 @@ pub(crate) fn deliver_notification(
     web: Option<crate::notify_popup::WebTarget>,
 ) -> Result<(), String> {
     // "off": no pop-ups of any kind. Nothing is built, spawned or sent.
+    // Busy: the same, for every app Farder shows. Unread marks still count.
     let style = notification_popup_style();
-    if style == "off" {
+    if style == "off" || crate::presence::availability::busy() {
         return Ok(());
     }
     // Default: Farder's own skinned pop-up window (drawn locally, themed, never
@@ -5198,6 +5228,8 @@ pub async fn create_local_server(
             // user just created is the FIRST one they'll open, so its connection
             // must be v2-negotiated before the frontend's `get_server_info_v2`.
             negotiate_protocol(&state, &address).await;
+            // This server does not know yet whether this person is away or busy.
+            crate::presence::PRESENCE_WAKE.notify_one();
 
             Ok(serde_json::json!({
                 "address": address,

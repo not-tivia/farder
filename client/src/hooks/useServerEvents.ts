@@ -4,6 +4,7 @@ import { useApp, type PerServerState } from "../context/ServerContext";
 import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
 import { publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
+import { amBusy, useMyStatus } from "../lib/myStatus";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
@@ -156,6 +157,7 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
           ? { server_id: serverId, channel_id: message.channel_id }
           : null,
       });
+      if (amBusy()) strip.hidePreview(); // counted on the strip, but nothing slides out
       publishStrip();
       console.log("[notify] showing it on the strip");
       return; // the strip replaces the pop-up
@@ -174,9 +176,10 @@ export function announceCall(serverId: string, channelId: number, caller: string
   const mode = normalizePopupContent(notifPrefs?.popupContent), shown = buildNotificationText(mode, { sender: name, channel: null, text: "is calling you" });
   if (stripEnabled) {
     strip.note({ serverId, channelId, mode, sender: name, channel: null, isDm: true, title: shown.title, body: shown.body, reply: null });
+    if (amBusy()) strip.hidePreview();
     publishStrip();
   } else api.showNotification(shown.title, shown.body, null, null).catch((e) => console.warn("[notify] pop-up failed:", e));
-  return true;
+  return !amBusy();
 }
 
 /** True when Farder is minimised, behind another program, or on another desktop. */
@@ -222,6 +225,7 @@ interface MessageDeletedPayload {
 
 export function useServerEvents(): void {
   const { state, dispatch } = useApp();
+  useMyStatus(); // keeps `amBusy` right, whichever windows and lists are open
   const activeRef = useRef(state.activeServerId);
   useEffect(() => { activeRef.current = state.activeServerId; }, [state.activeServerId]);
 
@@ -720,12 +724,11 @@ export function useServerEvents(): void {
     }).then(safePush);
 
     listen("server:member_presence_updated", (e) => {
-      const data = e.payload as { server_id: string; public_key: string; presence: Presence | null };
-      console.log("[presence] member_presence_updated", data.public_key, data.presence);
+      const data = e.payload as { server_id: string; public_key: string; presence: Presence | null; availability?: string | null };
       dispatch({
         type: "UPDATE_MEMBER_PRESENCE",
         serverId: data.server_id,
-        payload: { publicKey: data.public_key, presence: data.presence },
+        payload: { publicKey: data.public_key, presence: data.presence, availability: data.availability },
       });
     }).then(safePush);
 

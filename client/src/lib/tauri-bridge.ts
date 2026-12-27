@@ -1611,6 +1611,11 @@ export function setDataSaverEmbeds(enabled: boolean): Promise<void> {
 
 export const getPresenceEnabled = () => invoke<boolean>("get_presence_enabled");
 export const setPresenceEnabled = (enabled: boolean) => invoke<void>("set_presence_enabled", { enabled });
+/** "online", "away" or "busy": how others see you now. Changes come as `my-status`. */
+export const getMyStatus = () => invoke<string>("get_my_status");
+export const setMyStatus = (status: "online" | "away" | "busy") => invoke<void>("set_my_status", { status });
+export const getAutoAway = () => invoke<boolean>("get_auto_away");
+export const setAutoAway = (enabled: boolean) => invoke<void>("set_auto_away", { enabled });
 export const getPresenceMusic = () => invoke<boolean>("get_presence_music");
 export const setPresenceMusic = (enabled: boolean) => invoke<void>("set_presence_music", { enabled });
 

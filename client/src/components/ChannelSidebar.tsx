@@ -13,6 +13,8 @@ import ChannelSettingsDialog from "./ChannelSettingsDialog";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import UserProfilePopup from "./UserProfilePopup";
 import AccountMenu from "./AccountMenu";
+import StatusDot from "./StatusDot";
+import { useMyStatus } from "../lib/myStatus";
 import SettingsModal from "./settings/SettingsModal";
 import { ConfirmDialog } from "./ConfirmDialog";
 import VoiceControlBar from "./VoiceControlBar";
@@ -29,6 +31,7 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
   const [ownPk, setOwnPk] = useState<string | null>(null);
   const [profilePopup, setProfilePopup] = useState<{ x: number; y: number } | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const status = useMyStatus();
   const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
@@ -47,9 +50,9 @@ function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("
           aria-label="Your account"
           className="user-footer-me"
           onClick={(e) => setMenu({ x: e.clientX, y: e.clientY })}
-          title="Your account: profile and status, switch accounts, log out"
+          title="Your account: online, away or busy, your profile, switch accounts, log out"
         >
-          <MemberAvatar className="dm-avatar-mini" serverId={serverId ?? ""} publicKey={ownPk ?? undefined} profileHash={ownMember?.profile_hash} name={name ?? "?"} />
+          <span className="buddy-face"><MemberAvatar className="dm-avatar-mini" serverId={serverId ?? ""} publicKey={ownPk ?? undefined} profileHash={ownMember?.profile_hash} name={name ?? "?"} /><StatusDot is={status} className="buddy-dot" /></span>
           <span className="user-footer-name">{name ?? "Unknown"}</span>
         </span>
         {/* YOUR settings. It sits next to your own name on purpose — the other

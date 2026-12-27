@@ -150,29 +150,8 @@ pub fn run() {
                 });
             }
 
-            // Presence poller: samples sources every 5 s and pushes any change
-            // to all connected servers.  Sources are platform-gated — on Windows
-            // the GSMTC music source is active; elsewhere the list is empty and
-            // the manager always returns None.
-            {
-                let state: Arc<AppState> = app.state::<Arc<AppState>>().inner().clone();
-                tauri::async_runtime::spawn(async move {
-                    let mgr = presence::PresenceManager::new(presence::default_sources());
-                    loop {
-                        if !presence::polling_wanted() {
-                            // Presence is off (the default). Clear anything we had
-                            // published, once, then SLEEP until a setting changes:
-                            // no 5-second wakeups for a feature nobody turned on.
-                            presence::push_presence_everywhere(&state, None).await;
-                            presence::PRESENCE_WAKE.notified().await;
-                            continue;
-                        }
-                        tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-                        let current = mgr.compute();
-                        presence::push_presence_everywhere(&state, current).await;
-                    }
-                });
-            }
+            // Tells the servers what this person does (if they share that) and whether they are away or busy.
+            tauri::async_runtime::spawn(presence::run(app.handle().clone(), app.state::<Arc<AppState>>().inner().clone()));
             // The saved master volume + loudness ceiling, in force before any call.
             commands::apply_saved_audio_limits();
             // The same for a call in the window of another service.
@@ -532,6 +511,10 @@ pub fn run() {
             commands::set_presence_enabled,
             commands::get_presence_music,
             commands::set_presence_music,
+            commands::get_my_status,
+            commands::set_my_status,
+            commands::get_auto_away,
+            commands::set_auto_away,
             commands::submit_event,
             commands::redact_attachment,
             commands::join_log_server,

@@ -60,6 +60,8 @@ export interface MemberInfo {
   session_id?: number | null;
   /** Connected right now; nothing from a server that does not say. */
   online?: boolean | null;
+  /** "away" or "busy" while they are connected and chose so (`availabilityOf`). */
+  availability?: string | null;
 }
 
 export interface AttachmentInfo {

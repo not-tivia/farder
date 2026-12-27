@@ -78,7 +78,7 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | `TypingStarted` | `server:typing` | `channel_id, public_key` | `TYPING_STARTED` (8s expiry) |
 | `DmCreated` | `server:dm_created` | `channel, participant` | DM list |
 | `MemberProfileUpdated` | `server:member_profile_updated` | `public_key, profile_hash` | `useServerEvents` → `getMembers` refresh (roster re-fetch so new `profile_hash` propagates to all member list consumers) |
-| `MemberPresenceUpdated` | `server:member_presence_updated` | `public_key, presence` | `useServerEvents` → `UPDATE_MEMBER_PRESENCE` (updates `member.presence` in `ServerContext`; `null` clears it) |
+| `MemberPresenceUpdated` | `server:member_presence_updated` | `public_key, presence, availability` | `useServerEvents` → `UPDATE_MEMBER_PRESENCE` (updates `member.presence` in `ServerContext`; `null` clears it) |
 | `MediaJoined` | `server:voice_joined` | `channel_id, public_key, display_name` | `VOICE_JOINED` (roster) |
 | `MediaLeft` | `server:voice_left` | `channel_id, public_key` | `VOICE_LEFT` (roster) |
 | `StreamCallIncoming` | `server:call_incoming` | `{ server_id, channel_id, caller, caller_name }` | a private call rings (`calls.md`) |
@@ -96,6 +96,7 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 **`server:member_presence_updated` payload fields:**
 - `server_id` — the server this event came from (added by `dispatch_event`, common to all `server:*` events).
 - `public_key` — `"vk_<hex64>"` string (the member whose presence changed). Always the authenticated sender's key; the server never accepts a client-supplied key.
+- `availability` — `"away"`, `"busy"` or `null` (online).
 - `presence` — a `Presence` JSON object `{ kind: "Music"|"Game"|"Ticker", details: string, state: string|null }`, or `null` to clear. `null` is sent on: explicit clear (`UpdatePresence{None}`), member disconnect, or settings toggled off. For `kind: "Ticker"` (server-managed bots), the bot's member entry also has `is_bot: true`. Two sub-formats:
   - **`crypto_ticker` bots:** `details` is a formatted price string (e.g. `"$67432.00 ▲2.10%"`); `state` is `"24h"` (the change-window label).
   - **`custom_api` bots:** `details` is the extracted value with optional unit (e.g. `"102,433 players"` or `"42.00"`); `state` is `null`. When the bot's fetch or extraction fails, `details` is `"unavailable"`.

@@ -5,6 +5,7 @@
 // `chat:state`) and they only ASK for things (open a conversation, send a line,
 // mark it read). Nothing here touches the DOM or Tauri, so it can be tested.
 
+import { availabilityOf } from "./myStatus";
 import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, SealedDecryptEntry } from "./types";
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
@@ -52,6 +53,8 @@ export interface BuddyEntry {
   who?: { key: string; profile: string | null };
   /** Connected right now; missing when nobody knows. */
   online?: boolean;
+  /** Connected, but away or busy. */
+  availability?: "away" | "busy";
   /** What they are doing (the song or game they share). */
   doing?: string;
   /** Somebody from a server you never wrote to: there is no conversation yet, a click starts one (`channel_id` is 0). */
@@ -136,8 +139,9 @@ function lastId(view: ServerView, channelId: number): number {
 }
 
 /** Whether they are online, and what they are doing, as far as the server says. */
-function stateOf(m: MemberInfo): { online?: boolean; doing?: string } {
-  return { ...(typeof m.online === "boolean" ? { online: m.online } : {}), ...(m.presence ? { doing: formatPresence(m.presence) } : {}) };
+function stateOf(m: MemberInfo): { online?: boolean; availability?: "away" | "busy"; doing?: string } {
+  const a = m.online ? availabilityOf(m.availability) : "online";
+  return { ...(a !== "online" ? { availability: a } : {}), ...(typeof m.online === "boolean" ? { online: m.online } : {}), ...(m.presence ? { doing: formatPresence(m.presence) } : {}) };
 }
 
 /** Every person (direct message) and text channel across the connected servers. */
@@ -263,7 +267,7 @@ export interface ChatState {
   /** A standing note about the conversation, shown above the message box. */
   notice?: string;
   /** Who it is with, when that is one Farder person. */
-  who?: { key: string; profile: string | null; online?: boolean; doing?: string };
+  who?: { key: string; profile: string | null; online?: boolean; availability?: "away" | "busy"; doing?: string };
   /** The call with them, ringing or going on. */
   call?: CallView;
   lines: ChatLine[];

@@ -569,12 +569,12 @@ async function accounts() {
   });
   await check("the menu on your own name: profile and status, switch accounts, log out", async () => {
     await menu("Switch accounts");
-    for (const i of ["Profile and status", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
+    for (const i of ["Your profile", "Alice (open now)", "+ Add an account", "Log out"]) await A.page.getByRole("menuitem", { name: i }).waitFor();
     const box = await A.page.locator(".account-menu").boundingBox(), h = await A.page.evaluate(() => window.innerHeight);
     if (box.y < 0 || box.y + box.height > h) throw new Error("the menu runs off the window");
     await shot(A.page, "A-account-menu");
     await A.page.keyboard.press("Escape");
-    await menu("Profile and status");
+    await menu("Your profile");
     await A.page.locator(".profile-card").first().waitFor();
     await A.page.keyboard.press("Escape"); await A.page.mouse.click(600, 20);
   });
@@ -1792,6 +1792,29 @@ async function popup() {
     } finally {
       await B.page.evaluate(() => { delete document.hasFocus; });
     }
+  });
+  const dots = (c, kind) => c.page.locator(`.member-item .online-dot${kind}`);
+  const say = async (c, name) => { await c.page.locator(".user-footer-me").click(); await c.page.getByRole("menuitemradio", { name }).click(); };
+  await check("B says Busy: A sees it in the member list, and a message no longer pops up at B", async () => {
+    await say(B, "Busy");
+    await dots(A, ".is-busy").waitFor({ timeout: 15000 });
+    await shot(A.page, "A-sees-busy");
+    await B.page.evaluate(() => { document.hasFocus = () => false; });
+    await sendText(A, "busy ping " + stamp);
+    await seesText(B, "busy ping " + stamp, 30000);
+    await B.page.waitForTimeout(3000);
+    const n = await pop.locator(".notify-popup-card", { hasText: "busy ping " + stamp }).count(); if (n) throw new Error("it popped up");
+  });
+  await check("B says Away, then Online: A sees both, and messages pop up again", async () => {
+    try {
+      await say(B, "Away");
+      await dots(A, ".is-away").waitFor({ timeout: 15000 });
+      await say(B, "Online");
+      await dots(A, ".is-away").waitFor({ state: "detached", timeout: 15000 });
+      if (await dots(A, ".is-busy").count()) throw new Error("still busy");
+      await sendText(A, "online again " + stamp);
+      await pop.locator(".notify-popup-card", { hasText: "online again " + stamp }).first().waitFor({ timeout: 30000 });
+    } finally { await B.page.evaluate(() => { delete document.hasFocus; }); }
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});

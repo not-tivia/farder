@@ -5,8 +5,9 @@ import { editIcons } from "../lib/iconPictures";
 import { useAccounts } from "../lib/accounts";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { ConfirmDialog } from "./ConfirmDialog";
+import StatusItems from "./StatusItems";
 
-/** The menu on your own name: profile and status, switch accounts, log out. */
+/** The menu on your own name: online, away or busy, profile and status, switch accounts, log out. */
 export default function AccountMenu({ position, onProfile, onClose }: {
   position: { x: number; y: number };
   /** null when no server is open, so there is no profile to show. */
@@ -49,7 +50,9 @@ export default function AccountMenu({ position, onProfile, onClose }: {
 
   return createPortal(
     <div ref={ref} className="context-menu account-menu" role="menu" aria-label="Your account" style={style}>
-      {onProfile && <div className="context-menu-item" role="menuitem" onClick={onProfile}>Profile and status</div>}
+      <StatusItems onDone={onClose} />
+      <div className="context-menu-separator" />
+      {onProfile && <div className="context-menu-item" role="menuitem" onClick={onProfile}>Your profile</div>}
       <div className="context-menu-item" role="menuitem" aria-expanded={listing} onClick={() => setListing(!listing)}>Switch accounts</div>
       {listing && all && (
         <>

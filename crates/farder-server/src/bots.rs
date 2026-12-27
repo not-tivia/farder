@@ -429,7 +429,7 @@ async fn broadcast_presence(state: Arc<ServerState>, bot: &BotRecord, presence: 
     crate::connection::broadcast_event(
         &state,
         EventTarget::All,
-        ServerEvent::MemberPresenceUpdated { public_key: bot.public_key.clone(), presence: Some(presence) },
+        ServerEvent::MemberPresenceUpdated { public_key: bot.public_key.clone(), presence: Some(presence), availability: None },
     ).await;
 }
 

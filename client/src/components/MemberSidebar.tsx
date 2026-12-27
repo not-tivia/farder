@@ -13,6 +13,8 @@ import MemberAvatar from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
 import { formatPresence } from "../lib/presence";
 import PresenceLine from "./PresenceLine";
+import StatusDot from "./StatusDot";
+import { availabilityOf } from "../lib/myStatus";
 import Icon from "./Icon";
 
 // Module-level cache for own public key
@@ -56,7 +58,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
         profileHash={member.profile_hash}
         name={memberDisplayName(member.display_name)}
       />
-      {member.online && <span className="online-dot" title="Online" />}
+      {member.online && <StatusDot is={availabilityOf(member.availability)} className="online-dot" />}
       <span className="member-text">
         <span className="member-name" style={{ color: nameColor(member, roles) }}>{memberDisplayName(member.display_name)}</span>
         {member.presence

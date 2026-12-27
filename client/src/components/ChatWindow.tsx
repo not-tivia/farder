@@ -9,6 +9,7 @@ import Icon from "./Icon";
 import MemberAvatar, { hueOf } from "./MemberAvatar";
 import { useMemberProfile } from "../hooks/useMemberProfile";
 import CallBar from "./CallBar";
+import { availabilityName } from "../lib/myStatus";
 import { CALL_DO_EVENT } from "../lib/calls";
 import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } from "../lib/buddy";
 
@@ -22,7 +23,7 @@ import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } f
 /** Under the name: online or not, then what they do or say about themselves. */
 function PersonLine({ serverId, who }: { serverId: string; who: NonNullable<ChatState["who"]> }) {
   const { status } = useMemberProfile(serverId, who.key, who.profile);
-  const words = [who.online === undefined ? null : who.online ? "Online" : "Offline", who.doing ?? status].filter(Boolean).join(" \u00b7 ");
+  const words = [who.online === undefined ? null : who.online ? availabilityName(who.availability ?? "online") : "Offline", who.doing ?? status].filter(Boolean).join(" \u00b7 ");
   return words ? <span className="mini-chat-state">{words}</span> : null;
 }
 

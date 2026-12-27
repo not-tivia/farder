@@ -1858,6 +1858,24 @@ if the key is absent — default is `false`).
 
 ---
 
+### `get_my_status() -> &'static str`, `set_my_status(status) -> Result<(), String>`
+
+**What they do:** read or choose how others see this person: `"online"`, `"away"` or `"busy"` (anything else is refused). Kept in memory
+only. Reading gives what is shown now, so `"away"` also when `auto_away` made it so. A change is emitted as `my-status` to every window
+and then told to every connected server. See `presence.md`.
+
+**invoke names:** `"get_my_status"`, `"set_my_status"` → `getMyStatus()`, `setMyStatus(status)`.
+
+---
+
+### `get_auto_away() -> bool`, `set_auto_away(enabled) -> Result<(), String>`
+
+**What they do:** the setting `auto_away` in `settings.json`: away by itself after ten minutes without mouse or keyboard (Windows). Off by default.
+
+**invoke names:** `"get_auto_away"`, `"set_auto_away"` → `getAutoAway()`, `setAutoAway(enabled)`.
+
+---
+
 ### `get_presence_music() -> bool`
 
 **What it does:** reads `"presence_music"` from `~/.farder/settings.json` and
