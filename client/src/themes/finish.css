@@ -363,3 +363,8 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .call-bar:has(.hold-talk):not(:has(+ .main-layout)) { flex-wrap: wrap; }
 .settings-keybind + .settings-keybind { margin-top: 8px; }
 .call-bar:not(:has(+ .main-layout)) > :is(.hold-talk, .hold-talk-note) { order: 1; flex: 1 0 100%; text-align: center; box-sizing: border-box; }
+
+/* A switch with a line of explanation under its name. */
+.settings-check { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer; }
+.settings-check input { flex: none; margin: 2px 0 0; }
+.settings-option + .mic-meter { margin-top: 12px; }

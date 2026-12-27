@@ -2356,7 +2356,7 @@ async function voice() {
       if (names.length !== 2) throw new Error(`${name} sees ${JSON.stringify(roster).slice(0, 160)}`);
     }
   });
-  await check("both start the audio engine (test microphone: a tone); each one HEARS the other: frames decrypted and decoded", async () => {
+  await check("both start the audio engine (test microphone: a sentence); each one HEARS the other: frames decrypted and decoded", async () => {
     await call(A.page, "voice_join", { serverId: aSid, channelId: chA });
     await call(B.page, "voice_join", { serverId: bSid, channelId: chB });
     await new Promise((r) => setTimeout(r, 6000));
@@ -2367,6 +2367,40 @@ async function voice() {
       if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${name} heard nothing: ${JSON.stringify(st.peers).slice(0, 200)}`);
     }
     return `frames heard: A ${heard.A}, B ${heard.B}`;
+  });
+  await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
+    const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
+    const hears = async () => {
+      const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+      const n = await count(); await new Promise((r) => setTimeout(r, 3000)); return (await count()) - n;
+    };
+    // The test microphone reads its recording when a call starts.
+    const again = async (sound) => {
+      await call(B.page, "voice_leave", {}); fs.writeFileSync(mic, sound);
+      await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await new Promise((r) => setTimeout(r, 4000));
+    };
+    const before = await call(B.page, "get_sound_cleaning");
+    if (!before.noise || !before.echo || !before.auto_volume || before.send_when !== "auto" || before.incoming) throw new Error("defaults: " + JSON.stringify(before));
+    try {
+      const hiss = Buffer.alloc(44 + 48000 * 2 * 4); words.copy(hiss, 0, 0, 44);
+      hiss.write("RIFF", 0); hiss.writeUInt32LE(hiss.length - 8, 4); hiss.write("WAVEfmt ", 8); hiss.writeUInt32LE(16, 16);
+      hiss.writeUInt16LE(1, 20); hiss.writeUInt16LE(1, 22); hiss.writeUInt32LE(48000, 24); hiss.writeUInt32LE(96000, 28); hiss.writeUInt16LE(2, 32); hiss.writeUInt16LE(16, 34);
+      hiss.write("data", 36); hiss.writeUInt32LE(hiss.length - 44, 40);
+      for (let i = 44; i < hiss.length; i += 2) hiss.writeInt16LE(Math.round((Math.random() - 0.5) * 3000), i);
+      await again(hiss);
+      const gated = await hears();
+      await call(B.page, "set_sound_cleaning", { cleaning: { ...before, send_when: "always" } });
+      await new Promise((r) => setTimeout(r, 500));
+      const always = await hears();
+      await call(B.page, "set_sound_cleaning", { cleaning: before });
+      await again(words);
+      const talking = await hears();
+      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`);
+      return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`;
+    } finally {
+      fs.writeFileSync(mic, words);
+      await call(B.page, "set_sound_cleaning", { cleaning: before });
+    }
   });
   // No real key is pressed or read: a file names the ones that are "down" (voice/keys.rs).
   const wait = (ms) => new Promise((r) => setTimeout(r, ms)), press = (keys) => holdKeys("b", keys);

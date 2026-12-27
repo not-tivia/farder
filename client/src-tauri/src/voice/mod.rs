@@ -72,6 +72,24 @@ pub fn sensitivity_to_threshold(sensitivity: u32) -> f32 {
     (0.05 - 0.049 * s).max(0.0005)
 }
 
+/// Lets this thread go before others until the value is dropped (it goes back to a shared pool): a game that uses the whole
+/// processor would otherwise make holes in the sound.
+fn ahead_of_games() -> impl Drop {
+    struct Back;
+    fn set(_first: bool) {
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST, THREAD_PRIORITY_NORMAL};
+            let _ = SetThreadPriority(GetCurrentThread(), if _first { THREAD_PRIORITY_HIGHEST } else { THREAD_PRIORITY_NORMAL });
+        }
+    }
+    impl Drop for Back {
+        fn drop(&mut self) { set(false); }
+    }
+    set(true);
+    Back
+}
+
 /// Convert raw QUIC path stats into (rtt_ms, loss_pct). Cumulative estimate;
 /// loss = lost / max(1, sent) * 100. Display-only. Pure so it is unit-testable
 /// without a live connection.
@@ -305,7 +323,7 @@ pub struct PipelineParams {
     pub gate: crate::voice::gate::GateMode,
     pub speak_threshold: Arc<std::sync::atomic::AtomicU32>,
     pub local_speaking_tx: tokio::sync::watch::Sender<bool>,
-    pub input_level_tx: tokio::sync::watch::Sender<f32>,
+    pub input_level_tx: tokio::sync::watch::Sender<(f32, bool)>,
     pub datagram_sink: Box<dyn Fn(Bytes) + Send + Sync + 'static>,
     /// Saved input device name (None = system default). Passed to `start_capture`.
     pub input_device: Option<String>,
@@ -360,25 +378,22 @@ impl VoicePipelineFactory for AudioPipelineFactory {
         };
         // Use the saved device name if one was set; fall back to None (system default).
         let pcm_rx = backend.start_capture(params.input_device.as_deref(), format)?;
-        let playback_tx = backend.start_playback(params.output_device.as_deref(), format)?;
-
-        let aec_ref = Arc::new(std::sync::Mutex::new(vec![0.0f32; OPUS_FRAME_SAMPLES_MONO]));
+        let played = Arc::new(crate::audio::Played::default());
+        let playback_tx = backend.start_playback(params.output_device.as_deref(), format, played.clone())?;
 
         // Mixer.
-        let mixer_aec = aec_ref.clone();
         let mixer_rings = params.peer_rings.clone();
         let mixer_screen_rings = params.screen_audio_rings.clone();
         tokio::task::spawn_blocking(move || {
+            let _first = crate::voice::ahead_of_games();
             crate::voice::mixer::run(crate::voice::mixer::MixerTaskConfig {
                 peer_rings: mixer_rings,
                 screen_audio_rings: mixer_screen_rings,
                 playback_tx,
-                aec_ref: mixer_aec,
             });
         });
 
         // Send.
-        let send_aec = aec_ref;
         let session_id = params.session_id;
         let stream_key = params.stream_key;
         let speaker_pk = params.speaker_pk;
@@ -389,15 +404,16 @@ impl VoicePipelineFactory for AudioPipelineFactory {
         let input_level_tx = params.input_level_tx;
         let datagram_sink = params.datagram_sink;
         tokio::task::spawn_blocking(move || {
+            let _first = crate::voice::ahead_of_games();
             crate::voice::send::run(
                 crate::voice::send::SendTaskConfig {
                     pcm_rx,
-                    apm: crate::voice::apm::AudioProcessor::new(),
+                    cleaning: Box::new(crate::voice::apm::current),
                     gate,
                     session_id,
                     stream_key,
                     speaker_pk,
-                    aec_ref: send_aec,
+                    played,
                     speak_threshold,
                     input_level_tx,
                     datagram_sink,
@@ -687,7 +703,7 @@ impl VoiceController {
         self.ptt.store(config.mode == VoiceMode::PushToTalk, Ordering::Release);
         self.transmit.store(false, Ordering::Release);
         let (speak_tx, mut speak_rx) = tokio::sync::watch::channel(false);
-        let (level_tx, mut level_rx) = tokio::sync::watch::channel(0.0f32);
+        let (level_tx, mut level_rx) = tokio::sync::watch::channel((0.0f32, false));
         let server_for_sink = server.clone();
         let pipeline = self.pipeline_factory.spawn(PipelineParams {
             session_id,
@@ -723,14 +739,14 @@ impl VoiceController {
         });
 
         // 5a. Input-level forwarder (drives the mic-sensitivity meter in
-        // settings). Emits the raw RMS ~10x/sec while the call is active.
+        // settings). Emits the RMS ~10x/sec while the call is active.
         let emitter_for_level = self.emitter.clone();
         tokio::spawn(async move {
             while level_rx.changed().await.is_ok() {
-                let level = *level_rx.borrow();
+                let (level, sent) = *level_rx.borrow();
                 emitter_for_level.emit(
                     "voice://input-level",
-                    serde_json::json!({ "level": level }),
+                    serde_json::json!({ "level": level, "sent": sent }),
                 );
             }
         });
@@ -1151,6 +1167,7 @@ impl VoiceController {
                 deafened: deafened_flag,
                 datagram_rx: rx,
                 pcm_ring: ring,
+                clean: || crate::voice::apm::current().incoming,
             })
             .await;
         });
@@ -1280,6 +1297,7 @@ impl VoiceController {
                 deafened: deafened_flag,
                 datagram_rx: rx,
                 pcm_ring: ring,
+                clean: || false,
             })
             .await;
         });

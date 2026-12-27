@@ -1032,6 +1032,43 @@ pub async fn set_voice_sensitivity(
     Ok(())
 }
 
+/// How the microphone and the others' sound are cleaned (`voice/apm.rs`). What is missing or damaged in the file is the default.
+pub(crate) fn read_sound_cleaning() -> crate::voice::apm::Cleaning {
+    settings_get("sound_cleaning").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+#[tauri::command]
+pub fn get_sound_cleaning() -> crate::voice::apm::Cleaning {
+    read_sound_cleaning()
+}
+
+/// Applies at once, also in a call.
+#[tauri::command]
+pub fn set_sound_cleaning(cleaning: crate::voice::apm::Cleaning) -> Result<(), String> {
+    settings_set("sound_cleaning", serde_json::to_value(cleaning).map_err(|e| e.to_string())?)?;
+    crate::voice::apm::set(cleaning);
+    Ok(())
+}
+
+/// Turns a finished recording into what the others in a call would hear.
+fn clean_wav(path: &str) -> Result<(), String> {
+    let mut wav = hound::WavReader::open(path).map_err(|e| format!("open wav: {e}"))?;
+    let (channels, rate) = (wav.spec().channels.max(1) as usize, wav.spec().sample_rate);
+    let all: Vec<f32> = wav.samples::<i16>().filter_map(|s| s.ok()).map(|s| s as f32 / 32768.0).collect();
+    drop(wav);
+    let mono: Vec<f32> = all.chunks_exact(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect();
+    let engine = crate::opus_codec::OPUS_SAMPLE_RATE;
+    let mut pcm = Vec::new();
+    if rate == engine { pcm = mono } else { crate::audio_cpal::LinearResampler::new(rate, engine).process(&mono, &mut pcm) }
+    let by_key = read_voice_mode() == "PushToTalk";
+    let threshold = crate::voice::sensitivity_to_threshold(read_voice_sensitivity());
+    crate::voice::apm::clean_recording(&mut pcm, read_sound_cleaning(), by_key, threshold);
+    let spec = hound::WavSpec { channels: 1, sample_rate: engine, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut out = hound::WavWriter::create(path, spec).map_err(|e| format!("create wav: {e}"))?;
+    for s in pcm { out.write_sample((s.clamp(-1.0, 1.0) * 32767.0) as i16).map_err(|e| e.to_string())?; }
+    out.finalize().map_err(|e| e.to_string())
+}
+
 // ---------------------------------------------------------------------------
 // Audio device settings
 // ---------------------------------------------------------------------------
@@ -4243,8 +4280,9 @@ pub async fn start_recording() -> Result<u64, String> {
 /// `session`: pass the id returned by `start_recording` to stop ONLY that
 /// recording (a mismatched id errors without touching the live one). `None`
 /// stops whatever is recording (used to recover a wedged/orphaned recording).
+/// `as_heard`: clean it up first the way a call does (the microphone test).
 #[tauri::command]
-pub async fn stop_recording(session: Option<u64>) -> Result<String, String> {
+pub async fn stop_recording(session: Option<u64>, as_heard: Option<bool>) -> Result<String, String> {
     use std::sync::atomic::Ordering;
     // Atomically validate the session AND claim the path under one lock. The
     // earlier version checked the session, slept 500ms, THEN took the path —
@@ -4273,6 +4311,10 @@ pub async fn stop_recording(session: Option<u64>) -> Result<String, String> {
     tokio::time::sleep(std::time::Duration::from_millis(500)).await;
     if !std::path::Path::new(&path).exists() {
         return Err("recording failed — no audio file was written".to_string());
+    }
+    if as_heard == Some(true) {
+        let p = path.clone();
+        tauri::async_runtime::spawn_blocking(move || clean_wav(&p)).await.map_err(|e| e.to_string())??;
     }
     Ok(path)
 }
@@ -4884,7 +4926,8 @@ pub async fn voice_join(
 ) -> Result<(), String> {
     let server_conn = state.get_server(&server_id)?;
     crate::voice::keys::set(read_voice_keys());
-    // Apply the saved mic sensitivity before the send task spawns.
+    // Apply the saved mic sensitivity and clean-up before the send task spawns.
+    crate::voice::apm::set(read_sound_cleaning());
     voice.set_speak_threshold(crate::voice::sensitivity_to_threshold(read_voice_sensitivity()));
     let session = crate::voice_bridge::QuinnServerSession::new(
         Arc::clone(&state),
@@ -8340,6 +8383,37 @@ mod voice_settings_tests {
             settings_set("ptt_key", serde_json::json!("KeyV")).unwrap();
             settings_set("mute_key", serde_json::json!("nonsense")).unwrap();
             assert_eq!(read_voice_keys(), crate::voice::keys::Keys { talk: Some("KeyV".into()), mute: None, deafen: None });
+        });
+    }
+
+    #[test]
+    fn sound_cleaning_is_on_by_default_round_trips_and_survives_an_unknown_file() {
+        use crate::voice::apm::{Cleaning, SendWhen};
+        with_temp_config(|| {
+            assert_eq!(read_sound_cleaning(), Cleaning::DEFAULT);
+            let mine = Cleaning { noise: false, send_when: SendWhen::Level, incoming: true, ..Cleaning::DEFAULT };
+            settings_set("sound_cleaning", serde_json::to_value(mine).unwrap()).unwrap();
+            assert_eq!(read_sound_cleaning(), mine);
+            settings_set("sound_cleaning", serde_json::json!({ "echo": false })).unwrap();
+            assert_eq!(read_sound_cleaning(), Cleaning { echo: false, ..Cleaning::DEFAULT });
+            settings_set("sound_cleaning", serde_json::json!("nonsense")).unwrap();
+            assert_eq!(read_sound_cleaning(), Cleaning::DEFAULT);
+        });
+    }
+
+    #[test]
+    fn a_stereo_44100_recording_comes_back_as_one_48000_channel_of_the_same_length() {
+        with_temp_config(|| {
+            let p = std::env::temp_dir().join(format!("farder-clean-{}.wav", std::process::id()));
+            let spec = hound::WavSpec { channels: 2, sample_rate: 44_100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut w = hound::WavWriter::create(&p, spec).unwrap();
+            for _ in 0..44_100 * 2 { w.write_sample(0i16).unwrap(); }
+            w.finalize().unwrap();
+            clean_wav(p.to_str().unwrap()).unwrap();
+            let r = hound::WavReader::open(&p).unwrap();
+            assert_eq!((r.spec().channels, r.spec().sample_rate), (1, 48_000));
+            assert!((47_000..=48_000).contains(&r.duration()), "{}", r.duration());
+            let _ = std::fs::remove_file(p);
         });
     }
 

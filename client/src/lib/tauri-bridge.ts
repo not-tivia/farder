@@ -905,8 +905,8 @@ export async function startRecording(): Promise<number> {
  * recording is stopped (a stale id is rejected without touching a newer
  * recording). Without one, stops whatever is recording (wedge recovery).
  */
-export async function stopRecording(session?: number): Promise<string> {
-  return invoke<string>("stop_recording", { session: session ?? null });
+export async function stopRecording(session?: number, asHeard = false): Promise<string> {
+  return invoke<string>("stop_recording", { session: session ?? null, asHeard });
 }
 
 export async function playAudioFile(path: string): Promise<void> {
@@ -1300,6 +1300,23 @@ export async function setVoiceSensitivity(value: number): Promise<void> {
   return invoke<void>("set_voice_sensitivity", { value });
 }
 
+/** How sound is cleaned (voice/apm.rs). `send_when` counts in Open Mic only. */
+export interface SoundCleaning {
+  noise: boolean;
+  echo: boolean;
+  auto_volume: boolean;
+  send_when: "auto" | "level" | "always";
+  incoming: boolean;
+}
+
+export async function getSoundCleaning(): Promise<SoundCleaning> {
+  return invoke<SoundCleaning>("get_sound_cleaning");
+}
+
+export async function setSoundCleaning(cleaning: SoundCleaning): Promise<void> {
+  return invoke<void>("set_sound_cleaning", { cleaning });
+}
+
 // ── Audio device selection ─────────────────────────────────────────────────
 
 export interface AudioDeviceInfo {
@@ -1331,9 +1348,10 @@ export async function setOutputDevice(name: string | null): Promise<void> {
   return invoke<void>("set_output_device", { name });
 }
 
-// Raw mic input level (RMS), emitted ~10x/sec while a voice call is active.
+// Mic level (RMS, after noise removal) and whether it is being sent, ~10x/sec while a voice call is active.
 export interface VoiceInputLevelPayload {
   level: number;
+  sent: boolean;
 }
 
 // ---------------------------------------------------------------------------

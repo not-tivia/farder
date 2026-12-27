@@ -74,6 +74,8 @@ pub struct RecvTaskConfig {
     pub deafened: Arc<AtomicBool>,
     pub datagram_rx: mpsc::UnboundedReceiver<Bytes>,
     pub pcm_ring: Arc<PeerPcmRing>,
+    /// Clean up this sound? Asked for every frame. Always no for shared screen sound: noise removal keeps only voices.
+    pub clean: fn() -> bool,
 }
 
 /// Run the recv task. Returns when the datagram channel is closed.
@@ -88,6 +90,10 @@ pub async fn run(cfg: RecvTaskConfig) {
     let mut jitter = JitterBuffer::new();
     let mut reassembler = Reassembler::new();
     let mut datagram_rx = cfg.datagram_rx;
+    let mut cleaner: Option<crate::voice::apm::Incoming> = None;
+    let mut tidy = |pcm: &mut Vec<f32>| {
+        if (cfg.clean)() { cleaner.get_or_insert_with(Default::default).process(pcm) } else { cleaner = None }
+    };
 
     while let Some(bytes) = datagram_rx.recv().await {
         if cfg.deafened.load(Ordering::Acquire) {
@@ -113,14 +119,16 @@ pub async fn run(cfg: RecvTaskConfig) {
         jitter.insert(seq, opus_pkt);
         match jitter.pop() {
             Some(pkt) => match decoder.decode(&pkt) {
-                Ok(pcm) => {
+                Ok(mut pcm) => {
+                    tidy(&mut pcm);
                     cfg.pcm_ring.push_frame(&pcm);
                     *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;
                 }
                 Err(e) => eprintln!("[voice::recv] decode: {e}"),
             },
             None => {
-                if let Ok(pcm) = decoder.decode_plc() {
+                if let Ok(mut pcm) = decoder.decode_plc() {
+                    tidy(&mut pcm);
                     cfg.pcm_ring.push_frame(&pcm);
                 }
             }
@@ -175,6 +183,7 @@ mod tests {
             deafened: Arc::new(AtomicBool::new(false)),
             datagram_rx: rx,
             pcm_ring: ring.clone(),
+            clean: || false,
         })
         .await;
 
@@ -199,6 +208,7 @@ mod tests {
             deafened: Arc::new(AtomicBool::new(true)),
             datagram_rx: rx,
             pcm_ring: ring.clone(),
+            clean: || false,
         })
         .await;
 
@@ -218,6 +228,7 @@ mod tests {
             deafened: Arc::new(AtomicBool::new(false)),
             datagram_rx: rx,
             pcm_ring: ring.clone(),
+            clean: || false,
         })
         .await; // must not panic
 

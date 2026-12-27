@@ -1,6 +1,6 @@
 // client/src-tauri/src/voice/send.rs
 //
-// Send-path pipeline: capture -> APM -> gate -> encode -> seal -> datagram.
+// Send-path pipeline: capture -> clean up -> gate -> encode -> seal -> datagram.
 // Runs as a sync function inside spawn_blocking. PcmChunks arrive on a
 // std::mpsc channel from AudioBackend::start_capture.
 //
@@ -9,30 +9,34 @@
 // See docs/superpowers/specs/2026-05-26-voice-client-pipeline-design.md.
 
 use crate::opus_codec::{OpusEncoder, OPUS_DEFAULT_BITRATE_BPS, OPUS_FRAME_SAMPLES_MONO, OPUS_SAMPLE_RATE};
-use crate::voice::apm::AudioProcessor;
+use crate::audio::Played;
+use crate::voice::apm::{ramp, Cleaner, Cleaning, Detector, SendWhen};
 use crate::voice::gate::GateMode;
 use crate::voice::SessionId;
 use bytes::Bytes;
 use farder_crypto::media::seal_audio_packet_to_wire;
 use farder_protocol::media_datagram::{fragment, DEFAULT_MAX_DGRAM_PAYLOAD};
 use farder_protocol::server::TrackKind;
-use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, Arc};
 use tokio::sync::watch;
 
 pub struct SendTaskConfig {
     pub pcm_rx: mpsc::Receiver<crate::audio::PcmChunk>,
-    pub apm: AudioProcessor,
+    /// Read for every frame, so the settings apply mid-call.
+    pub cleaning: Box<dyn Fn() -> Cleaning + Send>,
     pub gate: GateMode,
     pub session_id: SessionId,
     pub stream_key: [u8; 32],
     pub speaker_pk: [u8; 32],
-    /// Most-recent mixed playback PCM, fed back as APM render reference.
-    pub aec_ref: Arc<Mutex<Vec<f32>>>,
+    /// What the speakers played, for echo removal.
+    pub played: Arc<Played>,
     /// Live speaking RMS threshold (`f32::to_bits`), driven by the mic
     /// sensitivity slider. Read each frame so changes apply mid-call.
     pub speak_threshold: Arc<AtomicU32>,
-    /// Raw mic input level (RMS), pushed ~10x/sec to drive the settings meter.
-    pub input_level_tx: watch::Sender<f32>,
+    /// Mic level (RMS, after noise removal: what the threshold is compared with) and whether it is being sent, ~10x/sec,
+    /// for the settings meter.
+    pub input_level_tx: watch::Sender<(f32, bool)>,
     /// Datagram sink. Implementations: a closure that calls
     /// `quinn::Connection::send_datagram` or a test-friendly sink for unit tests.
     pub datagram_sink: Box<dyn Fn(Bytes) + Send + Sync + 'static>,
@@ -44,7 +48,10 @@ pub fn run(
     muted: Arc<AtomicBool>,
     local_speaking_tx: watch::Sender<bool>,
 ) {
-    let mut apm = cfg.apm;
+    let (mut cleaner, mut detector) = (Cleaner::new(), Detector::default());
+    // The last frames the noise gate held back: sent first when it opens, so that a word keeps its first letter.
+    let mut held: VecDeque<Vec<f32>> = VecDeque::with_capacity(LEAD_IN);
+    let mut sending = false;
     let mut encoder = match OpusEncoder::new(OPUS_SAMPLE_RATE, 1, OPUS_DEFAULT_BITRATE_BPS) {
         Ok(e) => e,
         Err(e) => {
@@ -55,112 +62,73 @@ pub fn run(
     let mut seq: u64 = 0;
     let mut frame_id: u32 = 0;
     let mut speaking = false;
-    let mut consec_below: u32 = 0;
     let mut frame_count: u64 = 0;
-    const SPEAK_HANGOVER_FRAMES: u32 = 15; // ~300 ms at 20 ms/frame
 
     while let Ok(chunk) = cfg.pcm_rx.recv() {
         let mut frame = chunk.samples;
         if frame.len() != OPUS_FRAME_SAMPLES_MONO {
             // The backend is supposed to deliver exact 20 ms frames; if it
             // didn't, skip rather than mis-encode.
-            seq = seq.saturating_add(1);
             continue;
         }
 
-        // AEC: feed last playback frame as render reference.
-        {
-            let guard = cfg.aec_ref.lock().expect("aec_ref poisoned");
-            if guard.len() == OPUS_FRAME_SAMPLES_MONO {
-                let mut render = guard.clone();
-                drop(guard);
-                apm.process_render(&mut render);
-            }
-        }
-        apm.process_capture(&mut frame);
+        let now = (cfg.cleaning)();
+        let heard = cleaner.process(&mut frame, &cfg.played.take(), now);
 
-        // Local speaking detection. The threshold is live-adjustable via the
-        // mic-sensitivity slider. Muted (or deafened, which implies mute) never
-        // counts as speaking, and turns the indicator off immediately.
-        let rms = rms(&frame);
-        // Nor does anything said without the push-to-talk key: nobody hears it.
-        let open = cfg.gate.pass(&frame);
-        let is_muted = muted.load(Ordering::Acquire) || !open;
+        // Muted, deafened (which mutes) or without the push-to-talk key: nobody hears it, so it neither lights the ring
+        // nor is kept for later.
+        let open = cfg.gate.pass() && !muted.load(Ordering::Acquire);
         let threshold = f32::from_bits(cfg.speak_threshold.load(Ordering::Acquire));
-        // Push the raw input level ~10x/sec to drive the settings mic meter.
+        let talking = detector.step(heard, now.send_when, threshold) && open;
+        if talking != speaking {
+            speaking = talking;
+            let _ = local_speaking_tx.send(speaking);
+        }
+        let gated = !cfg.gate.by_key() && now.send_when != SendWhen::Always;
+        let send = open && (talking || !gated);
         frame_count = frame_count.wrapping_add(1);
         if frame_count % 5 == 0 {
-            let _ = cfg.input_level_tx.send(rms);
+            let _ = cfg.input_level_tx.send((heard.level, send));
         }
-        if rms > threshold && !is_muted {
-            if !speaking {
-                speaking = true;
-                let _ = local_speaking_tx.send(true);
+        if !send {
+            sending = false;
+            if !open {
+                held.clear();
+            } else {
+                if held.len() == LEAD_IN { held.pop_front(); }
+                held.push_back(frame);
             }
-            consec_below = 0;
-        } else {
-            consec_below = consec_below.saturating_add(1);
-            if speaking && (is_muted || consec_below >= SPEAK_HANGOVER_FRAMES) {
-                speaking = false;
-                let _ = local_speaking_tx.send(false);
-            }
-        }
-
-        // Gate.
-        if !open {
-            seq = seq.saturating_add(1);
             continue;
         }
-        // Mute (post-gate, post-APM -- wasted CPU acknowledged in spec).
-        if muted.load(Ordering::Acquire) {
+        held.push_back(frame);
+        if gated && !sending {
+            if let Some(first) = held.front_mut() { ramp(first, 0.0, 1.0); }
+        }
+        if gated && detector.closing() {
+            if let Some(last) = held.back_mut() { ramp(last, 1.0, 0.0); }
+        }
+        sending = true;
+
+        for frame in held.drain(..) {
+            // `seq` counts what is sent, not time: a jump in it makes the listener's app play 40 ms of filler first.
+            let sealed = encoder.encode(&frame).map_err(|e| format!("encode: {e}")).and_then(|pkt| {
+                seal_audio_packet_to_wire(&cfg.stream_key, seq, &cfg.session_id, &cfg.speaker_pk, &pkt).map_err(|e| format!("seal: {e}"))
+            });
             seq = seq.saturating_add(1);
-            continue;
-        }
-
-        // Encode.
-        let pkt = match encoder.encode(&frame) {
-            Ok(p) => p,
-            Err(e) => {
-                eprintln!("[voice::send] encode: {e}");
-                seq = seq.saturating_add(1);
-                continue;
+            let bytes = match sealed {
+                Ok(b) => b,
+                Err(e) => { eprintln!("[voice::send] {e}"); continue; }
+            };
+            for dgram in fragment(TrackKind::Audio, &cfg.session_id, frame_id, &bytes, DEFAULT_MAX_DGRAM_PAYLOAD) {
+                (cfg.datagram_sink)(Bytes::from(dgram));
             }
-        };
-
-        // Seal + wire.
-        let frame_bytes = match seal_audio_packet_to_wire(
-            &cfg.stream_key,
-            seq,
-            &cfg.session_id,
-            &cfg.speaker_pk,
-            &pkt,
-        ) {
-            Ok(b) => b,
-            Err(e) => {
-                eprintln!("[voice::send] seal: {e}");
-                seq = seq.saturating_add(1);
-                continue;
-            }
-        };
-
-        for dgram in fragment(
-            TrackKind::Audio,
-            &cfg.session_id,
-            frame_id,
-            &frame_bytes,
-            DEFAULT_MAX_DGRAM_PAYLOAD,
-        ) {
-            (cfg.datagram_sink)(Bytes::from(dgram));
+            frame_id = frame_id.wrapping_add(1);
         }
-        seq = seq.saturating_add(1);
-        frame_id = frame_id.wrapping_add(1);
     }
 }
 
-fn rms(pcm: &[f32]) -> f32 {
-    let sum: f32 = pcm.iter().map(|x| x * x).sum();
-    (sum / pcm.len() as f32).sqrt()
-}
+/// 40 ms.
+const LEAD_IN: usize = 2;
 
 #[cfg(test)]
 mod tests {
@@ -179,16 +147,16 @@ mod tests {
         let (tx, rx) = mpsc::channel::<PcmChunk>();
         let sink: Arc<StdMutex<Vec<Bytes>>> = Arc::new(StdMutex::new(Vec::new()));
         let sink_clone = sink.clone();
-        let (level_tx, _level_rx) = watch::channel(0.0f32);
+        let (level_tx, _level_rx) = watch::channel((0.0f32, false));
         std::mem::forget(_level_rx); // keep the sender live for the test
         let cfg = SendTaskConfig {
             pcm_rx: rx,
-            apm: AudioProcessor::new(),
+            cleaning: Box::new(|| Cleaning::OFF),
             gate: GateMode::Open,
             session_id: [7u8; 16],
             stream_key: [0xAA; 32],
             speaker_pk: [0xBB; 32],
-            aec_ref: Arc::new(Mutex::new(vec![0.0; OPUS_FRAME_SAMPLES_MONO])),
+            played: Default::default(),
             speak_threshold: Arc::new(AtomicU32::new(0.008f32.to_bits())),
             input_level_tx: level_tx,
             datagram_sink: Box::new(move |b: Bytes| {
@@ -265,5 +233,52 @@ mod tests {
         assert_eq!(header.track_kind, TrackKind::Audio);
         assert_eq!(header.session_id, session);
         assert_eq!(header.frag_count, 1);
+    }
+
+    /// Silence, then speech, then silence again, with the settings a new user has.
+    #[test]
+    fn the_gate_sends_the_words_with_a_lead_in_and_nothing_of_the_silence() {
+        let (mut cfg, tx, sink) = build_cfg();
+        cfg.cleaning = Box::new(|| Cleaning::DEFAULT);
+        let words = crate::voice::apm::tests::speech(1.8, 120.0);
+        let mut pcm = vec![0.0f32; 48_000];
+        pcm.extend(&words);
+        pcm.extend(vec![0.0f32; 48_000]);
+        for c in pcm.chunks_exact(OPUS_FRAME_SAMPLES_MONO) { tx.send(PcmChunk { samples: c.to_vec(), timestamp_ms: 0 }).unwrap(); }
+        drop(tx);
+        run(cfg, Arc::new(AtomicBool::new(false)), watch::channel(false).0);
+        let sent = sink.lock().unwrap().len();
+        // 90 frames of words, 2 before, 15 after.
+        assert!((85..=112).contains(&sent), "{sent} frames sent");
+    }
+
+    #[test]
+    fn what_was_said_while_muted_is_not_sent_on_unmuting() {
+        let (mut cfg, tx, sink) = build_cfg();
+        cfg.cleaning = Box::new(|| Cleaning { send_when: SendWhen::Level, ..Cleaning::OFF });
+        let muted = Arc::new(AtomicBool::new(true));
+        let (level_tx, mut level) = watch::channel((0.0, false));
+        cfg.input_level_tx = level_tx;
+        let task = std::thread::spawn({ let m = muted.clone(); move || run(cfg, m, watch::channel(false).0) });
+        for _ in 0..5 { tx.send(make_sine_chunk(440.0, OPUS_FRAME_SAMPLES_MONO)).unwrap(); }
+        while !level.has_changed().unwrap() { std::thread::sleep(std::time::Duration::from_millis(1)); }
+        assert!(!level.borrow_and_update().1);
+        muted.store(false, Ordering::Release);
+        tx.send(make_sine_chunk(440.0, OPUS_FRAME_SAMPLES_MONO)).unwrap();
+        drop(tx);
+        task.join().unwrap();
+        assert_eq!(sink.lock().unwrap().len(), 1);
+    }
+
+    /// With push-to-talk the key decides: a whisper goes through too.
+    #[test]
+    fn the_noise_gate_stays_out_of_the_way_of_push_to_talk() {
+        let (mut cfg, tx, sink) = build_cfg();
+        cfg.cleaning = Box::new(|| Cleaning::DEFAULT);
+        cfg.gate = GateMode::Live { push_to_talk: Arc::new(AtomicBool::new(true)), talking: Arc::new(AtomicBool::new(true)) };
+        for _ in 0..5 { tx.send(PcmChunk { samples: vec![0.0; OPUS_FRAME_SAMPLES_MONO], timestamp_ms: 0 }).unwrap(); }
+        drop(tx);
+        run(cfg, Arc::new(AtomicBool::new(false)), watch::channel(false).0);
+        assert_eq!(sink.lock().unwrap().len(), 5);
     }
 }
