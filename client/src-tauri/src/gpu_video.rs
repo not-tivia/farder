@@ -43,6 +43,38 @@ unsafe impl Sync for Slot {}
 
 impl GpuFrame {
     pub fn refuse(&self) { self.refused.store(true, Relaxed); }
+    /// Into normal memory, for the processor. Slow, and only needed when the card has just given up.
+    pub fn read(&self, timestamp_ms: u64) -> R<crate::display::VideoFrame> {
+        let (w, h) = (self.width as usize, self.height as usize);
+        let mut pixels = vec![255u8; w * h * 4];
+        unsafe {
+            let context = self.device.GetImmediateContext().say("context")?;
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            self.texture.0.GetDesc(&mut d);
+            (d.Usage, d.BindFlags, d.CPUAccessFlags) = (D3D11_USAGE_STAGING, 0, D3D11_CPU_ACCESS_READ.0 as u32);
+            let mut t = None;
+            self.device.CreateTexture2D(&d, None, Some(&mut t)).say("copy")?;
+            let t = t.ok_or("copy")?;
+            context.CopyResource(&t, &self.texture.0);
+            let mut m = D3D11_MAPPED_SUBRESOURCE::default();
+            context.Map(&t, 0, D3D11_MAP_READ, 0, Some(&mut m)).say("copy")?;
+            let pitch = m.RowPitch as usize;
+            let nv12 = std::slice::from_raw_parts(m.pData as *const u8, pitch * h * 3 / 2);
+            for y in 0..h {
+                for x in 0..w {
+                    let c = pitch * h + y / 2 * pitch + x / 2 * 2;
+                    let (l, u, v) = ((nv12[y * pitch + x] as f32 - 16.0) * 1.1644, nv12[c] as f32 - 128.0, nv12[c + 1] as f32 - 128.0);
+                    let i = (y * w + x) * 4;
+                    pixels[i] = (l + 1.7927 * v) as u8; // `as` stops at 0 and 255
+                    pixels[i + 1] = (l - 0.2132 * u - 0.5329 * v) as u8;
+                    pixels[i + 2] = (l + 2.1124 * u) as u8;
+                }
+            }
+            context.Unmap(&t, 0);
+        }
+        Ok(crate::display::VideoFrame { width: self.width, height: self.height, stride: w * 4, pixels, timestamp_ms, gpu: None })
+    }
+
     pub fn again(&self) -> GpuFrame {
         GpuFrame { texture: self.texture.clone(), device: self.device.clone(), refused: self.refused.clone(), ..*self }
     }

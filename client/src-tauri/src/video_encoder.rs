@@ -134,17 +134,23 @@ impl VideoEncoder {
     pub fn encode(&mut self, frame: &VideoFrame, key: bool) -> Result<Vec<EncodedFrame>, String> {
         #[cfg(windows)]
         if let Some(g) = &frame.gpu {
-            if self.failed.is_some() { return Ok(vec![]); } // the last ones before it stopped
+            // After it stopped, the last ones that were on their way, and a still screen that delivers no other.
+            if self.failed.is_some() { return self.on_processor(&g.read(frame.timestamp_ms)?, key); }
             return match self.on_card(g, frame.timestamp_ms, key) {
                 Ok(all) => Ok(all),
                 Err(e) => {
                     g.refuse();
                     self.gpu = None;
-                    self.failed = Some(e.clone());
-                    Err(e)
+                    eprintln!("[screenshare] the graphics card stopped, the processor goes on: {e}");
+                    self.failed = Some(e);
+                    self.on_processor(&g.read(frame.timestamp_ms)?, true)
                 }
             };
         }
+        self.on_processor(frame, key)
+    }
+
+    fn on_processor(&mut self, frame: &VideoFrame, key: bool) -> Result<Vec<EncodedFrame>, String> {
         // The capture may have found out that the card cannot do it, before any picture came.
         let fresh = self.cpu.is_none();
         if fresh {

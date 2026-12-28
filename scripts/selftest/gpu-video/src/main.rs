@@ -147,12 +147,18 @@ fn main() {
         let refused = Arc::new(AtomicBool::new(false));
         let mut e = VideoEncoder::new(30, 2_000_000);
         let g = Shrinker::new(&card.device, &card.context, (5120, 1440), (5120, 1440), 30)?.shrink(&card.picture, &refused)?.ok_or("no slot")?;
-        let r = e.encode(&VideoFrame { width: 5120, height: 1440, stride: 0, pixels: vec![], timestamp_ms: 0, gpu: Some(g) }, true);
-        let Err(why) = r else { return Err("this card does it".to_string()) };
-        if !refused.load(std::sync::atomic::Ordering::Relaxed) { return Err("the capture was not told".into()); }
+        let whole = g.read(0)?;
+        for (i, c) in BARS.iter().enumerate() {
+            let at = (400 * 5120 + 320 + i * 640) * 4;
+            if whole.pixels[at..at + 3].iter().zip(c).any(|(a, b)| a.abs_diff(*b) > 4) { return Err(format!("read back as {:?} instead of {c:?}", &whole.pixels[at..at + 3])); }
+        }
+        // The picture it could not do is not lost: nothing may move for a while.
+        let first = e.encode(&VideoFrame { width: 5120, height: 1440, stride: 0, pixels: vec![], timestamp_ms: 0, gpu: Some(g) }, true)?;
+        if !refused.load(std::sync::atomic::Ordering::Relaxed) { return Err("the capture was not told, or this card does it".into()); }
         let out = e.encode(&nearest(&card.copy(), 640, 180), false)?;
         let now = running().ok_or("nothing runs")?;
-        if !out[0].is_keyframe || now.by != video_encoder::Choice::Cpu || now.instead.as_deref() != Some(&why) { return Err(format!("{now:?}")); }
+        let why = now.instead.clone().unwrap_or_default();
+        if !first[0].is_keyframe || out.is_empty() || now.by != video_encoder::Choice::Cpu || why.is_empty() { return Err(format!("{now:?}")); }
         Ok(why)
     })());
     // How much work it is, at the pace of a real sharing.
