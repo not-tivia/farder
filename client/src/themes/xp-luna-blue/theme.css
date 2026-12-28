@@ -792,11 +792,6 @@ body {
   font-size: 11px;
   color: var(--xp-text-normal, #1a1a1a);
 }
-/*@ .join-relay-note.direct .join-relay-badge */
-.join-relay-note.direct .join-relay-badge {
-  background: var(--xp-sidebar-dark);
-  color: var(--xp-text-normal, #1a1a1a);
-}
 /*@ .invite-embed-title */
 .invite-embed-title {
   font-weight: bold;

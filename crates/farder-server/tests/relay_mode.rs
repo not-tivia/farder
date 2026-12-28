@@ -768,6 +768,38 @@ async fn a_relayed_server_says_goodbye_when_its_stdin_closes() {
     ends_at_once(program, recv).await;
 }
 
+/// A server that ran before servers had keys: it gets a key and a new id, and everything else stays.
+#[tokio::test]
+async fn a_relayed_server_from_before_keys_keeps_its_owner_and_gets_a_new_id() {
+    let (relay, _) = start_relay().await;
+    let dir = tempfile::tempdir().unwrap();
+    let owner = Keypair::generate();
+    let run = || start_program(dir.path(), &["--relay", &relay.to_string()]);
+    let id = |d: &std::path::Path| -> [u8; 32] { std::fs::read(d.join("server_id")).unwrap().try_into().unwrap() };
+    let first = *farder_crypto::server_key::load_or_create(dir.path()).unwrap().public_key().as_bytes();
+    let program = run();
+    let (_ep, conn) = client_via_relay(relay, &first).await;
+    let (_send, recv, _) = login_primary(&conn, &first, &owner).await;
+    ends_at_once(program, recv).await;
+    // What such a folder looks like: a random number for an id, and no key.
+    std::fs::remove_file(dir.path().join("server_key")).unwrap();
+    std::fs::write(dir.path().join("server_id"), [9u8; 32]).unwrap();
+    let mut program = run();
+    let t0 = std::time::Instant::now();
+    while id(dir.path()) == [9; 32] {
+        assert!(t0.elapsed() < Duration::from_secs(10), "no key was made");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    let now = id(dir.path());
+    assert_eq!(std::fs::read(dir.path().join("server_id.old")).unwrap(), [9; 32]);
+    let (_ep, conn) = client_via_relay(relay, &now).await;
+    let (mut send, mut recv, _) = login_primary(&conn, &now, &owner).await;
+    let ServerResponse::ServerInfo { owner_public_key, .. } = request(&mut send, &mut recv, 1, ServerRequest::GetServerInfo).await else { panic!("no answer") };
+    assert_eq!(owner_public_key, Some(owner.public_key()));
+    drop(program.stdin.take());
+    program.wait().unwrap();
+}
+
 #[tokio::test]
 async fn a_direct_server_says_goodbye_when_its_stdin_closes() {
     ensure_provider();

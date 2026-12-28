@@ -5568,6 +5568,19 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
     let _ = data_dir;
 }
 
+/// The list entry of a server hosted here. A relayed server from before servers had keys gets its key now, and with it a new
+/// id: its link changes this once, and the pictures filed under the old link move along.
+fn hosted_link(entry_id: &str, target: Option<&crate::connection::RelayTarget>, data_dir: &str) -> Result<String, String> {
+    let Some(t) = target else { return Ok(entry_id.to_string()) };
+    let id = crate::server_manager::server_id(data_dir)?;
+    if t.server_id == id { return Ok(entry_id.to_string()); }
+    let link = entry_id.replacen(&hex::encode(&t.server_id), &hex::encode(id), 1);
+    let avatar = |id: &str| farder_data_dir().join("server_avatars").join(format!("{}.png", id.replace([':', '.', '/'], "_")));
+    let _ = std::fs::rename(avatar(entry_id), avatar(&link));
+    let _ = std::fs::rename(crate::profile_sync::override_path(entry_id), crate::profile_sync::override_path(&link));
+    Ok(link)
+}
+
 /// Restart any locally-managed servers from the saved server list.
 /// Called on app startup before connecting.
 #[tauri::command]
@@ -5586,17 +5599,13 @@ pub fn restart_local_servers(
             // a fresh local port (and id) each launch.
             let target = crate::connection::parse_relay_target(&entry.id);
             let relay_addr = target.as_ref().map(|t| t.relay_addr);
-            // A server from before servers had keys gets one now, and with it a new id: its link changes once.
-            let link = match &target {
-                None => entry.id.clone(),
-                Some(t) => match crate::server_manager::server_id(&local.data_dir) {
-                    Ok(id) => entry.id.replacen(&hex::encode(&t.server_id), &hex::encode(id), 1),
-                    Err(e) => {
-                        eprintln!("Failed to restart local server '{}': {}", entry.name, e);
-                        restarted.push(entry.clone());
-                        continue;
-                    }
-                },
+            let link = match hosted_link(&entry.id, target.as_ref(), &local.data_dir) {
+                Ok(link) => link,
+                Err(e) => {
+                    eprintln!("Failed to restart local server '{}': {}", entry.name, e);
+                    restarted.push(entry.clone());
+                    continue;
+                }
             };
             match crate::server_manager::spawn_server_with_data_dir(
                 &entry.name,
@@ -8597,6 +8606,30 @@ mod voice_settings_tests {
             set_data_saver_embeds(false).unwrap();
             assert!(!read_data_saver_embeds());
         });
+    }
+}
+
+#[cfg(test)]
+mod hosted_link_tests {
+    #[test]
+    fn a_relayed_server_from_before_keys_gets_its_new_link_once() {
+        let dir = std::env::temp_dir().join(format!("farder-hosted-link-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server_id"), [9u8; 32]).unwrap();
+        let folder = dir.to_string_lossy().to_string();
+        for old in [
+            format!("farder://relayd/{}/", hex::encode([9u8; 32])),
+            format!("farder://relay/203.0.113.4:4433/{}/{}/", hex::encode([9u8; 32]), hex::encode([1u8; 32])),
+        ] {
+            let read = |l: &str| crate::connection::parse_relay_target(l).unwrap();
+            let new = super::hosted_link(&old, Some(&read(&old)), &folder).unwrap();
+            assert_eq!(read(&new).server_id, crate::server_manager::server_id(&folder).unwrap());
+            assert_eq!((read(&new).relay_addr, read(&new).cert_fp), (read(&old).relay_addr, read(&old).cert_fp));
+            assert_eq!(super::hosted_link(&new, Some(&read(&new)), &folder).unwrap(), new, "and stays");
+        }
+        assert_eq!(super::hosted_link("127.0.0.1:4435", None, &folder).unwrap(), "127.0.0.1:4435");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 
