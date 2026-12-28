@@ -49,7 +49,7 @@ Everything the app signs goes through `bridge::send_request` -> `outbox::submit`
   app then goes on after the host's last one (`outbox::after`).
 - **The host refuses one** (somebody lost their leave to write meanwhile): it goes to `refused.json`, `held:refused` is sent and
   `RefusedMessagesBanner` shows the words until they are dismissed. What came after is signed again behind the host's end of the chain, with the
-  same words and times (`sign_again`).
+  same words and times (`sign_again`). A message being sent at that moment is signed again too (`commands::chain_recover_once`).
 
 The keeper's app hands over its `FILE` as soon as it reaches the host (`copies::hand_over`), so the words of people who are not online arrive too. The
 authors' apps wait 8 seconds, so that the messages normally arrive in the order they were said.

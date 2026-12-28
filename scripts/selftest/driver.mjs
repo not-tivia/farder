@@ -3787,7 +3787,7 @@ async function takeover() {
     });
     await check("B comes back by itself with the link it always had, and both can write", async () => {
       await bothTalk("after the takeover");
-      for (const c of [A, B]) if (await c.page.locator(".message-content", { hasText: "written before it was taken over " + stamp }).count() !== 1) throw new Error(c.who + " does not see once what A wrote at the copy");
+      for (const c of [A, B]) if (await c.page.locator("div.message-content", { hasText: "written before it was taken over " + stamp }).count() !== 1) throw new Error(c.who + " does not see once what A wrote at the copy");
       await pictureLoads(B, "picture before it all " + stamp);
       const f = await facts(B); if (f.route !== null || f.moved !== null) throw new Error(JSON.stringify(f));
       await shot(B.page, "B-on-the-new-host");
@@ -4047,7 +4047,7 @@ async function keepcopy() {
       const want = ["too late for the copy, A", "too late for the copy, B", "held one, A", "held two, B", "held three, A", "held four, B", "held five, B"];
       for (const c of [A, B]) {
         for (let i = 0; ; i++) {
-          const shown = (await c.page.locator(".message-content").allInnerTexts()).filter((t) => t.includes(stamp)).map((t) => want.find((w) => t.includes(w))).filter(Boolean);
+          const shown = (await c.page.locator("div.message-content").allInnerTexts()).filter((t) => t.includes(stamp)).map((t) => want.find((w) => t.includes(w))).filter(Boolean);
           if (JSON.stringify(shown) === JSON.stringify(want)) break;
           if (i > 40) throw new Error(`${c === A ? "A" : "B"} shows ${JSON.stringify(shown)}`);
           await c.page.waitForTimeout(500);
@@ -4079,7 +4079,7 @@ async function keepcopy() {
       await sendText(B, "back with the host " + stamp);
       await seesText(A, "back with the host " + stamp, 60000);
       await A.page.locator(".channel-item", { hasText: "general" }).first().click();
-      for (const t of ["written alone ", "written alone, second "]) if (await A.page.locator(".message-content", { hasText: t + stamp }).count() !== 1) throw new Error("A does not see once: " + t);
+      for (const t of ["written alone ", "written alone, second "]) if (await A.page.locator("div.message-content", { hasText: t + stamp }).count() !== 1) throw new Error("A does not see once: " + t);
     });
     await check("a fresh copy can be saved at once, and replaces the one that was open", async () => {
       await openTab();

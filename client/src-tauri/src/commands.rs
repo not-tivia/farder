@@ -6001,6 +6001,12 @@ async fn chain_recover_once(
     if !TransportError::rejected(reason).is_chain_refused() {
         return Ok(None);
     }
+    // Sending it first brought the outbox up to date, and what was in there had to be signed again (`outbox.rs`): the chain on
+    // disk is the right one then. It may even be shorter than ours, so asking for a newer head would not help.
+    if let Some(disk) = crate::device::DeviceState::load(log_server_id)?.filter(|d| d.last_event_hash != ds.last_event_hash) {
+        *ds = disk;
+        return Ok(Some(event_build_next(device, identity, log_server_id, ds.last_event_hash.clone(), ds.next_seq, ds.lamport, payload)));
+    }
     let dev_id = farder_crypto::event_log::device_id(&device.public_key());
     let head = match bridge::send_request(state, server_id, ServerRequest::GetOwnChainHead { device: dev_id }).await {
         Ok(ServerResponse::OwnChainHead { event: Some(e) }) => e,
