@@ -70,7 +70,7 @@ fn live<T>(address: &str, f: impl FnOnce(&mut Live) -> T) -> T {
     f(LIVE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(address.to_string()).or_default())
 }
 
-fn changed(app: &AppHandle, address: &str) {
+pub(crate) fn changed(app: &AppHandle, address: &str) {
     let _ = app.emit("copy:changed", serde_json::json!({ "server_id": address }));
 }
 

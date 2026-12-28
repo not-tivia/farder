@@ -1526,8 +1526,10 @@ pub async fn connect_server(
             } else if server_entry(&address).is_some_and(|e| e.copy_leave_to_return) {
                 crate::copies::return_leave(&state, &address).await;
             } else if server_entry(&address).is_some_and(|e| e.keep_copy && e.local.is_none()) {
-                crate::copies::start_keeping(app, Arc::clone(state.inner()), address.clone(), Arc::clone(&server_conn));
+                crate::copies::start_keeping(app.clone(), Arc::clone(state.inner()), address.clone(), Arc::clone(&server_conn));
             }
+            // Settings that were already open show what this connection can do.
+            crate::copies::changed(&app, &address);
 
             Ok(ConnectResult { server_name: name, member_count, channels, categories, roles, owner_public_key, relayed, server_id, on_fallback })
         }
