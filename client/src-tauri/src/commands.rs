@@ -1478,9 +1478,12 @@ pub async fn connect_server(
 
             // This computer was the host and another one took over: the server here has nothing to do any more. Its folder stays.
             if let (Some(t), true, Some(local)) = (&best, best_n > 0 && is_term_host && relay_only, server_entry(&address).and_then(|e| e.local)) {
-                let here = crate::server_manager::server_id(&local.data_dir).ok();
-                let before = farder_crypto::server_key::old_id(std::path::Path::new(&local.data_dir));
-                if here != Some(t.host_key) && before != Some(t.host_key) {
+                let folder = std::path::PathBuf::from(&local.data_dir);
+                let own = [crate::server_manager::server_id(&local.data_dir).ok(), farder_crypto::server_key::old_id(&folder)];
+                // The machine that answered only gives the hint. The server here has to have accepted it itself.
+                let accepted = !own.contains(&Some(t.host_key)) && tokio::task::spawn_blocking(move || crate::server_manager::check_copy(&folder.join("server.db"))).await
+                    .ok().and_then(|r| r.ok()).and_then(|r| replaced_by(&r, &own)).is_some();
+                if accepted {
                     eprintln!("[promotion] another computer is the host of {address} now; the server in {} stops", local.data_dir);
                     let _ = crate::server_manager::stop_server_in(&tauri::Manager::state::<crate::server_manager::ServerProcesses>(&app), &local.data_dir);
                     let _ = change_server_entry(&address, |e| e.local = None);
@@ -1513,6 +1516,12 @@ pub async fn connect_server(
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
+}
+
+/// The host a server's own database names, when that is not the machine it runs on.
+fn replaced_by(report: &crate::server_manager::CopyReport, own: &[Option<[u8; 32]>]) -> Option<[u8; 32]> {
+    let term = farder_crypto::host_term::HostTerm::from_bytes(&hex::decode(report.term.as_ref()?).ok()?).ok()?;
+    (!own.contains(&Some(term.host_key))).then_some(term.host_key)
 }
 
 /// The route shown while this computer's own copy is open (`get_connection_route`).
@@ -1563,6 +1572,20 @@ async fn connect_one(
     }
 }
 
+/// A request over a connection of its own, not the app's live one.
+async fn ask_once(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, id: u32, body: ServerRequest) -> Result<ServerResponse, String> {
+    let data = farder_protocol::codec::encode(&farder_protocol::server::ClientFrame::Request { id, body }).map_err(|e| e.to_string())?;
+    crate::connection::write_frame(send, &data).await.map_err(|e| e.to_string())?;
+    loop {
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), crate::connection::read_frame(recv))
+            .await.map_err(|_| "the copy did not answer".to_string())?.map_err(|e| e.to_string())?;
+        match farder_protocol::codec::decode::<farder_protocol::server::ServerFrame>(&bytes).map_err(|e| e.to_string())? {
+            farder_protocol::server::ServerFrame::Response { request_id, body } if request_id == id => return Ok(body),
+            _ => continue, // events and other frames
+        }
+    }
+}
+
 /// While connected to a backup copy (or to a replaced host), keep asking the preferred machine (every
 /// 20 s): the original host, or the host of the newest hosting term. When one answers, close this
 /// connection: the app's normal reconnect then tries the preferred machines first.
@@ -1583,8 +1606,11 @@ fn spawn_host_probe(prefer: Vec<String>, conn: Arc<ServerConnection>, keypair: K
                 }
             }
             for address in &prefer {
-                if let Ok((_e, probe, _s, _r, _t, _rel)) = connect_one(address, &keypair, None, None, Some(std::time::Duration::from_secs(5))).await {
+                if let Ok((_e, probe, mut s, mut r, _t, _rel)) = connect_one(address, &keypair, None, None, Some(std::time::Duration::from_secs(5))).await {
+                    // Who answered? A host that was replaced only reads: nothing to go back to. (An older server cannot say.)
+                    let who = ask_once(&mut s, &mut r, 1, ServerRequest::GetPromotionInfo).await;
                     probe.close(0u32.into(), b"probe");
+                    if matches!(who, Ok(ServerResponse::PromotionInfo { read_only: true, .. })) { continue; }
                     conn.connection.close(0u32.into(), b"the host is back");
                     return;
                 }
@@ -1709,20 +1735,7 @@ async fn promote_at(keypair: &Keypair, server_id: &str, copy_address: &str, log_
     let (_endpoint, conn, mut send, mut recv, _token, _relayed) = connect_one(copy_address, keypair, None, None, Some(std::time::Duration::from_secs(8)))
         .await
         .map_err(|e| format!("could not reach the copy at {copy_address}: {e}"))?;
-    // The requests below go over this one-off connection to the copy, not the app's live one.
-    async fn one(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, id: u32, body: ServerRequest) -> Result<ServerResponse, String> {
-        let data = farder_protocol::codec::encode(&farder_protocol::server::ClientFrame::Request { id, body }).map_err(|e| e.to_string())?;
-        crate::connection::write_frame(send, &data).await.map_err(|e| e.to_string())?;
-        loop {
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), crate::connection::read_frame(recv))
-                .await.map_err(|_| "the copy did not answer".to_string())?.map_err(|e| e.to_string())?;
-            match farder_protocol::codec::decode::<farder_protocol::server::ServerFrame>(&bytes).map_err(|e| e.to_string())? {
-                farder_protocol::server::ServerFrame::Response { request_id, body } if request_id == id => return Ok(body),
-                _ => continue, // events and other frames
-            }
-        }
-    }
-    let info = one(&mut send, &mut recv, 1, ServerRequest::GetPromotionInfo).await?;
+    let info = ask_once(&mut send, &mut recv, 1, ServerRequest::GetPromotionInfo).await?;
     let ServerResponse::PromotionInfo { host_key, head_event, term: copy_term, read_only, address } = info else {
         return Err(format!("that machine did not answer like a Farder copy: {info:?}"));
     };
@@ -1739,7 +1752,7 @@ async fn promote_at(keypair: &Keypair, server_id: &str, copy_address: &str, log_
     let next = entry_host_term(server_id).map_or(0, |t| t.term).max(copy_term) + 1;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let term = farder_crypto::host_term::HostTerm::sign(keypair, log_server_id, next, key, addresses, head_event, now);
-    let answer = one(&mut send, &mut recv, 2, ServerRequest::PromoteToHost { term: term.clone() }).await?;
+    let answer = ask_once(&mut send, &mut recv, 2, ServerRequest::PromoteToHost { term: term.clone() }).await?;
     conn.close(0u32.into(), b"done");
     match answer {
         ServerResponse::Ok => {}
@@ -10141,6 +10154,18 @@ mod host_term_fencing_tests {
         // Unknown owner: nothing can be trusted.
         assert_eq!(verified_term(Some(term(&owner, "sid", 1)), None, Some("sid")), None);
         assert_eq!(verified_term(None, Some(&owner.public_key()), Some("sid")), None);
+    }
+
+    #[test]
+    fn a_server_here_stops_only_when_its_own_history_names_another_host() {
+        let owner = Keypair::generate();
+        let report = |t: Option<HostTerm>| crate::server_manager::CopyReport {
+            history_id: "sid".into(), events: 3, term: t.map(|t| hex::encode(t.to_bytes())), files: vec![],
+        };
+        let (new_id, old_id) = (Some([1u8; 32]), Some([2u8; 32]));
+        assert_eq!(super::replaced_by(&report(None), &[new_id, old_id]), None, "whoever answered: this one was never replaced");
+        assert_eq!(super::replaced_by(&report(Some(term(&owner, "sid", 1))), &[new_id, old_id]), Some([7u8; 32]));
+        assert_eq!(super::replaced_by(&report(Some(term(&owner, "sid", 1))), &[Some([7u8; 32]), old_id]), None, "it is the host itself");
     }
 }
 

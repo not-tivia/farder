@@ -173,7 +173,8 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_k
             _ = look.tick() => {
                 // The owner changed: the relay has to hear it, or the old owner's word would still count there.
                 let now = crate::address::claim_for(&state.db.lock().unwrap(), state, server_key, &server_id)?;
-                if now == claim { continue; }
+                // A server that had none (nobody owned it yet) shows it the next time it registers.
+                if claim.is_none() || now == claim { continue; }
                 conn.close(0u32.into(), b"new claim");
                 anyhow::bail!("the owner changed, so registering again");
             }

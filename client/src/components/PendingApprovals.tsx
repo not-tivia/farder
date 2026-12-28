@@ -125,7 +125,7 @@ export default function PendingApprovals({ serverId }: Props) {
         );
       })}
       {error && (
-        <div style={{ color: "var(--xp-red, #a00)", fontSize: 10, padding: "2px 10px" }}>
+        <div style={{ color: "var(--f-danger)", fontSize: 10, padding: "2px 10px" }}>
           {error}
         </div>
       )}

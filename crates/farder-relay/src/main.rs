@@ -1,3 +1,4 @@
+mod claims;
 mod config;
 mod datagram;
 mod embed;
@@ -29,7 +30,7 @@ async fn main() -> Result<()> {
         300,                                 // max new connections per IP per window. One IP legitimately carries a lot: a home/office NAT shares its IP across many users, and a host runs both its client AND its local server from the same IP. 30 was far too strict.
         std::time::Duration::from_secs(60),  // the rate window
     ));
-    let connections = router::new_state(cert_fp);
+    let connections = router::new_state(cert_fp, claims::Claims::in_dir(&config.data_dir));
     let preview = router::new_preview_context()?;
     let embed = router::new_embed_context()?;
     let webhook_state = connections.clone();
