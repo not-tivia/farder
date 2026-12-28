@@ -395,8 +395,12 @@ async function dropped() {
   });
   await check("B opens a game: A sees which one, by the name in the shop; not once B hides it, nor with the switch off", async () => {
     const inv = (cmd, args) => B.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
-    const game = `Test Quest ${run}`, line = A.page.locator(".member-item", { hasText: `Playing ${game}` }), renamed = A.page.locator(".member-item", { hasText: "Playing Something else" });
-    const gone = async (what, l = line) => { for (let i = 0; i < 40; i++) { if (!(await l.count())) return; await wait(500); } throw new Error("A still sees it: " + what); };
+    const game = `Test Quest ${stamp}` /* the app looks a program up once */, line = A.page.locator(".member-item", { hasText: `Playing ${game}` }), renamed = A.page.locator(".member-item", { hasText: "Playing Something else" });
+    // Somebody may be playing a real game on this computer, or start one meanwhile: that one is not what this is about. Nothing but
+    // the test server hears of it, and this Farder is told not to show it.
+    const others = async () => { const g = await inv("get_games"); if (g.now && !/\\StandIn\.exe$/i.test(g.now.path)) await inv("set_game", { path: g.now.path, name: null, forget: false }); return g; };
+    const until = async (what, done) => { for (let i = 0; i < 40; i++) { await others(); if (await done()) return; await wait(500); } throw new Error(what); };
+    const shows = (l) => until("A does not see it", async () => (await l.count()) > 0), gone = (what, l = line) => until("A still sees it: " + what, async () => !(await l.count()));
     const [x, y] = await B.page.evaluate(() => [Math.round(window.screenX * devicePixelRatio), Math.round(window.screenY * devicePixelRatio)]);
     const pid = execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", pathMod.join(import.meta.dirname, "stand-in-game.ps1"),
       "-Root", pathMod.join(process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "shop"), "-Name", game, "-X", String(x + 60), "-Y", String(y + 60)], { encoding: "utf8" }).trim();
@@ -406,21 +410,15 @@ async function dropped() {
       await wait(1500);
       if (await line.count()) throw new Error("shown although sharing is off");
       await inv("set_presence_enabled", { enabled: true }); await inv("set_presence_game", { enabled: true });
-      // Somebody may be playing a real game on this computer meanwhile: that one is not what this is about, and nothing but the test server hears of it.
-      for (let i = 0; i < 6; i++) {
-        const g = await inv("get_games");
-        if (g.now?.name === game) { path = g.now.path; break; }
-        if (!g.now) { await wait(1000); continue; }
-        await inv("set_game", { path: g.now.path, name: null, forget: false });
-      }
+      for (let i = 0; i < 10 && !path; i++) { const g = await others(); if (g.now?.name === game) path = g.now.path; else await wait(700); }
       if (!path) throw new Error("not found: " + JSON.stringify((await inv("get_games")).now));
-      await line.waitFor({ timeout: 15000 });
+      await shows(line);
       await shot(A.page, "A-sees-B-playing");
-      await inv("set_game", { path, name: "Something else", forget: false }); await renamed.waitFor({ timeout: 15000 });
+      await inv("set_game", { path, name: "Something else", forget: false }); await shows(renamed);
       await inv("set_game", { path, name: null, forget: false }); await gone("hidden", renamed);
-      await inv("set_game", { path, name: null, forget: true }); await line.waitFor({ timeout: 15000 });
+      await inv("set_game", { path, name: null, forget: true }); await shows(line);
       await inv("set_presence_game", { enabled: false }); await gone("switched off");
-      await inv("set_presence_game", { enabled: true }); await line.waitFor({ timeout: 15000 });
+      await inv("set_presence_game", { enabled: true }); await shows(line);
       execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]); await gone("the game was closed");
     } catch (e) {
       const seen = await inv("get_games").catch((x) => String(x)), row = await A.page.locator(".member-item", { hasText: "Bob" }).first().innerText().catch(() => "?");
