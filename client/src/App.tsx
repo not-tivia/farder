@@ -1,4 +1,5 @@
 import GroupHost from "./components/GroupHost";
+import ForwardHost from "./components/ForwardDialog";
 import { useState, useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { AppProvider, useApp } from "./context/ServerContext";
@@ -245,6 +246,7 @@ function AppInner() {
       <AppShell />
       {layout === "messenger" && <Messenger screen={screen} go={go} />}
       <GroupHost go={go} />
+      <ForwardHost go={go} />
       <TranslationFirstRunModal />
       {confirmModal}
     </>

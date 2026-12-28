@@ -128,13 +128,6 @@ pub fn store_or_reuse_from_temp_file(
     height: Option<u32>,
     duration_secs: Option<f64>,
 ) -> Result<u64> {
-    // Check for existing file first (dedup — inside the same DB lock).
-    if let Some(rec) = get_file_by_hash(conn, declared_hash)? {
-        // Temp file is no longer needed.
-        let _ = std::fs::remove_file(temp_path);
-        return Ok(rec.id);
-    }
-
     // Compute SHA-256 of the temp file and verify.
     let actual_hash = {
         use std::io::Read;
@@ -158,6 +151,13 @@ pub fn store_or_reuse_from_temp_file(
             declared_hash,
             actual_hash
         );
+    }
+
+    // Already there (dedup, inside the same DB lock). Only now, after the bytes were checked: whoever sent them may attach it.
+    if let Some(rec) = get_file_by_hash(conn, declared_hash)? {
+        let _ = std::fs::remove_file(temp_path);
+        add_uploader(conn, rec.id, uploaded_by)?;
+        return Ok(rec.id);
     }
 
     // Move temp file to content-addressed path.
@@ -203,9 +203,33 @@ pub fn store_or_reuse(
     duration_secs: Option<f64>,
 ) -> Result<u64> {
     if let Some(rec) = get_file_by_hash(conn, declared_hash)? {
+        if compute_sha256(data) != declared_hash { bail!("hash mismatch"); }
+        add_uploader(conn, rec.id, uploaded_by)?;
         return Ok(rec.id);
     }
     store_file(conn, storage_dir, uploaded_by, original_name, data, declared_hash, mime_type, width, height, duration_secs)
+}
+
+/// `member` has the bytes of this file: they sent them, or they can open it here.
+pub fn add_uploader(conn: &Connection, file_id: u64, member: &PublicKey) -> Result<()> {
+    conn.execute("INSERT OR IGNORE INTO file_uploaders (file_id, member) VALUES (?1, ?2)", params![file_id as i64, member.as_bytes().as_slice()])?;
+    Ok(())
+}
+
+/// May `member` attach this file? The first who uploaded it, and everybody who uploaded the same bytes after.
+pub fn is_uploader(conn: &Connection, file: &FileRecord, member: &PublicKey) -> Result<bool> {
+    Ok(file.uploaded_by == *member
+        || conn.query_row("SELECT EXISTS(SELECT 1 FROM file_uploaders WHERE file_id = ?1 AND member = ?2)", params![file.id as i64, member.as_bytes().as_slice()], |r| r.get(0))?)
+}
+
+/// Is the file attached to a message in a channel `member` may read?
+pub fn can_open(conn: &Connection, member: &PublicKey, file_id: u64) -> Result<bool> {
+    let mut stmt = conn.prepare("SELECT DISTINCT m.channel_id FROM message_attachments ma JOIN messages m ON m.id = ma.message_id WHERE ma.file_id = ?1")?;
+    let channels: Vec<i64> = stmt.query_map(params![file_id as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(channels.into_iter().any(|ch| {
+        crate::handlers::resolve_member_perms_pub(conn, member, ch as u64, false)
+            .is_ok_and(|p| crate::permissions::has(p, crate::permissions::VIEW_CHANNEL | crate::permissions::READ_MESSAGES))
+    }))
 }
 
 // ---------------------------------------------------------------------------
@@ -923,5 +947,26 @@ mod tests {
         assert_eq!(get_file(&conn, file_id).unwrap().unwrap().ref_count, 0);
 
         std::fs::remove_dir_all(&storage).ok();
+    }
+
+    #[test]
+    fn the_same_file_from_a_second_person() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_str().unwrap();
+        let [a, b, c] = [0; 3].map(|_| farder_crypto::identity::Keypair::generate().public_key());
+        let hash = compute_sha256(b"same");
+        let send = |who: &PublicKey, bytes: &[u8]| {
+            let tmp = dir.path().join(".tmp_x");
+            std::fs::write(&tmp, bytes).unwrap();
+            store_or_reuse_from_temp_file(&conn, root, who, "f.txt", &tmp, &hash, "text/plain", 4, None, None, None)
+        };
+        let id = send(&a, b"same").unwrap();
+        assert_eq!(send(&b, b"same").unwrap(), id);
+        // Knowing the fingerprint is not having the file.
+        assert!(send(&c, b"else").is_err());
+        let file = get_file(&conn, id).unwrap().unwrap();
+        assert!(is_uploader(&conn, &file, &a).unwrap() && is_uploader(&conn, &file, &b).unwrap());
+        assert!(!is_uploader(&conn, &file, &c).unwrap());
     }
 }

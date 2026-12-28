@@ -10,6 +10,7 @@ import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, Sea
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
 import { formatPresence } from "./presence";
+import { forwardOf } from "./forward";
 import type { CallView } from "./calls";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
@@ -102,9 +103,9 @@ export const MESSENGER_SHOW_EVENT = "messenger:show";
 export const BUDDY_START_EVENT = "buddy:start";
 /** ... and hears when that did not work. */
 export const BUDDY_ERROR_EVENT = "buddy:error";
-export type MessengerScreen = "nothing" | "settings" | "apps" | "look" | "add" | "group" | "everything";
+export type MessengerScreen = "nothing" | "settings" | "apps" | "look" | "add" | "dialog" | "everything";
 export function parseScreen(v: unknown): MessengerScreen | null {
-  return (["nothing", "settings", "apps", "look", "add", "group", "everything"] as const).find((s) => s === v) ?? null;
+  return (["nothing", "settings", "apps", "look", "add", "dialog", "everything"] as const).find((s) => s === v) ?? null;
 }
 /** Servers bigger than this only show the people you wrote with; the others are found by the search. */
 export const SMALL_CIRCLE = 60;
@@ -269,6 +270,8 @@ export interface ChatLine {
   /** Unix seconds, as stored. */
   time: number;
   text: string;
+  /** Can be forwarded. */
+  go?: boolean;
 }
 
 export interface ChatState {
@@ -334,6 +337,7 @@ export function buildChatState(view: ServerView | undefined, serverId: string, c
       mine,
       time: m.timestamp,
       text: lineText(m, mine, view.sealedDecrypts?.[m.id]),
+      ...(forwardOf(serverId, m, mine, view.sealedDecrypts?.[m.id], !!dm) ? { go: true } : {}),
     };
   });
   return {

@@ -967,7 +967,7 @@ fn handle_request_inner(
             for (pos, file_id) in attachment_ids.iter().enumerate() {
                 let file = crate::attachments::get_file(conn, *file_id)?
                     .ok_or_else(|| anyhow::anyhow!("attachment file_id {} not found", file_id))?;
-                if file.uploaded_by != *member && !is_owner {
+                if !is_owner && !crate::attachments::is_uploader(conn, &file, member)? {
                     return err("cannot attach files uploaded by another member");
                 }
                 crate::attachments::create_message_attachment(

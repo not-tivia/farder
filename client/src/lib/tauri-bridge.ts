@@ -415,6 +415,13 @@ export async function uploadSealedFile(serverId: string, channelId: number, file
   return invoke<SealedUploadOutcome>("upload_sealed_file", { serverId, channelId, filePath });
 }
 
+/** A file on its way from one conversation to another (`key_hex`: locked again, for a locked channel). */
+export interface ForwardedFile { file_id: number; content_hash: string; size: number; key_hex: string | null; file_name: string; mime_type: string }
+/** Takes an attachment (`key`: of a locked channel) and uploads it for another conversation, on any connected server. Nothing is saved on this computer. */
+export async function forwardFile(fromServer: string, fileId: number, key: { keyHex: string; fileName: string; mimeType: string } | null, toServer: string, toChannel: number, seal: boolean): Promise<ForwardedFile> {
+  return invoke<ForwardedFile>("forward_file", { fromServer, fileId, key, toServer, toChannel, seal });
+}
+
 /** The result of opening a sealed attachment: tag-discriminated so a refusal
  *  cannot be mistaken for a file. */
 export type SealedDownloadResult =

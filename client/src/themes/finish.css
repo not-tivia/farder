@@ -444,3 +444,15 @@ label.group-person { cursor: pointer; }
 label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, transparent); }
 .group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+
+/* Forwarding */
+.forwarded { display: flex; align-items: center; gap: 3px; font-size: 11px; font-style: italic; color: var(--f-dim); }
+.forwarded .ico { width: 12px; height: 12px; }
+.forward-what { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 8px 10px; max-height: 110px; overflow-y: auto; border-left: 3px solid var(--xp-blue); border-radius: calc(6px * var(--f-soft, 1)); background: color-mix(in srgb, var(--xp-blue) 9%, transparent); white-space: pre-wrap; overflow-wrap: anywhere; }
+.forward-file { display: inline-flex; align-items: center; gap: 5px; }
+.forward-file .ico { width: 14px; height: 14px; }
+.group-name small { color: var(--f-dim); }
+.mini-chat-line { position: relative; }
+.mini-chat-go { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--f-line); border-radius: 50%; background: var(--f-box); color: var(--f-ink); cursor: pointer; opacity: 0; }
+.mini-chat-line:hover .mini-chat-go, .mini-chat-go:focus-visible { opacity: 1; }
+.mini-chat-go .ico { width: 13px; height: 13px; }
