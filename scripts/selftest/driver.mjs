@@ -3891,8 +3891,9 @@ async function tworelays() {
 async function keepcopy() {
   const name = process.env.UBU_NAME || "Ubuntu Server", phase = process.env.COPY_PHASE || "ask";
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
-  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
-  for (const c of [A, B]) {
+  const alone = phase === "sharedgone" || phase === "sharedback"; // B's app is closed
+  const A = await attach(PORT_A, "A"), B = alone ? A : await attach(PORT_B, "B");
+  for (const c of alone ? [A] : [A, B]) {
     if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
@@ -4063,6 +4064,40 @@ async function keepcopy() {
         const s = await A.page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm), name);
         if (s.friends.doors.length === 0) return; if (i > 30) throw new Error(JSON.stringify(s.friends)); await A.page.waitForTimeout(500);
       }
+    });
+  } else if (phase === "sharedown") {
+    await check("A, the owner, keeps a copy too", async () => {
+      await A.page.getByTitle("Server Settings").click();
+      await A.page.getByRole("button", { name: "Backup copy", exact: true }).click();
+      await A.page.getByLabel("Keep a copy of this server on my computer").click();
+      await A.page.locator(".connect-section [role=status]", { hasText: "Last copy: just now" }).waitFor({ timeout: 60000 });
+      await A.page.locator(".modal-close").first().click();
+    });
+  } else if (phase === "shareddown") {
+    await check("with the host off, both are at B's copy and talk there", async () => {
+      await A.page.locator(".recovery-banner", { hasText: "through their" }).waitFor({ timeout: 150000 });
+      for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+      for (const [c, o, t] of [[B, A, "shared one, B"], [A, B, "shared two, A"], [B, A, "shared three, B"]]) { await sendText(c, `${t} ${stamp}`); await seesText(o, `${t} ${stamp}`, 20000); }
+      await A.page.waitForTimeout(13000); // A asks every 10 seconds
+    });
+  } else if (phase === "sharedgone") {
+    await check("B's computer goes off as well: A goes on with its own copy, and what B wrote is there, in order", async () => {
+      await A.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 150000 });
+      await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+      const want = ["shared one, B", "shared two, A", "shared three, B"];
+      for (let i = 0; ; i++) {
+        const shown = (await A.page.locator("div.message-content").allInnerTexts()).filter((t) => t.includes(stamp)).map((t) => want.find((w) => t.includes(w))).filter(Boolean);
+        if (JSON.stringify(shown) === JSON.stringify(want)) break;
+        if (i > 40) throw new Error("A shows " + JSON.stringify(shown));
+        await A.page.waitForTimeout(500);
+      }
+      await shot(A.page, "A-has-what-B-wrote");
+      await sendText(A, "shared four, A " + stamp); await seesText(A, "shared four, A " + stamp, 15000);
+    });
+  } else if (phase === "sharedback") {
+    await check("with the host back and B still off, A is there again and hands everything over", async () => {
+      await A.page.locator(".recovery-banner", { hasText: "The host is offline" }).waitFor({ state: "detached", timeout: 90000 });
+      await A.page.waitForTimeout(12000);
     });
   } else if (phase === "restarted") {
     await check("B starts Farder while the host is off, and its own copy opens", async () => {

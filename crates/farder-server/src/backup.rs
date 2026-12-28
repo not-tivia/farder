@@ -73,7 +73,11 @@ fn sha256_file(path: &Path) -> Result<(String, u64)> {
 
 /// Copy a folder tree (files only; symlinks are skipped on purpose so a backup can never be
 /// tricked into copying something outside the folder). Returns how many files were copied.
-fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
+///
+/// `before`: the same folder in the last backup, and when that one was made. A file that has not changed since is not written
+/// again but shared with it (a hard link): uploads never change, and writing all of them four times a day wears a disk out
+/// and fills it. Deleting the older backup leaves the file in place for the newer one.
+fn copy_tree(from: &Path, to: &Path, before: Option<(&Path, u64)>) -> Result<u64> {
     if !from.is_dir() {
         return Ok(0);
     }
@@ -86,13 +90,22 @@ fn copy_tree(from: &Path, to: &Path) -> Result<u64> {
         if ty.is_symlink() {
             continue;
         } else if ty.is_dir() {
-            n += copy_tree(&entry.path(), &dest)?;
+            if entry.file_name() == ".snapshots" { continue; } // half-fetched copies for others, made anew each time
+            let older = before.map(|(p, at)| (p.join(entry.file_name()), at));
+            n += copy_tree(&entry.path(), &dest, older.as_ref().map(|(p, at)| (p.as_path(), *at)))?;
         } else if ty.is_file() {
-            std::fs::copy(entry.path(), &dest)?;
+            if !before.is_some_and(|(p, at)| share(&entry, &p.join(entry.file_name()), at, &dest)) { std::fs::copy(entry.path(), &dest)?; }
             n += 1;
         }
     }
     Ok(n)
+}
+
+/// Take the file from the last backup, if that is still what is there now. `false`: copy it.
+fn share(now: &std::fs::DirEntry, older: &Path, older_made: u64, dest: &Path) -> bool {
+    let (Ok(a), Ok(b)) = (now.metadata(), std::fs::symlink_metadata(older)) else { return false };
+    let changed = a.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).is_none_or(|t| t.as_secs() >= older_made);
+    b.is_file() && a.len() == b.len() && !changed && std::fs::hard_link(older, dest).is_ok()
 }
 
 fn dir_is_empty(p: &Path) -> bool {
@@ -123,8 +136,9 @@ pub fn create_backup(conn: &Connection, storage_dir: &Path, data_dir: &Path, out
         conn.execute("VACUUM INTO ?1", [db_snapshot.to_string_lossy().as_ref()])
             .context("snapshot the database")?;
         let (db_sha256, db_bytes) = sha256_file(&db_snapshot)?;
-        let files_count = copy_tree(storage_dir, &partial.join("files"))?;
-        let data_files_count = copy_tree(data_dir, &partial.join("data"))?;
+        let last = list_backups(out_root).pop().map(|(p, m)| (p.join("files"), m.created_at));
+        let files_count = copy_tree(storage_dir, &partial.join("files"), last.as_ref().map(|(p, at)| (p.as_path(), *at)))?;
+        let data_files_count = copy_tree(data_dir, &partial.join("data"), None)?;
         let manifest = Manifest { format: FORMAT, created_at, db_sha256, db_bytes, files_count, data_files_count };
         std::fs::write(partial.join(MANIFEST), serde_json::to_vec_pretty(&manifest)?)?;
         Ok(())
@@ -239,9 +253,9 @@ pub fn restore_backup(backup: &Path, db_path: &Path, storage_dir: &Path, data_di
         }
     }
     std::fs::copy(backup.join(DB_NAME), db_path).context("restore the database")?;
-    copy_tree(&backup.join("files"), storage_dir)?;
+    copy_tree(&backup.join("files"), storage_dir, None)?;
     std::fs::create_dir_all(storage_dir)?;
-    copy_tree(&backup.join("data"), data_dir)?;
+    copy_tree(&backup.join("data"), data_dir, None)?;
     std::fs::create_dir_all(data_dir)?;
     Ok(manifest)
 }
@@ -423,6 +437,32 @@ mod tests {
         assert!(create_backup(&conn, &s.files, &s.data, &blocker).is_err());
         let _ = create_backup(&conn, &s.files, &s.data, &s.backups).unwrap();
         assert_eq!(list_backups(&s.backups).len(), 1);
+    }
+
+    #[test]
+    fn a_file_that_did_not_change_is_shared_with_the_last_backup_and_survives_its_removal() {
+        let root = std::env::temp_dir().join(format!("farder-share-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (files, data, out) = (root.join("files"), root.join("sd"), root.join("out"));
+        for d in [&files.join("sub"), &files.join(".snapshots"), &data] { std::fs::create_dir_all(d).unwrap(); }
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
+        for (f, text) in [("sub/same", "one"), ("changed", "two"), (".snapshots/x", "big")] {
+            std::fs::write(files.join(f), text).unwrap();
+            std::fs::File::options().write(true).open(files.join(f)).unwrap().set_modified(old).unwrap();
+        }
+        let conn = Connection::open_in_memory().unwrap();
+        let first = create_backup(&conn, &files, &data, &out).unwrap();
+        std::fs::write(files.join("changed"), "six").unwrap(); // as long as before
+        let second = create_backup(&conn, &files, &data, &out).unwrap();
+        let read = |b: &Path, f: &str| std::fs::read_to_string(b.join("files").join(f)).unwrap();
+        // Written into the first one it shows in the second: one file on the disk, not two.
+        std::fs::write(first.join("files/sub/same"), "ONE").unwrap();
+        assert_eq!((read(&second, "sub/same"), read(&second, "changed"), read(&first, "changed")), ("ONE".into(), "six".into(), "two".into()));
+        assert_eq!(std::fs::read_to_string(files.join("sub/same")).unwrap(), "one", "never shared with the live files");
+        assert!(!second.join("files/.snapshots").exists());
+        std::fs::remove_dir_all(&first).unwrap();
+        assert_eq!(read(&second, "sub/same"), "ONE");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

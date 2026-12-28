@@ -280,6 +280,35 @@ PY
   pkill -x farder-server; pkill -x farder-relay
 }
 
+suite_shared() {  # both keep a copy; the host goes off, then B's computer too: what B wrote is at A, and reaches the host through A
+  local D="$TMP/shared"; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  NEW_RELAY=1; start_new_relay
+  fresh_pair
+  shared_host() {
+    setsid nohup "$BIN" --relay "$RELAY" --name "Ubuntu Server" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
+    wait_for "$D/server.log" "registered with relay"; sleep 1
+  }
+  shared_host
+  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Server" UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
+  echo "== claim, invite, chat"; winrun ubuntu
+  COPY_PHASE=ask winrun keepcopy; COPY_PHASE=door winrun keepcopy; COPY_PHASE=sharedown winrun keepcopy
+  echo "== the HOST IS STOPPED"; pkill -9 -x farder-server; sleep 1
+  COPY_PHASE=shareddown winrun keepcopy
+  echo "== B's app IS STOPPED"
+  $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" -Only 1 >/dev/null 2>&1
+  COPY_PHASE=sharedgone winrun keepcopy
+  echo "== the HOST IS STARTED again, B stays off"; shared_host
+  COPY_PHASE=sharedback winrun keepcopy
+  python3 - "$D/u.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+rows = [r[0].split(",")[0] for r in c.execute("select content from messages where content like 'shared %' order by id")]
+print("PASS" if rows == ["shared one", "shared two", "shared three", "shared four"] else "FAIL", "the host has all four, once, in order, two of them from somebody who is not online", rows)
+PY
+  [ $? = 0 ] || echo "FAIL the look into the host's own database"
+  pkill -x farder-server; pkill -x farder-relay
+}
+
 suite_takeover() {  # the owner's app takes the server over from its own copy; links go on working; the old host comes back and steps aside
   local D="$TMP/takeover"; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   NEW_RELAY=1; start_new_relay
@@ -499,6 +528,7 @@ case "${1:-all}" in
   failover) suite_failover ;;
   keepcopy) suite_keepcopy "${2:-}" ;;
   door) suite_door ;;
+  shared) suite_shared ;;
   takeover) suite_takeover ;;
   tworelays) suite_tworelays ;;
   directcall) suite_directcall ;;
@@ -516,7 +546,7 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|door|takeover|tworelays|directcall|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|door|shared|takeover|tworelays|directcall|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1

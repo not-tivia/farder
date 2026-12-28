@@ -5,7 +5,7 @@ Backup and restore of a whole server (database snapshot via `VACUUM INTO`, uploa
 
 | Function | What it does |
 |---|---|
-| `create_backup(conn, storage_dir, data_dir, out_root) -> PathBuf` | One backup into `out_root`. Safe while the server runs. |
+| `create_backup(conn, storage_dir, data_dir, out_root) -> PathBuf` | One backup into `out_root`. Safe while the server runs. An uploaded file that has not changed since the last backup is shared with it (a hard link) instead of written again; the live files are never shared, and where links are not possible it is copied. |
 | `list_backups(out_root)` | Complete backups, oldest first, with manifests. |
 | `prune(out_root, keep)` | Delete all but the newest `keep` (minimum 1); returns how many were removed. |
 | `verify_backup(dir)` | Check checksum and integrity without restoring. |

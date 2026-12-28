@@ -1,9 +1,19 @@
 # Ends the windows (and their servers) that start-pair.ps1 started, and nothing else.
-param([string]$DataRoot = (Join-Path $env:USERPROFILE "farder-selftest-data"))
+# -Only 0 / -Only 1: just the first / second window, as if that computer went off.
+param([string]$DataRoot = (Join-Path $env:USERPROFILE "farder-selftest-data"), [int]$Only = -1)
 $f = Join-Path $DataRoot "pids.txt"
 $ids = if (Test-Path $f) { Get-Content $f } else { Write-Host "no app pids recorded"; @() }
 . (Join-Path $PSScriptRoot "drop-tray-icon.ps1")
 $icons = 0
+if ($Only -ge 0) {
+    $id = @($ids)[$Only]
+    Remove-TrayIcon $id | Out-Null
+    $kids = @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$id" | Where-Object { $_.Name -like "farder-server*" })
+    Stop-Process -Id $id -Force
+    $kids | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+    Write-Host "stopped window $Only"
+    exit 0
+}
 foreach ($id in $ids) {
     $icons += Remove-TrayIcon $id
     # the app first, then anything it started (its server children)

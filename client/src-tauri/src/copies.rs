@@ -10,7 +10,7 @@
 use crate::bridge;
 use crate::server_manager as sm;
 use crate::state::{AppState, ServerConnection};
-use farder_protocol::server::{CopyDoor, DownloadRequest, DownloadResponse, ServerRequest, ServerResponse, MIN_VERSION_FOR_COPIES, MIN_VERSION_FOR_DOORS};
+use farder_protocol::server::{CopyDoor, DownloadRequest, DownloadResponse, ServerRequest, ServerResponse, MIN_VERSION_FOR_COPIES, MIN_VERSION_FOR_DOORS, MIN_VERSION_FOR_SHARED_HELD};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -143,6 +143,11 @@ fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UN
 fn every() -> Duration {
     std::env::var("FARDER_COPY_EVERY").ok().and_then(|s| s.parse().ok()).map(Duration::from_secs).unwrap_or(EVERY)
 }
+
+/// How long a copy of this size stays before the next one. Each is the whole database again, so a big one is taken less often: about 4 GB
+/// a day at most, up to 83 MB every half hour, 1 GB every six hours, and at least once a day. Without this a big server would wear out
+/// the disks of everybody who keeps a copy of it, and the host's.
+fn stays(size: u64) -> Duration { every().max(Duration::from_secs((size / (4_000_000_000 / 86_400)).min(86_400))) }
 
 // --- commands -----------------------------------------------------------------------------------
 
@@ -359,7 +364,7 @@ pub(crate) fn start_keeping(app: AppHandle, state: Arc<AppState>, address: Strin
             if !on || conn.connection.close_reason().is_some() || conn.moved_to.lock().unwrap().is_some() { break; }
             let asked_now = live(&address, |l| std::mem::take(&mut l.now));
             let age = meta(&dir).map(|m| Duration::from_secs(now_secs().saturating_sub(m.taken_at)));
-            if asked_now || (wait.is_zero() && age.is_none_or(|a| a >= every())) {
+            if asked_now || (wait.is_zero() && age.is_none_or(|a| a >= stays(meta(&dir).map_or(0, |m| m.size)))) {
                 wait = match status(&state, &address, ServerRequest::GetCopyStatus).await {
                     Ok(s) if s.allowed => {
                         live(&address, |l| { l.progress = Some(0.0); l.error = None; });
@@ -375,7 +380,7 @@ pub(crate) fn start_keeping(app: AppHandle, state: Arc<AppState>, address: Strin
                     Err(_) => AGAIN,
                 };
             }
-            let next = if wait.is_zero() { every().saturating_sub(meta(&dir).map_or(Duration::ZERO, |m| Duration::from_secs(now_secs().saturating_sub(m.taken_at)))).max(Duration::from_secs(1)) } else { wait };
+            let next = if wait.is_zero() { meta(&dir).map_or(every(), |m| stays(m.size).saturating_sub(Duration::from_secs(now_secs().saturating_sub(m.taken_at)))).max(Duration::from_secs(1)) } else { wait };
             tokio::select! {
                 _ = &mut woken => {}
                 _ = conn.connection.closed() => break,
@@ -567,6 +572,56 @@ pub(crate) async fn hand_over(conn: &ServerConnection, address: &str) {
     let _ = std::fs::remove_file(path);
 }
 
+/// While this app is at another member's copy and keeps one itself: that one gets what was written here, and this one what is written
+/// there. When either computer goes off, the other still has all of it, also from people who are not online any more.
+pub(crate) async fn share_held(state: Arc<AppState>, conn: Arc<ServerConnection>, address: String, log: String) {
+    let friend = conn.on_fallback.lock().unwrap().as_ref().is_some_and(|f| f.starts_with(FRIEND));
+    let keeps = || crate::commands::server_entry(&address).is_some_and(|e| e.keep_copy);
+    if !friend || !keeps() || conn.server_version.load(Ordering::Relaxed) < MIN_VERSION_FOR_SHARED_HELD { return; }
+    for event in farder_crypto::held::read(&kept(&address)).unwrap_or_default() {
+        // It says no to one it cannot place; the host gets it from here all the same.
+        if bridge::send_on(&conn, &address, ServerRequest::SubmitEvent { event }).await.is_err() { return; }
+    }
+    let mut from = 0;
+    let still_here = || state.get_server(&address).is_ok_and(|c| Arc::ptr_eq(&c, &conn));
+    while keeps() && still_here() {
+        match bridge::send_on(&conn, &address, ServerRequest::FetchHeld { from }).await {
+            Ok(ServerResponse::HeldEvents { events, next }) if !events.is_empty() && next > from => {
+                if !still_here() { return; } // the host may be getting that file by now
+                if let Err(e) = keep_too(&address, &log, events) { eprintln!("[copies] {address}: not kept here too: {e}"); return; }
+                from = next;
+            }
+            Ok(ServerResponse::HeldEvents { .. }) => tokio::time::sleep(Duration::from_secs(10)).await,
+            _ => return, // the line broke, or this person may not
+        }
+    }
+}
+
+/// How much another copy can put into this one's file.
+const MOST_KEPT: u64 = 64 << 20;
+
+/// Messages another copy took, into this one's file. Whether they are genuine is checked where they are used: by the server of this copy when
+/// it opens, and by the host.
+fn keep_too(address: &str, log: &str, mut events: Vec<farder_crypto::event_log::Event>) -> Result<(), String> {
+    use farder_crypto::{event_log::EventPayload, held};
+    events.retain(|e| e.core.server_id == log && matches!(e.core.payload, EventPayload::MessagePosted { .. }));
+    // Held to the end: a server that runs on this file knows where it ends and would write over ours.
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    if open.as_mut().and_then(|o| o.get_mut(&folder(address))).is_some_and(|s| s.running()) { return Err("this copy is in use itself".into()); }
+    let path = kept(address);
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > MOST_KEPT) { return Err("too much is waiting for the host already".into()); }
+    let old = held::read(&path).map_err(|e| e.to_string())?;
+    let count = old.len();
+    let all = held::together(old.clone(), events);
+    if all.len() == count { return Ok(()); }
+    // Nearly always they simply follow: then only they are written, not the whole file again.
+    if all.len() - count <= 50 && all.iter().zip(&old).all(|(a, b)| a.hash() == b.hash()) {
+        let end = held::end(&path).map_err(|e| e.to_string())?;
+        return all[count..].iter().try_fold(end, |at, e| held::append_at(&path, at, e)).map(|_| ()).map_err(|e| e.to_string());
+    }
+    held::replace(&path, &all).map_err(|e| e.to_string())
+}
+
 /// The host answers again (or the copy is about to change).
 pub(crate) fn close_saved(address: &str) {
     let s = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&folder(address)));
@@ -590,6 +645,14 @@ impl Drop for Moving {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_big_copy_is_taken_less_often() {
+        let _env = crate::test_env::lock();
+        assert_eq!(stays(20_000_000), EVERY);
+        assert_eq!(stays(1_000_000_000).as_secs() / 3600, 6);
+        assert_eq!(stays(u64::MAX).as_secs(), 86_400);
+    }
 
     #[test]
     fn every_server_has_a_folder_of_its_own_with_a_plain_name() {
