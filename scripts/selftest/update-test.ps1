@@ -12,7 +12,7 @@ if (-not $SkipBuild) {
     $env:FARDER_BUILD_TEST_DATA = Join-Path $Root "data"
     foreach ($v in "0.1.0", "0.2.0") {
         $conf = @{ productName = "Farder Update Test"; identifier = "com.farder.updatetest"; version = $v
-            plugins = @{ updater = @{ endpoints = @("http://127.0.0.1:8977/latest.json"); pubkey = (Get-Content -Raw "$Root\test.key.pub").Trim()
+            plugins = @{ "deep-link" = @{ desktop = @{ schemes = @("farder-update-test") } }; updater = @{ endpoints = @("http://127.0.0.1:8977/latest.json"); pubkey = (Get-Content -Raw "$Root\test.key.pub").Trim()
                 dangerousInsecureTransportProtocol = $true; requireSignedVersion = (-not $UnsignedVersion); windows = @{ installMode = "quiet" } } } }
         [IO.File]::WriteAllText("$Root\$v.json", ($conf | ConvertTo-Json -Depth 6))
         & (Join-Path $repo "scripts\release\build-installer.ps1") -KeyFile "$Root\test.key" -PasswordFile "$Root\password.txt" -Config "$Root\$v.json" -Out $Root

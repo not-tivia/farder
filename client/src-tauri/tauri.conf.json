@@ -29,9 +29,18 @@
   "bundle": {
     "createUpdaterArtifacts": true,
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/icon.ico"],
-    "externalBin": ["binaries/farder-server"]
+    "externalBin": ["binaries/farder-server"],
+    "publisher": "Farder",
+    "homepage": "https://farder.xyz",
+    "copyright": "AGPL-3.0-or-later",
+    "shortDescription": "Farder",
+    "longDescription": "Talk with your friends, on a server that belongs to one of you.",
+    "windows": {
+      "nsis": { "installMode": "currentUser", "installerIcon": "icons/icon.ico", "headerImage": "installer/header.bmp", "sidebarImage": "installer/sidebar.bmp" }
+    }
   },
   "plugins": {
+    "deep-link": { "desktop": { "schemes": ["farder"] } },
     "updater": {
       "endpoints": ["https://farder.xyz/updates/latest.json"],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEY5NjcwMDgxMTcwQjAxNEUKUldST0FRc1hnUUJuK2Q1M3dPd0dScEdyTSsvWmNIMXdlRE9uRzNMazdNMmNzYjZ3aEJTQnVjRkgK",

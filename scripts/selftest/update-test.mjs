@@ -39,6 +39,9 @@ const ps = (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", cmd],
 const running = () => ps(`Get-Process | ? { $_.Path -like '${APP}\\*' } | % { "$($_.Id) $($_.ProcessName)" }`).split(/\r?\n/).filter(Boolean);
 const installed = () => ps(`(Get-Item '${EXE}').VersionInfo.ProductVersion`);
 const traces = () => ps(`@(Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -eq '${NAME}').Count; @(Get-ChildItem -Recurse "$env:APPDATA\\Microsoft\\Windows\\Start Menu","$env:USERPROFILE\\Desktop" -Filter '${NAME}*' -ErrorAction SilentlyContinue).Count`).split(/\r?\n/).join(",");
+const LINK = "farder-update-test";
+/** What Windows opens for a link of this app: the program, and what it is handed. */
+const opens = () => ps(`(Get-ItemProperty 'HKCU:\\Software\\Classes\\${LINK}\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'`);
 const realData = () => ps(`if (Test-Path "$env:USERPROFILE\\.farder") { (Get-ChildItem -Recurse -Force "$env:USERPROFILE\\.farder" | sort LastWriteTime | select -Last 1).LastWriteTime.Ticks } else { 'none' }`);
 
 // ---- the update site ----
@@ -195,12 +198,23 @@ await check("Restart now: closes, updates and opens again by itself, with the sa
   return `back after ${Math.round((Date.now() - mark) / 1000 - 5)} s`;
 });
 
+await check("Windows opens links of this app with it, and it has its own icon, name and maker", async () => {
+  const o = opens(); expect(o.toLowerCase().includes(EXE.toLowerCase()) && o.includes("%1"), "links open: " + (o || "nothing"));
+  const [maker, version] = ps(`$u = Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -eq '${NAME}'; $u.Publisher; $u.DisplayVersion`).split(/\r?\n/);
+  expect(maker === "Farder" && version === NEW, `${maker} ${version}`);
+  return o;
+});
+await check("the licences are in the installed app", async () => {
+  page = await start(); const sizes = await page.evaluate(() => Promise.all(["farder.txt", "third-party.txt"].map(async (f) => { const t = await (await fetch("/licenses/" + f)).text(); return [t.length, /AFFERO|Made from:/.test(t)]; })));
+  expect(sizes[0][0] > 30000 && sizes[1][0] > 500000 && sizes.every((x) => x[1]), JSON.stringify(sizes)); await quit(page);
+});
+
 // ---- leave nothing ----
 await check("uninstalling leaves no entry, shortcut or program", async () => {
   for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
   await until("the app to end", 15000, () => running().length === 0);
   spawnSync(`"${path.join(APP, "uninstall.exe")}" /S`, { shell: true, windowsHide: true });
-  await until("no trace", 40000, () => traces() === "0,0" && !fs.existsSync(EXE));
+  await until("no trace", 40000, () => traces() === "0,0" && !fs.existsSync(EXE) && !opens());
 });
 await check("the person's own Farder data was not touched", async () => { expect(realData() === before, `${before} -> ${realData()}`); });
 site.close();

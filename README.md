@@ -35,4 +35,4 @@ cd client && npm install && npm run build
 
 ## License
 
-AGPL-3.0-or-later
+AGPL-3.0-or-later, see [LICENSE](LICENSE). What others made and Farder uses: `client/public/licenses/third-party.txt`.
