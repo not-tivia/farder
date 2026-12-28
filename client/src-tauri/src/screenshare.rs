@@ -3,7 +3,7 @@
 //! paints a canvas. No networking — this proves the capture/codec/decode path
 //! end to end on one machine.
 
-use crate::display::{fit_dims, make_display_backend, DisplayBackend, DisplayFormat, Pace, VideoFrame};
+use crate::display::{downscale_nearest, fit_dims, make_display_backend, DisplayBackend, DisplayFormat, Pace, VideoFrame};
 use crate::video_encoder::{Choice, EncodedFrame, Running, VideoEncoder};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -24,24 +24,6 @@ pub fn get_video_encoder() -> (Choice, Option<Running>) { (choice(), crate::vide
 #[tauri::command]
 pub fn set_video_encoder(by: Choice) -> Result<(), String> {
     crate::commands::settings_set("video_encoder", serde_json::to_value(by).map_err(|e| e.to_string())?)
-}
-
-/// Nearest-neighbour downscale of a packed-RGBA `VideoFrame` to `dw x dh`.
-/// Cheap (no filtering) — fine for a live screen share and far cheaper than
-/// encoding native resolution on a software encoder.
-pub fn downscale_nearest(frame: &VideoFrame, dw: u32, dh: u32) -> VideoFrame {
-    let (sw, sh) = (frame.width, frame.height);
-    let mut pixels = vec![0u8; dw as usize * dh as usize * 4];
-    for dy in 0..dh {
-        let sy = (((dy as u64 * sh as u64) / dh as u64) as u32).min(sh.saturating_sub(1));
-        for dx in 0..dw {
-            let sx = (((dx as u64 * sw as u64) / dw as u64) as u32).min(sw.saturating_sub(1));
-            let si = sy as usize * frame.stride + sx as usize * 4;
-            let di = (dy as usize * dw as usize + dx as usize) * 4;
-            pixels[di..di + 4].copy_from_slice(&frame.pixels[si..si + 4]);
-        }
-    }
-    VideoFrame { width: dw, height: dh, stride: dw as usize * 4, pixels, timestamp_ms: frame.timestamp_ms, gpu: None }
 }
 
 /// The capture→encode loop. Factored to take a sink callback so it's testable

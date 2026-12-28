@@ -49,6 +49,24 @@ pub fn fit_dims(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     (dw, dh)
 }
 
+/// Nearest-neighbour downscale of a packed-RGBA `VideoFrame` to `dw x dh`.
+/// Cheap (no filtering) — fine for a live screen share and far cheaper than
+/// encoding native resolution on a software encoder.
+pub fn downscale_nearest(frame: &VideoFrame, dw: u32, dh: u32) -> VideoFrame {
+    let (sw, sh) = (frame.width, frame.height);
+    let mut pixels = vec![0u8; dw as usize * dh as usize * 4];
+    for dy in 0..dh {
+        let sy = (((dy as u64 * sh as u64) / dh as u64) as u32).min(sh.saturating_sub(1));
+        for dx in 0..dw {
+            let sx = (((dx as u64 * sw as u64) / dw as u64) as u32).min(sw.saturating_sub(1));
+            let si = sy as usize * frame.stride + sx as usize * 4;
+            let di = (dy as usize * dw as usize + dx as usize) * 4;
+            pixels[di..di + 4].copy_from_slice(&frame.pixels[si..si + 4]);
+        }
+    }
+    VideoFrame { width: dw, height: dh, stride: dw as usize * 4, pixels, timestamp_ms: frame.timestamp_ms, gpu: None }
+}
+
 /// Which of the pictures that come in are used, so that there are `fps` a second however fast the screen is.
 pub struct Pace {
     each: Duration,
