@@ -83,6 +83,15 @@ struct Args {
     /// replica's `latest.db` while the host is down. See docs/mesh-hosting-status.md.
     #[arg(long)]
     read_only: bool,
+
+    /// With --relay: also listen on --bind, for the app on this computer that opened the copy.
+    #[arg(long)]
+    also_here: bool,
+
+    /// With --read-only: stand in for the host. Ordinary messages are taken too, and kept in this file for the host. The copy
+    /// given with --db is not touched; the server runs on a second one next to it. See docs/modules/stand-in.md.
+    #[arg(long)]
+    keep_messages: Option<std::path::PathBuf>,
 }
 
 /// The listener, and the fingerprint of its certificate.
@@ -190,7 +199,12 @@ async fn main() -> Result<()> {
         .install_default()
         .expect("failed to install rustls crypto provider");
 
-    let args = Args::parse();
+    let mut args = Args::parse();
+    if args.keep_messages.is_some() {
+        anyhow::ensure!(args.read_only, "--keep-messages goes with --read-only");
+        args.db = farder_server::stand_in::prepare(std::path::Path::new(&args.db))?.to_string_lossy().into_owned();
+    }
+    let args = args;
 
     // One-shot jobs that do not start the server.
     if let Some(copy) = &args.check_copy {
@@ -317,7 +331,10 @@ async fn main() -> Result<()> {
     // A read-only copy runs none of the background jobs that write (cleanup, bots, widgets), and SQLite
     // itself is told not to write, which is the guarantee: the copy cannot change.
     let (_retention, _bot_poller, _widget_sweeper, _session_sweeper);
-    if read_only {
+    if let Some(file) = args.keep_messages.as_ref().filter(|_| read_only) {
+        farder_server::stand_in::start(&state, file)?;
+        info!("STANDING IN for the host: messages are taken and kept for it.");
+    } else if read_only {
         state.db.lock().unwrap().pragma_update(None, "query_only", true)?;
         info!("READ-ONLY copy: history and members can be read; nothing can be sent or changed.");
         // If the owner promotes this copy (`PromoteToHost`), it starts the jobs a writable host runs.
@@ -341,6 +358,7 @@ async fn main() -> Result<()> {
     // a newer hosting term exists (now, then every 10 minutes). Runs in the background: start-up never waits.
     let _copy_probe = farder_server::promotion::spawn_copy_probe(Arc::clone(&state));
 
+    let mut others = None;
     if !args.relay.is_empty() {
         let server_key = Arc::new(farder_crypto::server_key::load_or_create(&args.data_dir)?);
         // Record the relay routing id (hex) so webhook URLs use the value the relay
@@ -352,8 +370,16 @@ async fn main() -> Result<()> {
             else { relays.push(r.parse().with_context(|| format!("--relay {r}: not an ip:port"))?); }
         }
         info!("Relay-only mode: registering with {:?}", relays);
-        farder_server::relay::serve_via_relays_until(state, &relays, server_key, farder_server::shutdown::requested()).await?;
-        return Ok(());
+        if !args.also_here {
+            farder_server::relay::serve_via_relays_until(state, &relays, server_key, farder_server::shutdown::requested()).await?;
+            return Ok(());
+        }
+        let state = Arc::clone(&state);
+        let (tell, told) = tokio::sync::oneshot::channel::<()>();
+        // Those who came over the relay hear of the end like those who came here: both say goodbye.
+        others = Some((tell, tokio::spawn(async move {
+            if let Err(e) = farder_server::relay::serve_via_relays_until(state, &relays, server_key, async { let _ = told.await; }).await { tracing::warn!("not reachable for others any more: {e:#}"); }
+        })));
     }
 
     let (endpoint, cert_fp) = make_server_endpoint(args.bind)?;
@@ -369,7 +395,8 @@ async fn main() -> Result<()> {
             },
             _ = &mut stop => {
                 info!("Stopping");
-                farder_server::shutdown::goodbye(&endpoint).await;
+                let over_relay = async { if let Some((tell, task)) = others.take() { let _ = tell.send(()); let _ = task.await; } };
+                tokio::join!(farder_server::shutdown::goodbye(&endpoint), over_relay);
                 break;
             }
         };

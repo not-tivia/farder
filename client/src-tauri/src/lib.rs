@@ -31,6 +31,7 @@ mod bridge;
 mod commands;
 mod connection;
 mod copies;
+mod outbox;
 mod e2ee_transport;
 mod device;
 mod default_relay;
@@ -279,6 +280,9 @@ pub fn run() {
             commands::set_replica,
             copies::get_server_copy,
             copies::set_keep_copy,
+            copies::set_copy_open,
+            outbox::get_refused_messages,
+            outbox::forget_refused_messages,
             copies::save_server_copy_now,
             copies::delete_server_copy,
             copies::list_saved_copies,

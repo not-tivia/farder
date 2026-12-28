@@ -866,10 +866,16 @@ impl LogState {
         Ok(state)
     }
 
-    /// Validate and apply one event. CHECK-THEN-MUTATE: every fallible check runs
-    /// before any mutation, so on `Err` the state is unchanged.
-    pub fn apply(&mut self, event: &Event) -> Result<()> {
-        // --- Envelope (payload-independent) ---
+    /// Whether a message may stand, leaving its place in the device's chain aside: for a copy that does not know everybody's
+    /// newest events (a stand-in for the host). The host runs `apply` on it later.
+    pub fn check_message_out_of_turn(&self, event: &Event) -> Result<()> {
+        ensure!(matches!(event.core.payload, EventPayload::MessagePosted { .. }), "only messages");
+        self.check_envelope(event)?;
+        self.check_payload_authz(event).map(|_| ())
+    }
+
+    /// Who signed it, and whether that device and person may act at all. Returns the device's key.
+    fn check_envelope(&self, event: &Event) -> Result<PublicKey> {
         ensure!(
             event.core.server_id == self.server_id,
             "event server_id does not match this server"
@@ -909,6 +915,14 @@ impl LogState {
         }
         // Ban gate: a banned identity cannot act from any device.
         ensure!(!self.is_banned(&event.core.author), "author is banned");
+        Ok(device_pubkey)
+    }
+
+    /// Validate and apply one event. CHECK-THEN-MUTATE: every fallible check runs
+    /// before any mutation, so on `Err` the state is unchanged.
+    pub fn apply(&mut self, event: &Event) -> Result<()> {
+        // --- Envelope (payload-independent) ---
+        let device_pubkey = self.check_envelope(event)?;
         // Per-(author, device) chain continuity.
         self.check_chain(event)?;
 

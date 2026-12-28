@@ -3,6 +3,7 @@ import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, Conn
 import { publicKeyToString, flattenChannelInfoV2 } from "../lib/types";
 import type { NoticeRow } from "../lib/tauri-bridge";
 import { markChannelSeen } from "../lib/buddy";
+import { fromAnotherPlace, withoutHeld } from "../lib/heldMessages";
 
 export interface PerServerState {
   serverName: string;
@@ -242,7 +243,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     case "CONNECTION_LOST":
       return { ...state, connected: false, connectionLost: true };
     case "RECONNECTED":
-      return { ...state, connected: true, connectionLost: false, relayed: action.relayed ?? state.relayed };
+      return { ...state, ...withoutHeld(state.messages, state.readState), connected: true, connectionLost: false, relayed: action.relayed ?? state.relayed };
     case "SET_MEMBERS":
       return { ...state, members: action.payload };
     case "MEMBER_TIMEOUT_CHANGED": {
@@ -281,6 +282,9 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     case "CATCH_UP_MESSAGES": {
       const { channelId, messages } = action.payload;
       const existing = state.messages[channelId] ?? [];
+      if (fromAnotherPlace(existing, messages)) {
+        return { ...state, messages: { ...state.messages, [channelId]: messages } };
+      }
       const newest = existing.reduce((n, m) => Math.max(n, m.id), 0);
       const missed = messages.filter((m) => m.id > newest || !existing.some((x) => x.id === m.id) && m.id > (existing[0]?.id ?? 0));
       if (missed.length === 0) return state;

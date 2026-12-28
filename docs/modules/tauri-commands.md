@@ -3755,6 +3755,23 @@ copy, and progress or the last error. Works without a connection; then `supporte
 
 ---
 
+### `get_refused_messages(log_server_id) -> Result<Vec<Refused>, String>`
+
+Messages this person wrote while the host was off and that the host did not take: `{ channel_id, content, reason }` (`stand-in.md`).
+
+**invoke name:** `"get_refused_messages"` -> `getRefusedMessages()`. **Side effects:** none.
+
+### `forget_refused_messages(log_server_id) -> Result<(), String>`
+
+The person has seen them. **invoke name:** `"forget_refused_messages"` -> `forgetRefusedMessages()`. **Side effects:** deletes `refused.json`.
+
+### `set_copy_open(app, state, server_id, on) -> Result<(), String>`
+
+"Let the others use it while the host is off" (`copies.md`, `stand-in.md`). On: needs the host, a server of protocol version 7 and a copy; the host is
+told the relay id of this copy (`OfferCopy`) and tells everybody. Off: counts at once, also with the host off; whoever is reading is out.
+
+**invoke name:** `"set_copy_open"` -> `setCopyOpen()`. **Side effects:** `servers.json` (`copy_open`), `copy:changed`.
+
 ### `set_keep_copy(app, state, server_id, on) -> Result<(), String>`
 
 **What it does:** the switch. On: `AskForCopy`, and copying starts once the owner allows it. Off: nothing more is copied and

@@ -8,6 +8,7 @@ pub mod event_log;
 pub mod event_log_state;
 pub mod group_message;
 pub mod address_claim;
+pub mod held;
 pub mod host_term;
 pub mod pin;
 pub mod profile;

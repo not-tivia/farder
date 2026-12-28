@@ -112,6 +112,12 @@ widens a channel the DB currently treats as sealed). Only a Plaintext-declared
 channel is announced over the v1 `ServerEvent::ChannelCreated`; E2EE channels
 wait for `ChannelInfoV2`.
 
+**While the host is off (`copies.md`, `stand-in.md`):** a member's app that keeps a checked copy runs it as a read-only server, if they
+want also for the others, through the relay (`CopyDoor`). Every app tries the host, then these copies in one order. An ordinary message written there is
+the same signed event as always; it goes into the writer's outbox (`outbox.rs`) and into the copy's file (`stand_in.rs`), and both hand it to
+the host when it is back. The host takes each event once (`event_ingest::is_stored`). Every `SubmitEvent` of the app goes through
+`outbox::submit`, so nothing newer can overtake what is waiting.
+
 **Attachment takedown (mesh-4b):** a member (uploader self-remove) or moderator (`KICK_MEMBERS`) right-clicks an attachment and chooses Remove / Take down. The UI calls `invoke("redact_attachment", { serverId, logServerId, contentHash })` → `commands.rs` builds a signed `AttachmentRedacted { content_hash }` event (same device-chain pattern as `submit_event`) and submits it via `ServerRequest::SubmitEvent`. On the server: `LogState::apply` validates authz (uploader OR `"kick"`, hash known, not already redacted), `attachments::redact_blob` sets `files.redacted_by` and deletes the on-disk bytes inside the persist TX, the in-memory `LogState` gains `content_hash` in `redacted_attachments`, and `ServerEvent::AttachmentRedacted { content_hash, by_moderator }` is broadcast to all clients. `bridge.rs` re-emits this as `server:attachment_redacted`; `useServerEvents.ts` dispatches `ATTACHMENT_REDACTED`; the `ServerContext` reducer walks `messages` and sets `redacted_by_moderator` on the matching `AttachmentInfo`. The UI replaces the attachment widget with a `Removed by the uploader` / `Removed by a moderator` placeholder. Download of a redacted blob returns uniform `"not available"` — same as not-found and access-denied — so the hash cannot be used as an existence oracle. At server startup, `event_ingest::sweep_redacted_bytes` deletes any remaining on-disk bytes for rows already marked redacted (crash-recovery).
 
 **Joining voice:** there are TWO independent tracks. (1) **Presence/roster:**

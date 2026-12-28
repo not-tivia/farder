@@ -1,5 +1,6 @@
 import RecoveryBanner from "./RecoveryBanner";
 import SavedCopyBanner from "./SavedCopyBanner";
+import RefusedMessagesBanner from "./RefusedMessagesBanner";
 import CopyRequestBanner from "./CopyRequestBanner";
 import UpdateBanner from "./UpdateBanner";
 import AccountBackupBanner from "./AccountBackupBanner";
@@ -14,6 +15,7 @@ export default function ChatNotices() {
     <div className="chat-notices">
       <RecoveryBanner />
       <SavedCopyBanner />
+      <RefusedMessagesBanner />
       <CopyRequestBanner />
       <UpdateBanner />
       <AccountBackupBanner />

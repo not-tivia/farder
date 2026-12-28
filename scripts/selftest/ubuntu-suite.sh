@@ -253,6 +253,33 @@ suite_keepcopy() {  # "Keep a copy of this server on my computer"; keepcopy [rel
   pkill -x farder-server
 }
 
+suite_door() {  # B lets the others read the copy it keeps: A reads there while the host is off
+  local D="$TMP/door"; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  NEW_RELAY=1; start_new_relay
+  fresh_pair
+  door_host() {
+    setsid nohup "$BIN" --relay "$RELAY" --name "Ubuntu Server" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
+    wait_for "$D/server.log" "registered with relay"; sleep 1
+  }
+  door_host
+  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Server" UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
+  echo "== claim, invite, chat"; winrun ubuntu
+  COPY_PHASE=ask winrun keepcopy; COPY_PHASE=door winrun keepcopy
+  echo "== the HOST IS STOPPED"; pkill -9 -x farder-server; sleep 1
+  COPY_PHASE=doordown winrun keepcopy
+  echo "== the HOST IS STARTED again"; door_host
+  COPY_PHASE=doorback winrun keepcopy
+  python3 - "$D/u.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+rows = [r[0].split(" 1")[0] for r in c.execute("select content from messages where content like 'held %' order by id")]
+gaps = c.execute("select count(*) from (select author, device, count(*) n, max(seq) - min(seq) + 1 m from events group by author, device) where n <> m").fetchone()[0]
+print("PASS" if len(rows) == 5 and [r.split(",")[0] for r in rows] == ["held one", "held two", "held three", "held four", "held five"] and gaps == 0 else "FAIL", "the host's own database has all five, once, in order, in chains without a hole", rows, gaps)
+PY
+  [ $? = 0 ] || echo "FAIL the look into the host's own database"
+  pkill -x farder-server; pkill -x farder-relay
+}
+
 suite_takeover() {  # the owner's app takes the server over from its own copy; links go on working; the old host comes back and steps aside
   local D="$TMP/takeover"; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   NEW_RELAY=1; start_new_relay
@@ -471,6 +498,7 @@ case "${1:-all}" in
   brake) suite_brake ;;
   failover) suite_failover ;;
   keepcopy) suite_keepcopy "${2:-}" ;;
+  door) suite_door ;;
   takeover) suite_takeover ;;
   tworelays) suite_tworelays ;;
   directcall) suite_directcall ;;
@@ -488,7 +516,7 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|tworelays|directcall|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|door|takeover|tworelays|directcall|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1

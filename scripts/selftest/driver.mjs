@@ -3776,6 +3776,8 @@ async function takeover() {
     }))) return;
     await check("A runs it: no backup banner, the same link, hosted by A's app", async () => {
       const before = await facts(A);
+      await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await sendText(A, "written before it was taken over " + stamp); await seesText(A, "written before it was taken over " + stamp, 15000);
       await run.click();
       await shot(A.page, "A-asked-to-confirm");
       await A.page.getByRole("button", { name: "Run it here" }).click();
@@ -3785,6 +3787,7 @@ async function takeover() {
     });
     await check("B comes back by itself with the link it always had, and both can write", async () => {
       await bothTalk("after the takeover");
+      for (const c of [A, B]) if (await c.page.locator("div.message-content", { hasText: "written before it was taken over " + stamp }).count() !== 1) throw new Error(c.who + " does not see once what A wrote at the copy");
       await pictureLoads(B, "picture before it all " + stamp);
       const f = await facts(B); if (f.route !== null || f.moved !== null) throw new Error(JSON.stringify(f));
       await shot(B.page, "B-on-the-new-host");
@@ -3908,6 +3911,11 @@ async function keepcopy() {
   }, name);
   if (phase === "ask") {
     await check("A posts a picture, so the copy has a file to bring", async () => {
+      await A.page.evaluate(async (nm) => {
+        const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+        await inv("create_channel", { serverId: s.id, name: "soon-closed", channelType: "Text", categoryId: null });
+      }, name);
+      await B.page.locator(".channel-item", { hasText: "soon-closed" }).waitFor({ timeout: 15000 });
       const { path, fileName } = await orangePng(stamp, "for-the-copy");
       for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
       await dropAndSend(A, path, fileName, "picture for the copy " + stamp);
@@ -3956,6 +3964,7 @@ async function keepcopy() {
       await B.page.locator(".channel-item", { hasText: "general" }).first().click();
       await pictureLoads(B, "picture for the copy " + stamp);
       await shot(B.page, "B-reads-its-own-copy");
+      await sendText(B, "written alone " + stamp); await seesText(B, "written alone " + stamp, 15000);
       return `${r.texts.length} messages; sending: ${r.send.slice(0, 60)}; picture of ${png.length} bytes shown`;
     });
     await check("the settings still open there: they say when the copy is from, and offer no fresh one", async () => {
@@ -3966,11 +3975,102 @@ async function keepcopy() {
       await shot(B.page, "B-copy-settings-while-off");
       await B.page.locator(".modal-close").first().click();
     });
+  } else if (phase === "door") {
+    await check("B lets the others read the copy: A is told, before anything goes wrong", async () => {
+      if (!await B.page.getByLabel("Let the others use it while the host is off").count()) await openTab();
+      await B.page.getByLabel("Let the others use it while the host is off").click();
+      await B.page.locator(".connect-section", { hasText: "everybody can go on here through" }).waitFor({ timeout: 15000 });
+      await shot(B.page, "B-lets-the-others-read");
+      await B.page.locator(".modal-close").first().click();
+      for (let i = 0; ; i++) {
+        const s = await A.page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm), name);
+        if (s.friends.doors.length === 1 && s.friends.owner) return s.friends.doors[0][0].slice(0, 12) + "...";
+        if (i > 20) throw new Error(JSON.stringify(s.friends)); await A.page.waitForTimeout(500);
+      }
+    });
+    await check("A and B say something the copy will not have", async () => {
+      for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await sendText(A, "too late for the copy, A " + stamp); await seesText(B, "too late for the copy, A " + stamp, 30000);
+      await sendText(B, "too late for the copy, B " + stamp); await seesText(A, "too late for the copy, B " + stamp, 30000);
+      // The copy does not hear of this either: nobody may write in that channel any more.
+      await A.page.evaluate(async (nm) => {
+        const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+        const info = await inv("get_server_info_v2", { serverId: s.id }), c = info.channels.map((x) => x.base || x).find((x) => x.name === "soon-closed");
+        const everyone = info.roles.find((r) => r.name === "@everyone") ?? info.roles.find((r) => r.position === 0);
+        await inv("set_channel_override", { serverId: s.id, channelId: c.id, roleId: everyone.id, allow: 0, deny: 1 << 2 });
+      }, name);
+    });
+  } else if (phase === "doordown") {
+    await check("with the host off, A has no copy and is at B's: the banner says whose, messages and picture are there, a reaction has to wait", async () => {
+      await A.page.locator(".recovery-banner", { hasText: "through their" }).waitFor({ timeout: 150000 });
+      const who = await A.page.locator(".recovery-banner b").first().innerText();
+      await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await seesText(A, "hello from A to ubuntu " + stamp, 30000);
+      await pictureLoads(A, "picture for the copy " + stamp);
+      await shot(A.page, "A-reads-the-copy-of-B");
+      const send = await A.page.evaluate(async (nm) => {
+        const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+        const c = (await inv("get_server_info_v2", { serverId: s.id })).channels.map((x) => x.base || x).find((x) => x.name === "general");
+        return inv("send_message", { serverId: s.id, channelId: c.id, content: "x", replyTo: null, attachmentIds: [] }).then(() => "sent", (e) => String(e));
+      }, name);
+      if (!send.includes("only messages in ordinary channels")) throw new Error("sending: " + send);
+      return `the copy of ${who}`;
+    });
+    await check("they go on talking there: each sees the other's messages, in order", async () => {
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      for (const [c, o, t] of [[A, B, "held one, A"], [B, A, "held two, B"], [A, B, "held three, A"]]) { await sendText(c, `${t} ${stamp}`); await seesText(o, `${t} ${stamp}`, 20000); }
+      await shot(A.page, "A-writes-at-the-copy-of-B");
+    });
+    await check("B switches it off while A is reading: A is out, B still reads", async () => {
+      await openTab();
+      await B.page.getByLabel("Let the others use it while the host is off").click();
+      await A.page.locator(".recovery-banner", { hasText: "through their" }).waitFor({ state: "detached", timeout: 30000 });
+      await B.page.locator(".modal-close").first().click();
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 60000 });
+      await A.page.waitForTimeout(15000);
+      if (await A.page.locator(".recovery-banner", { hasText: "through their" }).count()) throw new Error("A is in again");
+    });
+    await check("B goes on alone, with what was said there still in its place", async () => {
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await seesText(B, "held three, A " + stamp, 20000);
+      await sendText(B, "held four, B " + stamp); await seesText(B, "held four, B " + stamp, 15000);
+      await B.page.locator(".channel-item", { hasText: "soon-closed" }).first().click();
+      await sendText(B, "not any more, B " + stamp); await seesText(B, "not any more, B " + stamp, 15000);
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await sendText(B, "held five, B " + stamp); await seesText(B, "held five, B " + stamp, 15000);
+    });
+  } else if (phase === "doorback") {
+    await check("with the host back, both are there again with every message once and in order, they go on talking, and no copy is open any more", async () => {
+      for (const c of [A, B]) { await c.page.locator(".recovery-banner", { hasText: "The host is offline" }).waitFor({ state: "detached", timeout: 90000 }); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
+      await sendText(A, "after the copy " + stamp); await seesText(B, "after the copy " + stamp, 60000);
+      await sendText(B, "after the copy too " + stamp); await seesText(A, "after the copy too " + stamp, 60000);
+      const want = ["too late for the copy, A", "too late for the copy, B", "held one, A", "held two, B", "held three, A", "held four, B", "held five, B"];
+      for (const c of [A, B]) {
+        for (let i = 0; ; i++) {
+          const shown = (await c.page.locator("div.message-content").allInnerTexts()).filter((t) => t.includes(stamp)).map((t) => want.find((w) => t.includes(w))).filter(Boolean);
+          if (JSON.stringify(shown) === JSON.stringify(want)) break;
+          if (i > 40) throw new Error(`${c === A ? "A" : "B"} shows ${JSON.stringify(shown)}`);
+          await c.page.waitForTimeout(500);
+        }
+      }
+      // Closed meanwhile: the host did not take that one. B gets the words back, and what B said after it arrived all the same.
+      const no = B.page.locator(".recovery-banner", { has: B.page.locator(".refused-messages") });
+      await no.locator("q", { hasText: "not any more, B " + stamp }).waitFor({ timeout: 20000 });
+      if (await no.locator("q").count() !== 1 || await A.page.locator(".refused-messages").count()) throw new Error("other messages are said to be refused");
+      await shot(B.page, "B-refused");
+      await no.getByRole("button").click(); await no.waitFor({ state: "detached", timeout: 5000 });
+      for (let i = 0; ; i++) {
+        const s = await A.page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm), name);
+        if (s.friends.doors.length === 0) return; if (i > 30) throw new Error(JSON.stringify(s.friends)); await A.page.waitForTimeout(500);
+      }
+    });
   } else if (phase === "restarted") {
     await check("B starts Farder while the host is off, and its own copy opens", async () => {
       await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 120000 });
       await B.page.locator(".channel-item", { hasText: "general" }).first().click();
       await seesText(B, "hello from A to ubuntu " + stamp, 30000);
+      await seesText(B, "written alone " + stamp, 15000);
+      await sendText(B, "written alone, second " + stamp); await seesText(B, "written alone, second " + stamp, 15000);
     });
   } else {
     await check("with the host back, B leaves its copy by itself and can send again", async () => {
@@ -3978,6 +4078,8 @@ async function keepcopy() {
       await B.page.locator(".channel-item", { hasText: "general" }).first().click();
       await sendText(B, "back with the host " + stamp);
       await seesText(A, "back with the host " + stamp, 60000);
+      await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+      for (const t of ["written alone ", "written alone, second "]) if (await A.page.locator("div.message-content", { hasText: t + stamp }).count() !== 1) throw new Error("A does not see once: " + t);
     });
     await check("a fresh copy can be saved at once, and replaces the one that was open", async () => {
       await openTab();
