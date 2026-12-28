@@ -59,6 +59,7 @@ Last updated: 2026-11-26.
 | Who may talk and who may share, per role (Server Settings > Roles), also during a call | VERIFIED | server and voice unit tests; selftest voice (Windows, 2026-12-27): taken away and given back during a call; browser calls still work (`guest-voice.sh`) |
 | Sharing a window in a private call, also from the buddy list and a chat window | VERIFIED | selftest messenger (Windows, 2026-12-27): B shares, A watches in a window of its own, stops and watches again; closing the shared window ends it for both |
 | Camera in a voice channel and in a private call, next to a shared screen, for somebody who comes later | PENDING | unit tests and the pretend camera in Chrome (2026-12-27); selftest voice + messenger written; no real camera tried |
+| Files and pictures in private messages and groups are locked | PENDING | app unit tests (2026-12-27); selftest forward written, not run yet |
 | Soundboard: a sound for everybody in the call, own sounds from a file | PENDING | Rust tests with the real send path (2026-12-27); selftest voice written, not run yet |
 | Forwarding a message with its pictures, to a person, group or channel, also on another server | PENDING | app and server unit tests (2026-12-27); selftest forward written, not run yet |
 | Group chats: make, write, change a line, rename, take out, add again, leave | PENDING | server, crypto and app unit tests (2026-12-27); selftest groups written, not run yet |

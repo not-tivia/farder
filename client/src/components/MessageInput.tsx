@@ -1,4 +1,4 @@
-import { lockText, peerOf } from "../lib/privateChat";
+import { lockMessage, peerOf, refOf } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
@@ -114,11 +114,19 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     m.display_name.toLowerCase().includes(mentionQuery)
   ).slice(0, 8);
 
+  const privateWith = activeServer?.dms.find((d) => d.channel.id === channelId);
+
+  /** Counts up with every file staged or taken away: an upload that is not the latest any more changes nothing. */
+  const staging = useRef(0);
+  /** The one listener for dropped files uses what is on screen now, not what was when it began to listen. */
+  const stageNow = useRef(stageFile);
+  stageNow.current = stageFile;
+
   async function handleAttach() {
     setError(null);
     const path = await api.pickFile();
     if (!path) return;
-    await stageFile(path);
+    await stageNow.current(path);
   }
 
   /** Upload one file and stage it on the composer.
@@ -130,35 +138,42 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
    *  which is how the sealed and plaintext paths drifted in the first place. */
   async function stageFile(path: string) {
     const fileName = path.split(/[/\\]/).pop() ?? "file";
+    // Whoever changes the conversation while it uploads does not want it in the next one.
+    const mine = ++staging.current, gone = () => mine !== staging.current;
     setAttachedFileName(fileName);
     setUploading(true);
     try {
-      if (isE2ee) {
+      if (isE2ee || privateWith) {
         // Sealed before it leaves the machine: the server stores ciphertext
         // under a neutral name, and the key rides inside the message. A file
         // that fails the policy is refused HERE, while another can still be
         // picked.
         const sealed = await api.uploadSealedFile(serverId, channelId, path);
+        if (gone()) return;
         setSealedAttachment(sealed);
         setAttachedFileId(sealed.file_id);
         setAttachedFileName(sealed.file_name);
       } else {
         const outcome = await api.uploadFile(serverId, channelId, path);
+        if (gone()) return;
         setAttachedFileId(outcome.fileId);
         setAttachedCap({ contentHash: outcome.contentHash, declaredType: outcome.declaredType, size: outcome.size });
       }
     } catch (e) {
+      if (gone()) return;
       setError(String(e));
       setAttachedFileName(null);
       setAttachedFileId(null);
       setAttachedCap(null);
       setSealedAttachment(null);
     } finally {
-      setUploading(false);
+      if (!gone()) setUploading(false);
     }
   }
 
   function handleRemoveAttachment() {
+    staging.current++;
+    setUploading(false);
     setAttachedFileId(null);
     setAttachedFileName(null);
     setAttachedCap(null);
@@ -194,7 +209,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         if (p.paths.length > 1) {
           setError(`Dropped ${p.paths.length} files — attaching the first. Send it, then drop the next.`);
         }
-        void stageFile(p.paths[0]);
+        void stageNow.current(p.paths[0]);
       })
       .then((fn) => {
         if (alive) unlisten = fn;
@@ -204,9 +219,9 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         // No Tauri window (a browser-hosted dev view): the paperclip still works.
       });
 
+    // Once, not per conversation: listening again takes a moment, and a file dropped in it was lost.
     return () => { alive = false; unlisten?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverId, channelId, isE2ee]);
+  }, []);
 
   // A staged attachment belongs to the channel it was picked in. This component
   // is not keyed by channel, so without this the file follows you: stage one in
@@ -282,6 +297,18 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     }, 0);
   }
 
+  /** Everything in a private conversation leaves this computer locked: the words, and every picture and file with its own key. */
+  async function sendPrivate(text: string, staged: api.SealedUploadOutcome[]) {
+    const files = [...staged];
+    // A picture that cannot be fetched stays a link, an emoji that is not in the book stays a word.
+    for (const url of text.match(imageUrlRegex) ?? []) await api.uploadSealedUrl(serverId, channelId, url).then((f) => files.push(f), () => {});
+    for (const name of new Set([...text.matchAll(/:([a-z0-9_+\-]+):/gi)].map((m) => m[1].toLowerCase()))) {
+      const item = bookIndex.find((b) => b.name === name);
+      if (item) await bookApi.bookUploadSealed(serverId, channelId, item.id).then((f) => files.push(f), (e) => console.error("[message-input:inline-emoji]", name, e));
+    }
+    await api.sendMessage(serverId, channelId, await lockMessage(peerOf(privateWith!), text, files.map(refOf)), replyTo, files.length ? files.map((f) => f.file_id) : undefined);
+  }
+
   async function resolveInlineEmojiAttachments(text: string, currentAttachments: number[]): Promise<number[]> {
     const tokens: string[] = [];
     const re = /:([a-z0-9_+\-]+):/gi;
@@ -330,6 +357,11 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
             attachments: [{ keyHex: sealed.key_hex, fileName: sealed.file_name, mimeType: sealed.mime_type }],
           },
         });
+        return;
+      }
+
+      if (privateWith) {
+        await sendPrivate("", [await api.uploadSealedFile(serverId, channelId, filePath)]);
         return;
       }
 
@@ -439,6 +471,22 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
       return;
     }
 
+    if (privateWith) {
+      setSending(true);
+      setError(null);
+      try {
+        await sendPrivate(text, sealedAttachment ? [sealedAttachment] : []);
+        setContent("");
+        handleRemoveAttachment();
+        onSent?.();
+      } catch (e) {
+        setError(`Not sent: ${e instanceof Error ? e.message : String(e)}`);
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
     setSending(true);
     setError(null);
     try {
@@ -456,38 +504,26 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         }
       }
 
-      // Encrypt the message content if this is a DM channel
-      let messageContent = text;
-      const dm = activeServer?.dms.find(d => d.channel.id === channelId);
-      if (dm) {
-        try {
-          messageContent = await lockText(peerOf(dm), text);
-        } catch {
-          setError("Encryption failed — message not sent");
-          return;
-        }
-      }
-
       // Resolve inline :name: tokens into book-item file_ids (legacy-only: no client cap).
       const beforeEmoji = attachments.length;
       const finalAttachments = await resolveInlineEmojiAttachments(text, attachments);
       if (finalAttachments.length > beforeEmoji) hasUncappableAttachment = true;
 
       const logServerId = activeServer?.logServerId ?? null;
-      // Route over the mesh log when this is a log server, not a DM, and every
+      // Route over the mesh log when this is a log server and every
       // attachment carries a client-known cap (i.e. only the staged upload — URL
       // images and inline emoji have no client-side hash and stay on legacy).
-      if (logServerId && !dm && !hasUncappableAttachment) {
+      if (logServerId && !hasUncappableAttachment) {
         const caps = attachedCap ? [attachedCap] : [];
         // The reply bar holds a numeric id; the log cites the target's event hash.
         const pick = chooseReplyTarget(replyTo, activeServer?.messages[channelId] ?? []);
-        await api.submitEvent(serverId, logServerId, channelId, messageContent, pick.replyTo, caps);
+        await api.submitEvent(serverId, logServerId, channelId, text, pick.replyTo, caps);
         if (pick.tooOld) toast.info(REPLY_TOO_OLD_NOTE);
       } else {
         await api.sendMessage(
           serverId,
           channelId,
-          messageContent,
+          text,
           replyTo,
           finalAttachments.length > 0 ? finalAttachments : undefined,
         );
@@ -844,6 +880,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
                 <GifPicker
                   serverId={serverId}
                   channelId={channelId}
+                  sendLocked={privateWith && ((f) => sendPrivate("", [f]))}
                   onClose={() => setShowGifPicker(false)}
                 />
               )}
@@ -862,6 +899,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
                 <SendStickerPicker
                   serverId={serverId}
                   channelId={channelId}
+                  sendLocked={privateWith && ((f) => sendPrivate("", [f]))}
                   onClose={() => setShowStickerPicker(false)}
                 />
               )}

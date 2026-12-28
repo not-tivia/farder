@@ -208,6 +208,20 @@ pub fn book_rename_item(id: String, new_name: String) -> Result<BookItem, String
     Ok(snapshot)
 }
 
+/// Uploads an item locked, for a private conversation. Never remembered: each message has its own key.
+#[tauri::command]
+pub async fn book_upload_sealed(
+    state: tauri::State<'_, std::sync::Arc<crate::state::AppState>>,
+    server_id: String,
+    channel_id: u64,
+    item_id: String,
+) -> Result<crate::commands::SealedUploadOutcome, String> {
+    let item = load_index().into_iter().find(|i| i.id == item_id).ok_or_else(|| format!("item not found: {item_id}"))?;
+    let data = std::fs::read(files_dir().join(format!("{}.{}", item.id, item.ext))).map_err(|e| format!("image file missing on disk: {e}"))?;
+    // The reader finds an emoji in the text by this name.
+    crate::commands::seal_and_upload(&state, &server_id, channel_id, data, &format!("{}.{}", item.name, item.ext)).await
+}
+
 /// Returns the file_id of the item on the given server. If not yet uploaded,
 /// uploads via the existing upload_file path and caches the result.
 #[tauri::command]
@@ -361,19 +375,13 @@ pub async fn book_save_from_url(
     server_id: String,
     file_id: u64,
     name: Option<String>,
+    // Of a private conversation.
+    key: Option<crate::commands::FileKey>,
 ) -> Result<BookItem, String> {
-    let result = crate::commands::download_file_internal(&state, &server_id, file_id)
+    let bytes = crate::commands::download_bytes_internal(&state, &server_id, file_id)
         .await
         .map_err(|e| format!("download failed: {}", e))?;
-
-    // The DownloadResult has data_url which is "data:<mime>;base64,<data>" — we need raw bytes.
-    let data_url = result.data_url.ok_or_else(|| "download returned no data".to_string())?;
-    let comma = data_url.find(',').ok_or_else(|| "malformed data URL".to_string())?;
-    let b64 = &data_url[comma + 1..];
-    use base64::Engine;
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(b64)
-        .map_err(|e| format!("base64 decode failed: {}", e))?;
+    let bytes = match key { Some(k) => k.open(&bytes)?.0, None => bytes };
 
     if bytes.len() as u64 > MAX_BOOK_BYTES {
         return Err(format!("image too large ({} bytes; max {})", bytes.len(), MAX_BOOK_BYTES));

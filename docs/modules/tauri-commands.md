@@ -536,6 +536,14 @@ Welcome also advances + persists the device chain (`device_state.json`).
 
 ---
 
+### `upload_sealed_url(state, server_id, channel_id, url) -> Result<SealedUploadOutcome, String>`
+
+**What it does:** Fetches the picture behind a link on this computer (http/https, at most 25 MB, only PNG, JPEG, GIF, WebP), locks it and
+uploads it like `upload_sealed_file`. For private conversations, whose links the server must not see.
+**invoke name:** `"upload_sealed_url"` → `uploadSealedUrl()`.
+
+---
+
 ### `forward_file(state, from_server, file_id, key, to_server, to_channel, seal) -> Result<ForwardedFile, String>`
 
 **What it does:** fetches an attachment and uploads it for another conversation, also on another server (`forwarding.md`). `key`
@@ -2528,11 +2536,19 @@ repeatedly (already-migrated items are skipped by hash).
 
 ---
 
-### `book_save_from_url(url, name) -> Result<BookItem, String>`
+### `book_upload_sealed(state, server_id, channel_id, item_id) -> Result<SealedUploadOutcome, String>`
 
-**What it does:** fetches an image URL via `reqwest`, validates extension and
-size, saves it into the book, and returns the `BookItem`.
-**Side effects:** outbound HTTP(S) request; disk write.
+**What it does:** Uploads a sticker or emoji locked, for one message in a private conversation. Unlike `book_get_file_for_server` nothing is
+remembered: each message has its own key.
+**invoke name:** `"book_upload_sealed"` → `bookUploadSealed()`.
+
+---
+
+### `book_save_from_url(state, server_id, file_id, name, key) -> Result<BookItem, String>`
+
+**What it does:** saves a picture from a message into the book (`key`: of a private conversation, it is unlocked and checked first);
+checks its kind and size, and returns the `BookItem`.
+**Side effects:** downloads the file from the server; disk write.
 **invoke name:** `"book_save_from_url"`.
 
 ---

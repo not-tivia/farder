@@ -75,6 +75,8 @@ export interface AttachmentInfo {
   duration_secs: number | null;
   content_hash?: string;
   redacted_by_moderator?: boolean | null;
+  /** In a private conversation: what opens it. From inside the locked text, never from the server (lib/lockedFiles.ts). */
+  key?: SealedAttachmentRef;
 }
 
 export interface ReactionGroup {

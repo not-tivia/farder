@@ -5,7 +5,8 @@
 
 import * as api from "./tauri-bridge";
 import { groupName } from "./buddy";
-import type { DmEntry, MessageInfo } from "./types";
+import { keyed, splitKeys, withKeys } from "./lockedFiles";
+import type { DmEntry, MessageInfo, SealedAttachmentRef } from "./types";
 import { memberDisplayName, publicKeyToString } from "./types";
 
 /** `vk_...`, or `group:<channel id>:vk_...,vk_...`. */
@@ -36,8 +37,16 @@ export function lockText(peer: Peer, text: string): Promise<string> {
   return g ? api.groupEncrypt(g.channelId, g.members, text) : api.dmEncrypt(peer, text);
 }
 
+/** The same with files, which were locked before they were uploaded. */
+export const lockMessage = (peer: Peer, text: string, files: SealedAttachmentRef[]): Promise<string> => lockText(peer, withKeys(text, files));
+export const refOf = (f: { key_hex: string | null; file_name: string; mime_type: string }): SealedAttachmentRef => ({ keyHex: f.key_hex!, fileName: f.file_name, mimeType: f.mime_type });
+
 /** The text of one message. `author`: who the server says wrote it. */
 export async function readText(peer: Peer, author: string, content: string): Promise<string> {
+  return splitKeys(await unlock(peer, author, content)).text;
+}
+
+async function unlock(peer: Peer, author: string, content: string): Promise<string> {
   const g = groupOf(peer);
   if (g) return content === "" ? "" : api.groupDecrypt(g.channelId, author, content).catch(() => NOT_FOR_YOU);
   // A direct message from before they were locked shows as it is.
@@ -45,7 +54,9 @@ export async function readText(peer: Peer, author: string, content: string): Pro
 }
 
 export async function readMessage<T extends MessageInfo>(peer: Peer, m: T): Promise<T> {
-  return { ...m, content: await readText(peer, publicKeyToString(m.author), m.content) };
+  const plain = await unlock(peer, publicKeyToString(m.author), m.content), { text, files } = splitKeys(plain);
+  // A line that was not locked for you has files you cannot open either.
+  return { ...m, content: text, attachments: plain === NOT_FOR_YOU ? [] : keyed(m.attachments ?? [], files) };
 }
 
 /** A page of history, newest first. Of what was not written for you only the newest line stays, as a note. */
