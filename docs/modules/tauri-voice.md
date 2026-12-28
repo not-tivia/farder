@@ -335,7 +335,7 @@ One async task per remote peer. On each datagram arriving from `MediaInboundDisp
 
 1. Skips if `deafened` is `true`.
 2. Calls `farder_crypto::media::open_audio_wire_frame` to authenticate and decrypt.
-3. Inserts the Opus packet into a `JitterBuffer`; pops one slot (may return `None` for a gap).
+3. Inserts the Opus packet into a `JitterBuffer`; pops one slot (may return `None` for a gap). A packet the buffer does not take (seen before, or too late) pops nothing: otherwise the buffer runs ahead of the sender and drops everything after it.
 4. Decodes with `OpusDecoder`; falls back to PLC (`decode_plc`) on a gap.
 5. Cleans it (`apm::Incoming`) when the user chose that; never for shared screen sound.
 6. Pushes the decoded PCM into the peer's `PeerPcmRing`.
