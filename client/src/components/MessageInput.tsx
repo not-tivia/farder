@@ -116,11 +116,17 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
 
   const privateWith = activeServer?.dms.find((d) => d.channel.id === channelId);
 
+  /** Counts up with every file staged or taken away: an upload that is not the latest any more changes nothing. */
+  const staging = useRef(0);
+  /** The one listener for dropped files uses what is on screen now, not what was when it began to listen. */
+  const stageNow = useRef(stageFile);
+  stageNow.current = stageFile;
+
   async function handleAttach() {
     setError(null);
     const path = await api.pickFile();
     if (!path) return;
-    await stageFile(path);
+    await stageNow.current(path);
   }
 
   /** Upload one file and stage it on the composer.
@@ -132,6 +138,8 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
    *  which is how the sealed and plaintext paths drifted in the first place. */
   async function stageFile(path: string) {
     const fileName = path.split(/[/\\]/).pop() ?? "file";
+    // Whoever changes the conversation while it uploads does not want it in the next one.
+    const mine = ++staging.current, gone = () => mine !== staging.current;
     setAttachedFileName(fileName);
     setUploading(true);
     try {
@@ -141,26 +149,31 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         // that fails the policy is refused HERE, while another can still be
         // picked.
         const sealed = await api.uploadSealedFile(serverId, channelId, path);
+        if (gone()) return;
         setSealedAttachment(sealed);
         setAttachedFileId(sealed.file_id);
         setAttachedFileName(sealed.file_name);
       } else {
         const outcome = await api.uploadFile(serverId, channelId, path);
+        if (gone()) return;
         setAttachedFileId(outcome.fileId);
         setAttachedCap({ contentHash: outcome.contentHash, declaredType: outcome.declaredType, size: outcome.size });
       }
     } catch (e) {
+      if (gone()) return;
       setError(String(e));
       setAttachedFileName(null);
       setAttachedFileId(null);
       setAttachedCap(null);
       setSealedAttachment(null);
     } finally {
-      setUploading(false);
+      if (!gone()) setUploading(false);
     }
   }
 
   function handleRemoveAttachment() {
+    staging.current++;
+    setUploading(false);
     setAttachedFileId(null);
     setAttachedFileName(null);
     setAttachedCap(null);
@@ -196,7 +209,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         if (p.paths.length > 1) {
           setError(`Dropped ${p.paths.length} files — attaching the first. Send it, then drop the next.`);
         }
-        void stageFile(p.paths[0]);
+        void stageNow.current(p.paths[0]);
       })
       .then((fn) => {
         if (alive) unlisten = fn;
@@ -206,9 +219,9 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         // No Tauri window (a browser-hosted dev view): the paperclip still works.
       });
 
+    // Once, not per conversation: listening again takes a moment, and a file dropped in it was lost.
     return () => { alive = false; unlisten?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [serverId, channelId, isE2ee]);
+  }, []);
 
   // A staged attachment belongs to the channel it was picked in. This component
   // is not keyed by channel, so without this the file follows you: stage one in
