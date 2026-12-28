@@ -12,6 +12,7 @@ import BackupCopyTab from "./BackupCopyTab";
 import RecoveryTab from "./RecoveryTab";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import Icon from "./Icon";
+import RoleVoicePermissions from "./settings/RoleVoicePermissions";
 
 // Module-level cache for own public key (same pattern as MemberSidebar)
 let cachedOwnPk: string | null = null;
@@ -468,6 +469,11 @@ export default function ServerSettingsDialog({ onClose }: Props) {
 
           </>}
           {activeTab === "roles" && <>
+          <RoleVoicePermissions roles={activeServer?.roles ?? []} onChange={(r, permissions) => {
+            if (!serverId) return;
+            setError(null);
+            api.updateRole(serverId, r.id, { permissions }).catch((e) => setError(String(e)));
+          }} />
           <div className="organizer-create connect-section">
 
             {/* Existing roles — sorted by position descending (highest rank at top) */}

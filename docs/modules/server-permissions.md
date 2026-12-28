@@ -21,8 +21,8 @@ All flags are `u64` bit constants defined in `permissions.rs`. Each is a distinc
 | `SEND_MESSAGES` | 1 << 2 | Posting messages, typing indicator, starting threads |
 | `MANAGE_MESSAGES` | 1 << 3 | Deleting others' messages; pinning/unpinning messages |
 | `CONNECT` | 1 << 4 | Joining a voice channel lobby (`JoinChannelMedia`) *(Phase 4)* |
-| `SPEAK` | 1 << 5 | Reserved for future use — not yet checked in handlers *(Phase 4)* |
-| `STREAM` | 1 << 6 | Reserved for future use — not yet checked in handlers *(Phase 4)* |
+| `SPEAK` | 1 << 5 | Sending one's voice in a voice channel (`EnableTrack(Audio)`). Without it one can join and listen |
+| `STREAM` | 1 << 6 | Sending a picture and the sound with it (`EnableTrack(Video)`, `EnableTrack(ScreenAudio)`) |
 | `MANAGE_CHANNEL` | 1 << 7 | Creating, editing, deleting channels; setting channel overrides |
 | `MANAGE_ROLES` | 1 << 8 | Creating, editing, deleting roles; assigning/removing roles from members |
 | `MANAGE_SERVER` | 1 << 9 | Creating/editing/deleting categories; setting category overrides; viewing audit log |
@@ -32,7 +32,7 @@ All flags are `u64` bit constants defined in `permissions.rs`. Each is a distinc
 | `CREATE_INVITES` | 1 << 13 | Generating invite codes (`CreateInvite`) |
 | `TIMEOUT_MEMBERS` | 1 << 14 | Silencing a member for up to 28 days (`TimeoutMember`/`RemoveTimeout`) |
 
-`ALL_PERMISSIONS` is the OR of every flag above. `DEFAULT_EVERYONE` pre-grants `VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK` (`permissions.rs`) — this is the initial permission set assigned to the built-in `@everyone` role on a fresh server.
+`ALL_PERMISSIONS` is the OR of every flag above. `DEFAULT_EVERYONE` pre-grants `VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK | STREAM` (`permissions.rs`) — this is the initial permission set assigned to the built-in `@everyone` role on a fresh server.
 
 ---
 
@@ -74,6 +74,7 @@ Each `Override` carries two `u64` fields: `allow` (bits to force-grant) and `den
 
 `permissions::resolve` implements this algorithm exactly:
 
+0. **Private conversations** (`resolve_member_perms`, before anything else) — in a channel of type `Dm` whoever is not one of its people has no permissions, the owner included.
 1. **Owner shortcut** — if `is_owner` is true, return `ALL_PERMISSIONS` immediately. No further checks.
 2. **Base = @everyone** — start with the `@everyone` role's permission bits.
 3. **OR in all role bits** — for each role the member holds, OR its permission bits into the base. Roles are additive; there is no concept of a role "removing" permissions at this stage.
@@ -242,10 +243,12 @@ The connection handler (outside these modules) drives the handshake:
 
 ## Known gotchas
 
-- **`is_owner` is a runtime flag, not a permission bit.** The server owner is not identified by the `ADMIN` bit in a role — they are identified by comparing the authenticated public key to the owner key stored at the connection level. `is_owner = true` bypasses every permission check, including all override logic, before any bit is even looked at.
+- **`is_owner` is a runtime flag, not a permission bit.** The server owner is not identified by the `ADMIN` bit in a role — they are identified by comparing the authenticated public key to the owner key stored at the connection level. `is_owner = true` bypasses every permission check, including all override logic, except in a private conversation the owner is not part of. Fetching a file by its id does not ask these permissions for the owner or an allowed replica (`handle_download_stream`).
 - **ADMIN cannot be stripped by channel/category overrides** — if a member earns ADMIN through their roles (step 3 of resolution), the code records that fact before applying overrides and restores it afterward. A deny override on the ADMIN bit for a specific channel has no effect on an actual admin.
 - **`require_base_perm` vs. `resolve_member_perms`** — base-perm checks skip all overrides. This means a deny override on (e.g.) `MANAGE_ROLES` set at the channel level does NOT prevent the member from managing roles — that check never sees the channel context. This is intentional: server-scoped operations should not be blockable per-channel.
-- **`SPEAK` and `STREAM` flags exist but are not yet enforced** — they are defined in `permissions.rs` and included in `ALL_PERMISSIONS`, but no handler branch currently calls `permissions::has(perms, SPEAK)` or similar. Checking for them will require a Phase 4 handler update.
+- **Talking and sharing during a call:** after every change of roles, overrides, a channel's category or a timeout, `connection.rs` runs `close_refused_tracks`: whoever may no longer send a track gets it closed (`TrackDisabled`), and frames of a closed track are dropped. The refusals `MAY_NOT_SPEAK` / `MAY_NOT_SHARE` are constants in `farder-protocol`, because the app compares with them. A timed-out member may do neither. Private calls need no role.
+- **Servers from before SPEAK and STREAM counted (2026-12-27)** get both added to `@everyone` once (`allow_voice_once`, setting `voice_permissions_enforced`), as everybody could talk and share there. Taking them away afterwards stays. Older apps cannot join a voice channel in which they may not talk.
+- **Set in** Server Settings > Roles (`RoleVoicePermissions.tsx`), per role. Overrides per channel or category count too, but the app has no switch for them.
 - **`@everyone` role is builtin = 1** — the resolution helpers fetch it with `WHERE name = '@everyone' AND builtin = 1`. If this row is missing (shouldn't happen on a properly initialized server), the permission query returns 0 and all members silently lose their base permissions. Initialization code must create this role.
 - **Overrides are role-scoped, not member-scoped** — there are no per-member overrides, only per-role. A member's overrides are the union of overrides for all roles they hold. If two roles have conflicting overrides at the same level, allow always wins over deny within that level (the union of allows is applied after the union of denies).
 - **Guests are capped.** A member who joined with a guest link (`members.guest_expires_at` set) never holds more than `GUEST_ALLOWED` (view, read, send), whatever roles or overrides they are given; the cap is applied in all three resolvers in `handlers.rs` (`cap_guest`). Their session ends at the link's expiry (`authenticate_existing_member` refuses an expired guest).  An already-connected guest is refused every request once the link expires.

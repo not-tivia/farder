@@ -48,6 +48,9 @@ pub struct VoiceState {
     /// This person shares their screen: every window of Farder can show and stop it.
     #[serde(default)]
     pub sharing: bool,
+    /// The server lets this person listen in this channel, not talk: they stay muted.
+    #[serde(default)]
+    pub may_not_speak: bool,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -251,7 +254,7 @@ mod dispatcher_tests {
 
 use async_trait::async_trait;
 use farder_crypto::identity::Keypair;
-use farder_protocol::server::{TrackKind, VoiceMember};
+use farder_protocol::server::{TrackKind, VoiceMember, MAY_NOT_SHARE, MAY_NOT_SPEAK};
 
 #[async_trait]
 pub trait ServerSession: Send + Sync {
@@ -601,6 +604,7 @@ impl VoiceController {
                     push_to_talk: false,
                     keys_blocked: None,
                     sharing: false,
+                    may_not_speak: false,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
@@ -743,8 +747,12 @@ impl VoiceController {
             output_device: config.output_device.clone(),
         })?;
 
-        // 4. EnableTrack last, after pipeline is up.
-        server.enable_track(TrackKind::Audio).await?;
+        // 4. EnableTrack last, after pipeline is up. Somebody who may only listen still joins.
+        let may_not_speak = match server.enable_track(TrackKind::Audio).await {
+            Ok(()) => false,
+            Err(e) if e == MAY_NOT_SPEAK => true,
+            Err(e) => return Err(e),
+        };
 
         // 5. Speaking-event forwarder.
         let emitter_for_speak = self.emitter.clone();
@@ -826,6 +834,7 @@ impl VoiceController {
             let EarlyEvent::KeyOffer { session_id, kind, sender, wrapped } = e;
             self.on_stream_key_offer(session_id, kind, sender, wrapped).await;
         }
+        if may_not_speak { self.only_listens().await; }
         Ok(())
     }
 
@@ -901,6 +910,7 @@ impl VoiceController {
                 push_to_talk: false,
                 keys_blocked: None,
                     sharing: false,
+                    may_not_speak: false,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);
@@ -915,7 +925,61 @@ impl VoiceController {
         Ok(())
     }
 
+    /// The server refused this person's voice: muted, so nothing of the microphone leaves this PC, until
+    /// they unmute themselves after they may talk again.
+    async fn only_listens(&self) {
+        {
+            let mut inner = self.inner.lock().await;
+            inner.state.may_not_speak = true;
+            inner.pre_deafen_muted = true;
+        }
+        let _ = self.set_mute(true).await;
+    }
+
+    /// Asks the server again whether this person may talk. False when they may not.
+    async fn ask_to_speak(&self) -> bool {
+        let server = self.inner.lock().await.active.as_ref().map(|c| c.server.clone());
+        let Some(server) = server else { return true };
+        match server.enable_track(TrackKind::Audio).await {
+            Err(e) if e == MAY_NOT_SPEAK => false,
+            Err(e) => { eprintln!("[voice] could not ask whether we may talk: {e}"); true }
+            Ok(()) => {
+                let snap = {
+                    let mut inner = self.inner.lock().await;
+                    inner.state.may_not_speak = false;
+                    inner.state.clone()
+                };
+                self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
+                true
+            }
+        }
+    }
+
+    /// Roles or permissions changed on a server: whoever could only listen may talk now, perhaps.
+    pub async fn on_powers_changed(&self) {
+        if self.inner.lock().await.state.may_not_speak { self.ask_to_speak().await; }
+    }
+
+    /// The server closed a track of our own. That also follows on our own stop, so ask before believing it.
+    async fn on_own_track_disabled(&self, kind: TrackKind) {
+        match kind {
+            TrackKind::Audio => if !self.ask_to_speak().await { self.only_listens().await },
+            TrackKind::Video => {
+                let server = self.inner.lock().await.active.as_ref().filter(|c| c.video_share.is_some()).map(|c| c.server.clone());
+                let Some(server) = server else { return };
+                if server.enable_track(TrackKind::Video).await.is_err_and(|e| e == MAY_NOT_SHARE) {
+                    let _ = self.stop_screen_share().await;
+                    self.emitter.emit("voice://share-ended", serde_json::json!({ "reason": MAY_NOT_SHARE }));
+                }
+            }
+            TrackKind::ScreenAudio => {}
+        }
+    }
+
     pub async fn set_mute(&self, muted: bool) -> Result<(), String> {
+        if !muted && self.inner.lock().await.state.may_not_speak && !self.ask_to_speak().await {
+            return Ok(());
+        }
         let (snap, server) = {
             let mut inner = self.inner.lock().await;
             inner.muted.store(muted, Ordering::Release);
@@ -1334,6 +1398,9 @@ impl VoiceController {
     /// so the UI clears the LIVE badge. For Audio: tears down their recv task +
     /// dispatcher route + drops their ring, then re-emits the full state snapshot.
     pub async fn on_peer_track_disabled(&self, session_id: SessionId, kind: TrackKind) {
+        if self.inner.lock().await.active.as_ref().is_some_and(|c| c.my_session_id == session_id) {
+            return self.on_own_track_disabled(kind).await;
+        }
         if matches!(kind, TrackKind::Video) {
             let shed_pubkey: Option<String> = {
                 let mut inner = self.inner.lock().await;
@@ -1444,8 +1511,10 @@ impl VoiceController {
             }
             // Re-announce the Audio track so the newcomer builds its receive route (a duplicate for the others
             // is a no-op: their route for us already exists).
-            if let Err(e) = server.enable_track(TrackKind::Audio).await {
-                eprintln!("[voice] re-enable Audio on peer join failed: {e}");
+            if !self.inner.lock().await.state.may_not_speak {
+                if let Err(e) = server.enable_track(TrackKind::Audio).await {
+                    eprintln!("[voice] re-enable Audio on peer join failed: {e}");
+                }
             }
         }
         let reoffer = {
@@ -1876,6 +1945,8 @@ mod controller_tests {
         offered_kinds: StdMutex<Vec<TrackKind>>,
         enabled_kinds: StdMutex<Vec<TrackKind>>,
         disabled_kinds: StdMutex<Vec<TrackKind>>,
+        /// Kinds the server refuses.
+        refuses: StdMutex<Vec<TrackKind>>,
     }
 
     impl FakeServerSession {
@@ -1901,6 +1972,7 @@ mod controller_tests {
                 offered_kinds: StdMutex::new(Vec::new()),
                 enabled_kinds: StdMutex::new(Vec::new()),
                 disabled_kinds: StdMutex::new(Vec::new()),
+                refuses: StdMutex::new(Vec::new()),
             })
         }
         fn calls(&self) -> Vec<String> {
@@ -1939,6 +2011,9 @@ mod controller_tests {
         }
         async fn enable_track(&self, k: TrackKind) -> Result<(), String> {
             self.log("enable_track");
+            if self.refuses.lock().unwrap().contains(&k) {
+                return Err(if k == TrackKind::Audio { MAY_NOT_SPEAK } else { MAY_NOT_SHARE }.into());
+            }
             self.enabled_kinds.lock().unwrap().push(k);
             Ok(())
         }
@@ -2103,6 +2178,54 @@ mod controller_tests {
         // Payload muted flag tracks the call.
         assert_eq!(events[0].1.get("muted"), Some(&serde_json::json!(true)));
         assert_eq!(events[1].1.get("muted"), Some(&serde_json::json!(false)));
+    }
+
+    #[tokio::test]
+    async fn who_may_only_listen_joins_muted_and_can_talk_as_soon_as_the_server_allows_it() {
+        let (ctrl, _emitter) = make_controller();
+        let server = FakeServerSession::new();
+        server.refuses.lock().unwrap().push(TrackKind::Audio);
+        ctrl.join(7, server.clone()).await.unwrap();
+        let st = ctrl.state().await;
+        assert!(st.channel_id.is_some() && st.muted && st.may_not_speak);
+        // Neither unmuting nor deafening and back opens the microphone.
+        ctrl.set_mute(false).await.unwrap();
+        assert!(ctrl.state().await.muted);
+        ctrl.set_deafen(true).await.unwrap();
+        ctrl.set_deafen(false).await.unwrap();
+        assert!(ctrl.state().await.muted);
+        // Allowed again: the note goes, the microphone waits for the person.
+        server.refuses.lock().unwrap().clear();
+        ctrl.on_powers_changed().await;
+        let st = ctrl.state().await;
+        assert!(st.muted && !st.may_not_speak);
+        ctrl.set_mute(false).await.unwrap();
+        assert!(!ctrl.state().await.muted);
+        // Taken away during the call.
+        server.refuses.lock().unwrap().push(TrackKind::Audio);
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::Audio).await;
+        let st = ctrl.state().await;
+        assert!(st.channel_id.is_some() && st.muted && st.may_not_speak);
+        ctrl.leave().await.unwrap();
+        assert!(!ctrl.state().await.may_not_speak);
+    }
+
+    #[tokio::test]
+    async fn a_share_ends_when_the_server_forbids_it_and_not_on_the_echo_of_an_earlier_stop() {
+        let _env = crate::test_env::lock();
+        std::env::set_var("FARDER_DISPLAY_BACKEND", "mock");
+        let (ctrl, emitter) = make_controller();
+        let server = FakeServerSession::new();
+        ctrl.join(7, server.clone()).await.unwrap();
+        ctrl.start_screen_share(15, 320, 240, None, None).await.unwrap();
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::Video).await;
+        assert!(ctrl.state().await.sharing);
+        server.refuses.lock().unwrap().push(TrackKind::Video);
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::Video).await;
+        assert!(!ctrl.state().await.sharing);
+        assert!(emitter.events().iter().any(|(e, p)| e == "voice://share-ended" && p["reason"] == MAY_NOT_SHARE));
+        assert_eq!(ctrl.start_screen_share(15, 320, 240, None, None).await.unwrap_err(), MAY_NOT_SHARE);
+        ctrl.leave().await.unwrap();
     }
 
     #[tokio::test]
@@ -2490,7 +2613,7 @@ mod controller_tests {
     #[tokio::test]
     async fn peer_leave_clears_mute_deafen_seed() {
         let (ctrl, fake, _emitter) = setup_joined_call().await;
-        let sid: SessionId = [9u8; 16];
+        let sid: SessionId = [8u8; 16];
         let pk = PublicKey::from_bytes([5u8; 32]);
 
         // Seed mute+deafen, then the peer leaves before ever registering. The

@@ -120,13 +120,17 @@ async fn handle_voice_event(ctrl: &Arc<crate::voice::VoiceController>, ev: Serve
         // TrackActivityChanged is left alone: no server sends it, and who talks is heard (VoiceController::notice_talking).
         ServerEvent::StreamStateChanged { session_id, muted, deafened, .. } => ctrl.on_peer_stream_state(session_id, muted, deafened).await,
         ServerEvent::StreamJoined { session_id, muted, deafened, .. } => ctrl.on_peer_stream_joined(session_id, muted, deafened).await,
-        _ => {}
+        _ => ctrl.on_powers_changed().await,
     }
 }
 
 /// Emit a Tauri frontend event for the given `ServerEvent`, including `server_id`.
 fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
     let sid = server_id;
+    if matches!(event, ServerEvent::PermissionsChanged | ServerEvent::RoleUpdated { .. } | ServerEvent::RoleDeleted { .. }
+        | ServerEvent::ChannelUpdated { .. } | ServerEvent::MemberTimeoutChanged { until_ms: None, .. }) {
+        if let Some(q) = voice_queue(app) { let _ = q.send(event.clone()); }
+    }
     let _ = match event {
         ServerEvent::NewMessage { message } =>
             app.emit("server:new_message", serde_json::json!({ "server_id": sid, "message": message })),

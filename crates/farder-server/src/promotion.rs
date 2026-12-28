@@ -118,6 +118,8 @@ pub fn promote(conn: &Connection, state: &ServerState, term: HostTerm) -> Result
         let _ = conn.pragma_update(None, "query_only", true);
         return Err(format!("could not save the term: {e}"));
     }
+    // Start-up does this for a host; a copy becomes one here.
+    if let Err(e) = crate::permissions::allow_voice_once(conn) { tracing::error!("could not bring the voice permissions up to date: {e}"); }
     state.read_only.store(false, Ordering::SeqCst);
     tracing::info!("PROMOTED: this copy is now the writable host (term {}, continuing after event {})", term.term, term.after_event);
     if let Some(hook) = state.on_promoted.lock().unwrap().as_ref() {

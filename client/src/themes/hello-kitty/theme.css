@@ -567,6 +567,8 @@
 }
 /*@ .voice-avatar.speaking */
 .voice-avatar.speaking { box-shadow: 0 0 0 2px var(--xp-blue-dark, #E91E63); }
+/*@ .voice-participant */
+.voice-participant { color: var(--xp-text-normal); }
 /*@ .voice-participant.speaking .voice-participant-name */
 .voice-participant.speaking .voice-participant-name { color: var(--xp-blue-dark, #E91E63); }
 /*@ .voice-control-bar */

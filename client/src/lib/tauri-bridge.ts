@@ -1215,6 +1215,7 @@ export interface VoiceState {
   push_to_talk: boolean;
   /** A program that hides the voice keys from Farder ("" without a name). */
   keys_blocked: string | null;
+  may_not_speak: boolean;
   /** You share your screen, from whichever window it was started. */
   sharing: boolean;
   peers: VoicePeer[];

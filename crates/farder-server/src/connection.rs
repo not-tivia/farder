@@ -1721,6 +1721,19 @@ async fn request_loop(
                                             _ => {}
                                         }
 
+                                        // Whoever just lost the right to talk or share is cut off now, not at their next call.
+                                        if result.events.iter().any(|b| handlers::changes_voice_powers(&b.event)) {
+                                            let owner = state.current_owner().await;
+                                            let closed = {
+                                                let conn = state.db.lock().unwrap();
+                                                handlers::close_refused_tracks(&conn, &state, owner.as_ref())
+                                            };
+                                            match closed {
+                                                Ok(events) => result.events.extend(events),
+                                                Err(e) => tracing::error!("could not check who may still talk and share: {e}"),
+                                            }
+                                        }
+
                                         let response = ServerFrame::Response {
                                             request_id: id,
                                             body: result.response,

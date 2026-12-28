@@ -30,7 +30,8 @@ struct CaptureFlags {
 }
 
 struct FrameHandler {
-    sink: SyncSender<VideoFrame>,
+    /// None once what was shared is gone.
+    sink: Option<SyncSender<VideoFrame>>,
     stop: Arc<AtomicBool>,
     started: Instant,
     format: DisplayFormat,
@@ -59,7 +60,7 @@ impl GraphicsCaptureApiHandler for FrameHandler {
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
         let f = ctx.flags;
-        Ok(Self { sink: f.sink, stop: f.stop, started: f.started, format: f.format, pace: Pace::new(f.format.fps), refused: Arc::new(AtomicBool::new(!f.format.gpu)), shrinker: None })
+        Ok(Self { sink: Some(f.sink), stop: f.stop, started: f.started, format: f.format, pace: Pace::new(f.format.fps), refused: Arc::new(AtomicBool::new(!f.format.gpu)), shrinker: None })
     }
 
     fn on_frame_arrived(
@@ -82,7 +83,7 @@ impl GraphicsCaptureApiHandler for FrameHandler {
             match self.on_card(frame) {
                 Ok(None) => return Ok(()), // the encoder is behind
                 Ok(Some(g)) => {
-                    let _ = self.sink.try_send(VideoFrame { width: g.width, height: g.height, stride: 0, pixels: Vec::new(), timestamp_ms, gpu: Some(g) });
+                    if let Some(sink) = &self.sink { let _ = sink.try_send(VideoFrame { width: g.width, height: g.height, stride: 0, pixels: Vec::new(), timestamp_ms, gpu: Some(g) }); }
                     return Ok(());
                 }
                 Err(e) => {
@@ -117,11 +118,14 @@ impl GraphicsCaptureApiHandler for FrameHandler {
             gpu: None,
         };
         // Non-blocking: if the encoder is behind, drop the frame (live policy).
-        let _ = self.sink.try_send(vf);
+        if let Some(sink) = &self.sink { let _ = sink.try_send(vf); }
         Ok(())
     }
 
+    /// The window was closed (or the screen unplugged). The library keeps this handler until sharing is stopped, so it must let go
+    /// of its end here: that is how the encode loop learns that nothing comes any more, and tells everybody.
     fn on_closed(&mut self) -> Result<(), Self::Error> {
+        self.sink = None;
         Ok(())
     }
 }
@@ -173,6 +177,14 @@ impl WgcDisplayBackend {
 impl Default for WgcDisplayBackend {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+/// Why recording did not start, for the person who chose it.
+fn cannot_capture<E: std::fmt::Debug>(e: windows_capture::capture::GraphicsCaptureApiError<E>) -> String {
+    match e {
+        windows_capture::capture::GraphicsCaptureApiError::ItemConvertFailed => "Windows does not let this window be shared. Choose another one, or the whole screen.".into(),
+        e => format!("start capture: {e:?}"),
     }
 }
 
@@ -286,7 +298,7 @@ impl DisplayBackend for WgcDisplayBackend {
                 SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default,
                 DirtyRegionSettings::Default, ColorFormat::Rgba8, flags,
             );
-            FrameHandler::start_free_threaded(settings).map_err(|e| format!("start capture: {e:?}"))?
+            FrameHandler::start_free_threaded(settings).map_err(cannot_capture)?
         } else if source_id.starts_with("window:") {
             let window = window_of(source_id).ok_or("That window is not open any more. Choose again.")?;
             let settings = Settings::new(
@@ -295,7 +307,7 @@ impl DisplayBackend for WgcDisplayBackend {
                 SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default,
                 DirtyRegionSettings::Default, ColorFormat::Rgba8, flags,
             );
-            FrameHandler::start_free_threaded(settings).map_err(|e| format!("start capture: {e:?}"))?
+            FrameHandler::start_free_threaded(settings).map_err(cannot_capture)?
         } else {
             return Err(format!("bad source_id: {source_id}"));
         };

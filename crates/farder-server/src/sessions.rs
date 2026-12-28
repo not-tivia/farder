@@ -30,12 +30,13 @@ pub const EXTEND_SECS: u64 = 600;
 const MIN_TIMED_SECS: u64 = 60;
 
 /// What a temporary member holds in the session channel, whatever roles say: view, read, send,
-/// connect, speak. (Unlike a guest, voice is included.) Nothing anywhere else.
+/// connect, speak, share. (Unlike a guest, voice is included.) Nothing anywhere else.
 pub const SESSION_ALLOWED: u64 = crate::permissions::VIEW_CHANNEL
     | crate::permissions::READ_MESSAGES
     | crate::permissions::SEND_MESSAGES
     | crate::permissions::CONNECT
-    | crate::permissions::SPEAK;
+    | crate::permissions::SPEAK
+    | crate::permissions::STREAM;
 
 #[derive(Clone, Debug)]
 pub struct Session {

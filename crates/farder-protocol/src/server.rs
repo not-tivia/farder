@@ -232,6 +232,11 @@ pub struct ChannelInfo {
     pub thread_parent_message_id: Option<u64>,
 }
 
+/// Why the server refuses `EnableTrack`: the person lacks SPEAK (or STREAM) in the channel, or is timed out.
+/// The app compares with these, so they are part of the protocol; it shows them as they are.
+pub const MAY_NOT_SPEAK: &str = "This server lets you listen here, but not talk.";
+pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen here.";
+
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
 pub const SERVER_PROTOCOL_VERSION: u32 = 2;

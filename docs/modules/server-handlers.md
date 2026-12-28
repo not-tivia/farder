@@ -247,7 +247,7 @@ WebRTC session.
 |---|---|---|---|---|
 | `JoinStream` | Allocate a new `ServerSession` in `state.media`; returns a `session_id` | None | None | `StreamJoined { session_id, .. }` → `All` |
 | `LeaveStream` | Remove all of the caller's sessions from `state.media` | None | None | `StreamLeft { session_id }` → `All` per removed session |
-| `EnableTrack` | Mark a track kind (Audio/Video) as active for the caller's session | None | None | `TrackEnabled { session_id, kind }` → `All` |
+| `EnableTrack` | Mark a track kind (Audio, Video, ScreenAudio) as active for the caller's session | SPEAK for Audio, STREAM for the others (not in a private call; nobody who is timed out) | None | `TrackEnabled { session_id, kind }` → `All` |
 | `DisableTrack` | Mark a track kind as inactive | None | None | `TrackDisabled { session_id, kind }` → `All` |
 | `SetMute` | Update the muted flag in `state.media` for the caller's session(s) | None | None | `StreamStateChanged { muted, deafened }` → `All` |
 | `SetDeafen` | Update the deafened flag | None | None | `StreamStateChanged { muted, deafened }` → `All` |

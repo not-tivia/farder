@@ -45,11 +45,12 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
         <span className="vcb-self-name">You</span>
         {voice.localSpeaking && <span className="vcb-self-status">speaking</span>}
       </div>
-      {voice.pushToTalk && <HoldToTalk on={voice.transmitting} muted={voice.muted} blocked={voice.keysBlocked} />}
+      {voice.mayNotSpeak && <p className="hold-talk-note" role="status">This server lets you listen here, but not talk.</p>}
+      {voice.pushToTalk && !voice.mayNotSpeak && <HoldToTalk on={voice.transmitting} muted={voice.muted} blocked={voice.keysBlocked} />}
       <div className="vcb-buttons">
         <button
           className={`vcb-btn${voice.muted ? " active" : ""}`}
-          title={voice.muted ? "Unmute" : "Mute"}
+          title={voice.mayNotSpeak ? "You may not talk here" : voice.muted ? "Unmute" : "Mute"}
           aria-pressed={voice.muted}
           onClick={() => voice.setMute(!voice.muted)}
         ><Icon name={voice.muted ? "mic-off" : "mic"} slot={voice.muted ? "call-mic-off" : "call-mic"} /></button>

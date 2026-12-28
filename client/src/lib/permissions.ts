@@ -5,11 +5,14 @@ import { publicKeyToString } from "./types";
 export const PERMISSIONS = {
   CREATE_INSTANT_INVITE: 1n << 0n,
   MANAGE_MESSAGES: 1n << 3n,
+  SPEAK: 1n << 5n,
+  STREAM: 1n << 6n,
   MANAGE_CHANNEL: 1n << 7n,
   MANAGE_ROLES: 1n << 8n,
   MANAGE_SERVER: 1n << 9n,
   KICK_MEMBERS: 1n << 10n,
   BAN_MEMBERS: 1n << 11n,
+  ADMIN: 1n << 12n,
   TIMEOUT_MEMBERS: 1n << 14n,
 } as const;
 

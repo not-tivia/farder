@@ -26,6 +26,9 @@ async function check(name, fn) {
   try { const d = await fn(); log("PASS", name, d ?? ""); return true; }
   catch (e) {
     log("FAIL", name, String(e.message || e).split("\n")[0]);
+    // Which step it was, and what both main windows showed.
+    for (const l of String(e.stack || "").split("\n").filter((l) => /driver\.mjs:\d/.test(l)).slice(0, 3)) console.log("      " + l.trim());
+    for (const c of watched) await Promise.race([shot(c.page, `${c.who}-FAILED`), new Promise((r) => setTimeout(r, 4000))]);
     for (const c of watched) for (const l of c.logs.slice(-12)) console.log(`      [${c.who} log] ${l}`);
     return false;
   }
@@ -392,8 +395,12 @@ async function dropped() {
   });
   await check("B opens a game: A sees which one, by the name in the shop; not once B hides it, nor with the switch off", async () => {
     const inv = (cmd, args) => B.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
-    const game = `Test Quest ${run}`, line = A.page.locator(".member-item", { hasText: `Playing ${game}` }), renamed = A.page.locator(".member-item", { hasText: "Playing Something else" });
-    const gone = async (what, l = line) => { for (let i = 0; i < 40; i++) { if (!(await l.count())) return; await wait(500); } throw new Error("A still sees it: " + what); };
+    const game = `Test Quest ${stamp}` /* the app looks a program up once */, line = A.page.locator(".member-item", { hasText: `Playing ${game}` }), renamed = A.page.locator(".member-item", { hasText: "Playing Something else" });
+    // Somebody may be playing a real game on this computer, or start one meanwhile: that one is not what this is about. Nothing but
+    // the test server hears of it, and this Farder is told not to show it.
+    const others = async () => { const g = await inv("get_games"); if (g.now && !/\\StandIn\.exe$/i.test(g.now.path)) await inv("set_game", { path: g.now.path, name: null, forget: false }); return g; };
+    const until = async (what, done) => { for (let i = 0; i < 40; i++) { await others(); if (await done()) return; await wait(500); } throw new Error(what); };
+    const shows = (l) => until("A does not see it", async () => (await l.count()) > 0), gone = (what, l = line) => until("A still sees it: " + what, async () => !(await l.count()));
     const [x, y] = await B.page.evaluate(() => [Math.round(window.screenX * devicePixelRatio), Math.round(window.screenY * devicePixelRatio)]);
     const pid = execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", pathMod.join(import.meta.dirname, "stand-in-game.ps1"),
       "-Root", pathMod.join(process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "shop"), "-Name", game, "-X", String(x + 60), "-Y", String(y + 60)], { encoding: "utf8" }).trim();
@@ -403,22 +410,19 @@ async function dropped() {
       await wait(1500);
       if (await line.count()) throw new Error("shown although sharing is off");
       await inv("set_presence_enabled", { enabled: true }); await inv("set_presence_game", { enabled: true });
-      // Somebody may be playing a real game on this computer meanwhile: that one is not what this is about, and nothing but the test server hears of it.
-      for (let i = 0; i < 6; i++) {
-        const g = await inv("get_games");
-        if (g.now?.name === game) { path = g.now.path; break; }
-        if (!g.now) { await wait(1000); continue; }
-        await inv("set_game", { path: g.now.path, name: null, forget: false });
-      }
+      for (let i = 0; i < 10 && !path; i++) { const g = await others(); if (g.now?.name === game) path = g.now.path; else await wait(700); }
       if (!path) throw new Error("not found: " + JSON.stringify((await inv("get_games")).now));
-      await line.waitFor({ timeout: 15000 });
+      await shows(line);
       await shot(A.page, "A-sees-B-playing");
-      await inv("set_game", { path, name: "Something else", forget: false }); await renamed.waitFor({ timeout: 15000 });
+      await inv("set_game", { path, name: "Something else", forget: false }); await shows(renamed);
       await inv("set_game", { path, name: null, forget: false }); await gone("hidden", renamed);
-      await inv("set_game", { path, name: null, forget: true }); await line.waitFor({ timeout: 15000 });
+      await inv("set_game", { path, name: null, forget: true }); await shows(line);
       await inv("set_presence_game", { enabled: false }); await gone("switched off");
-      await inv("set_presence_game", { enabled: true }); await line.waitFor({ timeout: 15000 });
+      await inv("set_presence_game", { enabled: true }); await shows(line);
       execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]); await gone("the game was closed");
+    } catch (e) {
+      const seen = await inv("get_games").catch((x) => String(x)), row = await A.page.locator(".member-item", { hasText: "Bob" }).first().innerText().catch(() => "?");
+      throw new Error(`${String(e.message || e).split("\n")[0]} (B finds ${JSON.stringify(seen.now ?? null)}, says ${JSON.stringify(seen.says ?? seen)}; A shows ${JSON.stringify(row)})`, { cause: e });
     } finally {
       try { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue`]); } catch { /* closed already */ }
       await inv("set_presence_game", { enabled: false }).catch(() => {}); await inv("set_presence_enabled", { enabled: false }).catch(() => {});
@@ -1553,12 +1557,12 @@ async function messenger() {
       const bar = B.page.locator(".call-bar");
       await new Promise((r) => setTimeout(r, 1500));
       await bar.getByRole("button", { name: "Share your screen" }).click();
-      const choose = B.page.getByRole("dialog", { name: "Start sharing" });
+      const choose = B.page.getByRole("dialog", { name: "Start sharing" }), note = () => B.page.locator(".call-bar").allInnerTexts().catch(() => []);
       await choose.getByRole("button", { name: "Farder test game" }).click();
       await choose.locator("select").first().selectOption("none");
       await shot(B.page, "B-call-share");
       await choose.getByRole("button", { name: "Go Live" }).click();
-      await bar.getByRole("button", { name: "Stop sharing" }).waitFor();
+      await bar.getByRole("button", { name: "Stop sharing" }).waitFor().catch(async () => { throw new Error("sharing did not start; the bar says " + JSON.stringify(await note())); });
       await chat.locator(".call-bar").getByRole("button", { name: "Watch" }).waitFor();
       await list.locator(".call-bar").getByRole("button", { name: "Watch" }).click();
       const picture = await pageMatching(A, /popout=screenshare/);
@@ -1569,6 +1573,7 @@ async function messenger() {
       await list.locator(".call-bar").getByRole("button", { name: "Stop watching" }).click(); await closed;
       await list.locator(".call-bar").getByRole("button", { name: "Watch", exact: true }).click();
       const again = await pageMatching(A, /popout=screenshare/), gone = again.waitForEvent("close", { timeout: 20000 });
+      gone.catch(() => {}); // told below, when it is waited for
       ps("-Command", `Stop-Process -Id ${pid} -Force`);
       await bar.getByRole("button", { name: "Share your screen" }).waitFor({ timeout: 20000 }); await gone;
       await list.locator(".call-bar").getByRole("button", { name: "Share your screen" }).waitFor();
@@ -2466,8 +2471,8 @@ async function voice() {
     await shot(B.page, "B-voice-channel");
   });
   await check("both join the voice channel; each side's roster lists both people", async () => {
-    await call(A.page, "join_voice", { serverId: aSid, channelId: chA });
-    await call(B.page, "join_voice", { serverId: bSid, channelId: chB });
+    // With a click, as a person does: the bar with the buttons and the messages belongs to it.
+    for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: vname }).first().click(); await c.page.getByTitle("Disconnect").waitFor(); }
     await new Promise((r) => setTimeout(r, 2500));
     for (const [name, page, s] of [["A", A.page, aSid], ["B", B.page, bSid]]) {
       const roster = await call(page, "get_voice_state", { serverId: s, channelId: chA });
@@ -2475,9 +2480,7 @@ async function voice() {
       if (names.length !== 2) throw new Error(`${name} sees ${JSON.stringify(roster).slice(0, 160)}`);
     }
   });
-  await check("both start the audio engine (test microphone: a sentence); each one HEARS the other: frames decrypted and decoded", async () => {
-    await call(A.page, "voice_join", { serverId: aSid, channelId: chA });
-    await call(B.page, "voice_join", { serverId: bSid, channelId: chB });
+  await check("the audio engine runs at both (test microphone: a sentence); each one HEARS the other: frames decrypted and decoded", async () => {
     await new Promise((r) => setTimeout(r, 6000));
     const heard = {};
     for (const [name, page] of [["A", A.page], ["B", B.page]]) {
@@ -2629,6 +2632,45 @@ async function voice() {
   const fromB = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
   const during = async (ms) => { const n = await fromB(); await wait(ms); return (await fromB()) - n; };
   try {
+    await check("A takes Talk and Share away from everyone during the call: B's sharing stops, A no longer hears B, B still hears A; given back, B talks again", async () => {
+      const state = () => call(B.page, "voice_get_state", {});
+      const until = async (what, test) => { for (let i = 0; i < 40; i++) { if (test(await state())) return; await wait(250); } throw new Error(`${what}: ${JSON.stringify(await state()).slice(0, 300)}`); };
+      const share = async () => { const [w] = (await call(B.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder"); return call(B.page, "voice_start_screen_share", { fps: 5, maxWidth: 640, maxHeight: 480, sourceId: w.id, sound: null }).then(() => "", String); };
+      const flip = async (name, on) => {
+        const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name });
+        if (await box.isChecked() === on) throw new Error(`${name} is ${on} already`);
+        await box.click();
+        for (let i = 0; i < 20 && await box.isChecked() !== on; i++) await wait(250);
+        if (await box.isChecked() !== on) throw new Error(`${name} did not become ${on}`);
+      };
+      const no = await share(); if (no) throw new Error("B could not share to begin with: " + no);
+      await until("B shares", (s) => s.sharing);
+      await A.page.getByTitle("Server Settings").click();
+      await A.page.locator(".settings-tab", { hasText: "Roles" }).click();
+      try {
+        await flip("Share their screen", false);
+        await until("sharing should have stopped", (s) => !s.sharing && !s.may_not_speak);
+        await B.page.getByText("does not let you share your screen here").first().waitFor({ timeout: 5000 });
+        const refused = await share(); if (!/does not let you share/.test(refused)) throw new Error("sharing again: " + (refused || "it started"));
+        await flip("Talk", false);
+        await until("B should be silenced", (s) => s.muted && s.may_not_speak);
+        await B.page.getByText("lets you listen here, but not talk").first().waitFor({ timeout: 5000 });
+        await shot(A.page, "A-role-voice"); await shot(B.page, "B-may-not-talk");
+        await call(B.page, "voice_set_mute", { muted: false }); await wait(500);
+        const toB = async () => (await state()).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+        const was = await toB(), silent = await during(3000), still = (await toB()) - was;
+        if (!(await state()).muted || silent !== 0 || still < 50) throw new Error(`A heard ${silent}, B heard ${still}: ${JSON.stringify(await state()).slice(0, 200)}`);
+        await flip("Talk", true); await flip("Share their screen", true);
+        await until("the note should go, still muted", (s) => s.muted && !s.may_not_speak);
+        await call(B.page, "voice_set_mute", { muted: false }); await wait(800);
+        const again = await during(3000); if (again < 50) throw new Error(`after giving it back A hears ${again}`);
+        return `frames in 3 seconds: A hears ${silent}, B ${still}; given back, A hears ${again}`;
+      } finally {
+        for (const name of ["Talk", "Share their screen"]) { const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name }); if (!(await box.isChecked().catch(() => true))) await box.click().catch(() => {}); }
+        await call(B.page, "voice_stop_screen_share", {}).catch(() => {});
+        await A.page.keyboard.press("Escape"); await A.page.locator(".modal-close:visible").first().click({ timeout: 1000 }).catch(() => {});
+      }
+    });
     await check("push-to-talk, switched on during the call: A hears B only while the key is held", async () => {
       await press("");
       await call(B.page, "set_voice_key", { which: "talk", key: "F8" }); await call(B.page, "set_voice_mode", { mode: "PushToTalk" });
@@ -2677,15 +2719,14 @@ async function voice() {
     for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
     await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
   }
-  await call(A.page, "voice_leave", {}).catch(() => {});
-  await call(B.page, "voice_leave", {}).catch(() => {});
   await check("B leaves: A's roster drops to one", async () => {
-    await call(B.page, "leave_voice", { serverId: bSid, channelId: chB });
+    await B.page.getByTitle("Disconnect").click();
     await new Promise((r) => setTimeout(r, 2500));
     const roster = await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA });
     if (roster.length !== 1) throw new Error("A still sees " + roster.length);
   });
-  await call(A.page, "leave_voice", { serverId: aSid, channelId: chA }).catch(() => {});
+  await A.page.getByTitle("Disconnect").click().catch(() => {});
+  await A.page.getByTitle("Disconnect").waitFor({ state: "hidden" }).catch(() => {});
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }

@@ -557,6 +557,8 @@ body {
 }
 /*@ .voice-avatar.speaking */
 .voice-avatar.speaking { box-shadow: 0 0 0 2px var(--xp-blue, #5f67b8); }
+/*@ .voice-participant */
+.voice-participant { color: #23264a; }
 /*@ .voice-participant.speaking .voice-participant-name */
 .voice-participant.speaking .voice-participant-name { color: var(--xp-blue, #5f67b8); }
 /*@ .voice-control-bar */

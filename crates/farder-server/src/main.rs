@@ -137,6 +137,9 @@ async fn init_server(args: &Args) -> Result<(ServerState, bool)> {
         tracing::warn!("this database holds a hosting term that names another machine as the host, so it starts READ-ONLY");
     }
     let name = server_name(&conn, args.name.as_deref(), read_only)?;
+    if !read_only {
+        permissions::allow_voice_once(&conn)?;
+    }
     let mut state = ServerState::new(conn, name, args.storage_dir.clone(), args.max_file_size);
     state.recovery_wait_secs = args.recovery_wait_secs;
     state.read_only.store(read_only, std::sync::atomic::Ordering::SeqCst);
