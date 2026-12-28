@@ -6,6 +6,8 @@ import {
   setPresenceEnabled,
   getPresenceMusic,
   setPresenceMusic,
+  getGames,
+  setPresenceGame,
   listBlocked,
   unblockUser,
   getDeletionStatus,
@@ -18,6 +20,7 @@ import { useDataSaver } from "../context/DataSaverContext";
 import { getEmbedConsent, setEmbedConsent } from "../lib/embedPlayer";
 import { getAlwaysFloat, setAlwaysFloat } from "../lib/floatAnchor";
 import More from "./settings/More";
+import GameSettings from "./settings/GameSettings";
 import SettingsSection from "./settings/SettingsSection";
 
 export default function PrivacyDataSettings() {
@@ -26,6 +29,7 @@ export default function PrivacyDataSettings() {
   const [alwaysFloat, setAlwaysFloatState] = useState<boolean>(false);
   const [presenceEnabled, setPresenceEnabledState] = useState<boolean>(false);
   const [presenceMusic, setPresenceMusicState] = useState<boolean>(false);
+  const [presenceGame, setPresenceGameState] = useState<boolean>(false);
   const [autoAway, setAutoAwayState] = useState<boolean>(false);
   const { settings: ds, update: updateDs } = useDataSaver();
   // Blocking is per-server (the block lives in that server's database), so the
@@ -116,6 +120,7 @@ export default function PrivacyDataSettings() {
   useEffect(() => {
     void getPresenceEnabled().then(setPresenceEnabledState).catch(() => {});
     void getPresenceMusic().then(setPresenceMusicState).catch(() => {});
+    void getGames().then((g) => setPresenceGameState(g.on)).catch(() => {});
     void getAutoAway().then(setAutoAwayState).catch(() => {});
   }, []);
 
@@ -142,8 +147,14 @@ export default function PrivacyDataSettings() {
     if (!enabled) {
       setPresenceMusicState(false);
       void setPresenceMusic(false).catch(() => {});
+      setPresenceGameState(false);
+      void setPresenceGame(false).catch(() => {});
     }
   };
+  const choosePresenceGame = (enabled: boolean) => {
+    void setPresenceGame(enabled).then(() => setPresenceGameState(enabled)).catch((e) => console.error("[privacy-settings] failed to save presence-game:", e));
+  };
+
   const choosePresenceMusic = (enabled: boolean) => {
     setPresenceMusicState(enabled);
     void setPresenceMusic(enabled).catch((e) => console.error("[privacy-settings] failed to save presence-music:", e));
@@ -287,9 +298,14 @@ export default function PrivacyDataSettings() {
           <input type="checkbox" checked={presenceMusic} disabled={!presenceEnabled} onChange={(e) => choosePresenceMusic(e.target.checked)} />
           Share music I'm playing
         </label>
+        <label className="settings-row">
+          <input type="checkbox" checked={presenceGame} disabled={!presenceEnabled} onChange={(e) => choosePresenceGame(e.target.checked)} />
+          Share the game I'm playing
+        </label>
+        {presenceGame && <GameSettings />}
         <p className="settings-help">
           Off by default. When on, members on your servers see your current activity
-          (e.g. the song you're playing). Turn off any time.
+          (the game or song you're playing; a game goes first). Turn off any time.
         </p>
         <label className="settings-row">
           <input type="checkbox" checked={autoAway} onChange={(e) => { const on = e.target.checked; setAutoAwayState(on); void setAutoAway(on).catch((err) => { console.error("[privacy-settings] failed to save auto-away:", err); setAutoAwayState(!on); }); }} />

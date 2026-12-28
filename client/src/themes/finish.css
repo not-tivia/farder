@@ -388,3 +388,8 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .talk-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
 .talk-where { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
 .talk-where > select { flex: 1; min-width: 0; }
+.game-settings { display: grid; gap: 8px; margin: 4px 0 8px; }
+.game-now, .game-row { display: flex; gap: 8px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.game-now > span, .game-row > span, .game-row > label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.game-row > label { display: flex; gap: 8px; align-items: center; }
+.game-row input { flex: 1; min-width: 0; }

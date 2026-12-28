@@ -1678,6 +1678,15 @@ export const setAutoAway = (enabled: boolean) => invoke<void>("set_auto_away", {
 export const getPresenceMusic = () => invoke<boolean>("get_presence_music");
 export const setPresenceMusic = (enabled: boolean) => invoke<void>("set_presence_music", { enabled });
 
+/** `name` null: never shown. */
+export interface GameSay { path: string; name: string | null }
+/** `now`: what friends see; `says`: the person's own choices; `open`: other programs with a window, to choose from. */
+export interface Games { on: boolean; now: GameSay | null; says: GameSay[]; open: GameSay[] }
+export const getGames = () => invoke<Games>("get_games");
+/** A program is a game with this name, or never shown (null); `forget`: Farder decides again. */
+export const setGame = (path: string, name: string | null, forget: boolean) => invoke<void>("set_game", { path, name, forget });
+export const setPresenceGame = (enabled: boolean) => invoke<void>("set_presence_game", { enabled });
+
 // ── Mesh log membership ───────────────────────────────────────────────────────
 
 export async function joinLogServer(serverId: string, logServerId: string, inviteCode: string): Promise<void> {
