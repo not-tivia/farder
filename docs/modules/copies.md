@@ -54,12 +54,25 @@ under the server's old address: nobody needs a new link (`crypto.md`, `address_c
 not in it. When the old computer comes back, the relay shows its server the newer claim and it stops accepting anything; the app on
 it takes the server out of its own hosted ones and leaves the folder alone.
 
-## Not yet
+## Letting the others read it
 
-Friends cannot read a copy that only lives in somebody else's app: it has no address of its own.
+A second switch, off at first: **Let the others read it while the host is off** (`set_copy_open`).
+
+1. The app tells the host the id its copy has at the relay (`OfferCopy`; the key in `reader/`, always the same one). The host keeps it
+   (`copy_doors`), and tells every member: `CopyDoors`, and `CopyStatus.doors` at each connection. Each app saves the list
+   (`Friends` in `servers.json`), because it is needed when the host is not there to ask.
+2. The host is off: the holder's app opens its copy as always, now also at the relay (`--read-only --also-here --relay`). The relay stands in
+   between, so nobody sees the holder's internet address. A copy of a server that is not on a relay uses Farder's own.
+3. An app without a copy of its own tries the doors, in the host's order, at most five. The banner says whose copy it is.
+4. The host answers again: everybody goes back by themselves, and the copy closes.
+
+**What the others' app does not take from a holder's word:** the owner and the history id must be the ones the host gave
+(`Friends::same_server`), so a holder cannot name a new host; nothing but reading is ever sent there (`ServerConnection::only_reads`);
+the list of doors only comes from the host, and holds ids, not addresses. **What it cannot check:** that the messages shown are all of
+them, or as they were written. The copy lets in who was a member when it was made.
 
 ## Tests
 
-`bash scripts/selftest/ubuntu-suite.sh keepcopy [relay]` (two real apps); server rules in `handlers.rs`
+`bash scripts/selftest/ubuntu-suite.sh keepcopy [relay]` and `door` (two real apps); server rules in `handlers.rs`
 (`a_member_asks_to_keep_a_copy_and_only_the_owners_yes_counts`); wording in `client/tests/servercopy.test.mjs`. `FARDER_COPY_EVERY=<seconds>`
 changes the half hour.

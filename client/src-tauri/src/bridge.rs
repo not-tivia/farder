@@ -13,10 +13,8 @@ use tokio::task::JoinHandle;
 pub async fn send_request(state: &AppState, server_id: &str, request: ServerRequest) -> Result<ServerResponse> {
     let conn = state.get_server(server_id).map_err(|e| anyhow::anyhow!("{}", e))?;
     // Fencing (promotion): never write to a host that has been replaced, or the history would fork.
-    if let Some(to) = conn.moved_to.lock().unwrap().clone() {
-        if !request.is_read_only() {
-            anyhow::bail!("this server moved to a new host ({to}). This machine is the old host, so you can only read here; the app keeps trying the new host.");
-        }
+    if !request.is_read_only() {
+        if let Some(why) = conn.only_reads() { anyhow::bail!(why); }
     }
     let id = conn.next_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
@@ -151,8 +149,10 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:reaction_removed", serde_json::json!({ "server_id": sid, "message_id": message_id, "channel_id": channel_id, "emoji": emoji, "public_key": public_key.to_string(), "file_id": file_id })),
         ServerEvent::MemberJoined { public_key, display_name } =>
             app.emit("server:member_joined", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string(), "display_name": display_name })),
-        ServerEvent::MemberLeft { public_key } =>
-            app.emit("server:member_left", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() })),
+        ServerEvent::MemberLeft { public_key } => {
+            crate::copies::forget_door(sid, &public_key);
+            app.emit("server:member_left", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() }))
+        }
         // The member's data deletion was EXECUTED. The raw key bytes ride along
         // beside the string form because the compliant-client purge
         // (`history_purge_author`) matches on the blind index over those bytes,
@@ -167,8 +167,10 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
         // A garble rule or consent changed: a bare pointer, the frontend re-asks.
         ServerEvent::GarbleChanged { target } =>
             app.emit("server:garble_changed", serde_json::json!({ "server_id": sid, "target": target.to_string() })),
-        ServerEvent::MemberBanned { public_key, reason } =>
-            app.emit("server:member_banned", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string(), "reason": reason })),
+        ServerEvent::MemberBanned { public_key, reason } => {
+            crate::copies::forget_door(sid, &public_key);
+            app.emit("server:member_banned", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string(), "reason": reason }))
+        }
         ServerEvent::MemberUnbanned { public_key } =>
             app.emit("server:member_unbanned", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() })),
         ServerEvent::MemberTimeoutChanged { public_key, until_ms, reason } =>
@@ -201,7 +203,16 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:copy_asked", serde_json::json!({ "server_id": sid, "member": member.to_string() })),
         ServerEvent::CopyAnswered { allowed } => {
             crate::copies::answered(app, sid, allowed);
+            if allowed {
+                use tauri::Manager;
+                crate::copies::settle_door_soon(Arc::clone(&app.state::<Arc<crate::state::AppState>>()), sid.to_string());
+            }
             app.emit("server:copy_answered", serde_json::json!({ "server_id": sid, "allowed": allowed }))
+        }
+        ServerEvent::CopyDoors { doors } => {
+            use tauri::Manager;
+            crate::copies::doors_changed(app, &app.state::<Arc<crate::state::AppState>>(), sid, &doors);
+            Ok(())
         }
         ServerEvent::CallLetter { channel_id, from, sealed } => {
             use tauri::Manager;

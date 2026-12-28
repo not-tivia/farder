@@ -83,6 +83,10 @@ struct Args {
     /// replica's `latest.db` while the host is down. See docs/mesh-hosting-status.md.
     #[arg(long)]
     read_only: bool,
+
+    /// With --relay: also listen on --bind, for the app on this computer that opened the copy.
+    #[arg(long)]
+    also_here: bool,
 }
 
 /// The listener, and the fingerprint of its certificate.
@@ -352,8 +356,14 @@ async fn main() -> Result<()> {
             else { relays.push(r.parse().with_context(|| format!("--relay {r}: not an ip:port"))?); }
         }
         info!("Relay-only mode: registering with {:?}", relays);
-        farder_server::relay::serve_via_relays_until(state, &relays, server_key, farder_server::shutdown::requested()).await?;
-        return Ok(());
+        if !args.also_here {
+            farder_server::relay::serve_via_relays_until(state, &relays, server_key, farder_server::shutdown::requested()).await?;
+            return Ok(());
+        }
+        let state = Arc::clone(&state);
+        tokio::spawn(async move {
+            if let Err(e) = farder_server::relay::serve_via_relays_until(state, &relays, server_key, std::future::pending()).await { tracing::warn!("not reachable for others any more: {e:#}"); }
+        });
     }
 
     let (endpoint, cert_fp) = make_server_endpoint(args.bind)?;

@@ -246,6 +246,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `CreateGroup` / `ChangeGroup` / `ListGroups` | `name`, `members` / `channel_id`, `change: GroupChange` (`Name`, `Add`, `Remove`) / — | Group chats (`group-chats.md`); protocol version 4. |
 | `AskForCopy` / `GetCopyStatus` | `wanted: bool` / — | A member asks the owner for leave to keep a copy of the server (`copies.md`); answered with `CopyStatus { allowed, asked, holders }` (`holders`: everybody who may keep one). Protocol version 5. |
 | `GetChannelOverrides` | `channel_id: u64` | What is set per role for one channel; answered with `ChannelOverrides { overrides: Vec<OverrideInfo> }`. Protocol version 6. |
+| `OfferCopy` | `door: Option<[u8; 32]>` | From somebody who may keep a copy: the others may read it at this relay id while the host is off (`copies.md`). Answered with `CopyStatus`, whose `doors` lists them all; a change is also sent to everybody as `CopyDoors`. Protocol version 7. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
 ### File transfer

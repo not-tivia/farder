@@ -297,6 +297,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     conn.execute("CREATE TABLE IF NOT EXISTS replicas (public_key BLOB PRIMARY KEY)", [])?;
     // Members waiting for the owner to say whether they may keep a copy (`AskForCopy`).
     conn.execute("CREATE TABLE IF NOT EXISTS copy_requests (public_key BLOB PRIMARY KEY)", [])?;
+    // Holders of a copy who let the others read it while the host is off (`OfferCopy`): its id at the relay.
+    conn.execute("CREATE TABLE IF NOT EXISTS copy_doors (public_key BLOB PRIMARY KEY, door BLOB NOT NULL)", [])?;
 
     // Guest links: an invite can be marked guest, and a member who joined with one has an
     // expiry (NULL = a normal member).

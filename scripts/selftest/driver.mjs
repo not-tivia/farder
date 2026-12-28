@@ -3966,6 +3966,52 @@ async function keepcopy() {
       await shot(B.page, "B-copy-settings-while-off");
       await B.page.locator(".modal-close").first().click();
     });
+  } else if (phase === "door") {
+    await check("B lets the others read the copy: A is told, before anything goes wrong", async () => {
+      await B.page.getByLabel("Let the others read it while the host is off").click();
+      await B.page.locator(".connect-section", { hasText: "everybody can read here through" }).waitFor({ timeout: 15000 });
+      await shot(B.page, "B-lets-the-others-read");
+      await B.page.locator(".modal-close").first().click();
+      for (let i = 0; ; i++) {
+        const s = await A.page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm), name);
+        if (s.friends.doors.length === 1 && s.friends.owner) return s.friends.doors[0][0].slice(0, 12) + "...";
+        if (i > 20) throw new Error(JSON.stringify(s.friends)); await A.page.waitForTimeout(500);
+      }
+    });
+  } else if (phase === "doordown") {
+    await check("with the host off, A has no copy and reads B's: the banner says whose, messages and picture are there, nothing can be sent", async () => {
+      await A.page.locator(".recovery-banner", { hasText: "through their computer" }).waitFor({ timeout: 150000 });
+      const who = await A.page.locator(".recovery-banner b").first().innerText();
+      await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await seesText(A, "hello from A to ubuntu " + stamp, 30000);
+      await pictureLoads(A, "picture for the copy " + stamp);
+      await shot(A.page, "A-reads-the-copy-of-B");
+      const send = await A.page.evaluate(async (nm) => {
+        const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+        const c = (await inv("get_server_info_v2", { serverId: s.id })).channels.map((x) => x.base || x).find((x) => x.name === "general");
+        return inv("send_message", { serverId: s.id, channelId: c.id, content: "x", replyTo: null, attachmentIds: [] }).then(() => "sent", (e) => String(e));
+      }, name);
+      if (!send.includes("only read for now")) throw new Error("sending: " + send);
+      return `the copy of ${who}`;
+    });
+    await check("B switches it off while A is reading: A is out, B still reads", async () => {
+      await openTab();
+      await B.page.getByLabel("Let the others read it while the host is off").click();
+      await A.page.locator(".recovery-banner", { hasText: "through their computer" }).waitFor({ state: "detached", timeout: 30000 });
+      await B.page.locator(".modal-close").first().click();
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 60000 });
+      await A.page.waitForTimeout(15000);
+      if (await A.page.locator(".recovery-banner", { hasText: "through their computer" }).count()) throw new Error("A is in again");
+    });
+  } else if (phase === "doorback") {
+    await check("with the host back, both are there again, and A hears that no copy is open any more", async () => {
+      for (const c of [A, B]) { await c.page.locator(".recovery-banner").waitFor({ state: "detached", timeout: 90000 }); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
+      await sendText(A, "after the copy " + stamp); await seesText(B, "after the copy " + stamp, 60000);
+      for (let i = 0; ; i++) {
+        const s = await A.page.evaluate(async (nm) => (await window.__TAURI_INTERNALS__.invoke("get_saved_servers")).find((x) => x.name === nm), name);
+        if (s.friends.doors.length === 0) return; if (i > 30) throw new Error(JSON.stringify(s.friends)); await A.page.waitForTimeout(500);
+      }
+    });
   } else if (phase === "restarted") {
     await check("B starts Farder while the host is off, and its own copy opens", async () => {
       await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 120000 });

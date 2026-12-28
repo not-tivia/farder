@@ -264,7 +264,10 @@ pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen 
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 6;
+pub const SERVER_PROTOCOL_VERSION: u32 = 7;
+
+/// The first version where somebody who keeps a copy can let the other members read it (`OfferCopy`).
+pub const MIN_VERSION_FOR_DOORS: u32 = 7;
 
 /// The lowest version that passes on the letters of a direct call (`CallLetter`).
 pub const MIN_VERSION_FOR_DIRECT_CALLS: u32 = 6;
@@ -994,6 +997,9 @@ pub enum ServerRequest {
     /// For the other person in the call of this direct message, while both are in it: sealed for them, so nothing in between can
     /// read it (it holds an internet address). At most [`MAX_CALL_LETTER`] bytes. Answer: `Ok`.
     CallLetter { channel_id: u64, sealed: Vec<u8> },
+    /// From somebody who may keep a copy: while the host is off, the others may read it at this relay id (the key their reader
+    /// has). `None`: not any more. Answer: `CopyStatus`. MIN_VERSION_FOR_DOORS.
+    OfferCopy { door: Option<[u8; 32]> },
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1211,8 +1217,16 @@ pub enum ServerResponse {
     Groups { groups: Vec<GroupEntry> },
     /// Answer to `AskForCopy` and `GetCopyStatus`. The owner is always allowed.
     /// `holders` = everybody the owner allows: members may know who holds their messages.
-    CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey> },
+    CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey>, #[serde(default)] doors: Vec<CopyDoor> },
     ChannelOverrides { overrides: Vec<OverrideInfo> },
+}
+
+/// Where a member lets the others read their copy while the host is off.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CopyDoor {
+    pub holder: PublicKey,
+    /// Its id at the relay, which is the public key it proves to have there.
+    pub id: [u8; 32],
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.
@@ -1405,6 +1419,8 @@ pub enum ServerEvent {
     CopyAnswered { allowed: bool },
     /// From the other person in a call between two (`ServerRequest::CallLetter`).
     CallLetter { channel_id: u64, from: PublicKey, sealed: Vec<u8> },
+    /// The copies the members can read while the host is off: the whole list, after a change.
+    CopyDoors { doors: Vec<CopyDoor> },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1425,6 +1441,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } => MIN_VERSION_FOR_GROUPS,
         ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
         ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
+        ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1449,7 +1466,8 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::SessionEnded { .. }
         | ServerEvent::CopyAsked { .. }
         | ServerEvent::CopyAnswered { .. }
-        | ServerEvent::CallLetter { .. } => true,
+        | ServerEvent::CallLetter { .. }
+        | ServerEvent::CopyDoors { .. } => true,
 
         // Every shipped (v1) variant, listed rather than wildcarded. v1 clients
         // keep receiving exactly what they received before.

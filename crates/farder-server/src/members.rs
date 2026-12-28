@@ -45,8 +45,31 @@ pub fn set_replica(conn: &Connection, pk: &PublicKey, enabled: bool) -> Result<(
         conn.execute("INSERT OR IGNORE INTO replicas (public_key) VALUES (?1)", params![pk.as_bytes().as_slice()])?;
     } else {
         conn.execute("DELETE FROM replicas WHERE public_key = ?1", params![pk.as_bytes().as_slice()])?;
+        set_door(conn, pk, None)?;
     }
     Ok(())
+}
+
+/// Where the others can read this member's copy while the host is off. `false`: it was so already.
+pub fn set_door(conn: &Connection, pk: &PublicKey, door: Option<&[u8; 32]>) -> Result<bool> {
+    let key = pk.as_bytes().as_slice();
+    Ok(match door {
+        Some(d) => conn.execute("INSERT INTO copy_doors (public_key, door) VALUES (?1, ?2) ON CONFLICT(public_key) DO UPDATE SET door = ?2 WHERE door <> ?2", params![key, d.as_slice()])?,
+        None => conn.execute("DELETE FROM copy_doors WHERE public_key = ?1", params![key])?,
+    } > 0)
+}
+
+pub fn has_door(conn: &Connection, pk: &PublicKey) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM copy_doors WHERE public_key = ?1)", params![pk.as_bytes().as_slice()], |r| r.get(0))?)
+}
+
+/// The doors of everybody who may still keep a copy, the longest there first: every app tries them in this order.
+pub fn list_doors(conn: &Connection, owner: Option<&PublicKey>) -> Result<Vec<farder_protocol::server::CopyDoor>> {
+    let owner = owner.map_or(&[][..], |o| o.as_bytes().as_slice());
+    let mut stmt = conn.prepare("SELECT d.public_key, d.door FROM copy_doors d JOIN members m ON m.public_key = d.public_key
+        WHERE m.banned = 0 AND m.revoked = 0 AND (d.public_key = ?1 OR d.public_key IN (SELECT public_key FROM replicas)) ORDER BY d.rowid")?;
+    let rows = stmt.query_map(params![owner], |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, Vec<u8>>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows.into_iter().filter_map(|(k, d)| Some(farder_protocol::server::CopyDoor { holder: PublicKey::from_bytes(k.try_into().ok()?), id: d.try_into().ok()? })).collect())
 }
 
 /// Remember that this member asks to keep a copy. `false`: they had asked already.

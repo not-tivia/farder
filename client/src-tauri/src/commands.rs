@@ -1169,13 +1169,23 @@ pub struct ServerEntry {
     /// It was switched off without a connection: the server is told at the next one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_leave_to_return: bool,
+    /// "Let the others read it while the host is off" (`copies.rs`).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_open: bool,
+    /// What the host said last: whose copies can be read while it is off, and who the owner is (`copies::remember`).
+    #[serde(default)]
+    pub friends: crate::copies::Friends,
 }
 
 pub(crate) fn server_entry(address: &str) -> Option<ServerEntry> {
     load_server_entries().into_iter().find(|e| e.id == address)
 }
 
+/// Held from reading the list to writing it: several servers connect at once, and each has something to note.
+static ENTRIES: Mutex<()> = Mutex::new(());
+
 pub(crate) fn change_server_entry(address: &str, change: impl FnOnce(&mut ServerEntry)) -> Result<(), String> {
+    let _one = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = load_server_entries();
     change(entries.iter_mut().find(|e| e.id == address).ok_or("unknown server")?);
     std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap()).map_err(|e| e.to_string())
@@ -1189,6 +1199,7 @@ fn entry_host_term(address: &str) -> Option<farder_crypto::host_term::HostTerm> 
 
 /// Remember `term` for a saved server (callers only pass a verified, higher term).
 fn save_entry_host_term(address: &str, term: &farder_crypto::host_term::HostTerm) {
+    let _one = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = load_server_entries();
     if let Some(e) = entries.iter_mut().find(|e| e.id == address) {
         e.host_term = Some(hex::encode(term.to_bytes()));
@@ -1232,14 +1243,16 @@ fn save_server_entry(address: &str, name: &str) {
 }
 
 fn save_server_entry_with_config(address: &str, name: &str, local: Option<LocalServerConfig>) {
+    let _one = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = load_server_entries();
     if !entries.iter().any(|e| e.id == address) {
-        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None, keep_copy: false, copy_leave_to_return: false });
+        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None, keep_copy: false, copy_leave_to_return: false, copy_open: false, friends: Default::default() });
         let _ = std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap());
     }
 }
 
 fn remove_server_entry(address: &str) {
+    let _one = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = load_server_entries();
     entries.retain(|e| e.id != address);
     let _ = std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap());
@@ -1321,7 +1334,9 @@ pub async fn connect_server(
     let term_hosts: Vec<String> = known_term.as_ref().filter(|_| !relay_only).map(|t| t.addresses.iter().filter(|a| **a != address).cloned().collect()).unwrap_or_default();
     // This computer's own copy comes last: a backup machine may hold a newer one.
     let own_copy = crate::copies::exists(&address) && invite_code.is_none() && setup_token.is_none();
-    let patience = if fallbacks.is_empty() && term_hosts.is_empty() && !own_copy { None } else { Some(std::time::Duration::from_secs(5)) };
+    // Then the copies of other members (`copies.rs`).
+    let friends = if invite_code.is_none() && setup_token.is_none() { server_entry(&address).map(|e| e.friends).unwrap_or_default() } else { Default::default() };
+    let patience = if fallbacks.is_empty() && term_hosts.is_empty() && !own_copy && friends.doors.is_empty() { None } else { Some(std::time::Duration::from_secs(5)) };
     let mut on_fallback: Option<String> = None;
     let mut reached: Option<_> = None;
     for th in &term_hosts {
@@ -1347,6 +1362,15 @@ pub async fn connect_server(
                     match connect_saved_copy(&address, &keypair).await {
                         Ok(t) => { on_fallback = Some(OWN_COPY.to_string()); found = Some(t); }
                         Err(e) => eprintln!("[copies] {address}: {e}"),
+                    }
+                }
+                if found.is_none() {
+                    for (holder, at) in friends.addresses(&address) {
+                        if let Ok(t) = connect_one(&at, &keypair, None, None, patience).await {
+                            on_fallback = Some(format!("{}{holder}", crate::copies::FRIEND));
+                            found = Some(t);
+                            break;
+                        }
                     }
                 }
                 match found {
@@ -1411,6 +1435,14 @@ pub async fn connect_server(
 
     match response {
         ServerResponse::ServerInfo { name, member_count, channels, categories, roles, owner_public_key, server_id } => {
+            // Another member's computer has to be the same server, owner and all: what it says next is measured by them.
+            let friends_copy = on_fallback.as_ref().is_some_and(|f| f.starts_with(crate::copies::FRIEND));
+            if friends_copy && !friends.same_server(owner_public_key.as_ref(), server_id.as_deref()) {
+                state.servers.lock().unwrap().remove(&address);
+                server_conn.connection.close(0u32.into(), b"another server");
+                return Err("the host does not answer, and the copy of a member that did is of another server".into());
+            }
+            let copy = friends_copy || on_fallback.as_deref() == Some(OWN_COPY);
             *server_conn.server_name.lock().unwrap() = name.clone();
             // Save to persistent server list
             save_server_entry(&address, &name);
@@ -1458,7 +1490,7 @@ pub async fn connect_server(
             if best_n > 0 && is_term_host {
                 on_fallback = None; // the promoted host: writable, no "saved copy" banner
                 *server_conn.on_fallback.lock().unwrap() = None;
-            } else if best_n > 0 {
+            } else if best_n > 0 && !copy {
                 let to = best.as_ref().map(|t| t.addresses.join(", ")).unwrap_or_default();
                 *server_conn.moved_to.lock().unwrap() = Some(if to.is_empty() { "a new host".into() } else { to });
                 // Tell the replaced host (#29) if it does not know yet: it verifies the term and goes
@@ -1507,6 +1539,10 @@ pub async fn connect_server(
                 crate::copies::return_leave(&state, &address).await;
             } else if server_entry(&address).is_some_and(|e| e.keep_copy && e.local.is_none()) {
                 crate::copies::start_keeping(app.clone(), Arc::clone(state.inner()), address.clone(), Arc::clone(&server_conn));
+            }
+            if on_fallback.is_none() && !stale {
+                crate::copies::remember(&address, owner_public_key.as_ref(), server_id.as_deref());
+                crate::copies::settle_door_soon(Arc::clone(state.inner()), address.clone());
             }
             // Settings that were already open show what this connection can do.
             crate::copies::changed(&app, &address);
@@ -1671,6 +1707,7 @@ pub fn set_fallback_addresses(address: String, addresses: Vec<String>) -> Result
         if !clean.contains(&a) { clean.push(a); }
     }
     if clean.len() > 4 { return Err("at most 4 backup addresses".to_string()); }
+    let _one = ENTRIES.lock().unwrap_or_else(|e| e.into_inner());
     let mut entries = load_server_entries();
     let Some(e) = entries.iter_mut().find(|e| e.id == address) else { return Err("unknown server".to_string()) };
     e.fallbacks = clean;
@@ -1788,7 +1825,7 @@ pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, c
         std::fs::copy(from.join("latest.db"), to.join("server.db")).map_err(|e| format!("could not copy the server (is the disk full?): {e}"))?;
         let own = sm::server_id(&data_dir)?;
         let link = crate::connection::build_relay_link(&crate::connection::RelayTarget { server_id: own.to_vec(), ..target.clone() }, "");
-        let here = sm::serve_read_only(&to.join("server.db"), &to.join("files"), &to)?;
+        let here = sm::serve_read_only(&to.join("server.db"), &to.join("files"), &to, &[])?;
         // It needs a moment to start.
         let mut tries = 0;
         loop {
@@ -1872,6 +1909,8 @@ pub fn list_servers(state: State<'_, Arc<AppState>>) -> Vec<ServerEntry> {
         host_term: None,
         keep_copy: false,
         copy_leave_to_return: false,
+        copy_open: false,
+        friends: Default::default(),
     }).collect()
 }
 
@@ -2311,6 +2350,7 @@ pub(crate) async fn upload_bytes_with_channel(
 ) -> Result<UploadOutcome, String> {
     use sha2::{Digest, Sha256};
 
+    if let Some(why) = state.get_server(server_id)?.only_reads() { return Err(why); }
     let hash = format!("{:x}", Sha256::digest(&data));
 
     // Open a new bi-stream on the existing connection
@@ -5793,6 +5833,8 @@ pub fn restart_local_servers(
                         host_term: entry.host_term.clone(),
                         keep_copy: entry.keep_copy,
                         copy_leave_to_return: entry.copy_leave_to_return,
+                        copy_open: entry.copy_open,
+                        friends: entry.friends.clone(),
                     });
                 }
                 Err(e) => {

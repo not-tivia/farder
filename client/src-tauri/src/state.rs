@@ -24,7 +24,8 @@ pub struct ServerConnection {
     /// RelayStreamRole::Session marker and voice is unavailable).
     pub relayed: bool,
     /// `Some(address)` when the host did not answer and this connection is to a backup address (a
-    /// read-only saved copy): the app says so and keeps trying the host in the background.
+    /// read-only saved copy): the app says so and keeps trying the host in the background. `commands::OWN_COPY` and
+    /// `copy:<vk_...>` (`copies::FRIEND`, whose copy it is) are the two that are not an address.
     pub on_fallback: Mutex<Option<String>>,
     /// `Some(where the server moved)` when THIS machine is a host the owner has replaced (it holds a lower
     /// hosting term than one this app has seen). The app only reads from it: `bridge::send_request`
@@ -35,6 +36,16 @@ pub struct ServerConnection {
 }
 
 impl ServerConnection {
+    /// Why nothing but reading may go over this line. Asked before anything is sent: what a person writes is not for a machine
+    /// that cannot take it, least of all another member's.
+    pub fn only_reads(&self) -> Option<String> {
+        if let Some(to) = self.moved_to.lock().unwrap().as_ref() {
+            return Some(format!("this server moved to a new host ({to}). This machine is the old host, so you can only read here; the app keeps trying the new host."));
+        }
+        let friend = self.on_fallback.lock().unwrap().as_ref().is_some_and(|f| f.starts_with(crate::copies::FRIEND));
+        friend.then(|| "the host is offline, so you can only read for now; the app keeps trying the host.".to_string())
+    }
+
     pub fn next_id(&self) -> u32 {
         self.next_request_id.fetch_add(1, Ordering::Relaxed)
     }

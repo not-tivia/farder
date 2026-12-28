@@ -26,11 +26,14 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
     finally { setBusy(false); look(); }
   }
 
-  const names = (view?.holders ?? []).map((pk) => {
+  const names = (keys: string[]) => keys.map((pk) => {
     const m = (server?.members ?? []).find((x) => publicKeyToString(x.public_key) === pk);
     return m ? memberDisplayName(m.display_name) : "somebody";
-  });
-  const kept = names.length > 0 && <div>The owner lets these people keep a copy: <b>{names.join(", ")}</b>.</div>;
+  }).join(", ");
+  const kept = view && <>
+    {view.holders.length > 0 && <div>The owner lets these people keep a copy: <b>{names(view.holders)}</b>.</div>}
+    {view.doors.length > 0 && <div>While the host is off, everybody can read here through: <b>{names(view.doors)}</b>.</div>}
+  </>;
 
   if (!view) return error ? <div className="error-text">{error}</div> : null;
   if (view.hosted_here) {
@@ -55,6 +58,18 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
         whoever can use this computer can read it.
       </div>
       {text && <div role="status">{text}</div>}
+      {view.on && (view.allowed || view.open) && <>
+        <label>
+          <input type="checkbox" checked={view.open} disabled={busy || (!view.open && !view.can_open)}
+            onChange={(e) => { const on = e.target.checked; void run(() => api.setCopyOpen(serverId, on)); }} />
+          <span>Let the others read it while the host is off</span>
+        </label>
+        <div className="connect-hint">
+          When the host does not answer and Farder is open here, everybody on the server can read it through your computer: the
+          same channels as always, and nobody can change anything. They do not get to see your internet address. Somebody who was
+          taken out of the server after your last copy can still get in.
+        </div>
+      </>}
       {kept}
       {(error ?? problem) && <div className="error-text">{error ?? problem}</div>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>

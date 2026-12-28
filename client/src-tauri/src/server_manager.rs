@@ -274,13 +274,16 @@ impl Drop for CopyServer {
     fn drop(&mut self) { end(std::slice::from_mut(&mut self.child)); }
 }
 
-/// `dir` = a folder of `copies.rs`. Reachable from this computer only.
-pub fn serve_copy(dir: &std::path::Path) -> Result<CopyServer, String> {
-    serve_read_only(&dir.join("latest.db"), &dir.join("files"), &dir.join("reader"))
+/// `dir` = a folder of `copies.rs`. `door`: the relays where the other members may read it too; none = this computer only.
+pub fn serve_copy(dir: &std::path::Path, door: &[SocketAddr]) -> Result<CopyServer, String> {
+    serve_read_only(&dir.join("latest.db"), &dir.join("files"), &reader_dir(dir), door)
 }
 
+/// Holds the key a copy is known by, always the same one: the others learn it while the host is still there.
+pub fn reader_dir(dir: &std::path::Path) -> std::path::PathBuf { dir.join("reader") }
+
 /// `data_dir` holds the key the copy is known by.
-pub fn serve_read_only(db: &std::path::Path, files: &std::path::Path, data_dir: &std::path::Path) -> Result<CopyServer, String> {
+pub fn serve_read_only(db: &std::path::Path, files: &std::path::Path, data_dir: &std::path::Path, door: &[SocketAddr]) -> Result<CopyServer, String> {
     let port = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map_err(|e| e.to_string())?.port();
     let child = server_command(&find_server_binary()?)
         .arg("--read-only")
@@ -288,6 +291,8 @@ pub fn serve_read_only(db: &std::path::Path, files: &std::path::Path, data_dir: 
         .arg("--storage-dir").arg(files)
         .arg("--data-dir").arg(data_dir)
         .args(["--bind", &format!("127.0.0.1:{port}")])
+        .args(if door.is_empty() { None } else { Some("--also-here") })
+        .args(door.iter().flat_map(|r| ["--relay".to_string(), r.to_string()]))
         .stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map_err(|e| format!("could not open the copy: {e}"))?;
     Ok(CopyServer { child, port })

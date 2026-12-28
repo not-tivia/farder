@@ -279,6 +279,7 @@ pub fn run() {
             commands::set_replica,
             copies::get_server_copy,
             copies::set_keep_copy,
+            copies::set_copy_open,
             copies::save_server_copy_now,
             copies::delete_server_copy,
             copies::list_saved_copies,

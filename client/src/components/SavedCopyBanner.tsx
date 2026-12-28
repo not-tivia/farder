@@ -3,6 +3,7 @@ import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { describeSaved } from "../lib/serverCopy";
+import { publicKeyToString, memberDisplayName } from "../lib/types";
 
 /**
  * Shown while this server is reached through a backup address instead of the host: the host is offline and
@@ -84,6 +85,16 @@ export default function SavedCopyBanner() {
           />
         )}
       </>
+    );
+  }
+  if (route.startsWith("copy:")) {
+    const m = (server?.members ?? []).find((x) => publicKeyToString(x.public_key) === route.slice(5));
+    return (
+      <div className="recovery-banner" role="status">
+        The host is offline. You are reading the copy that <b>{m ? memberDisplayName(m.display_name) : "another member"}</b> keeps,
+        through their computer. The newest messages may be missing, and sending waits until the host is back (the app keeps
+        checking and switches back by itself).
+      </div>
     );
   }
   return (

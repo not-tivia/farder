@@ -10,7 +10,7 @@
 use crate::bridge;
 use crate::server_manager as sm;
 use crate::state::{AppState, ServerConnection};
-use farder_protocol::server::{DownloadRequest, DownloadResponse, ServerRequest, ServerResponse, MIN_VERSION_FOR_COPIES};
+use farder_protocol::server::{CopyDoor, DownloadRequest, DownloadResponse, ServerRequest, ServerResponse, MIN_VERSION_FOR_COPIES, MIN_VERSION_FOR_DOORS};
 use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
@@ -56,6 +56,51 @@ pub struct CopyView {
     /// Being fetched right now: how far, 0 to 1.
     pub progress: Option<f32>,
     pub error: Option<String>,
+    /// "Let the others read it while the host is off": the switch, and whether the server knows about it.
+    pub open: bool,
+    pub can_open: bool,
+    /// Whose copies the members can read then, as `vk_...` keys, in the order the apps try them.
+    pub doors: Vec<String>,
+}
+
+/// In `ServerConnection::on_fallback`, before the key of the member whose copy is being read.
+pub(crate) const FRIEND: &str = "copy:";
+/// More copies than this are not asked: each one that is off costs time.
+const MOST_DOORS: usize = 5;
+
+/// What an app needs to read another member's copy, as the host told it last.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Friends {
+    pub owner: String,
+    /// The id of the signed history.
+    pub history: String,
+    /// Holder (`vk_...`) and relay id (hex). Never this person's own.
+    pub doors: Vec<(String, String)>,
+}
+
+impl Friends {
+    /// Holder and address of each copy worth trying for the server at `address`.
+    pub(crate) fn addresses(&self, address: &str) -> Vec<(String, String)> {
+        self.doors.iter().take(MOST_DOORS).filter_map(|(who, id)| Some((who.clone(), door_address(address, &hex::decode(id).ok().filter(|i| i.len() == 32)?)))).collect()
+    }
+
+    pub(crate) fn same_server(&self, owner: Option<&farder_crypto::identity::PublicKey>, history: Option<&str>) -> bool {
+        !self.owner.is_empty() && !self.history.is_empty() && owner.is_some_and(|o| o.to_string() == self.owner) && history == Some(&self.history)
+    }
+}
+
+/// A copy is at the relay of the server itself, else at Farder's own: never at an address of the holder's choosing, which would
+/// show them where everybody is.
+fn door_relay(address: &str) -> Option<crate::connection::RelayTarget> {
+    crate::connection::parse_relay_target(address).or_else(|| crate::connection::parse_relay_target(&crate::connection::build_compact_relay_link(&[0; 32], "")))
+}
+
+fn door_address(address: &str, id: &[u8]) -> String {
+    match door_relay(address) {
+        Some(t) => crate::connection::build_relay_link(&crate::connection::RelayTarget { server_id: id.to_vec(), ..t }, ""),
+        None => String::new(),
+    }
 }
 
 #[derive(Default)]
@@ -108,21 +153,24 @@ pub async fn get_server_copy(state: State<'_, Arc<AppState>>, server_id: String)
     let conn = state.get_server(&server_id).ok().filter(|c| c.connection.close_reason().is_none());
     // Not while a copy is being read, or a host that was replaced: neither can change anything.
     let supported = conn.as_ref().is_some_and(|c| c.server_version.load(Ordering::Relaxed) >= MIN_VERSION_FOR_COPIES && c.on_fallback.lock().unwrap().is_none() && c.moved_to.lock().unwrap().is_none());
-    let Status { allowed, asked, holders } = if supported { status(&state, &server_id, ServerRequest::GetCopyStatus).await? } else { Status::default() };
+    let Status { allowed, asked, holders, doors } = if supported { status(&state, &server_id, ServerRequest::GetCopyStatus).await? } else { Status::default() };
     let (progress, error) = live(&server_id, |l| (l.progress, l.error.clone()));
     Ok(CopyView {
         on: entry.as_ref().is_some_and(|e| e.keep_copy),
         hosted_here: entry.as_ref().is_some_and(|e| e.local.is_some()),
         supported, allowed, asked, holders: holders.iter().map(|m| m.to_string()).collect(), copy: meta(&folder(&server_id)), progress, error,
+        open: entry.as_ref().is_some_and(|e| e.copy_open),
+        can_open: supported && conn.is_some_and(|c| c.server_version.load(Ordering::Relaxed) >= MIN_VERSION_FOR_DOORS),
+        doors: doors.iter().map(|d| d.holder.to_string()).collect(),
     })
 }
 
 #[derive(Default)]
-struct Status { allowed: bool, asked: bool, holders: Vec<farder_crypto::identity::PublicKey> }
+struct Status { allowed: bool, asked: bool, holders: Vec<farder_crypto::identity::PublicKey>, doors: Vec<CopyDoor> }
 
 async fn status(state: &AppState, server_id: &str, ask: ServerRequest) -> Result<Status, String> {
     match bridge::send_request(state, server_id, ask).await.map_err(|e| e.to_string())? {
-        ServerResponse::CopyStatus { allowed, asked, holders } => Ok(Status { allowed, asked, holders }),
+        ServerResponse::CopyStatus { allowed, asked, holders, doors } => Ok(Status { allowed, asked, holders, doors }),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {other:?}")),
     }
@@ -135,7 +183,7 @@ pub async fn set_keep_copy(app: AppHandle, state: State<'_, Arc<AppState>>, serv
     if !on {
         // Works with the host off too (it may never come back). Then the permission is given back at the next connection.
         let told = status(&state, &server_id, ServerRequest::AskForCopy { wanted: false }).await.is_ok();
-        crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = false; e.copy_leave_to_return = !told; })?;
+        crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = false; e.copy_open = false; e.copy_leave_to_return = !told; })?;
         live(&server_id, |l| { l.now = false; l.error = None; });
         WAKE.notify_waiters();
         changed(&app, &server_id);
@@ -155,6 +203,83 @@ pub async fn set_keep_copy(app: AppHandle, state: State<'_, Arc<AppState>>, serv
     WAKE.notify_waiters();
     changed(&app, &server_id);
     Ok(())
+}
+
+/// "Let the others read it while the host is off." On needs the host: it tells the others where. Off counts at once.
+#[tauri::command]
+pub async fn set_copy_open(app: AppHandle, state: State<'_, Arc<AppState>>, server_id: String, on: bool) -> Result<(), String> {
+    if on {
+        let conn = state.get_server(&server_id)?;
+        if conn.server_version.load(Ordering::Relaxed) < MIN_VERSION_FOR_DOORS { return Err("This server is older than the app: it has to be updated first.".into()); }
+        if !crate::commands::server_entry(&server_id).is_some_and(|e| e.keep_copy) { return Err("Keep a copy first.".into()); }
+        if conn.on_fallback.lock().unwrap().is_some() { return Err("The others can only be told while the host is there.".into()); }
+    }
+    crate::commands::change_server_entry(&server_id, |e| e.copy_open = on)?;
+    let told = settle_door(&state, &server_id).await;
+    if on {
+        if let Err(e) = told {
+            let _ = crate::commands::change_server_entry(&server_id, |e| e.copy_open = false);
+            return Err(e);
+        }
+    } else {
+        // Anybody reading it right now is out. This person's own app opens it again, for itself.
+        close_saved(&server_id);
+    }
+    changed(&app, &server_id);
+    Ok(())
+}
+
+/// Make the host's list say what the switch says (it may have been changed while the host was off), and remember the others' doors.
+async fn settle_door(state: &AppState, address: &str) -> Result<(), String> {
+    let conn = state.get_server(address)?;
+    if conn.server_version.load(Ordering::Relaxed) < MIN_VERSION_FOR_DOORS || conn.on_fallback.lock().unwrap().is_some() || conn.only_reads().is_some() { return Ok(()); }
+    let me = *state.signing_key_bytes.lock().unwrap();
+    let me = farder_crypto::identity::Keypair::from_signing_key_bytes(me.as_ref().ok_or("unlock your identity first")?).public_key();
+    let mut s = status(state, address, ServerRequest::GetCopyStatus).await?;
+    let wanted = crate::commands::server_entry(address).is_some_and(|e| e.keep_copy && e.copy_open && e.local.is_none()) && s.allowed;
+    let door = if wanted { Some(sm::server_id(&sm::reader_dir(&folder(address)).to_string_lossy())?) } else { None };
+    if s.doors.iter().find(|d| d.holder == me).map(|d| d.id) != door {
+        s = status(state, address, ServerRequest::OfferCopy { door }).await?;
+    }
+    remember_doors(address, &s.doors, &me);
+    Ok(())
+}
+
+/// After connecting to the host.
+pub(crate) fn settle_door_soon(state: Arc<AppState>, address: String) {
+    tokio::spawn(async move { if let Err(e) = settle_door(&state, &address).await { eprintln!("[copies] {address}: {e}"); } });
+}
+
+fn remember_doors(address: &str, doors: &[CopyDoor], me: &farder_crypto::identity::PublicKey) {
+    let doors: Vec<_> = doors.iter().filter(|d| d.holder != *me).map(|d| (d.holder.to_string(), hex::encode(d.id))).collect();
+    if crate::commands::server_entry(address).is_some_and(|e| e.friends.doors != doors) {
+        let _ = crate::commands::change_server_entry(address, |e| e.friends.doors = doors);
+    }
+}
+
+/// Which server this is, as its host says: another member's copy has to be of the same one.
+pub(crate) fn remember(address: &str, owner: Option<&farder_crypto::identity::PublicKey>, history: Option<&str>) {
+    let (owner, history) = (owner.map(|o| o.to_string()).unwrap_or_default(), history.unwrap_or_default().to_string());
+    if crate::commands::server_entry(address).is_some_and(|e| e.friends.owner != owner || e.friends.history != history) {
+        let _ = crate::commands::change_server_entry(address, |e| { e.friends.owner = owner; e.friends.history = history; });
+    }
+}
+
+/// The host's list changed (`CopyDoors`). Only the host may say so.
+pub(crate) fn doors_changed(app: &AppHandle, state: &AppState, address: &str, doors: &[CopyDoor]) {
+    let Ok(conn) = state.get_server(address) else { return };
+    if conn.on_fallback.lock().unwrap().is_some() || conn.only_reads().is_some() { return; }
+    let Some(me) = *state.signing_key_bytes.lock().unwrap() else { return };
+    remember_doors(address, doors, &farder_crypto::identity::Keypair::from_signing_key_bytes(&me).public_key());
+    changed(app, address);
+}
+
+/// This member is not on the server any more.
+pub(crate) fn forget_door(address: &str, who: &farder_crypto::identity::PublicKey) {
+    let who = who.to_string();
+    if crate::commands::server_entry(address).is_some_and(|e| e.friends.doors.iter().any(|d| d.0 == who)) {
+        let _ = crate::commands::change_server_entry(address, |e| e.friends.doors.retain(|d| d.0 != who));
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -406,7 +531,8 @@ async fn download(conn: &Arc<ServerConnection>, file_id: u64, hash: &str, to: &P
 
 // --- reading it while the host is off --------------------------------------------------------------
 
-/// Start a read-only server on this computer that shows the copy, and return its address (loopback only).
+/// Start a read-only server on this computer that shows the copy, and return its address here. The others reach it over the relay,
+/// if this person lets them.
 pub(crate) fn open_saved(address: &str) -> Result<String, String> {
     let dir = folder(address);
     let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
@@ -416,7 +542,8 @@ pub(crate) fn open_saved(address: &str) -> Result<String, String> {
     }
     let open = open.get_or_insert_with(HashMap::new);
     if let Some(s) = open.get_mut(&dir) { if s.running() { return Ok(s.address()); } }
-    let s = sm::serve_copy(&dir)?;
+    let door = if crate::commands::server_entry(address).is_some_and(|e| e.keep_copy && e.copy_open) { door_relay(address).map(|t| t.relay_addrs()).unwrap_or_default() } else { vec![] };
+    let s = sm::serve_copy(&dir, &door)?;
     let at = s.address();
     open.insert(dir, s);
     Ok(at)
@@ -462,6 +589,19 @@ mod tests {
         assert!(refused());
         drop(moving);
         assert!(!refused());
+    }
+
+    #[test]
+    fn a_friends_copy_is_only_looked_for_at_the_servers_own_relay_and_has_to_be_the_same_server() {
+        use farder_crypto::identity::Keypair;
+        let (relay, id) = (format!("farder://relay/10.0.0.9:4433/{}/{}/", "aa".repeat(32), "bb".repeat(32)), "cc".repeat(32));
+        let owner = Keypair::generate().public_key();
+        let mut f = Friends { owner: owner.to_string(), history: "h".into(), doors: vec![("vk_x".into(), id.clone()), ("vk_y".into(), "10.0.0.1:1".into())] };
+        assert_eq!(f.addresses(&relay), [("vk_x".to_string(), format!("farder://relay/10.0.0.9:4433/{id}/{}/", "bb".repeat(32)))], "an address in the place of an id is nothing");
+        f.doors = vec![("vk_x".into(), id); 9];
+        assert_eq!(f.addresses(&relay).len(), MOST_DOORS);
+        assert!(f.same_server(Some(&owner), Some("h")));
+        assert!(!f.same_server(Some(&Keypair::generate().public_key()), Some("h")) && !f.same_server(Some(&owner), None) && !Friends::default().same_server(None, Some("")));
     }
 
     #[test]

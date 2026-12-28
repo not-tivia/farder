@@ -52,8 +52,18 @@ fn replicas(conn: &Connection) -> Result<ServerResponse> {
     Ok(ServerResponse::Replicas { members: members::list_replicas(conn)?, asking: members::list_copy_requests(conn)? })
 }
 
-fn copy_status(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<ServerResponse> {
-    Ok(ServerResponse::CopyStatus { allowed: is_owner || members::is_replica(conn, member), asked: members::asked_for_copy(conn, member)?, holders: members::list_replicas(conn)? })
+fn copy_status(conn: &Connection, state: &ServerState, member: &PublicKey, is_owner: bool) -> Result<ServerResponse> {
+    Ok(ServerResponse::CopyStatus {
+        allowed: is_owner || members::is_replica(conn, member),
+        asked: members::asked_for_copy(conn, member)?,
+        holders: members::list_replicas(conn)?,
+        doors: members::list_doors(conn, state.owner_now().as_ref())?,
+    })
+}
+
+/// Everybody has to know it before the host is off.
+fn doors_changed(conn: &Connection, state: &ServerState) -> Result<BroadcastEvent> {
+    Ok(BroadcastEvent { target: EventTarget::All, event: ServerEvent::CopyDoors { doors: members::list_doors(conn, state.owner_now().as_ref())? } })
 }
 
 fn current_unix_ms() -> u64 {
@@ -3201,9 +3211,11 @@ fn handle_request_inner(
         ServerRequest::SetReplica { member: target, enabled } => {
             if !is_owner { return err("only the owner can allow a replica"); }
             if members::get_member(conn, &target)?.is_none() { return err("that account is not a member of this server"); }
+            let had_door = members::has_door(conn, &target)?;
             members::set_replica(conn, &target, enabled)?;
             let mut events: Vec<BroadcastEvent> = audit_emit(conn, member, Some(&target), if enabled { "replica_allowed" } else { "replica_removed" }, json!({})).into_iter().collect();
             events.push(BroadcastEvent { target: EventTarget::Members(vec![target]), event: ServerEvent::CopyAnswered { allowed: enabled } });
+            if had_door && !enabled { events.push(doors_changed(conn, state)?); }
             ok_with(replicas(conn)?, events)
         }
         ServerRequest::ListReplicas => {
@@ -3213,15 +3225,25 @@ fn handle_request_inner(
         ServerRequest::AskForCopy { wanted } => {
             let mut events = Vec::new();
             if !wanted {
+                let had_door = members::has_door(conn, member)?;
                 members::set_replica(conn, member, false)?;
+                if had_door { events.push(doors_changed(conn, state)?); }
             } else if !is_owner && !members::is_replica(conn, member) && members::ask_for_copy(conn, member)? {
                 if let Some(owner) = state.owner_now() {
                     events.push(BroadcastEvent { target: EventTarget::Members(vec![owner]), event: ServerEvent::CopyAsked { member: member.clone() } });
                 }
             }
-            ok_with(copy_status(conn, member, is_owner)?, events)
+            ok_with(copy_status(conn, state, member, is_owner)?, events)
         }
-        ServerRequest::GetCopyStatus => ok(copy_status(conn, member, is_owner)?),
+        ServerRequest::GetCopyStatus => ok(copy_status(conn, state, member, is_owner)?),
+        ServerRequest::OfferCopy { door } => {
+            if door.is_some() && !is_owner && !members::is_replica(conn, member) {
+                return err("only the owner (or somebody the owner allowed) can let others read a copy");
+            }
+            let changed = members::set_door(conn, member, door.as_ref())?;
+            let events = if changed { vec![doors_changed(conn, state)?] } else { vec![] };
+            ok_with(copy_status(conn, state, member, is_owner)?, events)
+        }
         ServerRequest::CallLetter { channel_id, sealed } => {
             if sealed.len() > farder_protocol::server::MAX_CALL_LETTER { return err("too long"); }
             // Two people, both in the call, neither blocked: the same as for the call itself.
@@ -11559,6 +11581,7 @@ mod tests {
                 | ServerRequest::AnnounceCopy { .. }
                 | ServerRequest::AskForCopy { .. }
                 | ServerRequest::GetCopyStatus
+                | ServerRequest::OfferCopy { .. }
                 | ServerRequest::GetChannelOverrides { .. }
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
@@ -13339,8 +13362,18 @@ mod tests {
         assert!(r.events.iter().any(|e| matches!(e, BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::CopyAnswered { allowed: true } } if *m == vec![friend.clone()])));
         assert!(matches!(&r.response, ServerResponse::Replicas { members, asking } if *members == vec![friend.clone()] && asking.is_empty()));
         assert_eq!(status(&run(&friend, false, ServerRequest::GetCopyStatus).response), (true, false));
-        // Taking it back gives the permission up.
-        assert_eq!(status(&run(&friend, false, ServerRequest::AskForCopy { wanted: false }).response), (false, false));
+        // They let the others read it. Everybody hears of it; nobody can offer without leave.
+        let doors = |r: &HandleResult| r.events.iter().find_map(|e| match e { BroadcastEvent { target: EventTarget::All, event: ServerEvent::CopyDoors { doors } } => Some(doors.len()), _ => None });
+        let stranger = add_member(&conn, "Stranger");
+        assert!(matches!(run(&stranger, false, ServerRequest::OfferCopy { door: Some([1; 32]) }).response, ServerResponse::Error { .. }));
+        assert_eq!(doors(&run(&friend, false, ServerRequest::OfferCopy { door: Some([7; 32]) })), Some(1));
+        assert_eq!(doors(&run(&friend, false, ServerRequest::OfferCopy { door: Some([7; 32]) })), None, "nothing new");
+        assert_eq!(doors(&run(&owner, true, ServerRequest::OfferCopy { door: Some([8; 32]) })), Some(2));
+        assert!(matches!(run(&stranger, false, ServerRequest::GetCopyStatus).response, ServerResponse::CopyStatus { doors, .. } if doors.iter().map(|d| d.id[0]).collect::<Vec<_>>() == [7, 8]));
+        assert_eq!(doors(&run(&owner, true, ServerRequest::OfferCopy { door: None })), Some(1));
+        // Taking it back gives the permission up, and closes the door.
+        let r = run(&friend, false, ServerRequest::AskForCopy { wanted: false });
+        assert_eq!((status(&r.response), doors(&r)), ((false, false), Some(0)));
         assert!(matches!(run(&friend, false, ServerRequest::SnapshotBegin).response, ServerResponse::Error { .. }));
         // Somebody taken out of the server and let in again starts from nothing.
         run(&owner, true, ServerRequest::SetReplica { member: friend.clone(), enabled: true });
