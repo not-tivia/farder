@@ -222,12 +222,19 @@
     <div class="site-content">
       <h2 class="section-title reveal"><span>&#x1F91D;</span> Is it peer-to-peer?</h2>
       <p class="section-lead reveal">
-        Not today, and that is partly on purpose. In a truly peer-to-peer chat
+        Mostly not, and that is on purpose. In a truly peer-to-peer chat
         your computer connects straight to every other member's computer
         &mdash; which means every member learns your IP address, and from it
-        roughly where you live. Farder's members never connect to each other.
-        They all connect to the <strong>server</strong>, which passes things
+        roughly where you live. Farder's members do not connect to each other
+        by default. They all connect to the <strong>server</strong>, which passes things
         along. A server can be reached in one of two ways.
+      </p>
+      <p class="section-lead reveal">
+        <strong>The one exception is yours to switch on.</strong> In a call
+        between two people, both can choose to connect their computers directly,
+        for less delay. It is off until <em>both</em> of you turn it on, and the
+        call says <strong>Direct</strong> while it is used, because it shows each
+        of you the other's address.
       </p>
 
       <div class="xp-panel reveal">
@@ -273,15 +280,15 @@
       </div>
 
       <div class="info-box reveal panel-gap">
-        <strong>Where this is heading.</strong> Today a server lives on one
-        machine, so when that machine is off, the server is off. The plan is
-        <em>mesh hosting</em>: every member's app holds a copy of the server,
-        so a community stays up while anyone is online. The groundwork is
-        built. Every event in a server's history is signed by whoever made it
-        and chained to the one before by a hash, a little like a blockchain
-        without the mining, so any copy can prove it hasn't been tampered with,
-        even one whose encrypted channels it can't open. Copying that history
-        between members is the part not built yet.
+        <strong>When the host is off, friends can keep it going.</strong> A
+        server lives on one machine, but members can keep a copy of it, if the
+        owner lets them. When the host is off, everybody's app meets at one of
+        those copies: you read the history, go on writing in normal channels, and
+        the host gets every message when it is back. Every event is signed by
+        whoever made it and chained to the one before by a hash, a little like a
+        blockchain without the mining, so nobody can slip a changed message into
+        the real history. Private messages, files and reactions wait for the
+        host. Where this is heading is a server that needs no host at all.
       </div>
     </div>
   </section>
@@ -305,7 +312,8 @@
                 <strong>The server checks in.</strong> When the host starts their
                 server, it calls the relay and says <em>"I'm server
                 <code>7f3a&hellip;</code>, send my visitors here."</em> That
-                number is a random 32-byte ID made when the server was created.
+                number is the server's own public key, so only the real server can
+                check in under it.
                 The server keeps that call open for as long as it runs.
               </span>
             </li>
@@ -453,17 +461,19 @@
             identity is a small file, and if it was backed up, a replacement
             relay on a new machine can wear the same fingerprint, so apps trust
             it straight away and only the address changes. Today that move is a
-            manual step for the operator: <b>there is no automatic
-            switch-over to a backup relay yet.</b>
+            manual step for the operator. Farder can also use two relays at once
+            and switch by itself, but <b>there is only one public relay today.</b>
           </span>
         </div>
 
         <div class="honesty-item reveal">
           <strong>The host's computer goes off.</strong>
           <span>
-            Then the server is off, relay or no relay, until it comes back. This
-            is the real single point of failure today, and the reason mesh
-            hosting is the long-term plan (see <a href="#p2p">above</a>).
+            If a member keeps a copy that the others may use, and has Farder open,
+            everybody goes on there until the host is back (see
+            <a href="#p2p">above</a>). If the host is gone for good, the owner can
+            run the server from their own copy, and the old links go on working.
+            Without any copy, the server is off until the host comes back.
           </span>
         </div>
 

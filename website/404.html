@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="xp">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <!-- The site ships its own dark theme (Discord Dark in the picker). Dark
+       Reader repainting it on top inverted the How it works diagram into
+       light text on light boxes, so it is asked to stand down here. -->
+  <meta name="darkreader-lock">
+  <title>Farder — Page not found</title>
+  <meta name="description" content="You've been invited to a Farder server. Click to open in the Farder app.">
+  <!--
+    Invite URL format:  farder.xyz/join/ENCODED_TOKEN
+    Example:            farder.xyz/join/cGxheS5mYXJkZXIuZ2c6NDQzNS9BYkMxMjN4WQ
+
+    ENCODED_TOKEN is URL-safe base64 of "server_address/invite_code".
+    A static host (e.g. Netlify, Cloudflare Pages) should rewrite /join/* to this file,
+    or you can use the ?server=...&code=... query string fallback.
+  -->
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/style.css">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("farder.theme");
+        if (t) document.documentElement.setAttribute("data-theme", t);
+      } catch (e) { /* private mode: the default is a fine answer */ }
+    })();
+  </script>
+</head>
+<body>
+
+  <!-- ── Navigation ──────────────────────────────────────── -->
+  <nav class="site-nav">
+    <a href="/" class="nav-logo">
+      <span class="nav-logo-icon">F</span>
+      Farder
+    </a>
+    <ul class="nav-links">
+      <li><a href="/#what">What it is</a></li>
+      <li><a href="/#encrypted">Encrypted channels</a></li>
+      <li><a href="/#download">Download</a></li>
+      <li><a href="https://github.com/not-tivia/farder" target="_blank" rel="noopener">GitHub</a></li>
+    </ul>
+  </nav>
+
+  <!-- ── Invite Dialog ──────────────────────────────────── -->
+  <main class="invite-page">
+    <div class="invite-window" role="main" aria-labelledby="lost">
+      <div class="invite-titlebar"><div class="invite-titlebar-left">Farder &mdash; Page not found</div></div>
+      <div class="invite-body">
+        <div class="invite-invalid">
+          <div class="invite-invalid-title" id="lost">There is nothing at this address</div>
+          <div class="invite-invalid-desc">Maybe a letter is missing. If it was an invite link, copy it again, all of it.</div>
+          <a href="/" class="btn btn-primary" style="margin-top: 14px">Go to Farder's home page</a>
+        </div>
+      </div>
+    </div>
+  </main>
+  <script src="/js/theme.js"></script>
+</body>
+</html>

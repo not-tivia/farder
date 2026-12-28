@@ -74,7 +74,7 @@
    * is missing, so we use a short timeout heuristic: if the page is still
    * focused after ~1.5 s the app probably didn't open.
    */
-  function tryOpenDeepLink(deepLink, statusEl) {
+  function tryOpenDeepLink(deepLink, statusEl, byItself) {
     // Defense-in-depth: only ever open farder:// deep links (never javascript:, etc.).
     if (typeof deepLink !== "string" || deepLink.indexOf("farder://") !== 0) {
       statusEl.textContent = "Invalid invite link.";
@@ -113,10 +113,12 @@
       document.body.removeChild(iframe);
 
       if (!opened) {
-        statusEl.textContent =
-          "Farder does not appear to be installed. Download it below.";
-        statusEl.className = "invite-status error";
-        // Scroll to / highlight the download button
+        // Not the same as "not installed": many browsers open an app only after a click.
+        statusEl.textContent = byItself
+          ? "If Farder did not open, press “Open in Farder”. No Farder yet? Press “Download Farder”."
+          : "Farder did not open. If it is not on this computer yet, press “Download Farder”.";
+        statusEl.className = "invite-status";
+        if (byItself) return;
         var dlBtn = document.getElementById("btn-download");
         if (dlBtn) {
           dlBtn.classList.add("btn-blue");
@@ -184,8 +186,13 @@
     // Auto-attempt on page load (only if there is an invite in the URL —
     // avoids confusing blank-page attempts)
     // Give the page a moment to finish rendering first.
+    if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) {
+      statusEl.textContent = "Farder is an app for computers: open this link there. Only a phone at hand? Ask whoever invited you for a guest link, which works in the browser.";
+      openBtn.hidden = true;
+      return;
+    }
     setTimeout(function () {
-      tryOpenDeepLink(deepLink, statusEl);
+      tryOpenDeepLink(deepLink, statusEl, true);
     }, 600);
   }
 
