@@ -1513,7 +1513,7 @@ async function messenger() {
     await list.locator(".buddy-me-words", { hasText: "busy testing " + stamp }).waitFor();
     await B.page.locator(".member-item", { hasText: "busy testing " + stamp }).waitFor({ timeout: 30000 });
   });
-  await check("A calls Bob with the button under his name: it rings at B only, B answers, and each one hears the other", async () => {
+  await check("A calls Bob with the button under his name: it rings at B only, B answers, each one hears the other, B shares a window and A watches it until it is closed", async () => {
     const call = (page, cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
     await list.locator('[role="tab"]', { hasText: "Online" }).click();
     // He wrote just now: read it first, so that a click picks him instead of opening his chat.
@@ -1543,12 +1543,42 @@ async function messenger() {
       await holdKeys("b", ""); await new Promise((r) => setTimeout(r, 300)); await holdKeys("b", "F9");
       await B.page.locator('.call-bar button[aria-label="Mute"]').waitFor({ timeout: 5000 });
     } finally { await holdKeys("b", ""); await call(B.page, "set_voice_key", { which: "mute", key: null }); }
+    // B shares the window of a stand-in game; A looks at it in a window of its own, from the buddy list; the game is closed.
+    const pathMod = await import("node:path"), { execFileSync } = await import("node:child_process");
+    const ps = (...a) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", ...a], { encoding: "utf8" }).trim();
+    const [x, y] = await B.page.evaluate(() => [Math.round(window.screenX * devicePixelRatio), Math.round(window.screenY * devicePixelRatio)]);
+    const pid = ps("-File", pathMod.join(import.meta.dirname, "stand-in-game.ps1"), "-Root", pathMod.join(process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "shop"), "-Name", "Shared game", "-X", String(x + 60), "-Y", String(y + 60));
+    let size = "";
+    try {
+      const bar = B.page.locator(".call-bar");
+      await new Promise((r) => setTimeout(r, 1500));
+      await bar.getByRole("button", { name: "Share your screen" }).click();
+      const choose = B.page.getByRole("dialog", { name: "Start sharing" });
+      await choose.getByRole("button", { name: "Farder test game" }).click();
+      await choose.locator("select").first().selectOption("none");
+      await shot(B.page, "B-call-share");
+      await choose.getByRole("button", { name: "Go Live" }).click();
+      await bar.getByRole("button", { name: "Stop sharing" }).waitFor();
+      await chat.locator(".call-bar").getByRole("button", { name: "Watch" }).waitFor();
+      await list.locator(".call-bar").getByRole("button", { name: "Watch" }).click();
+      const picture = await pageMatching(A, /popout=screenshare/);
+      await picture.waitForFunction(() => { const c = document.querySelector("canvas"); return c && c.width !== 300 && c.width > 100; }, null, { timeout: 15000 });
+      size = await picture.evaluate(() => { const c = document.querySelector("canvas"); return `${c.width}x${c.height}`; });
+      await shot(picture, "A-watches-the-call"); await shot(list, "A-call-watching");
+      const closed = picture.waitForEvent("close", { timeout: 20000 });
+      await list.locator(".call-bar").getByRole("button", { name: "Stop watching" }).click(); await closed;
+      await list.locator(".call-bar").getByRole("button", { name: "Watch", exact: true }).click();
+      const again = await pageMatching(A, /popout=screenshare/), gone = again.waitForEvent("close", { timeout: 20000 });
+      ps("-Command", `Stop-Process -Id ${pid} -Force`);
+      await bar.getByRole("button", { name: "Share your screen" }).waitFor({ timeout: 20000 }); await gone;
+      await list.locator(".call-bar").getByRole("button", { name: "Share your screen" }).waitFor();
+    } finally { try { ps("-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue; exit 0`); } catch { /* closed already */ } }
     await B.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click();
     await list.locator(".call-bar.over", { hasText: "ended" }).waitFor();
     for (const c of [A, B]) if ((await call(c.page, "voice_get_state")).channel_id) throw new Error(c.who + "'s microphone is still open");
     await list.locator(".call-bar").waitFor({ state: "hidden" });
     await chat.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:window|close", { label: window.__TAURI_INTERNALS__.metadata.currentWindow.label })).catch(() => {});
-    return `frames heard: A ${heard[0]}, B ${heard[1]}`;
+    return `frames heard: A ${heard[0]}, B ${heard[1]}; shared picture ${size}`;
   });
   await check("B calls A from the direct message; A declines in the list; a second call rings again and B gives up", async () => {
     await B.page.locator(".channel-header").getByRole("button", { name: "Call" }).click();

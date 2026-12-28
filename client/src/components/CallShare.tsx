@@ -11,9 +11,9 @@ export default function CallShare({ call, onWatch }: { call: CallView; onWatch: 
   return (
     <>
       {call.shared
-        ? <button className="call-btn yes" aria-pressed={!!call.watching} onClick={onWatch}><Icon name="screen" />{call.watching ? "Stop watching" : "Watch"}</button>
+        ? <button className="call-btn yes wide" aria-pressed={!!call.watching} onClick={onWatch}><Icon name="screen" />{call.watching ? "Stop watching" : "Watch"}</button>
         : call.sharing
-          ? <button className="call-btn" aria-pressed="true" title="Stop sharing your screen" onClick={() => void api.voiceStopScreenShare().catch(() => {})}><Icon name="screen" />Stop sharing</button>
+          ? <button className="call-btn wide" aria-pressed="true" title="Stop sharing your screen" onClick={() => void api.voiceStopScreenShare().catch(() => {})}><Icon name="screen" />Stop sharing</button>
           : <button className="call-btn" aria-label="Share your screen" title="Share your screen" onClick={() => setOpen(true)}><Icon name="screen" /></button>}
       <Chooser open={open && !call.shared && !call.sharing} onClose={() => setOpen(false)} />
     </>
