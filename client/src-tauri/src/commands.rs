@@ -2694,6 +2694,9 @@ pub async fn update_category(
 /// What each role may or may not do in a channel, apart from the server's own rules.
 #[tauri::command]
 pub async fn get_channel_overrides(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<Vec<farder_protocol::server::OverrideInfo>, String> {
+    if state.get_server(&server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed) < farder_protocol::server::MIN_VERSION_FOR_CHANNEL_RULES {
+        return Err("this server is older than the app and has to be updated first".into());
+    }
     match bridge::send_request(&state, &server_id, ServerRequest::GetChannelOverrides { channel_id }).await.map_err(|e| e.to_string())? {
         ServerResponse::ChannelOverrides { overrides } => Ok(overrides),
         ServerResponse::Error { reason } => Err(reason),

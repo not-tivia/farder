@@ -365,6 +365,18 @@ mod tests {
         assert!(!t.a.send(&"x".into()) && !t.b.send(&"x".into()));
     }
 
+    /// `FARDER_ASK_RELAY=1 cargo test asks_the_real_relay -- --ignored --nocapture`. An older relay hangs up: no address, no wait.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn asks_the_real_relay() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let (ep, _) = open_socket().unwrap();
+        let (relay, fp) = farder_protocol::default_relay::relays().remove(0);
+        let start = std::time::Instant::now();
+        let answer = tokio::time::timeout(crate::default_relay::TRY_NEXT, my_address(&ep, relay, fp)).await;
+        println!("answered {} after {:?}", matches!(answer, Ok(Ok(_))), start.elapsed());
+    }
+
     #[tokio::test(flavor = "multi_thread")]
     async fn the_address_is_told_only_to_somebody_who_is_willing_too() {
         let t = two();
