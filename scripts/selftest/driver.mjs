@@ -3814,13 +3814,15 @@ async function directcall() {
   const ask = (c, cmd, a = {}) => c.page.evaluate(([n, x]) => window.__TAURI_INTERNALS__.invoke(n, x), [cmd, a]);
   const bar = (c) => c.page.locator(".call-bar.on"), label = (c) => c.page.locator(".call-bar .call-direct");
   const heard = async (c) => (await ask(c, "voice_get_state")).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
-  const hears = async (c) => { const n = await heard(c); for (let i = 0; i < 80; i++) { if (await heard(c) > n + 50) return; await c.page.waitForTimeout(250); } throw new Error(`${c.who} hears nothing`); };
+  const hears = async (c) => { const n = await heard(c); for (let i = 0; i < 80; i++) { if (await heard(c) > n + 50) return; await c.page.waitForTimeout(250); } throw new Error(`${c.who} hears nothing: ${JSON.stringify([await ask(A, "voice_get_state"), await ask(B, "voice_get_state"), await A.page.locator(".call-bar").allInnerTexts(), await B.page.locator(".call-bar").allInnerTexts()])}`); };
   const turn = async (c, on) => {
     await c.page.getByTitle(/^Your settings/).first().click();
     await c.page.getByText("Privacy & Data", { exact: true }).first().click();
     const box = c.page.getByLabel("In a call between two, connect the computers directly");
+    for (let i = 0; i < 40 && await box.isDisabled(); i++) await c.page.waitForTimeout(100);
     if (await box.isChecked() !== on) await box.click();
-    await c.page.waitForFunction((want) => window.__TAURI_INTERNALS__.invoke("get_direct_calls").then((v) => v === want), on);
+    for (let i = 0; i < 40 && await ask(c, "get_direct_calls") !== on; i++) await c.page.waitForTimeout(100);
+    if (await ask(c, "get_direct_calls") !== on) throw new Error(`${c.who}'s switch did not become ${on}`);
     await shot(c.page, `${c.who}-direct-${on ? "on" : "off"}`);
     await c.page.locator(".modal-close").first().click();
   };
@@ -3842,6 +3844,13 @@ async function directcall() {
     await turn(A, true); await A.page.waitForTimeout(6500); await talk();
     for (const c of [A, B]) await label(c).waitFor({ timeout: 25000 });
     await hears(A); await hears(B); await shot(A.page, "A-direct-call"); await shot(B.page, "B-direct-call");
+    for (let n = 2; n <= 6; n++) {
+      await bar(n % 2 ? A : B).getByRole("button", { name: "Hang up" }).click();
+      for (const c of [A, B]) await bar(c).waitFor({ state: "detached", timeout: 10000 });
+      await A.page.waitForTimeout(6500); await talk();
+      for (const c of [A, B]) await label(c).waitFor({ timeout: 25000 });
+      await hears(A).catch((e) => { throw new Error(`call ${n}: ${e.message}`); }); await hears(B).catch((e) => { throw new Error(`call ${n}: ${e.message}`); });
+    }
   });
   if (phase === "back") await check("B switches it off during the call: Direct goes, and the call goes on", async () => {
     await turn(B, false);

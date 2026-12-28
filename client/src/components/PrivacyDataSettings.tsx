@@ -34,7 +34,7 @@ export default function PrivacyDataSettings() {
   const [presenceMusic, setPresenceMusicState] = useState<boolean>(false);
   const [presenceGame, setPresenceGameState] = useState<boolean>(false);
   const [autoAway, setAutoAwayState] = useState<boolean>(false);
-  const [directCalls, setDirectCallsState] = useState<boolean>(false);
+  const [directCalls, setDirectCallsState] = useState<boolean | null>(null); // null: not read yet
   const { settings: ds, update: updateDs } = useDataSaver();
   // Blocking is per-server (the block lives in that server's database), so the
   // list is the active server's.
@@ -174,7 +174,7 @@ export default function PrivacyDataSettings() {
 
       <SettingsSection label="Direct calls">
         <label className="settings-row">
-          <input type="checkbox" checked={directCalls} onChange={(e) => chooseDirectCalls(e.target.checked)} />
+          <input type="checkbox" checked={directCalls ?? false} disabled={directCalls === null} onChange={(e) => chooseDirectCalls(e.target.checked)} />
           In a call between two, connect the computers directly
         </label>
         <p className="settings-help">
