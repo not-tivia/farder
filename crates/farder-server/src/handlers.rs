@@ -473,6 +473,45 @@ fn voice_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owne
     Ok((!permissions::has(perms, needed)).then_some("you may not use the voice of this channel"))
 }
 
+/// Why somebody may not send this kind of sound or picture in a channel, or None. A private call has no roles.
+fn track_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owner: bool, kind: TrackKind) -> Result<Option<&'static str>> {
+    let (needed, reason) = match kind {
+        TrackKind::Audio => (permissions::SPEAK, farder_protocol::server::MAY_NOT_SPEAK),
+        TrackKind::Video | TrackKind::ScreenAudio => (permissions::STREAM, farder_protocol::server::MAY_NOT_SHARE),
+    };
+    let refused = members::is_timed_out(conn, member, current_unix_ms())?.is_some()
+        || voice_refused(conn, member, channel_id, is_owner, needed)?.is_some();
+    Ok(refused.then_some(reason))
+}
+
+/// May this event have changed who may talk or share somewhere?
+pub fn changes_voice_powers(event: &ServerEvent) -> bool {
+    matches!(event,
+        ServerEvent::RoleUpdated { .. } | ServerEvent::RoleDeleted { .. } | ServerEvent::PermissionsChanged
+        | ServerEvent::ChannelUpdated { .. } | ServerEvent::MemberTimeoutChanged { until_ms: Some(_), .. })
+}
+
+/// Closes the sound and pictures of everybody who may no longer send them, so losing the permission counts
+/// during a call too. Frames of a closed track are dropped (`media_stream::on_frame_ingress`).
+pub fn close_refused_tracks(conn: &Connection, state: &ServerState, owner: Option<&PublicKey>) -> Result<Vec<BroadcastEvent>> {
+    let mut events = Vec::new();
+    for (ch_id, stream_state) in state.media.channels.write().unwrap().iter_mut() {
+        for (sid, session) in stream_state.sessions.iter_mut() {
+            for kind in session.active_tracks.clone() {
+                if track_refused(conn, &session.public_key, *ch_id, owner == Some(&session.public_key), kind)?.is_none() {
+                    continue;
+                }
+                session.active_tracks.remove(&kind);
+                events.push(BroadcastEvent {
+                    target: voice_audience(conn, *ch_id)?,
+                    event: ServerEvent::TrackDisabled { channel_id: *ch_id, session_id: *sid, kind },
+                });
+            }
+        }
+    }
+    Ok(events)
+}
+
 /// A voice join/leave in a DM is never the server's business.
 ///
 /// A server channel is a public place and its name is already server-visible;
@@ -2618,9 +2657,15 @@ fn handle_request_inner(
             let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
+            let mut refused = None;
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 for (sid, session) in stream_state.sessions.iter_mut() {
                     if session.connection_pk == member_bytes {
+                        if let Some(reason) = track_refused(conn, member, *ch_id, is_owner, kind)? {
+                            session.active_tracks.remove(&kind);
+                            refused = Some(reason);
+                            continue;
+                        }
                         session.active_tracks.insert(kind);
                         events.push(BroadcastEvent {
                             target: voice_audience(conn, *ch_id)?,
@@ -2632,6 +2677,9 @@ fn handle_request_inner(
                 }
             }
             drop(channels_map);
+            if let (Some(reason), true) = (refused, events.is_empty()) {
+                return err(reason);
+            }
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -6402,6 +6450,80 @@ mod tests {
         ask(&alice, ServerRequest::BlockUser { target_key: owner.clone() });
         assert!(refused(&ask(&owner, ServerRequest::JoinChannelMedia { channel_id })));
         assert!(refused(&ask(&alice, ServerRequest::JoinChannelMedia { channel_id })));
+    }
+
+    #[test]
+    fn talking_and_sharing_need_their_permission_also_when_it_goes_during_the_call() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let (alice, boss) = (add_member(&conn, "Alice"), add_member(&conn, "Boss"));
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let admin = members::create_role(&conn, "Admin", permissions::ADMIN, None, 5, false, false).unwrap();
+        members::assign_role(&conn, &boss, admin).unwrap();
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let category = channels::create_category(&conn, "Rooms", 0).unwrap();
+        let channel_id = channels::create_channel(&conn, "Lounge", ChannelType::Voice, Some(category), 0).unwrap();
+        for who in [&owner, &alice, &boss] {
+            assert!(matches!(ask(who, ServerRequest::JoinStream { channel_id }).response, ServerResponse::StreamSessionStarted { .. }));
+        }
+        let enable = |who: &PublicKey, kind| match ask(who, ServerRequest::EnableTrack { kind }) {
+            HandleResult { response: ServerResponse::Ok, events, .. } => { assert_eq!(events.len(), 1); None }
+            HandleResult { response: ServerResponse::Error { reason }, events, .. } => { assert!(events.is_empty()); Some(reason) }
+            o => panic!("{:?}", o.response),
+        };
+        let open = |who: &PublicKey| state.media.channels.read().unwrap()[&channel_id].sessions.values().find(|s| &s.public_key == who).unwrap().active_tracks.len();
+        let allow = |bits: u64| {
+            let r = ask(&owner, ServerRequest::UpdateRole { role_id: everyone, name: None, permissions: Some(bits), color: None, position: None, hoist: None });
+            assert!(r.events.iter().any(|e| changes_voice_powers(&e.event)));
+            close_refused_tracks(&conn, &state, Some(&owner)).unwrap()
+        };
+        const ALL: [TrackKind; 3] = [TrackKind::Audio, TrackKind::Video, TrackKind::ScreenAudio];
+
+        assert!(allow(permissions::DEFAULT_EVERYONE).is_empty());
+        for who in [&owner, &alice, &boss] { for kind in ALL { assert_eq!(enable(who, kind), None); } }
+
+        // Sharing goes: her two share tracks close, her voice stays; the owner and an admin keep everything.
+        let closed = allow(permissions::DEFAULT_EVERYONE & !permissions::STREAM);
+        assert_eq!(closed.len(), 2);
+        assert!(closed.iter().all(|e| matches!(e.event, ServerEvent::TrackDisabled { kind: TrackKind::Video | TrackKind::ScreenAudio, .. })));
+        assert_eq!((open(&owner), open(&alice), open(&boss)), (3, 1, 3));
+        assert_eq!(enable(&alice, TrackKind::Video).as_deref(), Some(farder_protocol::server::MAY_NOT_SHARE));
+
+        // Talking goes too, and comes back.
+        assert_eq!(allow(permissions::DEFAULT_EVERYONE & !permissions::SPEAK & !permissions::STREAM).len(), 1);
+        assert_eq!(enable(&alice, TrackKind::Audio).as_deref(), Some(farder_protocol::server::MAY_NOT_SPEAK));
+        assert_eq!(open(&alice), 0);
+        allow(permissions::DEFAULT_EVERYONE);
+        assert_eq!(enable(&alice, TrackKind::Audio), None);
+
+        // One category can forbid it; the rest of her powers there stay.
+        let r = ask(&owner, ServerRequest::SetCategoryOverride { category_id: category, role_id: everyone, allow: 0, deny: permissions::SPEAK });
+        assert!(r.events.iter().any(|e| changes_voice_powers(&e.event)));
+        assert_eq!(close_refused_tracks(&conn, &state, Some(&owner)).unwrap().len(), 1);
+        assert_eq!(enable(&alice, TrackKind::Video), None);
+        ask(&owner, ServerRequest::SetCategoryOverride { category_id: category, role_id: everyone, allow: 0, deny: 0 });
+        assert_eq!(enable(&alice, TrackKind::Audio), None);
+
+        // A timeout silences too.
+        let r = ask(&owner, ServerRequest::TimeoutMember { member_key: alice.clone(), until_ms: current_unix_ms() + 60_000, reason: None });
+        assert!(r.events.iter().any(|e| changes_voice_powers(&e.event)));
+        assert_eq!(close_refused_tracks(&conn, &state, Some(&owner)).unwrap().len(), 2);
+        assert!(enable(&alice, TrackKind::Audio).is_some());
+    }
+
+    #[test]
+    fn a_private_call_needs_no_role_to_talk_or_share() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let alice = add_member(&conn, "Alice");
+        conn.execute("UPDATE roles SET permissions = 0 WHERE builtin = 1", []).unwrap();
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let ServerResponse::DmOpened { channel, .. } = ask(&owner, ServerRequest::OpenDm { target_key: alice.clone() }).response else { panic!() };
+        ask(&alice, ServerRequest::JoinStream { channel_id: channel.id });
+        for kind in [TrackKind::Audio, TrackKind::Video] {
+            assert_eq!(ask(&alice, ServerRequest::EnableTrack { kind }).events.len(), 1);
+        }
+        assert!(close_refused_tracks(&conn, &state, Some(&owner)).unwrap().is_empty());
     }
 
     #[test]

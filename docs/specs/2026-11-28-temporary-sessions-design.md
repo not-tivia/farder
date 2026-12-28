@@ -40,7 +40,7 @@ Temporary members never create invites themselves (in the signed history a guest
    channel. Every other request is refused. The classification is an exhaustive `match` over `ServerRequest`, so a new
    variant cannot compile without being classified. The stream handlers in `connection.rs` (uploads, downloads, media)
    check the same gate. Member list: only the people in the session.
-3. **Permissions inside the session channel:** view, read, send, connect, speak (not the guest mask: guests cannot use
+3. **Permissions inside the session channel:** view, read, send, connect, speak, share (not the guest mask: guests cannot use
    voice). Never: invites, moderation, roles, other channels, DMs, search outside the channel, threads elsewhere.
 4. **The sweeper runs only on the writable host** (start-up writable branch and `promotion::promoted_hook`, like #43),
    never on a read-only copy.

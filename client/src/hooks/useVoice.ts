@@ -82,6 +82,7 @@ export interface UseVoice extends ShareSetup {
   setDeafen: (deafened: boolean) => Promise<void>;
   pushToTalk: boolean;
   keysBlocked: string | null;
+  mayNotSpeak: boolean;
   connectionQuality: { rttMs: number; lossPct: number } | null;
   peerVolume: (pubkey: string) => number;
   setPeerVolume: (pubkey: string, v: number) => Promise<void>;
@@ -115,6 +116,7 @@ export function useVoice(): UseVoice {
   const [transmitting, setTransmitting] = useState(false);
   const [pushToTalk, setPushToTalk] = useState(false);
   const [keysBlocked, setKeysBlocked] = useState<string | null>(null);
+  const [mayNotSpeak, setMayNotSpeak] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [peers, setPeers] = useState<VoiceUiPeer[]>([]);
   const [connectionQuality, setConnectionQuality] =
@@ -134,6 +136,7 @@ export function useVoice(): UseVoice {
     setTransmitting(s.transmitting);
     setPushToTalk(s.push_to_talk);
     setKeysBlocked(s.keys_blocked);
+    setMayNotSpeak(s.may_not_speak);
     setPeers(n.peers);
     setIsSharing(s.sharing);
     if (!n.inCall) {
@@ -168,9 +171,9 @@ export function useVoice(): UseVoice {
     listen<api.ConnectionQualityPayload>("voice://connection-quality", (e) =>
       setConnectionQuality({ rttMs: e.payload.rtt_ms, lossPct: e.payload.loss_pct })).then(safePush);
     listen<api.VideoEncoderRunning>("voice://share-encoder", (e) => setShareByProcessor(e.payload.instead !== null)).then(safePush);
-    listen("voice://share-ended", () => {
+    listen<{ reason?: string }>("voice://share-ended", (e) => {
       void api.voiceStopScreenShare().catch(() => {});
-      setShareNote("Sharing has ended: what you shared is not open any more.");
+      setShareNote(`Sharing has ended. ${e.payload.reason ?? "What you shared is not open any more."}`);
     }).then(safePush);
     listen<{ pubkey: string; sharing: boolean }>("voice://peer-video-sharing", (e) => {
       setSharingPeers((prev) => {
@@ -231,5 +234,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
+  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
 }

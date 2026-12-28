@@ -2629,6 +2629,45 @@ async function voice() {
   const fromB = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
   const during = async (ms) => { const n = await fromB(); await wait(ms); return (await fromB()) - n; };
   try {
+    await check("A takes Talk and Share away from everyone during the call: B's sharing stops, A no longer hears B, B still hears A; given back, B talks again", async () => {
+      const state = () => call(B.page, "voice_get_state", {});
+      const until = async (what, test) => { for (let i = 0; i < 40; i++) { if (test(await state())) return; await wait(250); } throw new Error(`${what}: ${JSON.stringify(await state()).slice(0, 300)}`); };
+      const share = async () => { const [w] = (await call(B.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder"); return call(B.page, "voice_start_screen_share", { fps: 5, maxWidth: 640, maxHeight: 480, sourceId: w.id, sound: null }).then(() => "", String); };
+      const flip = async (name, on) => {
+        const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name });
+        if (await box.isChecked() === on) throw new Error(`${name} is ${on} already`);
+        await box.click();
+        for (let i = 0; i < 20 && await box.isChecked() !== on; i++) await wait(250);
+        if (await box.isChecked() !== on) throw new Error(`${name} did not become ${on}`);
+      };
+      const no = await share(); if (no) throw new Error("B could not share to begin with: " + no);
+      await until("B shares", (s) => s.sharing);
+      await A.page.getByTitle("Server Settings").click();
+      await A.page.locator(".settings-tab", { hasText: "Roles" }).click();
+      try {
+        await flip("Share their screen", false);
+        await until("sharing should have stopped", (s) => !s.sharing && !s.may_not_speak);
+        await B.page.getByText("does not let you share your screen here").first().waitFor({ timeout: 5000 });
+        const refused = await share(); if (!/does not let you share/.test(refused)) throw new Error("sharing again: " + (refused || "it started"));
+        await flip("Talk", false);
+        await until("B should be silenced", (s) => s.muted && s.may_not_speak);
+        await B.page.getByText("lets you listen here, but not talk").first().waitFor({ timeout: 5000 });
+        await shot(A.page, "A-role-voice"); await shot(B.page, "B-may-not-talk");
+        await call(B.page, "voice_set_mute", { muted: false }); await wait(500);
+        const toB = async () => (await state()).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+        const was = await toB(), silent = await during(3000), still = (await toB()) - was;
+        if (!(await state()).muted || silent !== 0 || still < 50) throw new Error(`A heard ${silent}, B heard ${still}: ${JSON.stringify(await state()).slice(0, 200)}`);
+        await flip("Talk", true); await flip("Share their screen", true);
+        await until("the note should go, still muted", (s) => s.muted && !s.may_not_speak);
+        await call(B.page, "voice_set_mute", { muted: false }); await wait(800);
+        const again = await during(3000); if (again < 50) throw new Error(`after giving it back A hears ${again}`);
+        return `frames in 3 seconds: A hears ${silent}, B ${still}; given back, A hears ${again}`;
+      } finally {
+        for (const name of ["Talk", "Share their screen"]) { const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name }); if (!(await box.isChecked().catch(() => true))) await box.click().catch(() => {}); }
+        await call(B.page, "voice_stop_screen_share", {}).catch(() => {});
+        await A.page.keyboard.press("Escape"); await A.page.locator(".modal-close:visible").first().click({ timeout: 1000 }).catch(() => {});
+      }
+    });
     await check("push-to-talk, switched on during the call: A hears B only while the key is held", async () => {
       await press("");
       await call(B.page, "set_voice_key", { which: "talk", key: "F8" }); await call(B.page, "set_voice_mode", { mode: "PushToTalk" });

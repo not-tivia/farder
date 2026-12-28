@@ -295,6 +295,15 @@ The local share entry point on `VoiceController`. One sharer per call.
    `video_share` already present) tears down the share it built without clobbering
    the winner; a call that ended mid-start tears down and disables the track.
 
+### When the server refuses a track (SPEAK, STREAM)
+
+- Refused `Audio` when joining does not fail the join: the person is muted and `VoiceState.may_not_speak` is set. Unmuting
+  asks the server again first; a change of roles or permissions asks again too (`on_powers_changed`). Allowed again, they
+  stay muted until they unmute themselves.
+- The server closing a track during the call arrives as `TrackDisabled` for our own session. That also follows on our own
+  stop, so `on_own_track_disabled` asks once before believing it. A refused share stops, with the reason in
+  `voice://share-ended` (`reason`; without one, what was shared was closed).
+
 ### `stop_screen_share() -> Result<(), String>`
 
 Takes `call.video_share` (if any), calls `shutdown_video_share` on it (sets the

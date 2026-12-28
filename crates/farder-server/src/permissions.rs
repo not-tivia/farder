@@ -34,9 +34,24 @@ pub const ALL_PERMISSIONS: u64 = VIEW_CHANNEL
 /// What every member of a NEW server may do. CONNECT and SPEAK are included: without
 /// them nobody but the owner could join or talk in a voice channel, which made voice
 /// unusable for a group of friends until the owner built roles by hand (found by the
-/// two-client self-test). STREAM (screen sharing) stays opt-in. Existing servers keep
-/// the permissions stored when they were created.
-pub const DEFAULT_EVERYONE: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK;
+/// two-client self-test). STREAM too since it is enforced (2026-12-27): until then
+/// everybody could share, and leaving it out would have taken that away. Existing servers
+/// keep what was stored when they were created, except for [`allow_voice_once`].
+pub const DEFAULT_EVERYONE: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK | STREAM;
+
+/// Gives @everyone of a server made before SPEAK and STREAM were enforced both of them, once:
+/// everybody could talk and share there. Taking them away afterwards stays.
+pub fn allow_voice_once(conn: &rusqlite::Connection) -> anyhow::Result<()> {
+    const DONE: &str = "voice_permissions_enforced";
+    if crate::db::get_setting(conn, DONE)?.is_some() {
+        return Ok(());
+    }
+    conn.execute(
+        "UPDATE roles SET permissions = permissions | ?1 WHERE name = '@everyone' AND builtin = 1",
+        [(SPEAK | STREAM) as i64],
+    )?;
+    crate::db::set_setting(conn, DONE, "1")
+}
 
 /// The ONLY powers a guest (a browser-link joiner) can ever hold, whatever roles they are
 /// given: look at channels, read, and send. No invites, no voice, no moderation, no management.
@@ -196,10 +211,23 @@ mod tests {
     }
 
     #[test]
-    fn a_new_member_can_join_and_speak_in_voice_but_cannot_screen_share_or_moderate() {
+    fn an_older_server_gets_talk_and_share_for_everyone_once_and_taking_them_away_stays() {
+        let conn = crate::db::open_in_memory().unwrap();
+        let id = crate::members::create_role(&conn, "@everyone", VIEW_CHANNEL | CONNECT, None, 0, true, false).unwrap();
+        let now = || crate::members::get_role(&conn, id).unwrap().unwrap().permissions;
+        allow_voice_once(&conn).unwrap();
+        assert_eq!(now(), VIEW_CHANNEL | CONNECT | SPEAK | STREAM);
+        crate::members::update_role(&conn, id, None, Some(VIEW_CHANNEL), None, None, None).unwrap();
+        allow_voice_once(&conn).unwrap();
+        assert_eq!(now(), VIEW_CHANNEL);
+    }
+
+    #[test]
+    fn a_new_member_can_join_speak_and_share_in_voice_but_not_moderate() {
         assert_ne!(DEFAULT_EVERYONE & CONNECT, 0);
         assert_ne!(DEFAULT_EVERYONE & SPEAK, 0);
-        for forbidden in [STREAM, ADMIN, MANAGE_SERVER, MANAGE_CHANNEL, MANAGE_ROLES, KICK_MEMBERS, BAN_MEMBERS] {
+        assert_ne!(DEFAULT_EVERYONE & STREAM, 0);
+        for forbidden in [ADMIN, MANAGE_SERVER, MANAGE_CHANNEL, MANAGE_ROLES, KICK_MEMBERS, BAN_MEMBERS] {
             assert_eq!(DEFAULT_EVERYONE & forbidden, 0, "bit {forbidden:#x} must not be a default");
         }
     }
