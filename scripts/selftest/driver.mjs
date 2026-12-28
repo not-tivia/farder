@@ -2237,7 +2237,8 @@ async function orangePng(stamp, label = "orange") {
 // then send it with a caption.
 async function dropAndSend(c, path, fileName, caption) {
   await c.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
-  const staged = await c.page.getByText(fileName).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+  // In the box itself: the same name may be on screen already, in an older message.
+  const staged = await c.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
   if (!staged) {
     const errs = await c.page.locator(".error-text").allInnerTexts().catch(() => []);
     const previews = await c.page.locator(".attachment-preview").allInnerTexts().catch(() => []);
@@ -2731,7 +2732,8 @@ async function voice() {
         // Somebody who comes later, while nothing moves, gets a picture too.
         await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
         for (let i = 0; i < 20 && !(await B.page.evaluate(() => window.__seen.shown)); i++) await new Promise((r) => setTimeout(r, 250));
-        if (!(await B.page.evaluate(() => window.__seen.shown))) throw new Error(`${by}: nothing for somebody who comes later`);
+        const late = await B.page.evaluate(() => ({ ...window.__seen, decoder: null }));
+        if (!late.shown) throw new Error(`${by}: nothing for somebody who comes later: ${JSON.stringify(late)}, before: ${JSON.stringify(s)}, ${JSON.stringify(now)}`);
         said.push(`${now.name || "processor"}: ${s.shown} shown, ${s.size}`);
       } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
       await new Promise((r) => setTimeout(r, 1000));
@@ -2748,7 +2750,7 @@ async function voice() {
           size = `${c.width}x${c.height}`;
           const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let h = 0;
           for (let k = 0; k < d.length; k += 404) h = (h * 31 + d[k + 1]) | 0;
-          green ||= d[1 + 4 * (c.width * 20 + 200)] > 90; seen.add(h);
+          { const k = 4 * (c.width * 20 + 200); green ||= d[k + 1] > 50 && d[k + 1] > 2 * d[k] && d[k + 1] > 2 * d[k + 2]; } seen.add(h);
         }
         await new Promise((r) => setTimeout(r, 100));
       }
