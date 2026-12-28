@@ -12,7 +12,7 @@
   "use strict";
 
   var KEY = "farder.theme";
-  var THEMES = ["xp", "discord", "kitty"];
+  var THEMES = ["xp", "discord", "kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger"];
 
   function currentTheme() {
     var t = document.documentElement.getAttribute("data-theme");

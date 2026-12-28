@@ -90,13 +90,13 @@
           effect: "The server stops, and its line to the relay goes with it. The relay itself is fine." },
         { p: pic(R, { host: ["down", "PC off"], you: ["warn", "reconnecting"], friend: ["warn", "reconnecting"], relay: ["ok", "server not in"] }, { hr: "down", yr: "blocked", fr: "blocked" }),
           cause: "Your apps lose the server.",
-          effect: "Both show “Reconnecting…”. Each retry reaches the relay, which answers “destination not connected”, because there is no server checked in to put you through to." },
-        { p: pic(R, { host: ["down", "history on disk"], you: ["warn", "reconnecting"], friend: ["warn", "reconnecting"], relay: ["ok", "server not in"] }, { hr: "down", yr: "blocked", fr: "blocked" }),
-          cause: "This is the real weak point today.",
-          effect: "The history is safe on the host's disk, but while that one machine is off, the community is closed. Removing this single point of failure is what mesh hosting is for." },
+          effect: "Both show “Reconnecting…”. Each retry reaches the relay, which answers “destination not connected”, because there is no server checked in to put you through to. Without a copy anywhere it stays like this until the host is back; the history is safe on their disk." },
+        { p: pic(R, { host: ["down", "PC off"], you: ["ok", "at the copy"], friend: ["ok", "keeps a copy"] }, { hr: "down" }),
+          cause: "Your friend keeps a copy the others may use.",
+          effect: "Your app finds it through the relay, so you still don't see each other's address. You read the history and go on writing in normal channels. Private messages, files and reactions wait." },
         { p: pic(R, { host: ["ok", "running"], you: ["ok", "back"], friend: ["ok", "back"] }),
           cause: "The host opens Farder again.",
-          effect: "Their server starts, calls the relay and checks in under the same ID. The next retry from each app gets put through, and everyone is back." }
+          effect: "Their server starts, calls the relay and checks in under the same ID. Everyone goes back to it, and it gets every message that was written at the copy, once and in order." }
       ],
       fake: [
         { p: pic(R, { fake: ["warn", "impostor"], you: ["ok", "calling…"] }, { yr: "off", yf: "up" }),
