@@ -153,7 +153,7 @@ webview event. The controller then emits its own `voice://*` events.
 | `TrackDisabled` (Audio) | `on_peer_track_disabled(session_id, TrackKind::Audio)` | drop the peer's ring and audio recv task |
 | `TrackDisabled` (Video) | `on_peer_track_disabled(session_id, TrackKind::Video)` | abort the video recv task and unregister the dispatcher route |
 | `StreamLeft` | `on_peer_stream_left(session_id)` | remove the peer |
-| `TrackActivityChanged` | `on_peer_activity(session_id, kind, active)` | speaking indicator |
+| `TrackActivityChanged` | nothing | no server sends it; who talks is heard from their sound (`VoiceController::notice_talking`) |
 | `StreamStateChanged` | `on_peer_stream_state(session_id, muted, deafened)` | peer mute/deafen |
 | `StreamJoined` | `on_peer_stream_joined(session_id, muted, deafened)` | seed a late-registered peer's mute/deafen |
 

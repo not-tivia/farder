@@ -277,6 +277,22 @@ pub trait ServerSession: Send + Sync {
     fn dispatcher(&self) -> Arc<MediaInboundDispatcher>;
 }
 
+/// Shorter than this between two words is still talking.
+const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Runs as long as the app and sleeps between calls: tells the screen who of the others is talking.
+pub async fn watch_talking(voice: Arc<VoiceController>) {
+    let mut in_call = voice.in_call();
+    loop {
+        if in_call.wait_for(|on| *on).await.is_err() { return; }
+        while *in_call.borrow() {
+            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+            voice.notice_talking(std::time::Instant::now()).await;
+        }
+        recv::forget_talked();
+    }
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // VoiceEventEmitter — thin wrapper around tauri::AppHandle so tests can
 // capture emissions without constructing a real Tauri runtime.
@@ -1168,6 +1184,7 @@ impl VoiceController {
                 datagram_rx: rx,
                 pcm_ring: ring,
                 clean: || crate::voice::apm::current().incoming,
+                voice: true,
             })
             .await;
         });
@@ -1298,6 +1315,7 @@ impl VoiceController {
                 datagram_rx: rx,
                 pcm_ring: ring,
                 clean: || false,
+                voice: false,
             })
             .await;
         });
@@ -1498,8 +1516,23 @@ impl VoiceController {
             .emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
     }
 
-    /// Server forwarded a TrackActivityChanged event — flip the speaking
-    /// flag on the matching peer + emit `voice://peer-speaking`.
+    /// Who of the others is talking, from the sound that arrived until now. Called ten times a second during a call.
+    pub async fn notice_talking(&self, now: std::time::Instant) {
+        let changed: Vec<(SessionId, bool)> = {
+            let inner = self.inner.lock().await;
+            let Some(call) = inner.active.as_ref() else { return };
+            call.peers.iter().filter_map(|(sid, p)| {
+                let talking = recv::talked_at(sid).is_some_and(|at| now.saturating_duration_since(at) < PAUSE);
+                let shown = inner.state.peers.iter().find(|s| s.pubkey == p.pubkey)?.speaking;
+                (talking != shown).then_some((*sid, talking))
+            }).collect()
+        };
+        for (sid, talking) in changed {
+            self.on_peer_activity(sid, TrackKind::Audio, talking).await;
+        }
+    }
+
+    /// Flip the speaking flag on the matching peer + emit `voice://peer-speaking`.
     pub async fn on_peer_activity(
         &self,
         session_id: SessionId,
@@ -2228,6 +2261,32 @@ mod controller_tests {
         ctrl.set_mute(true).await.unwrap();
         assert_eq!(fake.set_mute_calls.lock().unwrap().as_slice(), &[true]);
         assert!(emitter.count("voice://state-changed") >= 1);
+    }
+
+    /// No server says who talks: it has to come from the sound itself, or nobody's ring ever lights up.
+    #[tokio::test]
+    async fn who_talks_is_seen_from_their_sound_and_ends_after_a_pause() {
+        let (ctrl, fake, emitter) = setup_joined_call().await;
+        let sid: SessionId = [0x5au8; 16];
+        let peer = Keypair::generate();
+        let key = farder_crypto::media::derive_stream_key();
+        let wrapped = farder_crypto::media::wrap_stream_key_for_peer(&key, peer.signing_key_bytes(), fake.my_keypair().public_key().as_bytes()).unwrap();
+        ctrl.on_stream_key_offer(sid, TrackKind::Audio, peer.public_key(), wrapped).await;
+        ctrl.on_peer_track_enabled(sid, peer.public_key(), TrackKind::Audio).await;
+        let now = std::time::Instant::now;
+        ctrl.notice_talking(now()).await;
+        assert_eq!(emitter.count("voice://peer-speaking"), 0);
+        for seq in 0..10 { fake.dispatcher().dispatch(recv::tests::tone_frame(&key, &sid, seq, 0.2)).await; }
+        for _ in 0..100 { if recv::talked_at(&sid).is_some() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        let heard = recv::talked_at(&sid).expect("the sound arrived");
+        ctrl.notice_talking(heard).await;
+        ctrl.notice_talking(heard + PAUSE / 2).await;
+        assert!(ctrl.state().await.peers[0].speaking);
+        assert_eq!(emitter.count("voice://peer-speaking"), 1, "said once");
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        ctrl.notice_talking(now() + PAUSE).await;
+        assert!(!ctrl.state().await.peers[0].speaking);
+        assert_eq!(emitter.count("voice://peer-speaking"), 2);
     }
 
     #[tokio::test]

@@ -117,7 +117,7 @@ async fn handle_voice_event(ctrl: &Arc<crate::voice::VoiceController>, ev: Serve
         ServerEvent::TrackEnabled { session_id, kind, .. } => ctrl.on_track_enabled(session_id, kind).await,
         ServerEvent::TrackDisabled { session_id, kind, .. } => ctrl.on_peer_track_disabled(session_id, kind).await,
         ServerEvent::StreamLeft { session_id, .. } => ctrl.on_peer_stream_left(session_id).await,
-        ServerEvent::TrackActivityChanged { session_id, kind, active, .. } => ctrl.on_peer_activity(session_id, kind, active).await,
+        // TrackActivityChanged is left alone: no server sends it, and who talks is heard (VoiceController::notice_talking).
         ServerEvent::StreamStateChanged { session_id, muted, deafened, .. } => ctrl.on_peer_stream_state(session_id, muted, deafened).await,
         ServerEvent::StreamJoined { session_id, muted, deafened, .. } => ctrl.on_peer_stream_joined(session_id, muted, deafened).await,
         _ => {}

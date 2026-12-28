@@ -151,6 +151,7 @@ pub fn run() {
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));
             tauri::async_runtime::spawn(voice::keys::run(voice_controller.clone()));
+            tauri::async_runtime::spawn(voice::watch_talking(voice_controller.clone()));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             tauri::async_runtime::spawn(talk_overlay::run(app.handle().clone(), voice_controller.clone()));
             app.manage(voice_controller);

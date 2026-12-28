@@ -14,6 +14,7 @@ use farder_crypto::media::open_audio_wire_frame;
 use farder_protocol::media_datagram::{OuterHeader, Reassembler};
 use std::collections::VecDeque;
 use std::sync::{atomic::{AtomicBool, Ordering}, Arc, Mutex};
+use std::time::Instant;
 use tokio::sync::mpsc;
 
 /// Frames from each peer's call session that were decrypted AND decoded (not loss concealment): the one
@@ -24,6 +25,20 @@ pub static HEARD: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId,
 /// How many frames from `session` were decrypted and decoded so far.
 pub fn frames_heard(session: &SessionId) -> u64 {
     HEARD.lock().unwrap().get(session).copied().unwrap_or(0)
+}
+
+/// When each session's voice was last heard loud enough to be somebody talking. Farder tells the screen from this
+/// itself (`VoiceController::notice_talking`): servers do not say who talks, and it is the sound that really arrived.
+static TALKED: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, Instant>>> = std::sync::LazyLock::new(Default::default);
+/// About -46 dB: below any voice, above what is left of a room after noise removal.
+const TALKING: f32 = 0.005;
+
+pub fn talked_at(session: &SessionId) -> Option<Instant> {
+    TALKED.lock().unwrap().get(session).copied()
+}
+
+pub fn forget_talked() {
+    TALKED.lock().unwrap().clear();
 }
 
 /// Per-peer PCM ring. Mixer drains one frame's worth on each tick.
@@ -76,6 +91,8 @@ pub struct RecvTaskConfig {
     pub pcm_ring: Arc<PeerPcmRing>,
     /// Clean up this sound? Asked for every frame. Always no for shared screen sound: noise removal keeps only voices.
     pub clean: fn() -> bool,
+    /// Somebody's microphone, not the sound of their shared screen.
+    pub voice: bool,
 }
 
 /// Run the recv task. Returns when the datagram channel is closed.
@@ -121,6 +138,9 @@ pub async fn run(cfg: RecvTaskConfig) {
             Some(pkt) => match decoder.decode(&pkt) {
                 Ok(mut pcm) => {
                     tidy(&mut pcm);
+                    if cfg.voice && crate::voice::apm::rms(&pcm) >= TALKING {
+                        TALKED.lock().unwrap().insert(cfg.session_id, Instant::now());
+                    }
                     cfg.pcm_ring.push_frame(&pcm);
                     *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;
                 }
@@ -137,15 +157,18 @@ pub async fn run(cfg: RecvTaskConfig) {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
     use super::*;
     use crate::opus_codec::OpusEncoder;
     use farder_crypto::media::seal_audio_packet_to_wire;
 
     fn make_wire_frame(stream_key: &[u8; 32], session_id: &SessionId, seq: u64) -> Bytes {
+        tone_frame(stream_key, session_id, seq, 0.5)
+    }
+    pub fn tone_frame(stream_key: &[u8; 32], session_id: &SessionId, seq: u64, loud: f32) -> Bytes {
         let mut enc = OpusEncoder::new(OPUS_SAMPLE_RATE, 1, 24_000).unwrap();
         let pcm: Vec<f32> = (0..OPUS_FRAME_SAMPLES_MONO)
-            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / OPUS_SAMPLE_RATE as f32).sin() * 0.5)
+            .map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / OPUS_SAMPLE_RATE as f32).sin() * loud)
             .collect();
         let pkt = enc.encode(&pcm).unwrap();
         let speaker_pk = [0xCCu8; 32];
@@ -184,6 +207,7 @@ mod tests {
             datagram_rx: rx,
             pcm_ring: ring.clone(),
             clean: || false,
+            voice: true,
         })
         .await;
 
@@ -209,10 +233,23 @@ mod tests {
             datagram_rx: rx,
             pcm_ring: ring.clone(),
             clean: || false,
+            voice: true,
         })
         .await;
 
         assert_eq!(ring.len(), 0, "deafened recv must leave the ring empty");
+    }
+
+    #[tokio::test]
+    async fn only_a_voice_that_can_be_heard_counts_as_talking() {
+        for (sid, loud, voice, talks) in [([0x71u8; 16], 0.2, true, true), ([0x72; 16], 0.001, true, false), ([0x73; 16], 0.2, false, false)] {
+            let (tx, rx) = mpsc::unbounded_channel();
+            for seq in 0..10 { tx.send(tone_frame(&[1; 32], &sid, seq, loud)).unwrap(); }
+            drop(tx);
+            run(RecvTaskConfig { session_id: sid, stream_key: [1; 32], deafened: Default::default(), datagram_rx: rx, pcm_ring: Arc::new(PeerPcmRing::new(10)), clean: || false, voice }).await;
+            assert_eq!(talked_at(&sid).is_some(), talks, "loudness {loud}, a microphone: {voice}");
+            assert!(frames_heard(&sid) > 0);
+        }
     }
 
     #[tokio::test]
@@ -229,6 +266,7 @@ mod tests {
             datagram_rx: rx,
             pcm_ring: ring.clone(),
             clean: || false,
+            voice: true,
         })
         .await; // must not panic
 
