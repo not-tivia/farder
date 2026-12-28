@@ -371,6 +371,7 @@ dependencies = [
  "farder-crypto",
  "farder-protocol",
  "getrandom",
+ "hex",
  "serde_json",
  "sha2",
  "wasm-bindgen",

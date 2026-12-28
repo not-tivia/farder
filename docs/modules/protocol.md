@@ -146,7 +146,7 @@ The outer envelope for everything the client sends after the QUIC stream opens.
 
 | Variant | Fields | When sent |
 |---|---|---|
-| `Authenticate` | `public_key: PublicKey`, `signed_challenge: Vec<u8>`, `invite_code: Option<String>`, `setup_token: Option<String>` | Sent once in response to a `Challenge` frame; proves identity by signing the server's nonce. `invite_code` is required on private servers; `setup_token` is used for first-run server setup. |
+| `Authenticate` | `public_key: PublicKey`, `signed_challenge: Vec<u8>`, `invite_code: Option<String>`, `setup_token: Option<String>` | Sent once in response to a `Challenge` frame; proves identity by signing the nonce together with the server it is for (`farder_crypto::login::LoginTo`, `crypto.md`). `invite_code` is required on private servers; `setup_token` is used for first-run server setup. |
 | `Request` | `id: u32`, `body: ServerRequest` | Every subsequent operation. The `id` is echoed back in the matching `ServerFrame::Response` so the client can correlate async responses. |
 
 ### `ServerFrame` (server → client)
@@ -155,7 +155,7 @@ The outer envelope for everything the server sends.
 
 | Variant | Fields | When sent |
 |---|---|---|
-| `Challenge` | `nonce: [u8; 32]` | Immediately on connection; client must sign this nonce and reply with `ClientFrame::Authenticate`. |
+| `Challenge` | `nonce: [u8; 32]` | Immediately on connection; client must sign this nonce (with the name of the server, see `Authenticate`) and reply with `ClientFrame::Authenticate`. |
 | `Authenticated` | `session_token: Vec<u8>` | Sent after the server accepts the authentication; the session token may be used for resumption. |
 | `AuthError` | `reason: String` | Sent if authentication fails (bad signature, not invited, etc.). |
 | `Response` | `request_id: u32`, `body: ServerResponse` | Carries the `ServerResponse` matching the `ClientFrame::Request` with the same `id`. |

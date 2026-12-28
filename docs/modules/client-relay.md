@@ -38,13 +38,13 @@ links that resolve to these forms are Phase 3b.
   open the primary stream marked `RelayStreamRole::Primary`, run the shared
   `run_client_handshake` (authenticating with `target.invite_token`), return the
   connection + streams + session token.
-- `run_client_handshake(send, recv, keypair, invite_code, setup_token)` — the
+- `run_client_handshake(send, recv, to, keypair, invite_code, setup_token)` — the
   challenge→authenticate→token handshake, shared by the direct
-  (`connect_and_authenticate`) and relay paths.
-- `tls::make_pinned_relay_endpoint(fingerprint) -> Result<Endpoint>` +
-  `tls::cert_fingerprint(&[u8]) -> Vec<u8>` — a QUIC client endpoint that accepts
+  (`connect_and_authenticate`) and relay paths. `to: LoginTo` is the server the signature names: the id we asked the relay
+  for, or the certificate we see on a direct connection. Never something the server said about itself.
+- `tls::make_pinned_relay_endpoint(fingerprint) -> Result<Endpoint>` — a QUIC client endpoint that accepts
   the relay's cert ONLY if its SHA-256 fingerprint matches the pinned value
-  (prevents relay impersonation / MITM). NOT skip-verify.
+  and the other end proves to hold its key (`farder_tls::client_config`, see `tls.md`).
 
 ## How `connect_server` chooses the path (`commands.rs`)
 
@@ -135,9 +135,10 @@ Deploy steps: `docs/deploy/relay.md`.
 farder-server --relay <addr> --data-dir <dir>
 ```
 
-Note: no `--bind` flag. The client generates a cryptographically random 32-byte
-`server_id` and pre-writes it to `<data_dir>/server_id` before spawning, so the
-server registers under the expected id when it connects to the relay.
+Note: no `--bind` flag. The client makes the server's key in its folder before spawning
+(`server_manager::server_id`), so it knows the id the server will register under. A relayed server from before servers had keys gets
+one at the next start; its id, and so its link, change that once (`restart_local_servers` writes the new link into the list; people
+who joined need a new invite).
 
 **Owner connection and relay link:**
 
@@ -222,4 +223,4 @@ requires a real relay and display stack.
 headless, via a relay double + a mock server (the client crate can't depend on
 `farder-server`): the Gap #3 observation (server sees the relay's address, never the
 client's), cert-pinning rejection of a wrong fingerprint, and the file-stream
-`Session` marker. `parse_relay_target` and `cert_fingerprint` have unit tests.
+`Session` marker; and that a login names the server that was asked for (relayed) or the certificate seen (direct).

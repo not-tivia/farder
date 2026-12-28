@@ -76,7 +76,7 @@ The copy accepts only if ALL hold (each refusal is a plain reason and the copy s
 2. the term verifies against the CURRENT owner (genesis owner, or the owner after a completed recovery takeover, as the fold knows it);
 3. `server_id` is this server's;
 4. `term` is higher than the stored term (none stored = 0);
-5. `host_key` is this server's own identity: the 32 bytes in `--data-dir/server_id` (the TLS certificate is regenerated each start, so it cannot be the identity). Give each copy its own `--data-dir`; a restored backup carries the original's `server_id`;
+5. `host_key` is this server's own identity: the public half of the key in its `--data-dir` (`crypto.md`, `server_key.rs`; the TLS certificate is regenerated each start, so it cannot be the identity). Give each copy its own `--data-dir`; a restored backup carries the original's key;
 6. `after_event` is the hash of the newest event in the copy's log.
 
 On accept the term is saved in `server_settings` (`host_term`), SQLite `query_only` is lifted, the server turns writable, the

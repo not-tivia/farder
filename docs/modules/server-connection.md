@@ -33,7 +33,7 @@ etc.) do that using the connection `connection.rs` passes them via
 ### Phase 1: accept
 
 The QUIC listener (in `main.rs`, not documented here) calls
-`handle_connection(state, conn)` for each new incoming connection.
+`handle_connection(state, conn, cert_fp)` for each new incoming connection.
 `handle_connection` opens a single bidirectional QUIC stream that it uses for
 all framing for the lifetime of the connection. Every message on that stream is
 length-prefixed (4-byte big-endian length, then payload), limited to 16 MB.
@@ -42,7 +42,7 @@ length-prefixed (4-byte big-endian length, then payload), limited to 16 MB.
 
 1. Server sends `ServerFrame::Challenge { nonce }` — a random byte sequence.
 2. Client responds with `ClientFrame::Authenticate { public_key, signed_challenge, invite_code, setup_token }`.
-3. Server verifies the Ed25519 signature over the nonce using `auth::verify_challenge`. Invalid signature → `ServerFrame::AuthError`, connection dropped.
+3. Server verifies the Ed25519 signature with `farder_crypto::login::LoginTo::verify`: it covers the nonce and THIS server as the client reached it (relayed: its id; direct: the SHA-256 of its certificate). A signature over the bare nonce (an app older than that) is refused with "update Farder". Invalid signature → `ServerFrame::AuthError`, connection dropped.
 4. Server checks the database:
    - **Known member:** `auth::authenticate_existing_member` — checks `banned` / `revoked` / `timeout_until` flags.
    - **Unknown member:** `auth::authenticate_new_member` — requires a valid invite code, OR a valid one-time `setup_token` (which grants ownership and is then cleared so it cannot be reused). The first member to connect when the server has no owner is auto-granted ownership.

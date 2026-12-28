@@ -18,7 +18,7 @@ rebuild and commit it with any change to `crates/farder-web`.
 | Item | What it does |
 |---|---|
 | `GuestKey::new() / from_secret(bytes) / secret()` | A throwaway identity; the page keeps the secret in `localStorage` so a refresh keeps the same guest |
-| `answer_challenge(frame, invite)` | Signs the server's Challenge with the guest's own key and returns the Authenticate frame |
+| `answer_challenge(frame, relayed, server, invite)` | Signs the server's Challenge for that server (the id in the link, or the certificate the gateway named: `gateway.md`) with the guest's own key and returns the Authenticate frame |
 | `begin_join(id, log_server_id, now)` / `finish_join(id, log_id, invite_event, now)` | The two signed events that make the guest a member of a server with a signed history (device authorization, then "I joined with this invite"). The device key is derived from the identity key with SHA-256 and a label |
 | `profile_request(id, name)` | The signed display-name update |
 | `link_id(code)` | A short one-way name for a link, used to file the guest key under |

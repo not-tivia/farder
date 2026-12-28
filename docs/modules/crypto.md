@@ -365,7 +365,26 @@ TypeScript types in `types.ts` use `{ bytes: number[] }` for the serde form. Cal
 | `HostTerm::signed_bytes(&self) -> Vec<u8>` | The signed bytes: **positional** `rmp_serde::to_vec` of every field except `signature`. Never route these through `farder_protocol::codec` (named maps); see "Compatibility" in `protocol.md`. |
 | `to_bytes` / `from_bytes` | Storage form (whole record, positional). The server keeps it in `server_settings` under `host_term` (hex). |
 
-`host_key` is the 32-byte id in the host's `--data-dir/server_id` file (the only stable identity a server has: its TLS certificate is regenerated at every start). Tests: `cargo test -p farder-crypto host_term`.
+`host_key` is the host's id (`server_key.rs` below; its TLS certificate is regenerated at every start, so that cannot be it). Tests: `cargo test -p farder-crypto host_term`.
+
+## `server_key.rs` — a server machine's own key
+
+| Item | What it does |
+|---|---|
+| `load_or_create(data_dir) -> Result<Keypair>` | The key in `<data_dir>/server_key` (32 bytes, mode 0600), made the first time. Writes the public half, the server's id, to `server_id`. A damaged key file is an error, never a new key. |
+| `old_id(data_dir) -> Option<[u8; 32]>` | Servers from before keys had a random number as their id; it is kept in `server_id.old`, because a hosting term may name it (`promotion::own_identity`). |
+
+Both the server and the app (for a server it hosts) call it, so the app knows the id before the server runs. The folder's backups include the key; a replica's copy does not.
+
+## `login.rs` — what is signed at the door
+
+| Item | What it does |
+|---|---|
+| `LoginTo::Relayed(id)` / `LoginTo::Direct(certificate sha-256)` | The server a login is for, as the APP reached it. `LoginTo::relayed(&[u8])` from a link's id. |
+| `LoginTo::sign(person, nonce)` / `verify(person, nonce, signature)` | The answer to a server's `Challenge`. Good for that server only. |
+| `sign_registration(server_key, relay_cert, nonce)` / `verify_registration(server_id, relay_cert, nonce, signature)` | A server's proof to a relay that the id is its own. Good at that relay only. |
+
+Each text starts with its own label, so it is never the same as anything else these keys sign.
 
 ## `event_log.rs` — the signed event type system
 

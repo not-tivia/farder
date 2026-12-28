@@ -1,7 +1,7 @@
 # Module: server relay-mode (`crates/farder-server/src/relay.rs`)
 
 **Purpose:** lets a Farder server run *relay-only* — instead of binding a public
-listener, it dials a relay, registers under a stable `server_id`, and serves each
+listener, it dials a relay, registers under its id (its public key, which it proves to hold), and serves each
 relay-bridged stream as a client session. This hides the server's IP (no direct
 listener). Added in relay Phase 2. Direct mode (no `--relay`) is unchanged.
 
@@ -12,18 +12,15 @@ and `docs/modules/tauri-voice.md`/`server-connection.md` for the surrounding flo
 
 `farder-server --relay <addr> [--data-dir <dir>]`. When `--relay` is set,
 `main.rs` calls `relay::serve_via_relay` instead of binding the direct endpoint.
-`--data-dir` (default `./server-data`) holds the persisted `server_id`.
+`--data-dir` (default `./server-data`) holds the server's key (`server_key`) and its public half, the id (`server_id`): `farder_crypto::server_key`, see `crypto.md`.
 
 ## Public surface
 
-- `load_or_generate_server_id(data_dir: &Path) -> Result<[u8; 32]>` — load the
-  stable 32-byte `server_id` from `<data_dir>/server_id`, generating+persisting
-  one on first run. This is the id the server registers under and that invites
-  will encode (Phase 3).
-- `serve_via_relay_until(state, relay_addr, server_id, stop) -> Result<()>`: the same as the next one until the future `stop` resolves;
+- `serve_via_relay_until(state, relay_addr, server_key, stop) -> Result<()>`: the same as the next one until the future `stop` resolves;
   then it closes the relay line (`shutdown::goodbye`), which ends every client's stream at once. `main.rs` uses this one.
-- `serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()>`
-  — dial the relay, send `Message::RelayRegister { server_id }`, then loop
+- `serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()>`
+  — dial the relay, send `Message::RelayRegister { server_id }`, answer the `RelayChallenge` with a `RelayProof` (`login::sign_registration`; a relay
+  older than proofs says `RelayRegistered` at once, which is accepted), then loop
   `accept_bi()` on the relay connection, serving each bridged stream. Reconnects
   with capped backoff (500 ms → 30 s) if the relay connection drops.
 
@@ -91,14 +88,15 @@ Phase 5b-client and is UNVERIFIED until a Windows + deployed-relay run.
 
 ## Trust / limits (this phase)
 
-- The server accepts the relay's cert without pinning (pinning is Phase 3).
+- `--relay` names no fingerprint, so the server accepts any relay certificate whose key the other end holds; the registration
+  proof names that certificate, so it is of no use at another relay.
 - Voice IS now served over the relay (server side; see above).
-- `server_id` is a public routing handle, not a secret.
-- Relay abuse controls (who may register, rate limits) are deferred.
+- `server_id` is public (it is in every invite link). `server_key` is secret: who has it is this server.
+- Any key may register; only the holder of a key can register under its id.
 
 ## Tests
 
 `crates/farder-server/tests/relay_mode.rs` — real-QUIC end-to-end through a
 minimal in-test relay double: relayed login + request, file upload/download over
 a `Session` stream, and bad-token rejection (primary session unaffected).
-`server_id` persistence is unit-tested in `relay.rs`.
+`a_login_given_to_one_server_cannot_be_used_at_another`: a member's answer to one server, passed on to another, is refused.
