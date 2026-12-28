@@ -57,12 +57,16 @@ export default function SavedCopyBanner() {
   if (!route) return null;
   if (route === "this computer") {
     return (
-      <div className="recovery-banner" role="status">
-        The host is offline. You are reading the copy kept on <b>this computer</b>: you can read the history, but
-        sending waits until the host is back (the app keeps checking and switches back by itself).
-        {owner && serverId?.startsWith("farder://") && (
-          <button type="button" className="xp-button" style={{ marginLeft: 8 }} onClick={() => void ask()}>Run the server from this computer</button>
-        )}
+      <>
+        <div className="recovery-banner" role="status">
+          The host is offline. You are reading the copy kept on <b>this computer</b>: you can read the history, but
+          sending waits until the host is back (the app keeps checking and switches back by itself).
+          {owner && serverId?.startsWith("farder://") && (
+            <div style={{ marginTop: 6 }}>
+              <button type="button" className="xp-button" onClick={() => void ask()}>Run the server from this computer</button>
+            </div>
+          )}
+        </div>
         {asking && (
           <ConfirmDialog
             title="Run the server from this computer"
@@ -79,7 +83,7 @@ export default function SavedCopyBanner() {
             onConfirm={() => void takeOver()}
           />
         )}
-      </div>
+      </>
     );
   }
   return (
