@@ -31,8 +31,8 @@ pub struct DefaultRelay {
 /// relay. `relay.farder.xyz` exists in DNS and points at this same address, for
 /// humans and for the day the client learns to resolve names.
 pub const DEFAULT_RELAY: Option<DefaultRelay> = Some(DefaultRelay {
-    addr: "45.61.136.29:4433",
-    cert_fp_hex: "cbe837a3b1858c7f2246d290761101aa3e53157ca52c3cfb6128a010bd1d9bf0",
+    addr: farder_protocol::default_relay::ADDR,
+    cert_fp_hex: farder_protocol::default_relay::CERT_FP_HEX,
 });
 
 /// The TCP port the relay serves incoming-webhook HTTP on -- farder-relay's

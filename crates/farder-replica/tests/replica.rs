@@ -196,7 +196,7 @@ async fn read_upload(r: &mut quinn::RecvStream) -> UploadResponse {
 /// Upload `data` as the session's member into `channel_id` (the app's upload stream). Returns the file id.
 async fn upload(s: &Session, channel_id: u64, name: &str, data: &[u8]) -> u64 {
     use sha2::{Digest, Sha256};
-    let (mut send, mut recv) = s.connection().open_bi().await.unwrap();
+    let (mut send, mut recv) = s.stream().await.unwrap();
     let req = UploadRequest { channel_id, file_name: name.into(), file_size: data.len() as u64, hash: hex::encode(Sha256::digest(data)),
         mime_type: "text/plain".into(), width: None, height: None, duration_secs: None };
     let frame = |b: Vec<u8>| { let mut v = (b.len() as u32).to_be_bytes().to_vec(); v.extend(b); v };
@@ -363,7 +363,7 @@ async fn the_owner_promotes_a_read_only_copy_to_the_writable_host_and_it_stays_p
     still_read_only(&mut m, general).await;
 
     // What the owner's app asks the copy before signing: its key, its head, its term, read-only.
-    let ServerResponse::PromotionInfo { host_key, head_event, term, read_only } = c.ask(ServerRequest::GetPromotionInfo).await.unwrap() else { panic!("GetPromotionInfo") };
+    let ServerResponse::PromotionInfo { host_key, head_event, term, read_only, .. } = c.ask(ServerRequest::GetPromotionInfo).await.unwrap() else { panic!("GetPromotionInfo") };
     assert_eq!(host_key, hex::encode(me), "the copy reports its own host key");
     assert_eq!(head_event, head_of(&db), "and the head of its log");
     assert_eq!((term, read_only), (0, true));
@@ -854,4 +854,126 @@ async fn a_replaced_old_host_follows_the_new_host_and_can_be_made_the_host_again
     assert!(history_has(&mut m, general, "written on the new host").await, "nothing from the new host's era is lost");
     assert!(!history_has(&mut m, general, "tail on the old host").await, "the old tail does not come back (no fork)");
     let _ = old.kill(); let _ = old.wait();
+}
+
+/// The real relay program on this computer: its address and its certificate's fingerprint.
+async fn real_relay() -> (std::process::Child, SocketAddr, String, tempfile::TempDir) {
+    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-relay");
+    assert!(bin.exists(), "build the relay first: cargo build -p farder-relay");
+    let dir = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let log = dir.path().join("relay.log");
+    let out = std::fs::File::create(&log).unwrap();
+    let child = std::process::Command::new(&bin)
+        .args(["--bind", &format!("127.0.0.1:{port}"), "--webhook-bind", "127.0.0.1:0", "--data-dir"]).arg(dir.path().join("relay"))
+        .stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
+    // Its certificate, as anybody sees it.
+    let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+    ep.set_default_client_config(farder_tls::client_config(None).unwrap());
+    for _ in 0..50 {
+        if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(1), ep.connect(addr, "farder-relay").unwrap()).await {
+            return (child, addr, hex::encode(farder_tls::peer_fingerprint(&c).unwrap()), dir);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the relay did not start: {}", std::fs::read_to_string(&log).unwrap_or_default());
+}
+
+/// A server that is only on the relay. Returns its log too.
+async fn on_relay(relay: SocketAddr, db: &std::path::Path, data: &std::path::Path, read_only: bool) -> (std::process::Child, std::path::PathBuf) {
+    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-server");
+    let log = data.with_extension(format!("{}.log", now_secs()));
+    let out = std::fs::File::create(&log).unwrap();
+    let mut cmd = std::process::Command::new(&bin);
+    cmd.args(["--relay", &relay.to_string(), "--name", "Relay Test", "--db"]).arg(db)
+        .arg("--storage-dir").arg(data.join("files")).arg("--data-dir").arg(data);
+    if read_only { cmd.arg("--read-only"); }
+    let child = cmd.stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
+    (child, log)
+}
+
+#[tokio::test]
+async fn a_copy_that_takes_over_answers_under_the_old_address_and_the_old_host_steps_back() {
+    let (mut relay_child, relay, fp, _r) = real_relay().await;
+    let work = tempfile::tempdir().unwrap();
+    let (host_db, host_data) = (work.path().join("host.db"), work.path().join("host"));
+    let (mut host, host_log) = on_relay(relay, &host_db, &host_data, false).await;
+    assert!(wait_for_log(&host_log, "registered with relay", 15).await, "{}", std::fs::read_to_string(&host_log).unwrap());
+    let address = identity_of(&host_data);
+    let to = |id: [u8; 32]| farder_replica::Route::Relay { addr: relay, cert_fp: Some(hex::decode(&fp).unwrap()), id };
+
+    // Claimed, with a signed invite and a member; everything by the address in the links.
+    let log = std::fs::read_to_string(&host_log).unwrap();
+    let token = log.split("token instead: ").nth(1).unwrap().chars().take_while(|c| c.is_ascii_hexdigit()).collect::<String>();
+    let owner = Keypair::generate();
+    let mut o = Session::open(&to(address), &owner, None, Some(token)).await.unwrap();
+    let ServerResponse::ServerInfo { server_id: Some(sid), channels, .. } = o.ask(ServerRequest::GetServerInfo).await.unwrap() else { panic!() };
+    let general = channels.iter().find(|c| c.name == "general").unwrap().id;
+    let file = upload(&o, general, "note.txt", b"a file from before the move").await;
+    assert!(matches!(o.ask(ServerRequest::SendMessage { channel_id: general, content: "before the move".into(), reply_to: None, attachment_ids: vec![file] }).await.unwrap(), ServerResponse::MessageSent { .. }));
+
+    // The replica program joins with the very link the app makes, and pulls through the relay.
+    let link = format!("farder://relay/{relay}/{}/{fp}/{}", hex::encode(address), signed_invite(&mut o, &owner, &sid).await);
+    let rep = work.path().join("rep");
+    let run = |invite: Option<&str>| {
+        let bin = std::path::Path::new(env!("CARGO_BIN_EXE_farder-replica"));
+        let mut c = std::process::Command::new(bin);
+        c.arg("--once").arg("--dir").arg(&rep);
+        if let Some(i) = invite { c.args(["--invite", i]); }
+        let out = c.output().unwrap();
+        (out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr))
+    };
+    let (code, said) = run(Some(&link));
+    assert_eq!(code, 3, "waits for the owner: {said}");
+    let (rkey, _) = load_or_create_key(&rep.join("replica.key")).unwrap();
+    assert!(matches!(o.ask(ServerRequest::SetReplica { member: rkey.public_key(), enabled: true }).await.unwrap(), ServerResponse::Replicas { .. }));
+    let (code, said) = run(None);
+    assert_eq!(code, 0, "it remembers the link: {said}");
+    assert!(said.contains("1 fetched") || said.contains("fetched 1") || std::fs::read_dir(rep.join("files")).is_ok_and(|mut d| d.next().is_some()), "the attachment came along: {said}");
+
+    // The host is gone. The copy is on the relay under its OWN address, and the old one answers nobody.
+    drop(o);
+    let _ = host.kill(); let _ = host.wait();
+    let copy_data = work.path().join("copy");
+    let (mut copy, copy_log) = on_relay(relay, &rep.join("latest.db"), &copy_data, true).await;
+    assert!(wait_for_log(&copy_log, "registered with relay", 15).await);
+    let copy_id = identity_of(&copy_data);
+    assert!(Session::open(&to(address), &owner, None, None).await.is_err(), "nobody answers under the old address yet");
+    let mut c = Session::open(&to(copy_id), &owner, None, None).await.expect("the copy, by its own address");
+    still_read_only(&mut c, general).await;
+
+    // The owner makes it the host. Its people come in by the link they always had.
+    let ServerResponse::PromotionInfo { host_key, head_event, address: brings, .. } = c.ask(ServerRequest::GetPromotionInfo).await.unwrap() else { panic!() };
+    assert_eq!((host_key, brings), (hex::encode(copy_id), hex::encode(address)));
+    let term = farder_crypto::host_term::HostTerm::sign(&owner, sid.clone(), 1, copy_id, vec![], head_event, now_secs());
+    assert!(matches!(c.ask(ServerRequest::PromoteToHost { term }).await.unwrap(), ServerResponse::Ok));
+    let mut m = None;
+    for _ in 0..40 {
+        if let Ok(s) = Session::open(&to(address), &rkey, None, None).await { m = Some(s); break; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let mut m = m.unwrap_or_else(|| panic!("the old address leads nowhere: {}", std::fs::read_to_string(&copy_log).unwrap()));
+    assert!(history_has(&mut m, general, "before the move").await);
+    assert!(matches!(send(&mut m, general, "after the move").await, ServerResponse::MessageSent { .. }), "and it can be written to");
+
+    // The old host is switched on again: it is refused its address, learns why, and only reads from now on. Nobody is moved back.
+    let (mut old, old_log) = on_relay(relay, &host_db, &host_data, false).await;
+    assert!(wait_for_log(&old_log, "REPLACED", 20).await, "{}", std::fs::read_to_string(&old_log).unwrap());
+    let mut again = Session::open(&to(address), &owner, None, None).await.unwrap();
+    assert!(history_has(&mut again, general, "after the move").await, "the address still leads to the new host");
+
+    // The new host is started again as an ordinary server: the same.
+    drop(c); drop(m); drop(again);
+    let _ = copy.kill(); let _ = copy.wait();
+    let (mut copy, copy_log) = on_relay(relay, &rep.join("latest.db"), &copy_data, false).await;
+    assert!(wait_for_log(&copy_log, "took over", 15).await, "{}", std::fs::read_to_string(&copy_log).unwrap());
+    let mut back = None;
+    for _ in 0..40 {
+        if let Ok(s) = Session::open(&to(address), &owner, None, None).await { back = Some(s); break; }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let mut back = back.expect("the address after a restart");
+    assert!(matches!(send(&mut back, general, "and on it goes").await, ServerResponse::MessageSent { .. }));
+    for c in [&mut old, &mut copy, &mut relay_child] { let _ = c.kill(); let _ = c.wait(); }
 }

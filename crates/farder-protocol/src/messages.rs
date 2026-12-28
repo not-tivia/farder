@@ -116,6 +116,11 @@ pub enum Message {
     RelayChallenge { nonce: [u8; 32] },
     /// `farder_crypto::login::sign_registration` over that number; then `RelayRegistered` follows.
     RelayProof { signature: Vec<u8> },
+    /// The other answer to `RelayChallenge`, from a server with a signed history: its right to the address
+    /// (`farder_crypto::address_claim`), also when it is not the machine that made it, and `sign_proof` over the number.
+    RelayClaim { claim: Vec<u8>, signature: Vec<u8> },
+    /// The relay's refusal of a claim: this newer one holds the address (its host is here, or was until a moment ago).
+    RelayNewerHost { claim: Vec<u8> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

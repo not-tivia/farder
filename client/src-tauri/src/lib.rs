@@ -282,6 +282,7 @@ pub fn run() {
             copies::delete_server_copy,
             copies::list_saved_copies,
             copies::delete_saved_copy,
+            commands::run_server_here,
             commands::list_replicas,
             commands::get_fallback_addresses,
             commands::set_fallback_addresses,

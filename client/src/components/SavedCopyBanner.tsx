@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { ConfirmDialog } from "./ConfirmDialog";
+import { describeSaved } from "../lib/serverCopy";
 
 /**
  * Shown while this server is reached through a backup address instead of the host: the host is offline and
@@ -12,6 +14,10 @@ export default function SavedCopyBanner() {
   const serverId = useActiveServerId();
   const [route, setRoute] = useState<string | null>(null);
   const [moved, setMoved] = useState<string | null>(null);
+  const [owner, setOwner] = useState(false);
+  const [asking, setAsking] = useState<string | null>(null); // how old the copy is
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const live = !!server?.connected && !server?.connectionLost;
 
   useEffect(() => {
@@ -25,6 +31,20 @@ export default function SavedCopyBanner() {
     const t = window.setInterval(look, 4000);
     return () => { cancelled = true; window.clearInterval(t); };
   }, [serverId, live]);
+
+  const ownerKey = server?.ownerPublicKey ?? null;
+  useEffect(() => { api.getPublicKey().then((pk) => setOwner(!!pk && pk === ownerKey)).catch(() => setOwner(false)); }, [ownerKey]);
+
+  async function ask() {
+    setError(null);
+    const copy = (await api.getServerCopy(serverId!).catch(() => null))?.copy;
+    setAsking(copy ? describeSaved(copy, Date.now() / 1000) : "of unknown age");
+  }
+  async function takeOver() {
+    setBusy(true); setError(null);
+    try { await api.runServerHere(serverId!); setAsking(null); } catch (e) { setError(String(e)); }
+    setBusy(false);
+  }
 
   if (moved) {
     return (
@@ -40,6 +60,25 @@ export default function SavedCopyBanner() {
       <div className="recovery-banner" role="status">
         The host is offline. You are reading the copy kept on <b>this computer</b>: you can read the history, but
         sending waits until the host is back (the app keeps checking and switches back by itself).
+        {owner && serverId?.startsWith("farder://") && (
+          <button type="button" className="xp-button" style={{ marginLeft: 8 }} onClick={() => void ask()}>Run the server from this computer</button>
+        )}
+        {asking && (
+          <ConfirmDialog
+            title="Run the server from this computer"
+            consequence={<>
+              Do this only if the old computer will not be back soon. <b>{server?.serverName}</b> then runs here, from this
+              copy ({asking}): anything written after it was saved is not in it. Everybody&apos;s links go on working. People can
+              use the server while Farder is open on this computer. If the old computer comes back, its server stops by itself
+              and its files stay there.
+            </>}
+            confirmLabel="Run it here"
+            busy={busy}
+            error={error}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => void takeOver()}
+          />
+        )}
       </div>
     );
   }

@@ -70,7 +70,7 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
         {/* One element: .connect-section is a flex column, so loose text and <b> would each become a row. */}
         <div>
           Somebody else may run a machine that shows a saved copy to everybody. Ask for its address (like
-          192.168.1.20:4435) and put it here, one per line: you can then <b>read</b> there while the host is off.
+          192.168.1.20:4435, or a farder:// link) and put it here, one per line: you can then <b>read</b> there while the host is off.
           This is only on this device.
         </div>
       </div>

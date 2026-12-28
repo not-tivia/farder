@@ -164,7 +164,7 @@ fn unused_dir(base: &std::path::Path, name: &str) -> PathBuf {
         .expect("endless names")
 }
 
-fn server_data_dir(server_name: &str) -> Result<PathBuf, String> {
+pub fn server_data_dir(server_name: &str) -> Result<PathBuf, String> {
     let safe_name = server_name
         .chars()
         .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
@@ -277,12 +277,17 @@ impl Drop for CopyServer {
 
 /// `dir` = a folder of `copies.rs`. Reachable from this computer only.
 pub fn serve_copy(dir: &std::path::Path) -> Result<CopyServer, String> {
+    serve_read_only(&dir.join("latest.db"), &dir.join("files"), &dir.join("reader"))
+}
+
+/// `data_dir` holds the key the copy is known by.
+pub fn serve_read_only(db: &std::path::Path, files: &std::path::Path, data_dir: &std::path::Path) -> Result<CopyServer, String> {
     let port = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map_err(|e| e.to_string())?.port();
     let child = server_command(&find_server_binary()?)
         .arg("--read-only")
-        .arg("--db").arg(dir.join("latest.db"))
-        .arg("--storage-dir").arg(dir.join("files"))
-        .arg("--data-dir").arg(dir.join("reader"))
+        .arg("--db").arg(db)
+        .arg("--storage-dir").arg(files)
+        .arg("--data-dir").arg(data_dir)
         .args(["--bind", &format!("127.0.0.1:{port}")])
         .stdout(Stdio::null()).stderr(Stdio::null())
         .spawn().map_err(|e| format!("could not open the copy: {e}"))?;
@@ -462,6 +467,12 @@ mod tests {
 }
 
 /// Stop a locally-managed server by port.
+/// Stop the server that runs from this folder, if one does.
+pub fn stop_server_in(procs: &ServerProcesses, data_dir: &str) -> Result<(), String> {
+    let port = procs.list().into_iter().find(|s| s.data_dir == data_dir).map(|s| s.port);
+    port.map_or(Ok(()), |p| stop_server(procs, p))
+}
+
 pub fn stop_server(procs: &ServerProcesses, port: u16) -> Result<(), String> {
     let mut children = procs.children.lock().unwrap_or_else(|e| e.into_inner());
     if let Some((_info, child)) = children.remove(&port) {

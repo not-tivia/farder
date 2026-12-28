@@ -18,6 +18,11 @@ and `docs/modules/tauri-voice.md`/`server-connection.md` for the surrounding flo
 
 - `serve_via_relay_until(state, relay_addr, server_key, stop) -> Result<()>`: the same as the next one until the future `stop` resolves;
   then it closes the relay line (`shutdown::goodbye`), which ends every client's stream at once. `main.rs` uses this one.
+- `address.rs`: this server's claim to its address (`server_settings.address_claim`, so every copy has it). `renew` makes it, and
+  says it again when the owner changed (at each registration, every 30 seconds while registered, and before every snapshot);
+  `take_over` completes it at a promotion; `taken_over` gives the first host's address once this machine is the host, and
+  `serve_taken_over` then registers under that one too, next to its own; `newer_host` makes a replaced host read-only when the relay
+  shows it the claim of the one after it. A read-only copy with `--relay` is reachable under its own id.
 - `serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()>`
   — dial the relay, send `Message::RelayRegister { server_id }`, answer the `RelayChallenge` with a `RelayProof` (`login::sign_registration`; a relay
   older than proofs says `RelayRegistered` at once, which is accepted), then loop

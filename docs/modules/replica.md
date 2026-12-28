@@ -45,6 +45,8 @@ pull is already consistent.
 | `Session::connect(addr, cert_fp, key, invite, setup_token)` | QUIC connect + authenticate. |
 | `Session::join_history(key, invite)` | Become a member of the signed history (same steps as the browser guest). |
 | `pull_once(session, out_dir) -> CopyInfo` | One verified snapshot pull; `PullError::NotAllowed` until the owner allows it. |
+| `Route`, `Session::open(route, key, invite, setup_token)` | Directly, or through a relay by the server's id. `invite_from_link` reads both kinds of link; the program remembers a relay link in `server.link`. |
+| `Session::stream()` | One more stream of the login, for a file (marked with the session when it goes through a relay). |
 | `held_term(db)` | The hosting term in a copy. A pull is refused (`PullError::Promoted`) when this copy became the host (it then has a mark next to it, `latest.host`) or when the machine asked is not the one its newest term names (`HostTerm::copy_may_follow`). |
 | `verify_copy(path, size, sha)` | The checks a copy must pass before it replaces `latest.db` (`farder_server::copy_check::check`, also `farder-server --check-copy FILE`). |
 | `load_or_create_key(path)` | The replica's own identity key (file mode 0600 on Unix). |

@@ -1185,7 +1185,8 @@ pub enum ServerResponse {
     HostTerm { term: Option<farder_crypto::host_term::HostTerm> },
     /// Answer to [`ServerRequest::GetPromotionInfo`]. `host_key` is hex of the server's 32-byte
     /// identity (`<data-dir>/server_id`); `head_event` is the newest event hash ("" for none).
-    PromotionInfo { host_key: String, head_event: String, term: u64, read_only: bool },
+    /// `address` = the relay id (hex) the owner can bring along by promoting this copy, empty for none.
+    PromotionInfo { host_key: String, head_event: String, term: u64, read_only: bool, #[serde(default)] address: String },
     /// Answer to [`ServerRequest::CreateSession`]: the session and the invite code that joins it.
     SessionCreated { session: SessionInfo, code: String },
     /// Answer to [`ServerRequest::ListSessions`].

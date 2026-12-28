@@ -3054,7 +3054,7 @@ fn handle_request_inner(
             let host_key = state.host_identity.lock().unwrap().map(hex::encode).unwrap_or_default();
             let head_event = crate::promotion::log_head(conn)?;
             let term = crate::promotion::stored_term(conn)?.map_or(0, |t| t.term);
-            ok(ServerResponse::PromotionInfo { host_key, head_event, term, read_only: state.is_read_only() })
+            ok(ServerResponse::PromotionInfo { host_key, head_event, term, read_only: state.is_read_only(), address: crate::address::movable(conn, state).map(hex::encode).unwrap_or_default() })
         }
         ServerRequest::PromoteToHost { term } => {
             // The signed term is the authority, not the sender: anyone connected may carry it.
@@ -3212,6 +3212,8 @@ fn handle_request_inner(
                 return err("only the owner (or a replica the owner allowed) can take a snapshot");
             }
             let dir = if storage_dir.is_empty() { std::env::temp_dir().join("farder-snapshots") } else { std::path::Path::new(storage_dir).join(".snapshots") };
+            // Every copy carries the newest word on whose address this is.
+            if let Err(e) = crate::address::renew(conn, state) { tracing::error!("could not renew the claim to the address: {e:#}"); }
             match state.snapshots.begin(conn, &dir) {
                 Ok((id, size, sha256)) => ok(ServerResponse::SnapshotInfo { id, size, sha256 }),
                 Err(e) => err(&e.to_string()),

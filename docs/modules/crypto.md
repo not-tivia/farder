@@ -376,6 +376,25 @@ TypeScript types in `types.ts` use `{ bytes: number[] }` for the serde form. Cal
 
 Both the server and the app (for a server it hosts) call it, so the app knows the id before the server runs. The folder's backups include the key; a replica's copy does not.
 
+## `address_claim.rs` — who may answer under a relay address
+
+A server's address on a relay (the id in every invite link) is the public key of its FIRST host, and that key never leaves that
+machine. So that a copy can take the address over, the first host signs beforehand whose server it is, and the owner signs who
+the host is now. `AddressClaim { steps }`, each step a `Statement { address, history, owner, issued_at }` signed by the host of
+that moment and a `HostTerm` signed by that owner (missing in the last step: the signer itself is the host).
+
+| Item | What it does |
+|---|---|
+| `AddressClaim::first(host_key, history, owner, now)` | The first host's own claim. |
+| `with_owner(host_key, owner, now)` | After a change of owner: the host says it again (a replaced host cannot). |
+| `with_term(term)` | The claim of the machine a term makes the host. `Err` if no statement names the person who signed it. |
+| `check(address) -> Holder { host, rank }` | Every signature, one history, at most 8 steps. Of two claims the greater `Rank` is right. |
+| `sign_proof` / `verify_proof` | The host's answer to a relay's nonce: names the claim and the relay. |
+
+**Limits.** Somebody who has lost the server (an earlier owner) still holds an old statement: it loses against every newer one, so
+only while no newer host has been at the relay for two minutes. The first host's key itself always counts: who has that file is
+this server.
+
 ## `login.rs` — what is signed at the door
 
 | Item | What it does |

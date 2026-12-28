@@ -3795,7 +3795,7 @@ does not answer), in the order they are tried. Stored in `servers.json` (`Server
 
 ### `set_fallback_addresses(address, addresses) -> Result<(), String>`
 
-**What it does:** sets that list (host:port entries, at most 4, the host's own address and duplicates dropped);
+**What it does:** sets that list (host:port entries or relay links, at most 4, the host's own address and duplicates dropped);
 anything that is not an address is refused. `connect_server` then tries the host first (giving it 5 seconds when
 backups exist) and these after it, keeping the connection under the host's address so everything else is unchanged.
 While on a backup, a probe asks the host every 20 seconds and, when it answers, closes the backup connection so the
@@ -3824,7 +3824,7 @@ re-checks the connected machine's own term, so an app on a copy that is promoted
 **What it does:** owner only. Makes the read-only copy at `copy_address` the host of this server:
 1. checks that this identity is the owner;
 2. connects to the copy (a one-off connection) and asks `GetPromotionInfo` (host key, log head, term, read-only; it
-   refuses anything that is not a read-only copy);
+   refuses anything that is not a read-only copy, and for a server on a relay a copy that is not on one or cannot take the links over);
 3. signs a `HostTerm` one higher than any this device or the copy knows, with the copy's address;
 4. sends `PromoteToHost`, remembers the term, and closes the current connection so the app reconnects with the new
    host first.
@@ -3832,6 +3832,15 @@ re-checks the connected machine's own term, so an app on a copy that is promoted
 **Returns:** a short confirmation, or the copy's plain refusal.
 **invoke name:** `"promote_copy"` → `promoteCopy(...)`. Used by `BackupCopyTab` ("Make a copy the host", owner only).
 Design: `docs/specs/2026-11-27-promotion-design.md`.
+
+### `run_server_here(state, procs, server_id) -> Result<(), String>`
+
+**What it does:** owner only, for a server on a relay, while the host is off and this computer's own copy is open: copies it into a new
+hosted server folder, signs a hosting term for that folder's key, starts it on the relay and closes the connection so the app comes back
+to it. Invite links stay the same. If anything fails before the term is accepted, nothing changed. See `copies.md`.
+**invoke name:** `"run_server_here"` -> `runServerHere()`. Used by `SavedCopyBanner`.
+
+---
 
 ### `get_connection_route(state, server_id) -> Option<String>`
 

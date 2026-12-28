@@ -15,7 +15,8 @@ use anyhow::{bail, Context, Result};
 use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{
     codec,
-    server::{ClientFrame, DownloadRequest, DownloadResponse, ServerFrame, ServerRequest, ServerResponse},
+    messages::Message,
+    server::{ClientFrame, DownloadRequest, DownloadResponse, RelayStreamRole, ServerFrame, ServerRequest, ServerResponse},
 };
 use quinn::{Endpoint, RecvStream, SendStream};
 use sha2::{Digest, Sha256};
@@ -26,8 +27,19 @@ pub const CHUNK: u32 = 512 * 1024;
 /// Largest attachment a replica will take (the server's own upload limit is lower by default).
 pub const MAX_FILE: u64 = 1024 * 1024 * 1024;
 
+/// How to reach a server. `cert_fp` = the SHA-256 the certificate must have (of the server, or of the relay).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Route {
+    Direct { addr: SocketAddr, cert_fp: Option<Vec<u8>> },
+    /// Through a relay, to the server with this id. The relay sees no content of a login, but it could answer in the server's
+    /// place if its certificate is not checked.
+    Relay { addr: SocketAddr, cert_fp: Option<Vec<u8>>, id: [u8; 32] },
+}
+
 /// A logged-in connection to one server.
 pub struct Session {
+    /// For more streams through a relay: whose they are.
+    relay_session: Option<Vec<u8>>,
     conn: quinn::Connection,
     send: SendStream,
     recv: RecvStream,
@@ -52,19 +64,44 @@ async fn write_frame(s: &mut SendStream, b: &[u8]) -> Result<()> {
 impl Session {
     /// Connect and authenticate with `key` (and an invite code the first time).
     pub async fn connect(addr: SocketAddr, cert_fp: Option<Vec<u8>>, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
+        Self::open(&Route::Direct { addr, cert_fp }, key, invite, setup_token).await
+    }
+
+    /// The same by any route.
+    pub async fn open(route: &Route, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
         let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
-        ep.set_default_client_config(farder_tls::client_config(cert_fp)?);
-        let conn = ep.connect(addr, "farder-server")?.await.context("could not reach the server")?;
-        let (mut send, mut recv) = conn.accept_bi().await.context("the server did not open its main stream")?;
+        let (Route::Direct { addr, cert_fp } | Route::Relay { addr, cert_fp, .. }) = route;
+        ep.set_default_client_config(farder_tls::client_config(cert_fp.clone())?);
+        let (conn, mut send, mut recv, to) = match route {
+            Route::Direct { .. } => {
+                let conn = ep.connect(*addr, "farder-server")?.await.context("could not reach the server")?;
+                let (send, recv) = conn.accept_bi().await.context("the server did not open its main stream")?;
+                let to = LoginTo::Direct(farder_tls::peer_fingerprint(&conn)?);
+                (conn, send, recv, to)
+            }
+            Route::Relay { id, .. } => {
+                let conn = ep.connect(*addr, "farder-relay")?.await.context("could not reach the relay")?;
+                let (mut ask, mut answer) = conn.open_bi().await?;
+                write_frame(&mut ask, &codec::encode(&Message::RelayConnect { destination_id: id.to_vec() })?).await?;
+                match codec::decode(&read_frame(&mut answer).await?)? {
+                    Message::RelayConnected => {}
+                    Message::RelayError { reason } => bail!("the relay refused: {reason}"),
+                    other => bail!("unexpected answer of the relay: {other:?}"),
+                }
+                let (mut send, recv) = conn.open_bi().await?;
+                write_frame(&mut send, &codec::encode(&RelayStreamRole::Primary)?).await?;
+                (conn, send, recv, LoginTo::Relayed(*id))
+            }
+        };
         let ServerFrame::Challenge { nonce } = codec::decode(&read_frame(&mut recv).await?)? else { bail!("expected a Challenge") };
-        let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: LoginTo::Direct(farder_tls::peer_fingerprint(&conn)?).sign(key, &nonce), invite_code: invite, setup_token };
+        let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: to.sign(key, &nonce), invite_code: invite, setup_token };
         write_frame(&mut send, &codec::encode(&auth)?).await?;
-        match codec::decode(&read_frame(&mut recv).await?)? {
-            ServerFrame::Authenticated { .. } => {}
+        let relay_session = match codec::decode(&read_frame(&mut recv).await?)? {
+            ServerFrame::Authenticated { session_token } => matches!(route, Route::Relay { .. }).then_some(session_token),
             ServerFrame::AuthError { reason } => bail!("the server refused this replica: {reason}"),
             other => bail!("unexpected {other:?}"),
-        }
-        Ok(Session { conn, send, recv, next_id: 100 })
+        };
+        Ok(Session { relay_session, conn, send, recv, next_id: 100 })
     }
 
     pub async fn ask(&mut self, body: ServerRequest) -> Result<ServerResponse> {
@@ -86,7 +123,7 @@ impl Session {
     /// available" (redacted, missing, or this key may not read it). Returns the hash the server announced and
     /// the bytes; the caller checks the bytes against the hash.
     pub async fn download(&mut self, file_id: u64) -> Result<Option<(String, Vec<u8>)>> {
-        let (mut send, mut recv) = self.conn.open_bi().await.context("open a download stream")?;
+        let (mut send, mut recv) = self.stream().await?;
         write_frame(&mut send, &codec::encode(&DownloadRequest { file_id })?).await?;
         let _ = send.finish();
         match codec::decode::<DownloadResponse>(&read_frame(&mut recv).await?)? {
@@ -126,8 +163,12 @@ impl Session {
         }
     }
 
-    /// The underlying QUIC connection (tests use it to upload a file on its own stream).
-    pub fn connection(&self) -> &quinn::Connection { &self.conn }
+    /// One more stream of this login, for a file.
+    pub async fn stream(&self) -> Result<(SendStream, RecvStream)> {
+        let (mut send, recv) = self.conn.open_bi().await.context("open a stream for a file")?;
+        if let Some(token) = &self.relay_session { write_frame(&mut send, &codec::encode(&RelayStreamRole::Session { token: token.clone() })?).await?; }
+        Ok((send, recv))
+    }
 
     /// A pre-encoded request (from the browser crate's join helpers) with the id it was built for.
     async fn raw(&mut self, id: u32, bytes: Vec<u8>) -> Result<ServerResponse> {
@@ -259,7 +300,7 @@ pub fn state_path(dir: &Path) -> PathBuf { dir.join("replica-state.json") }
 /// `https://farder.xyz/join/<base64url>` link the app's invite dialog hands out (it wraps the direct link).
 /// Returns the server address when the link carries one, and the code. Relay links are refused: a replica
 /// connects to the host directly.
-pub fn invite_from_link(s: &str) -> Result<(Option<SocketAddr>, String)> {
+pub fn invite_from_link(s: &str) -> Result<(Option<Route>, String)> {
     use base64::Engine;
     let t = s.trim();
     let no_scheme = t.strip_prefix("https://").or_else(|| t.strip_prefix("http://")).unwrap_or(t);
@@ -273,13 +314,24 @@ pub fn invite_from_link(s: &str) -> Result<(Option<SocketAddr>, String)> {
         None => t.to_string(),
     };
     let body = inner.strip_prefix("farder://").unwrap_or(&inner);
-    if body.starts_with("relayd/") || body.starts_with("relay/") {
-        bail!("that invite goes through a relay; a replica needs the host's direct address (host:port)");
+    // relayd/ID/CODE = the relay Farder comes with; relay/ADDRESS/ID/FINGERPRINT/CODE = another one.
+    let relayed = body.strip_prefix("relayd/").and_then(|r| r.split_once('/'))
+        .map(|(id, code)| (farder_protocol::default_relay::ADDR, id, farder_protocol::default_relay::CERT_FP_HEX, code))
+        .or_else(|| {
+            let mut p = body.strip_prefix("relay/")?.splitn(4, '/');
+            Some((p.next()?, p.next()?, p.next()?, p.next()?))
+        });
+    if let Some((addr, id, fp, code)) = relayed {
+        if code.is_empty() { bail!("the invite has no code after the address"); }
+        let id = hex::decode(id).ok().and_then(|b| b.try_into().ok()).context("that relay link names no server")?;
+        let route = Route::Relay { addr: addr.parse().with_context(|| format!("not a relay address: {addr}"))?, cert_fp: Some(hex::decode(fp).context("that relay link is damaged")?), id };
+        return Ok((Some(route), code.to_string()));
     }
+    if body.starts_with("relay") { bail!("that relay link is damaged"); }
     match body.rsplit_once('/') {
         Some((addr, code)) if !code.is_empty() => {
             let addr: SocketAddr = addr.parse().with_context(|| format!("not a host:port address in the invite: {addr}"))?;
-            Ok((Some(addr), code.to_string()))
+            Ok((Some(Route::Direct { addr, cert_fp: None }), code.to_string()))
         }
         Some(_) => bail!("the invite has no code after the address"),
         None if !body.is_empty() => Ok((None, body.to_string())),
@@ -289,20 +341,29 @@ pub fn invite_from_link(s: &str) -> Result<(Option<SocketAddr>, String)> {
 
 #[cfg(test)]
 mod invite_link_tests {
-    use super::invite_from_link;
+    use super::{invite_from_link, Route};
 
     #[test]
     fn accepts_a_bare_code_a_direct_link_and_the_apps_join_link() {
         assert_eq!(invite_from_link("Za6nY8nx").unwrap(), (None, "Za6nY8nx".into()));
-        let addr = Some("172.21.207.201:4576".parse().unwrap());
-        assert_eq!(invite_from_link("farder://172.21.207.201:4576/Za6nY8nx").unwrap(), (addr, "Za6nY8nx".into()));
+        let addr = Some(Route::Direct { addr: "172.21.207.201:4576".parse().unwrap(), cert_fp: None });
+        assert_eq!(invite_from_link("farder://172.21.207.201:4576/Za6nY8nx").unwrap(), (addr.clone(), "Za6nY8nx".into()));
         // The exact form the app's invite dialog produced in the failover self-test.
         assert_eq!(invite_from_link("https://farder.xyz/join/MTcyLjIxLjIwNy4yMDE6NDU3Ni9aYTZuWThueA").unwrap(), (addr, "Za6nY8nx".into()));
     }
 
     #[test]
-    fn refuses_relay_links_and_garbage_plainly() {
-        assert!(format!("{:#}", invite_from_link("farder://relayd/abcd/tok").unwrap_err()).contains("relay"));
+    fn reads_both_kinds_of_relay_link() {
+        let id = "ab".repeat(32);
+        let (Some(Route::Relay { id: got, cert_fp: Some(fp), .. }), code) = invite_from_link(&format!("farder://relayd/{id}/tok")).unwrap() else { panic!() };
+        assert_eq!((got, fp.len(), code.as_str()), ([0xab; 32], 32, "tok"));
+        let (route, code) = invite_from_link(&format!("farder://relay/203.0.113.4:4433/{id}/{}/tok2", "cd".repeat(32))).unwrap();
+        assert_eq!((route, code.as_str()), (Some(Route::Relay { addr: "203.0.113.4:4433".parse().unwrap(), cert_fp: Some(vec![0xcd; 32]), id: [0xab; 32] }), "tok2"));
+    }
+
+    #[test]
+    fn refuses_garbage_plainly() {
+        for bad in ["farder://relayd/abcd/tok", "farder://relayd/", "farder://relay/1.2.3.4:5/ab"] { assert!(invite_from_link(bad).is_err(), "{bad}"); }
         assert!(invite_from_link("https://farder.xyz/join/!!!").is_err());
         assert!(invite_from_link("farder://not-an-address/x").is_err());
     }

@@ -1,4 +1,5 @@
 pub mod account_backup;
+pub mod address;
 pub mod attachments;
 pub mod backup;
 pub mod brake;
