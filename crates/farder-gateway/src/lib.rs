@@ -25,8 +25,7 @@ use farder_protocol::messages::Message;
 use farder_protocol::server::{RelayStreamRole, TrackKind};
 use farder_protocol::codec;
 use futures_util::{SinkExt, StreamExt};
-use quinn::{ClientConfig, Endpoint};
-use sha2::{Digest, Sha256};
+use quinn::Endpoint;
 use std::collections::{HashMap, VecDeque};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Arc, Mutex};
@@ -108,39 +107,8 @@ impl Default for GatewayConfig {
     }
 }
 
-#[derive(Debug)]
-struct PinVerifier(Option<Vec<u8>>);
-impl rustls::client::danger::ServerCertVerifier for PinVerifier {
-    fn verify_server_cert(
-        &self,
-        end_entity: &rustls::pki_types::CertificateDer<'_>,
-        _i: &[rustls::pki_types::CertificateDer<'_>],
-        _n: &rustls::pki_types::ServerName<'_>,
-        _o: &[u8],
-        _t: rustls::pki_types::UnixTime,
-    ) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        if let Some(fp) = &self.0 {
-            if Sha256::digest(end_entity.as_ref()).as_slice() != fp.as_slice() {
-                return Err(rustls::Error::General("server certificate does not match the pinned fingerprint".into()));
-            }
-        }
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-    fn verify_tls13_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> {
-        Ok(rustls::client::danger::HandshakeSignatureValid::assertion())
-    }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes()
-    }
-}
-
 fn client_endpoint(fp: Option<Vec<u8>>) -> Result<Endpoint> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
-    let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(Arc::new(PinVerifier(fp))).with_no_client_auth();
-    let mut cfg = ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    let mut cfg = farder_tls::client_config(fp)?;
     // As the app does: keep-alive, and datagram buffers (voice).
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(Duration::from_secs(15)));
@@ -398,6 +366,11 @@ async fn handle(tcp: TcpStream, peer: IpAddr, cfg: Arc<GatewayConfig>, limiter: 
         }
     };
     let Upstream { conn, send: mut qsend, recv: mut qrecv, _ep } = up;
+    // A login names the server. The page has a relayed server's id in its link; of a direct server it cannot see the
+    // certificate, so this one text message says which it is.
+    if matches!(target, Target::Server(_)) {
+        ws.send(Ws::Text(format!(r#"{{"cert":"{}"}}"#, hex::encode(farder_tls::peer_fingerprint(&conn)?)))).await?;
+    }
     let (mut wtx, mut wrx) = ws.split();
 
     let idle = cfg.idle;

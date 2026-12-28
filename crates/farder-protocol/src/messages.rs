@@ -112,6 +112,10 @@ pub enum Message {
     /// Sent by the relay instead of a header when the media can't be served
     /// (non-allowlisted, SSRF refusal, over cap, bad content-type, timeout).
     ProxyMediaUnavailable,
+    /// The relay's answer to `RelayRegister`: prove that the id is yours.
+    RelayChallenge { nonce: [u8; 32] },
+    /// `farder_crypto::login::sign_registration` over that number; then `RelayRegistered` follows.
+    RelayProof { signature: Vec<u8> },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

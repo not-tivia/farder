@@ -8,7 +8,7 @@
 //!
 //! A crate of its own (scripts/selftest/voice-peer), not in the workspace, so `cargo test --workspace` needs no libopus build. Used by scripts/selftest/guest-voice.mjs (a real browser in the same call). Not part of the app.
 use audiopus::{coder::{Decoder, Encoder}, packet::Packet, Application, Bitrate, Channels, MutSignals, SampleRate};
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{codec, server::*};
 use farder_web::voice::{ReceiverCore, SenderCore};
 use futures_util::{SinkExt, StreamExt};
@@ -18,6 +18,12 @@ use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message as Ws};
 
 const FRAME: usize = 960;
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() }
+
+/// 32 bytes written as 64 hex characters.
+fn id(s: &str) -> Option<[u8; 32]> {
+    let b: Vec<u8> = (0..s.len()).step_by(2).map(|i| s.get(i..i + 2).and_then(|x| u8::from_str_radix(x, 16).ok())).collect::<Option<_>>()?;
+    b.try_into().ok()
+}
 
 /// Amplitude of `freq` in `x` (Hann window), like the page test measures what a page plays.
 fn amp(x: &[f32], freq: f32) -> f32 {
@@ -40,16 +46,20 @@ async fn main() {
     let (mut ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
     assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap(), "farder-voice-1");
 
+    // The server a login names: a relayed one by its id at the end of the address, a direct one by what the gateway says.
+    let mut to = url.rsplit('/').next().and_then(id).map(LoginTo::Relayed);
     let kp = Keypair::generate();
     let (mut next_id, mut events, mut dgrams): (u32, Vec<ServerEvent>, Vec<Vec<u8>>) = (1, vec![], vec![]);
     // Every message is tagged: 0 = a frame, 1 = a datagram.
     macro_rules! send { ($f:expr) => { { let mut m = vec![0u8]; m.extend(codec::encode(&$f).unwrap()); ws.send(Ws::Binary(m)).await.unwrap(); } } }
     macro_rules! pump { ($wait:expr) => { match tokio::time::timeout($wait, ws.next()).await {
-        Ok(Some(Ok(Ws::Binary(b)))) => Some(b), Ok(Some(Ok(_))) => None, Ok(_) => panic!("the connection ended"), Err(_) => None } } }
+        Ok(Some(Ok(Ws::Binary(b)))) => Some(b),
+        Ok(Some(Ok(Ws::Text(t)))) => { to = t.split('"').nth(3).and_then(id).map(LoginTo::Direct); None }
+        Ok(Some(Ok(_))) => None, Ok(_) => panic!("the connection ended"), Err(_) => None } } }
     // The first frame is the Challenge.
     let first = loop { if let Some(b) = pump!(Duration::from_secs(10)) { break b; } };
     let ServerFrame::Challenge { nonce } = codec::decode(&first[1..]).unwrap() else { panic!("no challenge") };
-    send!(ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: kp.sign(&nonce), invite_code: Some(code.clone()), setup_token: None });
+    send!(ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: to.expect("which server").sign(&kp, &nonce), invite_code: Some(code.clone()), setup_token: None });
     let mut responses: HashMap<u32, ServerResponse> = HashMap::new();
     // One request, answered; events and datagrams that arrive meanwhile are kept.
     macro_rules! ask_frame { ($frame:expr, $id:expr) => { { send!($frame); loop {

@@ -14,6 +14,7 @@ members = [
     "crates/farder-gateway",
     "crates/farder-web",
     "crates/farder-replica",
+    "crates/farder-tls",
 ]
 
 [package]
@@ -30,6 +31,7 @@ farder-server = { path = "crates/farder-server" }
 farder-mls = { path = "crates/farder-mls" }
 farder-e2ee-client = { path = "crates/farder-e2ee-client" }
 farder-history = { path = "crates/farder-history" }
+farder-tls = { path = "crates/farder-tls" }
 quinn = "0.11"
 rustls = { version = "0.23", features = ["ring"] }
 rcgen = "0.13"
@@ -79,6 +81,7 @@ farder-protocol = { path = "crates/farder-protocol" }
 farder-node = { path = "crates/farder-node" }
 farder-server = { path = "crates/farder-server" }
 farder-mls = { path = "crates/farder-mls" }
+farder-tls = { path = "crates/farder-tls" }
 tokio = { version = "1", features = ["full"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

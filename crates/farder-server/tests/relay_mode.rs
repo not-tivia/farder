@@ -16,7 +16,7 @@
 //! compiles. All traffic flows relay -> server; the server never sees the client
 //! directly.
 
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::{self, LoginTo}};
 use farder_protocol::{
     codec,
     messages::Message,
@@ -125,9 +125,10 @@ fn test_client_endpoint() -> Endpoint {
 type ConnectionMap = Arc<RwLock<HashMap<Vec<u8>, Connection>>>;
 
 /// Build a self-signed QUIC *server* endpoint for the test relay.
-fn relay_server_endpoint() -> Endpoint {
+fn relay_server_endpoint() -> (Endpoint, farder_tls::Fingerprint) {
     let cert = rcgen::generate_simple_self_signed(vec!["farder-relay".to_string()]).unwrap();
     let cert_der = rustls::pki_types::CertificateDer::from(cert.cert.der().to_vec());
+    let cert_fp = farder_tls::fingerprint(&cert_der);
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
     let server_crypto = rustls::ServerConfig::builder()
         .with_no_client_auth()
@@ -136,14 +137,14 @@ fn relay_server_endpoint() -> Endpoint {
     let server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto).unwrap(),
     ));
-    Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap()
+    (Endpoint::server(server_config, "127.0.0.1:0".parse().unwrap()).unwrap(), cert_fp)
 }
 
 /// Start the test-double relay on an ephemeral port; return its address and
 /// a clone of the ConnectionMap so callers can grab server registration conns.
 async fn start_relay() -> (SocketAddr, ConnectionMap) {
     ensure_provider();
-    let ep = relay_server_endpoint();
+    let (ep, cert_fp) = relay_server_endpoint();
     let addr = ep.local_addr().unwrap();
     let conns: ConnectionMap = Arc::new(RwLock::new(HashMap::new()));
     let conns_ret = conns.clone();
@@ -165,7 +166,7 @@ async fn start_relay() -> (SocketAddr, ConnectionMap) {
                 };
                 match msg {
                     Message::RelayRegister { server_id } => {
-                        relay_register(server_id, conn, send, conns).await;
+                        relay_register(server_id, cert_fp, conn, send, recv, conns).await;
                     }
                     Message::RelayConnect { destination_id } => {
                         relay_connect(destination_id, conn, send, conns).await;
@@ -178,7 +179,11 @@ async fn start_relay() -> (SocketAddr, ConnectionMap) {
     (addr, conns_ret)
 }
 
-async fn relay_register(server_id: Vec<u8>, conn: Connection, mut send: SendStream, conns: ConnectionMap) {
+async fn relay_register(server_id: Vec<u8>, cert_fp: farder_tls::Fingerprint, conn: Connection, mut send: SendStream, mut recv: RecvStream, conns: ConnectionMap) {
+    let nonce: [u8; 32] = rand::random();
+    write_framed(&mut send, &codec::encode(&Message::RelayChallenge { nonce }).unwrap()).await;
+    let Message::RelayProof { signature } = codec::decode(&read_framed(&mut recv).await).unwrap() else { panic!("expected a proof") };
+    login::verify_registration(&server_id, &cert_fp, &nonce, &signature).expect("the server proves its id to this relay");
     conns.write().await.insert(server_id.clone(), conn.clone());
     write_framed(&mut send, &codec::encode(&Message::RelayRegistered).unwrap()).await;
     // Hold the control channel open; clean up on close.
@@ -232,10 +237,11 @@ async fn start_relay_server(relay: SocketAddr) -> ([u8; 32], Arc<ServerState>) {
     state.storage_dir = storage.path().to_string_lossy().to_string();
     std::mem::forget(storage); // keep dir alive for the process
     let state = Arc::new(state);
-    let server_id: [u8; 32] = rand::random();
+    let server_key = Arc::new(Keypair::generate());
+    let server_id = *server_key.public_key().as_bytes();
     let state_for_task = Arc::clone(&state);
     tokio::spawn(async move {
-        let _ = farder_server::relay::serve_via_relay(state_for_task, relay, server_id).await;
+        let _ = farder_server::relay::serve_via_relay(state_for_task, relay, server_key).await;
     });
     (server_id, state)
 }
@@ -271,6 +277,7 @@ async fn client_via_relay(relay: SocketAddr, server_id: &[u8; 32]) -> (Endpoint,
 /// session token issued by the server).
 async fn login_primary(
     conn: &Connection,
+    server_id: &[u8; 32],
     keypair: &Keypair,
 ) -> (SendStream, RecvStream, Vec<u8>) {
     let (mut send, mut recv) = conn.open_bi().await.unwrap();
@@ -285,7 +292,7 @@ async fn login_primary(
     };
 
     // 2. Client -> Authenticate (sign the nonce; no invite/setup -> auto-claim owner)
-    let signed = keypair.sign(&nonce);
+    let signed = LoginTo::Relayed(*server_id).sign(keypair, &nonce);
     let auth = ClientFrame::Authenticate {
         public_key: keypair.public_key(),
         signed_challenge: signed,
@@ -334,7 +341,7 @@ async fn relayed_client_logs_in_and_makes_a_request() {
 
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
     let keypair = Keypair::generate();
-    let (mut send, mut recv, token) = login_primary(&conn, &keypair).await;
+    let (mut send, mut recv, token) = login_primary(&conn, &server_id, &keypair).await;
     assert_eq!(token.len(), 32, "session token must be 32 bytes");
 
     // Real request over the relay: GetServerInfo. The server patches in the
@@ -354,6 +361,38 @@ async fn relayed_client_logs_in_and_makes_a_request() {
     }
 }
 
+/// Log in at `server_id` with whatever signature `sign` makes over the challenge.
+async fn try_login(relay: SocketAddr, server_id: &[u8; 32], who: &Keypair, sign: impl Fn(&[u8; 32]) -> Vec<u8>) -> ServerFrame {
+    let (_ep, conn) = client_via_relay(relay, server_id).await;
+    let (mut send, mut recv) = conn.open_bi().await.unwrap();
+    write_framed(&mut send, &codec::encode(&RelayStreamRole::Primary).unwrap()).await;
+    let ServerFrame::Challenge { nonce } = codec::decode(&read_framed(&mut recv).await).unwrap() else { panic!("expected Challenge") };
+    let auth = ClientFrame::Authenticate { public_key: who.public_key(), signed_challenge: sign(&nonce), invite_code: None, setup_token: None };
+    write_framed(&mut send, &codec::encode(&auth).unwrap()).await;
+    codec::decode(&read_framed(&mut recv).await).unwrap()
+}
+
+/// Somebody runs a server of their own and lures a member of another one to it. It hands the member the other server's question
+/// and passes the answer on. The member's signature names the server THEY asked for, so the other one refuses it.
+#[tokio::test]
+async fn a_login_given_to_one_server_cannot_be_used_at_another() {
+    ensure_provider();
+    let (relay, _conns) = start_relay().await;
+    let (home, state) = start_relay_server(relay).await;
+    let member = Keypair::generate();
+    let lure = *Keypair::generate().public_key().as_bytes();
+    let passed_on = try_login(relay, &home, &member, |nonce| LoginTo::Relayed(lure).sign(&member, nonce)).await;
+    assert!(matches!(passed_on, ServerFrame::AuthError { .. }), "{passed_on:?}");
+    let direct = try_login(relay, &home, &member, |nonce| LoginTo::Direct(home).sign(&member, nonce)).await;
+    assert!(matches!(direct, ServerFrame::AuthError { .. }), "{direct:?}");
+    // The way it was before servers had names: refused as well, with a reason a person can act on.
+    let ServerFrame::AuthError { reason } = try_login(relay, &home, &member, |nonce| member.sign(nonce)).await else { panic!("an unnamed login was accepted") };
+    assert!(reason.contains("update Farder"), "{reason}");
+    assert!(state.clients.read().await.is_empty());
+    let own = try_login(relay, &home, &member, |nonce| LoginTo::Relayed(home).sign(&member, nonce)).await;
+    assert!(matches!(own, ServerFrame::Authenticated { .. }), "{own:?}");
+}
+
 #[tokio::test]
 async fn relayed_client_uploads_a_file() {
     ensure_provider();
@@ -362,7 +401,7 @@ async fn relayed_client_uploads_a_file() {
 
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
     let keypair = Keypair::generate();
-    let (mut send, mut recv, token) = login_primary(&conn, &keypair).await;
+    let (mut send, mut recv, token) = login_primary(&conn, &server_id, &keypair).await;
 
     // Owner creates a channel to upload into, then learns its id via GetServerInfo.
     let resp = request(
@@ -450,7 +489,7 @@ async fn bad_session_token_is_rejected() {
 
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
     let keypair = Keypair::generate();
-    let (mut send, mut recv, _token) = login_primary(&conn, &keypair).await;
+    let (mut send, mut recv, _token) = login_primary(&conn, &server_id, &keypair).await;
 
     // Open a Session stream with a RANDOM (never-issued) token. The server's
     // run_relay_aux does lookup_session(token) and errs, tearing down the stream
@@ -508,7 +547,7 @@ async fn invite_preview_over_relay_stamp_zero() {
     // Owner logs in (auto-claim) and creates an invite — the only valid code.
     let kp = Keypair::generate();
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
-    let (mut send, mut recv, _token) = login_primary(&conn, &kp).await;
+    let (mut send, mut recv, _token) = login_primary(&conn, &server_id, &kp).await;
     let resp = request(&mut send, &mut recv, 1, ServerRequest::CreateInvite {
         max_uses: None, expires_in_secs: None, target_channel: None,
     }).await;
@@ -562,7 +601,7 @@ async fn the_member_list_says_who_is_online() {
     let (server_id, state) = start_relay_server(relay).await;
     let (owner, guest) = (Keypair::generate(), Keypair::generate());
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
-    let (mut send, mut recv, _t) = login_primary(&conn, &owner).await;
+    let (mut send, mut recv, _t) = login_primary(&conn, &server_id, &owner).await;
     {
         let db = state.db.lock().unwrap();
         farder_server::members::register_member(&db, &guest.public_key(), "Guest").unwrap();
@@ -571,7 +610,7 @@ async fn the_member_list_says_who_is_online() {
     for (step, id) in [("before", 1u32), ("connected", 2), ("gone", 3)] {
         let guest_conn = if step == "connected" {
             let (ep, c) = client_via_relay(relay, &server_id).await;
-            let streams = login_primary(&c, &guest).await;
+            let streams = login_primary(&c, &server_id, &guest).await;
             Some((ep, c, streams))
         } else { None };
         let ServerResponse::Members { members } = request(&mut send, &mut recv, id, ServerRequest::GetMembers).await else { panic!("no members") };
@@ -615,7 +654,7 @@ async fn handle_zero_stream_cannot_hold_an_authenticated_session() {
     // so the server's registration stays warm.
     let kp_owner = Keypair::generate();
     let (_ep, _conn) = client_via_relay(relay, &server_id).await;
-    let (_s, _r, _token) = login_primary(&_conn, &kp_owner).await;
+    let (_s, _r, _token) = login_primary(&_conn, &server_id, &kp_owner).await;
 
     // Grab the server's registration connection from the relay double's map.
     let server_conn = {
@@ -652,7 +691,7 @@ async fn handle_zero_stream_cannot_hold_an_authenticated_session() {
     // Send a real Authenticate frame (signed nonce, no invite/setup token).
     let auth = ClientFrame::Authenticate {
         public_key: kp.public_key(),
-        signed_challenge: kp.sign(&nonce),
+        signed_challenge: LoginTo::Relayed(server_id).sign(&kp, &nonce),
         invite_code: None,
         setup_token: None,
     };
@@ -720,8 +759,7 @@ async fn ends_at_once(mut program: std::process::Child, mut recv: RecvStream) {
 async fn a_relayed_server_says_goodbye_when_its_stdin_closes() {
     let (relay, _) = start_relay().await;
     let dir = tempfile::tempdir().unwrap();
-    let server_id = [9u8; 32];
-    std::fs::write(dir.path().join("server_id"), server_id).unwrap();
+    let server_id = *farder_crypto::server_key::load_or_create(dir.path()).unwrap().public_key().as_bytes();
     let program = start_program(dir.path(), &["--relay", &relay.to_string()]);
     let (_ep, conn) = client_via_relay(relay, &server_id).await;
     let (mut send, mut recv) = conn.open_bi().await.unwrap();

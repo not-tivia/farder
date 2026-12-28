@@ -241,23 +241,30 @@ fn server_command(bin: &std::path::Path) -> Command {
     cmd
 }
 
-/// Spawn a farder-server process. `relay` = Some((relay_addr, server_id)) starts
-/// it in relay mode (writes the server_id, dials the relay, no bind); None is a
+/// The id of the server in this folder (its public key; the key is made if the server never had one).
+pub fn server_id(data_dir: &str) -> Result<[u8; 32], String> {
+    farder_crypto::server_key::load_or_create(std::path::Path::new(data_dir))
+        .map(|k| *k.public_key().as_bytes())
+        .map_err(|e| format!("the server's key: {e:#}"))
+}
+
+/// Spawn a farder-server process. `relay` = Some(relay_addr) starts
+/// it in relay mode (makes its key, dials the relay, no bind); None is a
 /// direct server bound to a local port.
 pub fn spawn_server(
     name: &str,
     template: &str,
     _privacy: &str,
-    relay: Option<(SocketAddr, [u8; 32])>,
+    relay: Option<SocketAddr>,
 ) -> Result<(ManagedServer, Child), String> {
     let port = new_number(relay.is_some(), None)?;
     let data_dir = server_data_dir(name)?;
     let server_bin = find_server_binary()?;
 
     let mode = match relay {
-        Some((relay_addr, server_id)) => {
-            std::fs::write(data_dir.join("server_id"), server_id)
-                .map_err(|e| format!("failed to write server_id: {}", e))?;
+        Some(relay_addr) => {
+            // Made here, before the server starts, so the caller can read the id from the folder.
+            server_id(&data_dir.to_string_lossy())?;
             ServerMode::Relay { relay_addr }
         }
         None => ServerMode::Direct { port },
@@ -284,7 +291,7 @@ pub fn spawn_server(
 
 /// Spawn a server using an existing data directory (for restarting on app
 /// relaunch). `relay_addr` = Some(addr) respawns in relay mode (reuses the
-/// existing server_id in the data dir); None is a direct server.
+/// existing key in the data dir); None is a direct server.
 pub fn spawn_server_with_data_dir(
     name: &str,
     template: &str,

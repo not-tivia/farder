@@ -18,6 +18,8 @@ pub struct RelayState {
     pub servers: RwLock<HashMap<Vec<u8>, RegisteredServer>>,
     pub clients: RwLock<HashMap<u32, Connection>>,
     pub next_handle: AtomicU32,
+    /// This relay's own certificate: a registration proof names it.
+    pub cert_fp: farder_tls::Fingerprint,
 }
 
 pub type SharedState = Arc<RelayState>;
@@ -58,12 +60,13 @@ pub fn new_embed_context() -> Result<Arc<EmbedContext>> {
     }))
 }
 
-pub fn new_state() -> SharedState {
+pub fn new_state(cert_fp: farder_tls::Fingerprint) -> SharedState {
     Arc::new(RelayState {
         servers: RwLock::new(HashMap::new()),
         clients: RwLock::new(HashMap::new()),
         // Handle 0 is reserved (never assigned) so it can read as "no handle".
         next_handle: AtomicU32::new(1),
+        cert_fp,
     })
 }
 
@@ -114,7 +117,7 @@ pub async fn handle_connection(conn: Connection, state: SharedState, preview: Ar
     let msg: Message = codec::decode(&buf)?;
     match msg {
         Message::RelayRegister { server_id } => {
-            handle_register(server_id, conn, send, state).await
+            handle_register(server_id, conn, send, recv, state).await
         }
         Message::RelayConnect { destination_id } => {
             handle_connect(destination_id, conn, send, state).await
@@ -135,15 +138,30 @@ pub async fn handle_connection(conn: Connection, state: SharedState, preview: Ar
     }
 }
 
-/// A server registers under `server_id`; hold its connection open and remove it
-/// from the registry when it closes. A duplicate id replaces the previous
-/// registration (server reconnect).
+/// How long a server has to prove its id.
+const PROOF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A server registers under `server_id`, its public key, and proves that it holds
+/// the private half. Then hold its connection open and remove it from the registry
+/// when it closes. A duplicate id replaces the previous registration (server reconnect).
 async fn handle_register(
     server_id: Vec<u8>,
     conn: Connection,
     mut send: SendStream,
+    mut recv: RecvStream,
     state: SharedState,
 ) -> Result<()> {
+    let nonce: [u8; 32] = rand::random();
+    write_message(&mut send, &codec::encode(&Message::RelayChallenge { nonce })?).await?;
+    let answer = tokio::time::timeout(PROOF_TIMEOUT, read_message(&mut recv)).await??;
+    let Message::RelayProof { signature } = codec::decode(&answer)? else { anyhow::bail!("expected a registration proof") };
+    if farder_crypto::login::verify_registration(&server_id, &state.cert_fp, &nonce, &signature).is_err() {
+        let no = Message::RelayError { reason: "the proof for that server id is wrong".to_string() };
+        write_message(&mut send, &codec::encode(&no)?).await?;
+        let _ = send.finish();
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
+        anyhow::bail!("a registration without a valid proof was refused");
+    }
     {
         let mut map = state.servers.write().await;
         if map
@@ -503,10 +521,10 @@ mod tests {
     async fn start_relay() -> (SocketAddr, SharedState) {
         ensure_provider();
         let dir = tempfile::tempdir().unwrap();
-        let ep = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path())
+        let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path())
             .unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state();
+        let state = new_state(cert_fp);
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             10_000, 10_000, std::time::Duration::from_secs(60),
         ));
@@ -517,17 +535,54 @@ mod tests {
         (addr, state)
     }
 
+    fn test_key(n: u8) -> farder_crypto::identity::Keypair { farder_crypto::identity::Keypair::from_signing_key_bytes(&[n; 32]) }
+    /// The id of test server `n`: its public key.
+    fn test_id(n: u8) -> Vec<u8> { test_key(n).public_key().as_bytes().to_vec() }
+
+    /// Ask to register `id` and answer the relay's question with `key`.
+    async fn try_register(conn: &Connection, id: &[u8], key: &farder_crypto::identity::Keypair) -> Message {
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_message(&mut send, &codec::encode(&Message::RelayRegister { server_id: id.to_vec() }).unwrap()).await.unwrap();
+        let Message::RelayChallenge { nonce } = codec::decode(&read_message(&mut recv).await.unwrap()).unwrap() else { panic!("no question") };
+        let signature = farder_crypto::login::sign_registration(key, &farder_tls::peer_fingerprint(conn).unwrap(), &nonce);
+        write_message(&mut send, &codec::encode(&Message::RelayProof { signature }).unwrap()).await.unwrap();
+        codec::decode(&read_message(&mut recv).await.unwrap()).unwrap()
+    }
+    /// Register as the test server with this id.
+    async fn register(conn: &Connection, id: &[u8]) {
+        let key = (0..=255).map(test_key).find(|k| k.public_key().as_bytes().as_slice() == id).expect("an id from test_id");
+        assert!(matches!(try_register(conn, id, &key).await, Message::RelayRegistered));
+    }
+
+    #[tokio::test]
+    async fn nobody_can_register_under_an_id_that_is_not_theirs() {
+        let (relay, state) = start_relay().await;
+        let id = test_id(30);
+        let real = register_echo_server(relay, id.clone()).await;
+        // Somebody who knows the id (it is in every invite link) but has another key.
+        let ep = test_client_endpoint();
+        let thief = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
+        assert!(matches!(try_register(&thief, &id, &test_key(31)).await, Message::RelayError { .. }));
+        // An id that is no key at all.
+        let other = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
+        assert!(matches!(try_register(&other, &[5; 16], &test_key(31)).await, Message::RelayError { .. }));
+        // The real server still has its place.
+        assert_eq!(state.servers.read().await.len(), 1);
+        let (client, reply) = client_connect(relay, id).await;
+        assert!(matches!(reply, Message::RelayConnected));
+        let (mut s, mut r) = client.open_bi().await.unwrap();
+        s.write_all(b"still you?").await.unwrap();
+        s.finish().unwrap();
+        assert_eq!(r.read_to_end(64).await.unwrap(), b"still you?");
+        drop(real);
+    }
+
     /// Connect to the relay and register as a server under `id`, spawning an
     /// echo loop that mirrors any bytes on accepted bi-streams.
     async fn register_echo_server(relay: SocketAddr, id: Vec<u8>) -> Connection {
         let ep = test_client_endpoint();
         let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
-        let (mut send, mut recv) = conn.open_bi().await.unwrap();
-        let reg = codec::encode(&Message::RelayRegister { server_id: id }).unwrap();
-        write_message(&mut send, &reg).await.unwrap();
-        let ack = read_message(&mut recv).await.unwrap();
-        let ack: Message = codec::decode(&ack).unwrap();
-        assert!(matches!(ack, Message::RelayRegistered));
+        register(&conn, &id).await;
         let echo_conn = conn.clone();
         tokio::spawn(async move {
             while let Ok((mut s, mut r)) = echo_conn.accept_bi().await {
@@ -552,12 +607,7 @@ mod tests {
     async fn register_uppercase_server(relay: SocketAddr, id: Vec<u8>) -> Connection {
         let ep = test_client_endpoint();
         let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
-        let (mut send, mut recv) = conn.open_bi().await.unwrap();
-        let reg = codec::encode(&Message::RelayRegister { server_id: id }).unwrap();
-        write_message(&mut send, &reg).await.unwrap();
-        let ack = read_message(&mut recv).await.unwrap();
-        let ack: Message = codec::decode(&ack).unwrap();
-        assert!(matches!(ack, Message::RelayRegistered));
+        register(&conn, &id).await;
         let echo_conn = conn.clone();
         tokio::spawn(async move {
             while let Ok((mut s, mut r)) = echo_conn.accept_bi().await {
@@ -593,7 +643,7 @@ mod tests {
     #[tokio::test]
     async fn bridges_client_to_registered_server() {
         let (relay, _conns) = start_relay().await;
-        let id = vec![1u8; 16];
+        let id = test_id(1);
         let _server = register_echo_server(relay, id.clone()).await;
 
         let (client, reply) = client_connect(relay, id).await;
@@ -620,7 +670,7 @@ mod tests {
     #[tokio::test]
     async fn registry_clears_on_server_disconnect() {
         let (relay, conns) = start_relay().await;
-        let id = vec![3u8; 16];
+        let id = test_id(3);
         let server = register_echo_server(relay, id.clone()).await;
         for _ in 0..50 {
             if conns.servers.read().await.contains_key(&id) { break; }
@@ -642,7 +692,7 @@ mod tests {
     #[tokio::test]
     async fn reregistration_routes_to_newest_server() {
         let (relay, _conns) = start_relay().await;
-        let id = vec![4u8; 16];
+        let id = test_id(4);
         // First registrant would echo UPPERCASED; second echoes verbatim and
         // must replace the first in the registry.
         let _first = register_uppercase_server(relay, id.clone()).await;
@@ -666,9 +716,9 @@ mod tests {
     async fn over_cap_connection_is_refused() {
         ensure_provider();
         let dir = tempfile::tempdir().unwrap();
-        let ep = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
+        let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state();
+        let state = new_state(cert_fp);
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             1, 10_000, std::time::Duration::from_secs(60),
         ));
@@ -705,12 +755,7 @@ mod tests {
     ) -> (Connection, mpsc::UnboundedReceiver<u32>, mpsc::UnboundedReceiver<Bytes>) {
         let ep = test_client_endpoint_with_datagrams();
         let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
-        let (mut send, mut recv) = conn.open_bi().await.unwrap();
-        let reg = codec::encode(&Message::RelayRegister { server_id: id }).unwrap();
-        write_message(&mut send, &reg).await.unwrap();
-        let ack = read_message(&mut recv).await.unwrap();
-        let ack: Message = codec::decode(&ack).unwrap();
-        assert!(matches!(ack, Message::RelayRegistered));
+        register(&conn, &id).await;
 
         // Read the 4-byte handle stamp from each bridged stream the relay opens.
         let (h_tx, h_rx) = mpsc::unbounded_channel();
@@ -762,7 +807,7 @@ mod tests {
     #[tokio::test]
     async fn forwards_client_datagram_tagged_with_handle() {
         let (relay, _state) = start_relay().await;
-        let id = vec![6u8; 16];
+        let id = test_id(6);
         let (_server, mut handle_rx, mut dg_rx) = register_capturing_server(relay, id.clone()).await;
 
         let (client, _client_ep, reply) = client_connect_dg(relay, id).await;
@@ -783,7 +828,7 @@ mod tests {
     #[tokio::test]
     async fn routes_server_datagram_to_correct_client() {
         let (relay, _state) = start_relay().await;
-        let id = vec![7u8; 16];
+        let id = test_id(7);
         let (server, mut handle_rx, _dg_rx) = register_capturing_server(relay, id.clone()).await;
 
         // Two clients connect; open a bi-stream per client and read each handle from the stamp
@@ -820,7 +865,7 @@ mod tests {
     #[tokio::test]
     async fn unknown_handle_datagram_is_dropped() {
         let (relay, _state) = start_relay().await;
-        let id = vec![8u8; 16];
+        let id = test_id(8);
         let (server, mut handle_rx, _dg_rx) = register_capturing_server(relay, id.clone()).await;
 
         let (client, _ep, _r) = client_connect_dg(relay, id).await;
@@ -848,14 +893,10 @@ mod tests {
     #[tokio::test]
     async fn bridged_stream_is_stamped_with_client_handle() {
         let (relay, _state) = start_relay().await;
-        let id = vec![9u8; 16];
+        let id = test_id(9);
         let ep = test_client_endpoint_with_datagrams();
         let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
-        let (mut sreg, mut rreg) = conn.open_bi().await.unwrap();
-        let reg = codec::encode(&Message::RelayRegister { server_id: id.clone() }).unwrap();
-        write_message(&mut sreg, &reg).await.unwrap();
-        let ack = read_message(&mut rreg).await.unwrap();
-        assert!(matches!(codec::decode::<Message>(&ack).unwrap(), Message::RelayRegistered));
+        register(&conn, &id).await;
 
         let server_conn = conn.clone();
 
@@ -900,11 +941,7 @@ mod tests {
         use farder_protocol::server::{ClientFrame, RelayStreamRole, ServerFrame};
         let ep = test_client_endpoint();
         let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
-        let (mut send, mut recv) = conn.open_bi().await.unwrap();
-        let reg = codec::encode(&Message::RelayRegister { server_id: id }).unwrap();
-        write_message(&mut send, &reg).await.unwrap();
-        let ack: Message = codec::decode(&read_message(&mut recv).await.unwrap()).unwrap();
-        assert!(matches!(ack, Message::RelayRegistered));
+        register(&conn, &id).await;
         let serve_conn = conn.clone();
         tokio::spawn(async move {
             while let Ok((mut s, mut r)) = serve_conn.accept_bi().await {
@@ -951,7 +988,7 @@ mod tests {
     async fn proxies_preview_to_registered_server() {
         use farder_protocol::messages::{PreviewOutcome, PreviewTarget};
         let (relay, _state) = start_relay().await;
-        let id = vec![21u8; 16];
+        let id = test_id(21);
         let _server = register_preview_server(relay, id.clone()).await;
 
         match ask_preview(relay, PreviewTarget::Registered { server_id: id.clone() }, "GOOD").await {
@@ -999,7 +1036,7 @@ mod tests {
     async fn oversized_code_is_rejected_as_invalid() {
         use farder_protocol::messages::{PreviewOutcome, PreviewTarget};
         let (relay, _state) = start_relay().await;
-        let id = vec![22u8; 16];
+        let id = test_id(22);
         let _server = register_preview_server(relay, id.clone()).await;
         let huge = "x".repeat(100_000);
         let started = std::time::Instant::now();
@@ -1012,7 +1049,7 @@ mod tests {
     async fn relay_endpoint_supports_datagrams() {
         ensure_provider();
         let dir = tempfile::tempdir().unwrap();
-        let ep = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
+        let (ep, _) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
         let addr = ep.local_addr().unwrap();
         std::mem::forget(dir);
 
@@ -1050,7 +1087,7 @@ mod tests {
         use farder_protocol::server::{ClientFrame, ServerFrame};
         ensure_provider();
         let dir = tempfile::tempdir().unwrap();
-        let ep = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
+        let (ep, _) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
         let addr = ep.local_addr().unwrap();
         std::mem::forget(dir);
         tokio::spawn(async move {

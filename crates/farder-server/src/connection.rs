@@ -1,7 +1,7 @@
 use crate::{attachments, auth, events::{BroadcastEvent, EventTarget}, handlers, invites, members, permissions, state::{EventSender, ServerState}};
 use rusqlite::OptionalExtension;
 use anyhow::{Context, Result};
-use farder_crypto::identity::PublicKey;
+use farder_crypto::{identity::PublicKey, login::LoginTo};
 use farder_protocol::{codec, server::*};
 use quinn::{RecvStream, SendStream};
 use std::sync::Arc;
@@ -488,9 +488,11 @@ pub(crate) struct AuthOutcome {
 /// Run the auth handshake (challenge → authenticate → register) over the given
 /// control streams. On success, the client is registered in `state.clients`,
 /// the session token is registered in the session registry, and `MemberJoined`
-/// has been broadcast. Does NOT touch `voice_connections` (direct-mode only).
+/// has been broadcast. `here` is this server as the client reached it: the
+/// signature must name it. Does NOT touch `voice_connections` (direct-mode only).
 pub(crate) async fn authenticate(
     state: &Arc<ServerState>,
+    here: LoginTo,
     send: &mut SendStream,
     recv: &mut RecvStream,
 ) -> Result<AuthOutcome> {
@@ -581,8 +583,12 @@ pub(crate) async fn authenticate(
     };
 
     // Step 3: Verify signature
-    if let Err(e) = auth::verify_challenge(&public_key, &nonce, &signed_challenge) {
-        let reason = format!("signature verification failed: {}", e);
+    if let Err(e) = here.verify(&public_key, &nonce, &signed_challenge) {
+        let reason = if public_key.verify(&nonce, &signed_challenge).is_ok() {
+            "this app is older than the server: update Farder and try again".to_string()
+        } else {
+            format!("signature verification failed: {}", e)
+        };
         let _ = send_server_frame(send, &ServerFrame::AuthError { reason: reason.clone() }).await;
         flush_refusal(send).await;
         anyhow::bail!("{}", reason);
@@ -924,7 +930,8 @@ async fn flush_refusal(send: &mut quinn::SendStream) {
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
 }
 
-pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection) -> Result<()> {
+/// Serve one direct connection. `cert_fp` is the SHA-256 of the certificate this server shows.
+pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection, cert_fp: farder_tls::Fingerprint) -> Result<()> {
     let (mut send, mut recv) = conn.open_bi().await?;
 
     let AuthOutcome {
@@ -934,7 +941,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection)
         session_token,
         event_rx,
         event_tx,
-    } = authenticate(&state, &mut send, &mut recv).await?;
+    } = authenticate(&state, LoginTo::Direct(cert_fp), &mut send, &mut recv).await?;
 
     // Direct-only: register the connection for voice.
     {

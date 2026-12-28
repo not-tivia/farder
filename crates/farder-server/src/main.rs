@@ -80,9 +80,11 @@ struct Args {
     read_only: bool,
 }
 
-fn make_server_endpoint(bind_addr: SocketAddr) -> Result<Endpoint> {
+/// The listener, and the fingerprint of its certificate.
+fn make_server_endpoint(bind_addr: SocketAddr) -> Result<(Endpoint, farder_tls::Fingerprint)> {
     let certified = rcgen::generate_simple_self_signed(vec!["farder-server".to_string()])?;
     let cert_der = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+    let cert_fp = farder_tls::fingerprint(&cert_der);
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(certified.key_pair.serialize_der())
         .map_err(|e| anyhow::anyhow!("key error: {}", e))?;
     let server_crypto = rustls::ServerConfig::builder()
@@ -96,7 +98,7 @@ fn make_server_endpoint(bind_addr: SocketAddr) -> Result<Endpoint> {
     transport.datagram_receive_buffer_size(Some(1 << 20));
     transport.datagram_send_buffer_size(1 << 20);
     server_config.transport_config(Arc::new(transport));
-    Ok(Endpoint::server(server_config, bind_addr)?)
+    Ok((Endpoint::server(server_config, bind_addr)?, cert_fp))
 }
 
 /// The name this server shows. A copy (`--read-only`) uses the name the host saved, so friends who fall
@@ -133,7 +135,7 @@ async fn init_server(args: &Args) -> Result<(ServerState, bool)> {
 
     // This machine's own host identity (see `promotion.rs`). A database whose stored hosting term
     // names ANOTHER machine as host starts read-only even without `--read-only`: it was replaced.
-    let identity = farder_server::relay::load_or_generate_server_id(&args.data_dir)?;
+    let identity = farder_server::promotion::own_identity(&conn, &args.data_dir)?;
     let read_only = args.read_only || farder_server::promotion::must_start_read_only(&conn, &identity)?;
     if read_only && !args.read_only {
         tracing::warn!("this database holds a hosting term that names another machine as the host, so it starts READ-ONLY");
@@ -326,16 +328,16 @@ async fn main() -> Result<()> {
     let _copy_probe = farder_server::promotion::spawn_copy_probe(Arc::clone(&state));
 
     if let Some(relay_addr) = args.relay {
-        let server_id = farder_server::relay::load_or_generate_server_id(&args.data_dir)?;
+        let server_key = Arc::new(farder_crypto::server_key::load_or_create(&args.data_dir)?);
         // Record the relay routing id (hex) so webhook URLs use the value the relay
         // routes by (NOT the mesh genesis).
-        *state.relay_server_id.lock().unwrap() = Some(hex::encode(server_id));
+        *state.relay_server_id.lock().unwrap() = Some(hex::encode(server_key.public_key().as_bytes()));
         info!("Relay-only mode: registering with relay {}", relay_addr);
-        farder_server::relay::serve_via_relay_until(state, relay_addr, server_id, farder_server::shutdown::requested()).await?;
+        farder_server::relay::serve_via_relay_until(state, relay_addr, server_key, farder_server::shutdown::requested()).await?;
         return Ok(());
     }
 
-    let endpoint = make_server_endpoint(args.bind)?;
+    let (endpoint, cert_fp) = make_server_endpoint(args.bind)?;
     info!("Server listening on {}", args.bind);
 
     let stop = farder_server::shutdown::requested();
@@ -358,7 +360,7 @@ async fn main() -> Result<()> {
                 Ok(conn) => {
                     let remote = conn.remote_address();
                     info!("New connection from {}", remote);
-                    if let Err(e) = connection::handle_connection(state, conn).await {
+                    if let Err(e) = connection::handle_connection(state, conn, cert_fp).await {
                         info!("Client {} disconnected: {}", remote, e);
                     }
                 }

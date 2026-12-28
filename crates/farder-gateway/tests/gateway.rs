@@ -3,7 +3,7 @@
 //! would speak them.
 
 use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload};
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_gateway::{serve, GatewayConfig, RelayRoute, Route};
 use farder_protocol::{
     codec,
@@ -72,10 +72,23 @@ async fn ws(gw: SocketAddr, name: &str) -> Result<WsStream, tokio_tungstenite::t
 }
 
 async fn next_bin(w: &mut WsStream) -> Option<Vec<u8>> {
-    match tokio::time::timeout(Duration::from_secs(10), w.next()).await {
-        Ok(Some(Ok(Ws::Binary(b)))) => Some(b),
-        _ => None,
+    loop {
+        match tokio::time::timeout(Duration::from_secs(10), w.next()).await {
+            Ok(Some(Ok(Ws::Binary(b)))) => return Some(b),
+            Ok(Some(Ok(Ws::Text(_)))) => {} // which server this is (see `login`)
+            _ => return None,
+        }
     }
+}
+
+/// The server a login must name, from the gateway's text message.
+fn named(text: &str) -> LoginTo {
+    let hex_fp = text.strip_prefix(r#"{"cert":""#).and_then(|t| t.strip_suffix(r#""}"#)).expect("the certificate");
+    LoginTo::Direct(hex::decode(hex_fp).unwrap().try_into().unwrap())
+}
+async fn next_name(w: &mut WsStream) -> LoginTo {
+    let Some(Ok(Ws::Text(t))) = w.next().await else { panic!("the gateway did not say which server this is") };
+    named(&t)
 }
 
 fn cfg_with(name: &str, addr: SocketAddr, fp: Option<Vec<u8>>) -> GatewayConfig {
@@ -205,8 +218,9 @@ async fn recv_frame(w: &mut WsStream) -> ServerFrame { codec::decode(&next_bin(w
 /// What a browser does: take the Challenge, sign it with ITS OWN key, authenticate.
 async fn login(gw: SocketAddr, kp: &Keypair, invite: Option<String>, setup: Option<String>) -> Result<WsStream, String> {
     let mut w = ws(gw, "real").await.map_err(|e| e.to_string())?;
+    let to = next_name(&mut w).await;
     let ServerFrame::Challenge { nonce } = recv_frame(&mut w).await else { return Err("no challenge".into()) };
-    send_frame(&mut w, &ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: kp.sign(&nonce), invite_code: invite, setup_token: setup }).await;
+    send_frame(&mut w, &ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: to.sign(kp, &nonce), invite_code: invite, setup_token: setup }).await;
     match recv_frame(&mut w).await {
         ServerFrame::Authenticated { .. } => Ok(w),
         ServerFrame::AuthError { reason } => Err(reason),
@@ -252,9 +266,10 @@ async fn a_browser_speaking_the_real_protocol_through_the_gateway_reaches_the_re
     assert!(again.is_err(), "a used-up guest link must not admit a second person");
     // A guest who loses the link's keys cannot be impersonated: a wrong signature is refused.
     let mut w = ws(gw, "real").await.unwrap();
+    let to = next_name(&mut w).await;
     let ServerFrame::Challenge { nonce } = recv_frame(&mut w).await else { panic!() };
     let imposter = Keypair::generate();
-    send_frame(&mut w, &ClientFrame::Authenticate { public_key: guest.public_key(), signed_challenge: imposter.sign(&nonce), invite_code: None, setup_token: None }).await;
+    send_frame(&mut w, &ClientFrame::Authenticate { public_key: guest.public_key(), signed_challenge: to.sign(&imposter, &nonce), invite_code: None, setup_token: None }).await;
     assert!(matches!(recv_frame(&mut w).await, ServerFrame::AuthError { .. }));
 }
 
@@ -366,6 +381,8 @@ struct Conn {
     dgrams: VecDeque<Vec<u8>>,
     closed: Option<String>,
     ended: bool,
+    /// The server a login names: from the address when it is relayed, else what the gateway said.
+    to: Option<LoginTo>,
 }
 
 impl Conn {
@@ -375,7 +392,7 @@ impl Conn {
         if voice { req.headers_mut().insert("Sec-WebSocket-Protocol", VOICE.parse().unwrap()); }
         let (ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
         if voice { assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap().to_str().unwrap(), VOICE); }
-        Conn { ws, voice, tap: tap.clone(), plain: VecDeque::new(), events: VecDeque::new(), responses: vec![], dgrams: VecDeque::new(), closed: None, ended: false }
+        Conn { ws, voice, tap: tap.clone(), plain: VecDeque::new(), events: VecDeque::new(), responses: vec![], dgrams: VecDeque::new(), closed: None, ended: false, to: hex::decode(name).ok().and_then(|id| LoginTo::relayed(&id).ok()) }
     }
     async fn send_raw(&mut self, msg: Vec<u8>) {
         self.tap.lock().unwrap().extend_from_slice(&msg);
@@ -404,6 +421,7 @@ impl Conn {
                 true
             }
             Ok(Some(Ok(Ws::Close(c)))) => { self.closed = Some(c.map(|c| c.reason.to_string()).unwrap_or_default()); self.ended = true; false }
+            Ok(Some(Ok(Ws::Text(t)))) => { self.to = Some(named(&t)); true }
             Ok(Some(Ok(_))) => true,
             Err(_) => false, // nothing came in time: not the same as the connection ending
             Ok(_) => { self.ended = true; false }
@@ -425,7 +443,7 @@ impl Conn {
     }
     async fn login(&mut self, kp: &Keypair, invite: Option<String>, setup: Option<String>) {
         let ServerFrame::Challenge { nonce } = self.plain_frame().await else { panic!("no challenge") };
-        self.send(&ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: kp.sign(&nonce), invite_code: invite, setup_token: setup }).await;
+        self.send(&ClientFrame::Authenticate { public_key: kp.public_key(), signed_challenge: self.to.expect("which server").sign(kp, &nonce), invite_code: invite, setup_token: setup }).await;
         match self.plain_frame().await {
             ServerFrame::Authenticated { .. } => {}
             other => panic!("login refused: {other:?}"),
@@ -504,6 +522,7 @@ async fn on_a_voice_connection_every_message_is_tagged_and_datagrams_cross_both_
     let gw = start_gateway(voice_cfg(srv, fp)).await;
     let tap = new_tap();
     let mut c = Conn::open(gw, "t", true, &tap).await;
+    next_name(&mut c.ws).await;
     assert!(matches!(c.ws.next().await, Some(Ok(Ws::Binary(b))) if b == b"\0hello"), "frames carry a 0 in front");
     let sent: Vec<Vec<u8>> = (0..3).map(|i| dgram(TrackKind::Audio, i, 60 + i as usize)).collect();
     for d in &sent { c.send_dgram(d).await; }
@@ -589,6 +608,7 @@ async fn raw_voice(gw: SocketAddr) -> WsStream {
 async fn raw_next(w: &mut WsStream, wait: Duration) -> Option<(u8, Vec<u8>)> {
     match tokio::time::timeout(wait, w.next()).await {
         Ok(Some(Ok(Ws::Binary(b)))) => Some((b[0], b[1..].to_vec())),
+        Ok(Some(Ok(Ws::Text(_)))) => Box::pin(raw_next(w, wait)).await, // which server this is
         _ => None,
     }
 }

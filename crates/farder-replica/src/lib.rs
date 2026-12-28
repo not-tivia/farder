@@ -12,36 +12,19 @@
 //! Only run one on a machine you trust as much as the host.
 
 use anyhow::{bail, Context, Result};
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{
     codec,
     server::{ClientFrame, DownloadRequest, DownloadResponse, ServerFrame, ServerRequest, ServerResponse},
 };
-use quinn::{ClientConfig, Endpoint, RecvStream, SendStream};
+use quinn::{Endpoint, RecvStream, SendStream};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 pub const CHUNK: u32 = 512 * 1024;
 /// Largest attachment a replica will take (the server's own upload limit is lower by default).
 pub const MAX_FILE: u64 = 1024 * 1024 * 1024;
-
-#[derive(Debug)]
-struct PinVerifier(Option<Vec<u8>>);
-impl rustls::client::danger::ServerCertVerifier for PinVerifier {
-    fn verify_server_cert(&self, end: &rustls::pki_types::CertificateDer<'_>, _i: &[rustls::pki_types::CertificateDer<'_>], _n: &rustls::pki_types::ServerName<'_>, _o: &[u8], _t: rustls::pki_types::UnixTime) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        if let Some(fp) = &self.0 {
-            if Sha256::digest(end.as_ref()).as_slice() != fp.as_slice() {
-                return Err(rustls::Error::General("server certificate does not match the pinned fingerprint".into()));
-            }
-        }
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-    fn verify_tls13_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes() }
-}
 
 /// A logged-in connection to one server.
 pub struct Session {
@@ -69,15 +52,12 @@ async fn write_frame(s: &mut SendStream, b: &[u8]) -> Result<()> {
 impl Session {
     /// Connect and authenticate with `key` (and an invite code the first time).
     pub async fn connect(addr: SocketAddr, cert_fp: Option<Vec<u8>>, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
-        let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(Arc::new(PinVerifier(cert_fp))).with_no_client_auth();
-        let cfg = ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
         let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
-        ep.set_default_client_config(cfg);
+        ep.set_default_client_config(farder_tls::client_config(cert_fp)?);
         let conn = ep.connect(addr, "farder-server")?.await.context("could not reach the server")?;
         let (mut send, mut recv) = conn.accept_bi().await.context("the server did not open its main stream")?;
         let ServerFrame::Challenge { nonce } = codec::decode(&read_frame(&mut recv).await?)? else { bail!("expected a Challenge") };
-        let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: key.sign(&nonce), invite_code: invite, setup_token };
+        let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: LoginTo::Direct(farder_tls::peer_fingerprint(&conn)?).sign(key, &nonce), invite_code: invite, setup_token };
         write_frame(&mut send, &codec::encode(&auth)?).await?;
         match codec::decode(&read_frame(&mut recv).await?)? {
             ServerFrame::Authenticated { .. } => {}

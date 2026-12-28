@@ -5263,14 +5263,11 @@ pub async fn create_local_server(
         }
     };
 
-    // Generate a stable server_id (used only in relay mode).
-    let server_id: [u8; 32] = rand::random();
-
     let (info, child) = crate::server_manager::spawn_server(
         &name,
         &template,
         &privacy,
-        relay.as_ref().map(|(a, _)| (*a, server_id)),
+        relay.as_ref().map(|(a, _)| *a),
     )?;
     let port = info.port;
     let relayed = info.relayed;
@@ -5282,7 +5279,7 @@ pub async fn create_local_server(
     let (conn, send, recv, session_token, address, endpoint) = if let Some((relay_addr, cert_fp)) = relay {
         let target = crate::connection::RelayTarget {
             relay_addr,
-            server_id: server_id.to_vec(),
+            server_id: crate::server_manager::server_id(&local_data_dir)?.to_vec(),
             cert_fp: cert_fp.clone(),
             invite_token: String::new(), // owner: no invite
         };
@@ -5587,7 +5584,20 @@ pub fn restart_local_servers(
             // A relayed server's id is its relay link (stable across restarts);
             // respawn it in relay mode and keep the same id. A direct server gets
             // a fresh local port (and id) each launch.
-            let relay_addr = crate::connection::parse_relay_target(&entry.id).map(|t| t.relay_addr);
+            let target = crate::connection::parse_relay_target(&entry.id);
+            let relay_addr = target.as_ref().map(|t| t.relay_addr);
+            // A server from before servers had keys gets one now, and with it a new id: its link changes once.
+            let link = match &target {
+                None => entry.id.clone(),
+                Some(t) => match crate::server_manager::server_id(&local.data_dir) {
+                    Ok(id) => entry.id.replacen(&hex::encode(&t.server_id), &hex::encode(id), 1),
+                    Err(e) => {
+                        eprintln!("Failed to restart local server '{}': {}", entry.name, e);
+                        restarted.push(entry.clone());
+                        continue;
+                    }
+                },
+            };
             match crate::server_manager::spawn_server_with_data_dir(
                 &entry.name,
                 &local.template,
@@ -5598,7 +5608,7 @@ pub fn restart_local_servers(
             ) {
                 Ok((info, child)) => {
                     let new_id = if relay_addr.is_some() {
-                        entry.id.clone() // relay link is stable
+                        link
                     } else {
                         format!("127.0.0.1:{}", info.port)
                     };

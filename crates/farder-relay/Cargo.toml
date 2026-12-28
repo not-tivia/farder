@@ -5,7 +5,10 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+farder-crypto = { workspace = true }
 farder-protocol = { workspace = true }
+farder-tls = { workspace = true }
+rand = "0.8"
 quinn = "0.11"
 rustls = { version = "0.23", features = ["ring"] }
 tokio = { workspace = true }

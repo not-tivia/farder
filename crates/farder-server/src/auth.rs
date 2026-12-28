@@ -19,14 +19,6 @@ pub fn generate_setup_token() -> [u8; 32] {
 }
 
 // ---------------------------------------------------------------------------
-// Signature verification
-// ---------------------------------------------------------------------------
-
-pub fn verify_challenge(public_key: &PublicKey, challenge: &[u8], signature: &[u8]) -> Result<()> {
-    public_key.verify(challenge, signature)
-}
-
-// ---------------------------------------------------------------------------
 // New-member authentication
 // ---------------------------------------------------------------------------
 
@@ -214,36 +206,6 @@ mod tests {
         let s2 = generate_setup_token();
         assert_eq!(s1.len(), 32);
         assert_ne!(s1, s2, "two setup tokens should differ");
-    }
-
-    // -----------------------------------------------------------------------
-    // Challenge-response verification tests
-    // -----------------------------------------------------------------------
-
-    #[test]
-    fn test_verify_challenge_success() {
-        let keypair = Keypair::generate();
-        let pk = keypair.public_key();
-        let challenge = generate_challenge();
-        let sig = keypair.sign(&challenge);
-        assert!(
-            verify_challenge(&pk, &challenge, &sig).is_ok(),
-            "valid signature should verify"
-        );
-    }
-
-    #[test]
-    fn test_verify_challenge_wrong_sig_fails() {
-        let keypair = Keypair::generate();
-        let pk = keypair.public_key();
-        let challenge = generate_challenge();
-        // Sign a *different* challenge so the signature is wrong for this one.
-        let other_challenge = generate_challenge();
-        let sig = keypair.sign(&other_challenge);
-        assert!(
-            verify_challenge(&pk, &challenge, &sig).is_err(),
-            "wrong signature should fail verification"
-        );
     }
 
     // -----------------------------------------------------------------------

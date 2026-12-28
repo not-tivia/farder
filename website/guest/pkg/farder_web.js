@@ -67,23 +67,28 @@ export class GuestKey {
     }
     /**
      * Answer the server's Challenge frame: returns the Authenticate frame to send. The guest's own
-     * key signs it. `invite` is the guest link code (empty for a returning guest).
+     * key signs it, for the server the page is talking to: `relayed` with the id in the link, or the certificate the gateway
+     * named (`server`, 64 hex characters either way). `invite` is the guest link code (empty for a returning guest).
      * @param {Uint8Array} challenge_frame
+     * @param {boolean} relayed
+     * @param {string} server
      * @param {string} invite
      * @returns {Uint8Array}
      */
-    answer_challenge(challenge_frame, invite) {
+    answer_challenge(challenge_frame, relayed, server, invite) {
         const ptr0 = passArray8ToWasm0(challenge_frame, wasm.__wbindgen_malloc);
         const len0 = WASM_VECTOR_LEN;
-        const ptr1 = passStringToWasm0(invite, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const ptr1 = passStringToWasm0(server, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
         const len1 = WASM_VECTOR_LEN;
-        const ret = wasm.guestkey_answer_challenge(this.__wbg_ptr, ptr0, len0, ptr1, len1);
+        const ptr2 = passStringToWasm0(invite, wasm.__wbindgen_malloc, wasm.__wbindgen_realloc);
+        const len2 = WASM_VECTOR_LEN;
+        const ret = wasm.guestkey_answer_challenge(this.__wbg_ptr, ptr0, len0, relayed, ptr1, len1, ptr2, len2);
         if (ret[3]) {
             throw takeFromExternrefTable0(ret[2]);
         }
-        var v3 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
+        var v4 = getArrayU8FromWasm0(ret[0], ret[1]).slice();
         wasm.__wbindgen_free(ret[0], ret[1] * 1, 1);
-        return v3;
+        return v4;
     }
     /**
      * Join step 1 on a server with a signed history: the request frame that authorizes this guest's

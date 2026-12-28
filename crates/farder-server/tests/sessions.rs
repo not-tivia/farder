@@ -391,7 +391,7 @@ mod wire {
             let conn = ep.connect(addr, "farder-server").unwrap().await.unwrap();
             let (mut send, mut recv) = conn.accept_bi().await.unwrap();
             let ServerFrame::Challenge { nonce } = codec::decode(&read_frame(&mut recv).await.unwrap()).unwrap() else { panic!("no challenge") };
-            let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: key.sign(&nonce), invite_code: invite.map(String::from), setup_token: None };
+            let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: farder_crypto::login::LoginTo::Direct(farder_tls::peer_fingerprint(&conn).unwrap()).sign(key, &nonce), invite_code: invite.map(String::from), setup_token: None };
             write_frame(&mut send, &codec::encode(&auth).unwrap()).await;
             match codec::decode(&read_frame(&mut recv).await.ok_or("closed before a verdict")?).unwrap() {
                 ServerFrame::Authenticated { .. } => {}
@@ -448,6 +448,7 @@ mod wire {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let certified = rcgen::generate_simple_self_signed(vec!["farder-server".to_string()]).unwrap();
         let cert = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+        let cert_fp = farder_tls::fingerprint(&cert);
         let key = rustls::pki_types::PrivateKeyDer::try_from(certified.key_pair.serialize_der()).unwrap();
         let crypto = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
         let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(crypto).unwrap()));
@@ -460,7 +461,7 @@ mod wire {
             while let Some(incoming) = ep.accept().await {
                 let st = Arc::clone(&state);
                 tokio::spawn(async move {
-                    if let Ok(conn) = incoming.await { let _ = farder_server::connection::handle_connection(st, conn).await; }
+                    if let Ok(conn) = incoming.await { let _ = farder_server::connection::handle_connection(st, conn, cert_fp).await; }
                 });
             }
         });
