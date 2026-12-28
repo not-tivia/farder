@@ -75,7 +75,9 @@ Both encoders must stay on the thread that made them.
 Runs on its own thread until `stop` is set or the capture ends. The first picture is a keyframe; `force_keyframe` asks for
 another when a viewer joins, and it is asked for again until one was really made. An encode error drops that picture.
 A still screen delivers no pictures at all. So when nothing has moved for 200 ms the last picture is sent once more, again
-whenever a viewer joins, and whole every 2 seconds: a viewer who missed a part of the last one would see nothing otherwise.
+whenever a viewer joins. Whether it moves or not, a whole one goes out every 2 seconds at least: a viewer who missed a part of the
+last one would see nothing otherwise. Whole pictures up to 256 KB are sent twice (`voice/send_video.rs`), because a single lost
+datagram makes them useless; the receiver shows them once.
 
 ## Commands
 

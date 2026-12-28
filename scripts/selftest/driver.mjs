@@ -2697,7 +2697,7 @@ async function voice() {
       // Decoded as in ScreenShareStage.tsx: pictures that arrive but cannot be shown do not count.
       const t = window.__TAURI_INTERNALS__;
       window.__watch = () => {
-        window.__seen?.decoder.close();
+        if (window.__seen?.decoder.state !== "closed") window.__seen?.decoder.close();
         const s = window.__seen = { came: 0, shown: 0, size: "", colours: 0, error: "", key: false };
         s.decoder = new VideoDecoder({
           output: (f) => {
@@ -2717,6 +2717,11 @@ async function voice() {
         try { s.decoder.decode(new EncodedVideoChunk({ type: p.key ? "key" : "delta", timestamp: p.seq ?? 0, data: Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0)) })); } catch (e) { s.error ||= String(e); }
       }) });
     });
+    // What A sends, to tell "never made" from "lost on the way".
+    await A.page.evaluate(async () => {
+      const t = window.__TAURI_INTERNALS__; window.__sent = [];
+      await t.invoke("plugin:event|listen", { event: "voice://self-video-frame", target: { kind: "Any" }, handler: t.transformCallback(({ payload: p }) => window.__sent.push([p.key, Math.round(p.data.length * 0.75), p.seq])) });
+    });
     const said = [];
     for (const by of ["gpu", "cpu"]) {
       await call(A.page, "set_video_encoder", { by });
@@ -2729,6 +2734,16 @@ async function voice() {
         if (s.error || s.shown < 1 || s.colours < 3) throw new Error(`${by}: B cannot show it: ${JSON.stringify(s)}`);
         const [, now] = await call(A.page, "get_video_encoder", {});
         if (now?.by !== by) throw new Error(`${by} was chosen, but it is ${JSON.stringify(now)}`);
+        if (process.env.LATE) {
+          await B.page.evaluate(() => { const d = document.createElement("div"); d.id = "moving"; d.style.cssText = "position:fixed;inset:80px;z-index:99999;font:14px monospace;overflow:hidden;background:#123;color:#fff"; document.body.append(d); window.__mv = setInterval(() => { d.textContent = Array.from({ length: 400 }, () => Math.random().toString(36)).join(" "); }, 60); });
+          for (let n = 0; n < Number(process.env.LATE); n++) {
+            await A.page.evaluate(() => { window.__sent = []; }); await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
+            await new Promise((r) => setTimeout(r, 4000));
+            const sent = await A.page.evaluate(() => window.__sent), got = await B.page.evaluate(() => ({ came: window.__seen.came, shown: window.__seen.shown }));
+            console.log(`  LATE ${by} ${n}: sent ${sent.length}, whole ones ${JSON.stringify(sent.filter((x) => x[0]).map((x) => x[1]))}, others up to ${Math.max(0, ...sent.filter((x) => !x[0]).map((x) => x[1]))}; came ${got.came}, shown ${got.shown}`);
+          }
+          await B.page.evaluate(() => { clearInterval(window.__mv); document.getElementById("moving").remove(); });
+        }
         // Somebody who comes later, while nothing moves, gets a picture too.
         await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
         for (let i = 0; i < 20 && !(await B.page.evaluate(() => window.__seen.shown)); i++) await new Promise((r) => setTimeout(r, 250));

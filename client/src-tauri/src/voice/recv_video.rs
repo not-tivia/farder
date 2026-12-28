@@ -28,6 +28,7 @@ pub struct RecvVideoConfig {
 pub async fn run(mut cfg: RecvVideoConfig, mut sink: impl FnMut(VideoOut)) {
     let _session_id = cfg.session_id; // retained for controller bookkeeping symmetry
     let mut reassembler = Reassembler::new();
+    let mut last_whole = None;
     while let Some(bytes) = cfg.datagram_rx.recv().await {
         let (header, payload) = match OuterHeader::parse(&bytes) {
             Ok(t) => t,
@@ -45,6 +46,8 @@ pub async fn run(mut cfg: RecvVideoConfig, mut sink: impl FnMut(VideoOut)) {
             continue;
         }
         let is_keyframe = plaintext[0] == 1;
+        // Whole pictures come twice (send_video.rs).
+        if is_keyframe && last_whole.replace(seq) == Some(seq) { continue; }
         sink(VideoOut { data: plaintext[1..].to_vec(), is_keyframe, seq });
     }
 }
@@ -78,6 +81,30 @@ mod tests {
         assert_eq!(frames.len(), 1);
         assert!(frames[0].is_keyframe);
         assert_eq!(frames[0].data, frame.data);
+    }
+
+    /// One piece in ten is lost, another one in each copy: the whole picture arrives, and only once.
+    #[tokio::test]
+    async fn a_whole_picture_survives_lost_pieces_and_is_shown_once() {
+        let (key, session) = ([5u8; 32], [6u8; 16]);
+        for lossy in [true, false] {
+            let mut sent = Vec::new();
+            let mut s = crate::voice::send_video::VideoSender::new(farder_protocol::server::TrackKind::Video, key, session, [7; 32]);
+            let whole = EncodedFrame { data: vec![3; 40_000], is_keyframe: true, timestamp_ms: 0 };
+            s.send(&whole, |b| sent.push(b));
+            let half = sent.len() / 2;
+            assert!(half > 20 && sent[0] == sent[half]);
+            s.send(&EncodedFrame { data: vec![4; 10], is_keyframe: false, timestamp_ms: 1 }, |b| sent.push(b));
+            let (tx, rx) = mpsc::unbounded_channel();
+            for (i, d) in sent.into_iter().enumerate() {
+                let lost = lossy && i < half * 2 && (i % half) % 10 == if i < half { 3 } else { 7 };
+                if !lost { tx.send(d).unwrap(); }
+            }
+            drop(tx);
+            let mut got = Vec::new();
+            run(RecvVideoConfig { session_id: session, stream_key: key, datagram_rx: rx }, |v| got.push((v.is_keyframe, v.data.len()))).await;
+            assert_eq!(got, [(true, 40_000), (false, 10)], "lossy: {lossy}");
+        }
     }
 
     #[tokio::test]
