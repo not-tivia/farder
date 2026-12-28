@@ -243,6 +243,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `OpenDm` | `target_key: PublicKey` | Open (or retrieve) the DM channel with another member. |
 | `ListDms` | — | Fetch all of the caller's DM channels with their participants and last message. |
 | `CreateGroup` / `ChangeGroup` / `ListGroups` | `name`, `members` / `channel_id`, `change: GroupChange` (`Name`, `Add`, `Remove`) / — | Group chats (`group-chats.md`); protocol version 4. |
+| `AskForCopy` / `GetCopyStatus` | `wanted: bool` / — | A member asks the owner for leave to keep a copy of the server (`copies.md`); answered with `CopyStatus { allowed, asked, holders }` (`holders`: everybody who may keep one). Protocol version 5. |
 
 ### File transfer
 
@@ -468,6 +469,7 @@ These events fall into two categories in `bridge.rs`: some are re-emitted to the
 | `StreamLeft` | `channel_id: u64`, `session_id: [u8; 16]` | A peer's stream session ended. Routed to `VoiceController::on_peer_stream_left`. |
 | `TrackEnabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer activated a track (Audio or Video). Routed to `VoiceController::on_peer_track_enabled`. |
 | `GroupChanged` / `GroupGone` | `group: GroupEntry` / `channel_id: u64` | To the members of a group chat; to somebody who is not in it any more. Only to protocol version 4 and newer (`event_min_version`). |
+| `CopyAsked` / `CopyAnswered` | `member` / `allowed: bool` | To the owner: a member asks to keep a copy. To that member: the answer, or that the permission was taken away. Only to protocol version 5 and newer. |
 | `TrackDisabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer deactivated a track. Routed to `VoiceController::on_peer_track_disabled`. |
 | `TrackActivityChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind`, `active: bool` | Reserved: no server sends it and the app ignores it (who talks is heard, `tauri-voice.md`). |
 | `StreamStateChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `muted: bool`, `deafened: bool` | A peer changed their mute/deafen state. Routed to `VoiceController::on_peer_stream_state`. |

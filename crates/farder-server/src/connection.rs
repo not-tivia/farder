@@ -610,9 +610,11 @@ pub(crate) async fn authenticate(
             if let Some(code) = invite_code.as_deref() {
                 auth::apply_invite_to_temporary_member(&conn_db, &public_key, code)?;
             }
-            match auth::authenticate_existing_member(&conn_db, &public_key)? {
-                Ok(()) => Ok(()),
-                Err(reason) => Err(reason),
+            // The server speaks for its bots itself. Their keys are in every copy of the server, so they open nothing.
+            if crate::bots::get_bot_secret(&conn_db, &public_key)?.is_some() {
+                Err("this account is one of the server's own bots".to_string())
+            } else {
+                auth::authenticate_existing_member(&conn_db, &public_key)?
             }
         } else {
             is_new_member = true;

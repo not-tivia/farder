@@ -4,7 +4,7 @@ import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useApp, type PerServerState } from "../context/ServerContext";
 import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
-import { publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
+import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { amBusy, useMyStatus } from "../lib/myStatus";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
@@ -631,6 +631,22 @@ export function useServerEvents(): void {
       const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name;
       toast.info(`New report${channel ? ` in #${channel}` : ""}${server ? ` on ${server}` : ""}: see Server Settings > Reports`);
       window.dispatchEvent(new CustomEvent("farder:report-created", { detail: data }));
+    }).then(safePush);
+
+    // Somebody asks the owner for leave to keep a copy; the banner (CopyRequestBanner) has the buttons.
+    listen("server:copy_asked", (e) => {
+      const data = e.payload as { server_id: string; member: string };
+      if (data.server_id !== activeRef.current) {
+        const who = stateRef.current.servers[data.server_id]?.members.find((m) => publicKeyToString(m.public_key) === data.member);
+        const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name;
+        toast.info(`${who ? memberDisplayName(who.display_name) : "Somebody"} asks to keep a copy of ${server ?? "your server"}. Open the server to answer.`);
+      }
+      window.dispatchEvent(new CustomEvent("farder:copy-asked", { detail: data }));
+    }).then(safePush);
+    listen("server:copy_answered", (e) => {
+      const data = e.payload as { server_id: string; allowed: boolean };
+      const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name ?? "the server";
+      toast.info(data.allowed ? `The owner allows you to keep a copy of ${server}. It is being saved now.` : `The owner does not want you to keep a copy of ${server}.`);
     }).then(safePush);
 
     listen("server:member_joined", (e) => {

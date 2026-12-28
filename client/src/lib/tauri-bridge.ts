@@ -32,9 +32,52 @@ export async function setReplica(serverId: string, member: string, enabled: bool
   return invoke<string[]>("set_replica", { serverId, member, enabled });
 }
 
-/** Owner only: who may keep a full copy. */
-export async function listReplicas(serverId: string): Promise<string[]> {
-  return invoke<string[]>("list_replicas", { serverId });
+/** Owner only: who may keep a full copy (`vk_...` keys), and who asks to. */
+export async function listReplicas(serverId: string): Promise<Replicas> {
+  return invoke<Replicas>("list_replicas", { serverId });
+}
+
+export interface Replicas { members: string[]; asking: string[] }
+
+/** The copy of a server on this computer. `copy.taken_at` in seconds, `progress` 0 to 1 while it is being fetched. */
+export interface ServerCopy {
+  on: boolean;
+  hosted_here: boolean;
+  supported: boolean;
+  allowed: boolean;
+  asked: boolean;
+  /** Who the owner lets keep a copy (`vk_...`). */
+  holders: string[];
+  copy: { name: string; taken_at: number; size: number; events: number; files: number; files_here: number } | null;
+  progress: number | null;
+  error: string | null;
+}
+
+export async function getServerCopy(serverId: string): Promise<ServerCopy> {
+  return invoke<ServerCopy>("get_server_copy", { serverId });
+}
+
+/** "Keep a copy of this server on my computer". On asks the owner; nothing is copied before their yes. */
+export async function setKeepCopy(serverId: string, on: boolean): Promise<void> {
+  return invoke<void>("set_keep_copy", { serverId, on });
+}
+
+export async function saveServerCopyNow(serverId: string): Promise<void> {
+  return invoke<void>("save_server_copy_now", { serverId });
+}
+
+export async function deleteServerCopy(serverId: string): Promise<void> {
+  return invoke<void>("delete_server_copy", { serverId });
+}
+
+/** Every copy of a server on this computer, also of servers no longer in the list. */
+export interface SavedCopy { id: string; in_list: boolean; copy: NonNullable<ServerCopy["copy"]> }
+export async function listSavedCopies(): Promise<SavedCopy[]> {
+  return invoke<SavedCopy[]>("list_saved_copies");
+}
+
+export async function deleteSavedCopy(id: string): Promise<void> {
+  return invoke<void>("delete_saved_copy", { id });
 }
 
 /** Backup addresses (host:port) tried in order when the host does not answer: a replica serving a

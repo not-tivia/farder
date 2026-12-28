@@ -1,3 +1,4 @@
+import SavedCopiesSection from "./SavedCopiesSection";
 import { useEffect, useState } from "react";
 import {
   getPresenceEnabled,
@@ -381,6 +382,7 @@ export default function PrivacyDataSettings() {
           </>
         )}
       </SettingsSection>
+      <SavedCopiesSection />
     </div>
   );
 }

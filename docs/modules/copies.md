@@ -1,0 +1,57 @@
+# Keeping a copy of a server in the app
+
+**Files:** `client/src-tauri/src/copies.rs`, `server_manager.rs` (`check_copy`, `serve_copy`), `client/src/components/KeepCopySection.tsx`,
+`CopyRequestBanner.tsx`, `lib/serverCopy.ts`; on the server `copy_check.rs`, `snapshot.rs`, `members.rs` (`replicas`, `copy_requests`).
+
+Server Settings > Backup copy > **Keep a copy of this server on my computer**. When the host is off, or gone for good, the
+person can still read everything on their own computer.
+
+## Who decides
+
+1. Switching it on sends `AskForCopy`. The owner sees a question in the chat (`CopyRequestBanner`, event `CopyAsked`) that
+   says what the friend will be able to read. It waits there until it is answered, also when the owner was offline.
+2. Nothing is copied before the yes (`SetReplica`): the server refuses `SnapshotBegin` to anybody else.
+3. The owner can take the permission away again. **A copy once made cannot be taken back.** Leaving or being taken out of
+   the server ends the permission too.
+
+Every member sees in the same place who may keep a copy: the copies hold their messages too.
+
+The owner never has to ask. A server that runs on this computer has nothing to copy.
+
+## What a copy holds
+
+The whole database and every attachment: all channels, also the ones this person cannot open, private messages between others that are not locked, invite codes, webhook
+addresses. Encrypted channels and locked private messages are in it as the server has them: unreadable. Account backups are
+left out (`snapshot.rs`). The keys of the server's own bots are in it, so the server refuses anybody who signs in with one.
+The copy is a plain file: whoever can use this computer can read it. The switch says so.
+
+## How it is fetched
+
+Over the app's own connection to the server, so it works through a relay too. `start_keeping` runs one task per server while
+connected: a copy at once if there is none, then one every 30 minutes, and again 5 minutes after a failure.
+
+1. `SnapshotBegin`, then `SnapshotChunk` pieces of 256 KB into `incoming.db.partial`; size and SHA-256 must be the announced ones.
+2. The app has no database code, so the bundled server checks the file: `farder-server --check-copy FILE` (integrity, and the
+   signed history must replay cleanly). The history's id must be this server's.
+3. Only then `latest.db` becomes `previous.db` and the new file takes its place. Any failure leaves the older copy alone.
+4. The attachments the copy lists, each checked against its SHA-256; files it no longer lists are deleted.
+
+Folder: `<app data>/copies/<hash of the address>/` with `latest.db`, `previous.db`, `latest.json`, `files/` (as `farder-replica`).
+A copy that became the host itself is never overwritten (`HostTerm::copy_may_follow`). A copy of a server that left the list stays,
+and is listed (and deleted) in Settings > Privacy & Data.
+
+## Reading it
+
+`connect_server` tries the host, then the backup addresses, then this copy: `serve_copy` starts the bundled server with
+`--read-only` on a loopback port. `get_connection_route` then says `this computer` and `SavedCopyBanner` tells the person. The app
+keeps asking the host every 20 seconds and goes back by itself; the read-only server ends then, and with the app.
+
+## Not yet
+
+Friends cannot read or promote a copy that only lives in somebody's app: it has no address of its own.
+
+## Tests
+
+`bash scripts/selftest/ubuntu-suite.sh keepcopy [relay]` (two real apps); server rules in `handlers.rs`
+(`a_member_asks_to_keep_a_copy_and_only_the_owners_yes_counts`); wording in `client/tests/servercopy.test.mjs`. `FARDER_COPY_EVERY=<seconds>`
+changes the half hour.

@@ -37,7 +37,7 @@ export default function UnreachableServer({ serverId, name }: { serverId: string
       {asking && (
         <ConfirmDialog
           title="Remove server"
-          consequence={<>Farder stops looking for <strong>{name}</strong> and takes it off your list. To get back in you will need its invite link again.</>}
+          consequence={<>Farder stops looking for <strong>{name}</strong> and takes it off your list. To get back in you will need its invite link again. A copy of it on this computer stays: Settings, Privacy &amp; Data.</>}
           confirmLabel="Remove"
           busy={busy}
           error={error}

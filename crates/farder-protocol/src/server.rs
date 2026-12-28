@@ -264,7 +264,10 @@ pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen 
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 4;
+pub const SERVER_PROTOCOL_VERSION: u32 = 5;
+
+/// The lowest version where a member can ask to keep a copy of the server (`AskForCopy` and the events around it).
+pub const MIN_VERSION_FOR_COPIES: u32 = 5;
 
 /// The lowest version that knows group chats: an older app is told of none, an older server is asked for none.
 pub const MIN_VERSION_FOR_GROUPS: u32 = 4;
@@ -973,6 +976,12 @@ pub enum ServerRequest {
     /// Answer: `Ok`; the members learn of it with `GroupChanged` and `GroupGone`.
     ChangeGroup { channel_id: u64, change: GroupChange },
     ListGroups,
+    // --- keeping a copy (MIN_VERSION_FOR_COPIES) ---
+    /// Ask the owner for leave to keep a full copy of this server, or (`false`) take that back; that also gives up a
+    /// permission already given. The owner answers with `SetReplica`. Answer: `CopyStatus`.
+    AskForCopy { wanted: bool },
+    /// Whether the caller may keep a copy. Answer: `CopyStatus`.
+    GetCopyStatus,
 }
 
 impl ServerRequest {
@@ -997,6 +1006,7 @@ impl ServerRequest {
                 | ServerRequest::PromoteToHost { .. }
                 | ServerRequest::GetPromotionInfo
                 | ServerRequest::NotifyHostTerm { .. }
+                | ServerRequest::GetCopyStatus
         )
     }
 }
@@ -1161,7 +1171,8 @@ pub enum ServerResponse {
     /// the next events in acceptance order, and whether that is all of them.
     LogPage { genesis: farder_crypto::event_log::Genesis, events: Vec<StoredEvent>, done: bool },
     /// Answer to `SetReplica` / `ListReplicas`.
-    Replicas { members: Vec<PublicKey> },
+    /// `asking` = members waiting for the owner's answer (`AskForCopy`).
+    Replicas { members: Vec<PublicKey>, #[serde(default)] asking: Vec<PublicKey> },
     /// Answer to `SnapshotBegin`.
     SnapshotInfo { id: u64, size: u64, sha256: String },
     /// Answer to `SnapshotChunk`.
@@ -1182,6 +1193,9 @@ pub enum ServerResponse {
     /// Answer to `SetAccountBackup`, `GetAccountBackup` and `RemoveAccountBackup`. Appended last.
     AccountBackupStatus { info: Option<AccountBackupInfo> },
     Groups { groups: Vec<GroupEntry> },
+    /// Answer to `AskForCopy` and `GetCopyStatus`. The owner is always allowed.
+    /// `holders` = everybody the owner allows: members may know who holds their messages.
+    CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.
@@ -1368,6 +1382,10 @@ pub enum ServerEvent {
     SessionUpdated { session: SessionInfo },
     /// A session ended: its members are signed out and refused from now on. v2-only.
     SessionEnded { session_id: u64 },
+    /// To the owner: this member asks to keep a copy of the server.
+    CopyAsked { member: PublicKey },
+    /// To the member who asked: the owner's answer, or the permission was taken away.
+    CopyAnswered { allowed: bool },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1386,6 +1404,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         | ServerEvent::StreamKeyOffer { kind: TrackKind::Camera, .. }
         | ServerEvent::TrackActivityChanged { kind: TrackKind::Camera, .. } => MIN_VERSION_FOR_CAMERA,
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } => MIN_VERSION_FOR_GROUPS,
+        ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1407,7 +1426,9 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::GroupGone { .. }
         | ServerEvent::AccountBackupOpened { .. }
         | ServerEvent::SessionUpdated { .. }
-        | ServerEvent::SessionEnded { .. } => true,
+        | ServerEvent::SessionEnded { .. }
+        | ServerEvent::CopyAsked { .. }
+        | ServerEvent::CopyAnswered { .. } => true,
 
         // Every shipped (v1) variant, listed rather than wildcarded. v1 clients
         // keep receiving exactly what they received before.

@@ -35,6 +35,14 @@ export default function SavedCopyBanner() {
     );
   }
   if (!route) return null;
+  if (route === "this computer") {
+    return (
+      <div className="recovery-banner" role="status">
+        The host is offline. You are reading the copy kept on <b>this computer</b>: you can read the history, but
+        sending waits until the host is back (the app keeps checking and switches back by itself).
+      </div>
+    );
+  }
   return (
     <div className="recovery-banner" role="status">
       The host is offline. You are reading a saved copy kept at <b>{route}</b>: you can read the history, but

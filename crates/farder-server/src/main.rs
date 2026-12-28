@@ -52,6 +52,10 @@ struct Args {
     /// --data-dir, then exit. The server must not be running.
     #[arg(long)]
     restore_from: Option<std::path::PathBuf>,
+    /// Check a copy of a server (`--check-copy <latest.db>`), print what it holds as one line of JSON, and exit. Fails when
+    /// the file is damaged or its signed history does not hold up. The app runs this on every copy it fetches.
+    #[arg(long)]
+    check_copy: Option<std::path::PathBuf>,
     /// With --restore-from: replace an existing server. The old data is moved aside, not deleted.
     #[arg(long)]
     force: bool,
@@ -188,6 +192,10 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     // One-shot jobs that do not start the server.
+    if let Some(copy) = &args.check_copy {
+        println!("{}", serde_json::to_string(&farder_server::copy_check::check(copy)?)?);
+        return Ok(());
+    }
     if let Some(from) = &args.restore_from {
         let m = farder_server::backup::restore_backup(
             from,
@@ -312,7 +320,12 @@ async fn main() -> Result<()> {
         state.db.lock().unwrap().pragma_update(None, "query_only", true)?;
         info!("READ-ONLY copy: history and members can be read; nothing can be sent or changed.");
         // If the owner promotes this copy (`PromoteToHost`), it starts the jobs a writable host runs.
-        *state.on_promoted.lock().unwrap() = Some(farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan, farder_server::sessions::SweepClock::default()));
+        let start_jobs = farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan, farder_server::sessions::SweepClock::default());
+        let db = std::path::PathBuf::from(&args.db);
+        *state.on_promoted.lock().unwrap() = Some(Box::new(move || {
+            if let Err(e) = farder_server::copy_check::mark_as_host(&db) { tracing::error!("could not mark this copy as the host: {e}"); }
+            start_jobs();
+        }));
         // The replica installs each pull by renaming a new file over this path: follow it without a restart.
         farder_server::copy_reload::spawn_copy_watcher(Arc::clone(&state), args.db.clone());
     } else {

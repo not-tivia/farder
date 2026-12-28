@@ -82,6 +82,9 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | `MediaJoined` | `server:voice_joined` | `channel_id, public_key, display_name` | `VOICE_JOINED` (roster) |
 | `MediaLeft` | `server:voice_left` | `channel_id, public_key` | `VOICE_LEFT` (roster) |
 | `StreamCallIncoming` | `server:call_incoming` | `{ server_id, channel_id, caller, caller_name }` | a private call rings (`calls.md`) |
+| `CopyAsked` | `server:copy_asked` | `{ server_id, member }` | to the owner: a member asks to keep a copy; `useServerEvents.ts`, `CopyRequestBanner` (`copies.md`) |
+| `CopyAnswered` | `server:copy_answered` | `{ server_id, allowed }` | the owner answered; `useServerEvents.ts`, `KeepCopySection`. The Rust side starts or stops copying by itself |
+| (none) | `copy:changed` | `{ server_id }` | the copy on this computer changed (progress, saved, deleted); `KeepCopySection` asks again |
 | `StreamCallEnded` | `server:call_ended` | `{ server_id, channel_id }` | the other one left, gave up or declined |
 | `MembershipChanged` | `server:membership_changed` | `public_key` | `useServerEvents` → `membership_changed` listener re-fetches caller's membership status, member list, and pending queue |
 | `PollUpdated` | `server:poll_updated` | `poll` (`PollInfo` — counts/closed state, never voter identities) | `useServerEvents` → `POLL_UPDATED` (dropped for background servers; widgets re-hydrate via `getPoll` on next mount) |

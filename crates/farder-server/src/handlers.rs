@@ -48,6 +48,14 @@ fn err(reason: &str) -> Result<HandleResult> {
     })
 }
 
+fn replicas(conn: &Connection) -> Result<ServerResponse> {
+    Ok(ServerResponse::Replicas { members: members::list_replicas(conn)?, asking: members::list_copy_requests(conn)? })
+}
+
+fn copy_status(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<ServerResponse> {
+    Ok(ServerResponse::CopyStatus { allowed: is_owner || members::is_replica(conn, member), asked: members::asked_for_copy(conn, member)?, holders: members::list_replicas(conn)? })
+}
+
 fn current_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -3179,13 +3187,26 @@ fn handle_request_inner(
             if !is_owner { return err("only the owner can allow a replica"); }
             if members::get_member(conn, &target)?.is_none() { return err("that account is not a member of this server"); }
             members::set_replica(conn, &target, enabled)?;
-            let ev = audit_emit(conn, member, Some(&target), if enabled { "replica_allowed" } else { "replica_removed" }, json!({}));
-            Ok(HandleResult { response: ServerResponse::Replicas { members: members::list_replicas(conn)? }, events: ev.into_iter().collect(), orphaned_file_ids: vec![] })
+            let mut events: Vec<BroadcastEvent> = audit_emit(conn, member, Some(&target), if enabled { "replica_allowed" } else { "replica_removed" }, json!({})).into_iter().collect();
+            events.push(BroadcastEvent { target: EventTarget::Members(vec![target]), event: ServerEvent::CopyAnswered { allowed: enabled } });
+            ok_with(replicas(conn)?, events)
         }
         ServerRequest::ListReplicas => {
             if !is_owner { return err("only the owner can see the replicas"); }
-            ok(ServerResponse::Replicas { members: members::list_replicas(conn)? })
+            ok(replicas(conn)?)
         }
+        ServerRequest::AskForCopy { wanted } => {
+            let mut events = Vec::new();
+            if !wanted {
+                members::set_replica(conn, member, false)?;
+            } else if !is_owner && !members::is_replica(conn, member) && members::ask_for_copy(conn, member)? {
+                if let Some(owner) = state.owner_now() {
+                    events.push(BroadcastEvent { target: EventTarget::Members(vec![owner]), event: ServerEvent::CopyAsked { member: member.clone() } });
+                }
+            }
+            ok_with(copy_status(conn, member, is_owner)?, events)
+        }
+        ServerRequest::GetCopyStatus => ok(copy_status(conn, member, is_owner)?),
         ServerRequest::SnapshotBegin => {
             if !is_owner && !members::is_replica(conn, member) {
                 return err("only the owner (or a replica the owner allowed) can take a snapshot");
@@ -3439,6 +3460,8 @@ fn handle_request_inner(
                 // Leaving or being banned through the signed history ends the member's account backup here too.
                 if let EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } = &event.core.payload {
                     crate::account_backup::forget(&tx, member)?;
+                    // And their leave to keep a copy.
+                    members::set_replica(&tx, member, false)?;
                 }
                 let id = crate::event_ingest::derive_message_row(&tx, &event)
                     .map_err(|e| anyhow::anyhow!("failed to derive message: {}", e))?;
@@ -11432,6 +11455,8 @@ mod tests {
                 | ServerRequest::GetPromotionInfo
                 | ServerRequest::NotifyHostTerm { .. }
                 | ServerRequest::AnnounceCopy { .. }
+                | ServerRequest::AskForCopy { .. }
+                | ServerRequest::GetCopyStatus
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
                 | ServerRequest::ListSessions
@@ -12993,6 +13018,7 @@ mod tests {
             conn.execute("INSERT INTO account_backups (member, recovery_id, secret, blob, last_step, created_at) VALUES (?1,?2,x'00',x'00',1,1)",
                 rusqlite::params![k.public_key().as_bytes().as_slice(), k.public_key().to_string()]).unwrap();
         }
+        members::set_replica(&conn, &bob.public_key(), true).unwrap();
         let mut prev: Option<Event> = None;
         for (n, p) in [EP::DeviceAuthorized { cert: DeviceCert::create(&owner, &dev.public_key(), 1) }, EP::MemberBanned { member: bob.public_key() }].into_iter().enumerate() {
             let ev = Event::next(&dev, owner.public_key(), g.server_id(), prev.as_ref(), n as u64 + 1, 10 + n as u64, p);
@@ -13001,6 +13027,7 @@ mod tests {
             prev = Some(ev);
         }
         assert!(crate::account_backup::status(&conn, &bob.public_key()).unwrap().is_none());
+        assert!(!members::is_replica(&conn, &bob.public_key()), "nor may he keep a copy any more");
         assert!(crate::account_backup::status(&conn, &owner.public_key()).unwrap().is_some());
     }
 
@@ -13149,6 +13176,38 @@ mod tests {
     }
 
     #[test]
+    fn a_member_asks_to_keep_a_copy_and_only_the_owners_yes_counts() {
+        let (conn, owner) = setup();
+        let st = fake_state();
+        *st.owner.try_write().unwrap() = Some(owner.clone());
+        let friend = add_member(&conn, "Friend");
+        let run = |who: &PublicKey, is_owner: bool, r: ServerRequest| handle_request(&conn, who, is_owner, r, "", &st).unwrap();
+        let status = |r: &ServerResponse| match r { ServerResponse::CopyStatus { allowed, asked, .. } => (*allowed, *asked), o => panic!("{o:?}") };
+        let asked_owner = |r: &HandleResult| r.events.iter().any(|e| matches!(e, BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::CopyAsked { member } } if *m == vec![owner.clone()] && *member == friend));
+        assert_eq!(status(&run(&friend, false, ServerRequest::GetCopyStatus).response), (false, false));
+        assert_eq!(status(&run(&owner, true, ServerRequest::AskForCopy { wanted: true }).response), (true, false), "the owner never has to ask");
+        let r = run(&friend, false, ServerRequest::AskForCopy { wanted: true });
+        assert_eq!(status(&r.response), (false, true));
+        assert!(asked_owner(&r));
+        assert!(!asked_owner(&run(&friend, false, ServerRequest::AskForCopy { wanted: true })), "asking again does not ring again");
+        assert!(matches!(run(&friend, false, ServerRequest::SnapshotBegin).response, ServerResponse::Error { .. }), "asking is not being allowed");
+        assert!(matches!(run(&owner, true, ServerRequest::ListReplicas).response, ServerResponse::Replicas { members, asking } if members.is_empty() && asking == vec![friend.clone()]));
+        // Yes.
+        let r = run(&owner, true, ServerRequest::SetReplica { member: friend.clone(), enabled: true });
+        assert!(r.events.iter().any(|e| matches!(e, BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::CopyAnswered { allowed: true } } if *m == vec![friend.clone()])));
+        assert!(matches!(&r.response, ServerResponse::Replicas { members, asking } if *members == vec![friend.clone()] && asking.is_empty()));
+        assert_eq!(status(&run(&friend, false, ServerRequest::GetCopyStatus).response), (true, false));
+        // Taking it back gives the permission up.
+        assert_eq!(status(&run(&friend, false, ServerRequest::AskForCopy { wanted: false }).response), (false, false));
+        assert!(matches!(run(&friend, false, ServerRequest::SnapshotBegin).response, ServerResponse::Error { .. }));
+        // Somebody taken out of the server and let in again starts from nothing.
+        run(&owner, true, ServerRequest::SetReplica { member: friend.clone(), enabled: true });
+        members::remove_member(&conn, &friend).unwrap();
+        members::register_member(&conn, &friend, "Friend").unwrap();
+        assert!(!members::is_replica(&conn, &friend));
+    }
+
+    #[test]
     fn only_the_owner_and_a_replica_the_owner_allowed_can_take_a_snapshot_and_a_replica_cannot_make_more_replicas() {
         let (conn, owner) = setup();
         let st = fake_state();
@@ -13161,7 +13220,7 @@ mod tests {
         assert!(matches!(ask(&friend, false, ServerRequest::SetReplica { member: replica.clone(), enabled: true }), ServerResponse::Error { .. }));
         let stranger = Keypair::generate().public_key();
         assert!(matches!(ask(&owner, true, ServerRequest::SetReplica { member: stranger, enabled: true }), ServerResponse::Error { .. }));
-        assert!(matches!(ask(&owner, true, ServerRequest::SetReplica { member: replica.clone(), enabled: true }), ServerResponse::Replicas { members } if members == vec![replica.clone()]));
+        assert!(matches!(ask(&owner, true, ServerRequest::SetReplica { member: replica.clone(), enabled: true }), ServerResponse::Replicas { members, .. } if members == vec![replica.clone()]));
         // The replica can snapshot and read it in pieces; the friend still cannot.
         let ServerResponse::SnapshotInfo { id, size, sha256 } = ask(&replica, false, ServerRequest::SnapshotBegin) else { panic!("snapshot") };
         assert!(size > 0);
@@ -13177,7 +13236,7 @@ mod tests {
         assert!(matches!(ask(&friend, false, ServerRequest::SnapshotChunk { id, offset: 0, len: 10 }), ServerResponse::Error { .. }));
         // A replica cannot make more replicas, and the owner can take the permission away again.
         assert!(matches!(ask(&replica, false, ServerRequest::SetReplica { member: friend.clone(), enabled: true }), ServerResponse::Error { .. }));
-        assert!(matches!(ask(&owner, true, ServerRequest::SetReplica { member: replica.clone(), enabled: false }), ServerResponse::Replicas { members } if members.is_empty()));
+        assert!(matches!(ask(&owner, true, ServerRequest::SetReplica { member: replica.clone(), enabled: false }), ServerResponse::Replicas { members, .. } if members.is_empty()));
         assert!(matches!(ask(&replica, false, ServerRequest::SnapshotBegin), ServerResponse::Error { .. }));
     }
 

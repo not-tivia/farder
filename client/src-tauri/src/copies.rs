@@ -1,0 +1,448 @@
+//! "Keep a copy of this server on my computer" (docs/modules/copies.md).
+//!
+//! While the app is connected to a server whose switch is on, and the owner has allowed it, it fetches the server's
+//! database over that same connection (so it works through a relay too), has the bundled `farder-server` check it, and
+//! only then puts it in place of the copy before it. Then the attachments. When the host does not answer, the app opens
+//! that copy read-only on this computer (`open_saved`).
+//!
+//! A folder has the layout of `farder-replica`: `latest.db`, `previous.db`, `latest.json`, `files/`.
+
+use crate::bridge;
+use crate::server_manager as sm;
+use crate::state::{AppState, ServerConnection};
+use farder_protocol::server::{DownloadRequest, DownloadResponse, ServerRequest, ServerResponse, MIN_VERSION_FOR_COPIES};
+use sha2::{Digest, Sha256};
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::{atomic::Ordering, Arc, Mutex};
+use std::time::Duration;
+use tauri::{AppHandle, Emitter, State};
+
+const PIECE: u32 = 256 * 1024;
+/// How old a copy gets before the next one is fetched.
+const EVERY: Duration = Duration::from_secs(30 * 60);
+/// After a failure.
+const AGAIN: Duration = Duration::from_secs(5 * 60);
+
+/// What is kept next to a copy (`latest.json`).
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Meta {
+    pub name: String,
+    pub taken_at: u64,
+    pub size: u64,
+    pub sha256: String,
+    pub history_id: String,
+    pub events: u64,
+    /// Attachments the copy refers to, and how many of them are here.
+    pub files: u64,
+    pub files_here: u64,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct CopyView {
+    /// The switch.
+    pub on: bool,
+    /// The server runs on this computer: there is nothing to copy.
+    pub hosted_here: bool,
+    /// The server knows about copies.
+    pub supported: bool,
+    pub allowed: bool,
+    pub asked: bool,
+    /// Who may keep a copy, as `vk_...` keys. Every member may know: the copies hold their messages too.
+    pub holders: Vec<String>,
+    pub copy: Option<Meta>,
+    /// Being fetched right now: how far, 0 to 1.
+    pub progress: Option<f32>,
+    pub error: Option<String>,
+}
+
+#[derive(Default)]
+struct Live { keeping: bool, now: bool, progress: Option<f32>, error: Option<String> }
+
+static LIVE: Mutex<Option<HashMap<String, Live>>> = Mutex::new(None);
+static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// Copies opened on this computer because the host did not answer (`open_saved`).
+static OPEN: Mutex<Option<HashMap<PathBuf, sm::CopyServer>>> = Mutex::new(None);
+
+fn live<T>(address: &str, f: impl FnOnce(&mut Live) -> T) -> T {
+    f(LIVE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_with(HashMap::new).entry(address.to_string()).or_default())
+}
+
+pub(crate) fn changed(app: &AppHandle, address: &str) {
+    let _ = app.emit("copy:changed", serde_json::json!({ "server_id": address }));
+}
+
+fn root() -> PathBuf { crate::commands::farder_data_dir().join("copies") }
+
+/// The folder of a server's copy. Named by a hash: an address is long and holds characters a folder may not.
+pub(crate) fn folder(address: &str) -> PathBuf {
+    root().join(&hex::encode(Sha256::digest(address.as_bytes()))[..32])
+}
+
+pub(crate) fn exists(address: &str) -> bool { folder(address).join("latest.db").exists() }
+
+fn meta(dir: &Path) -> Option<Meta> {
+    if !dir.join("latest.db").exists() { return None; }
+    Some(std::fs::read(dir.join("latest.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default())
+}
+
+fn save_meta(dir: &Path, m: &Meta) -> Result<(), String> {
+    std::fs::write(dir.join("latest.json"), serde_json::to_vec_pretty(m).unwrap()).map_err(|e| e.to_string())
+}
+
+fn now_secs() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0) }
+
+/// Tests of the real app cannot wait half an hour.
+fn every() -> Duration {
+    std::env::var("FARDER_COPY_EVERY").ok().and_then(|s| s.parse().ok()).map(Duration::from_secs).unwrap_or(EVERY)
+}
+
+// --- commands -----------------------------------------------------------------------------------
+
+/// How things stand with the copy of a saved server. Works without a connection too.
+#[tauri::command]
+pub async fn get_server_copy(state: State<'_, Arc<AppState>>, server_id: String) -> Result<CopyView, String> {
+    let entry = crate::commands::server_entry(&server_id);
+    let conn = state.get_server(&server_id).ok().filter(|c| c.connection.close_reason().is_none());
+    // Not while a copy is being read, or a host that was replaced: neither can change anything.
+    let supported = conn.as_ref().is_some_and(|c| c.server_version.load(Ordering::Relaxed) >= MIN_VERSION_FOR_COPIES && c.on_fallback.lock().unwrap().is_none() && c.moved_to.lock().unwrap().is_none());
+    let Status { allowed, asked, holders } = if supported { status(&state, &server_id, ServerRequest::GetCopyStatus).await? } else { Status::default() };
+    let (progress, error) = live(&server_id, |l| (l.progress, l.error.clone()));
+    Ok(CopyView {
+        on: entry.as_ref().is_some_and(|e| e.keep_copy),
+        hosted_here: entry.as_ref().is_some_and(|e| e.local.is_some()),
+        supported, allowed, asked, holders: holders.iter().map(|m| m.to_string()).collect(), copy: meta(&folder(&server_id)), progress, error,
+    })
+}
+
+#[derive(Default)]
+struct Status { allowed: bool, asked: bool, holders: Vec<farder_crypto::identity::PublicKey> }
+
+async fn status(state: &AppState, server_id: &str, ask: ServerRequest) -> Result<Status, String> {
+    match bridge::send_request(state, server_id, ask).await.map_err(|e| e.to_string())? {
+        ServerResponse::CopyStatus { allowed, asked, holders } => Ok(Status { allowed, asked, holders }),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {other:?}")),
+    }
+}
+
+/// The switch. On: the owner is asked (the owner's own app is allowed at once), and nothing is copied before the yes.
+/// Off: nothing more is copied, and the permission is given back; the copy itself stays until `delete_server_copy`.
+#[tauri::command]
+pub async fn set_keep_copy(app: AppHandle, state: State<'_, Arc<AppState>>, server_id: String, on: bool) -> Result<(), String> {
+    if !on {
+        // Works with the host off too (it may never come back). Then the permission is given back at the next connection.
+        let told = status(&state, &server_id, ServerRequest::AskForCopy { wanted: false }).await.is_ok();
+        crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = false; e.copy_leave_to_return = !told; })?;
+        live(&server_id, |l| { l.now = false; l.error = None; });
+        WAKE.notify_waiters();
+        changed(&app, &server_id);
+        return Ok(());
+    }
+    let conn = state.get_server(&server_id)?;
+    if conn.server_version.load(Ordering::Relaxed) < MIN_VERSION_FOR_COPIES {
+        return Err("This server is older than the app: it has to be updated before it can be copied.".into());
+    }
+    if crate::commands::server_entry(&server_id).is_some_and(|e| e.local.is_some()) {
+        return Err("This server runs on this computer already.".into());
+    }
+    status(&state, &server_id, ServerRequest::AskForCopy { wanted: true }).await?;
+    crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = true; e.copy_leave_to_return = false; })?;
+    live(&server_id, |l| { l.now = true; l.error = None; });
+    start_keeping(app.clone(), Arc::clone(state.inner()), server_id.clone(), conn);
+    WAKE.notify_waiters();
+    changed(&app, &server_id);
+    Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct SavedCopy {
+    /// Its folder's name, for `delete_saved_copy`.
+    pub id: String,
+    /// The server is in the list, so its own settings have the switch.
+    pub in_list: bool,
+    pub copy: Meta,
+}
+
+/// Every copy of a server on this computer, also of servers that are not in the list any more.
+#[tauri::command]
+pub fn list_saved_copies() -> Vec<SavedCopy> {
+    let known: HashSet<PathBuf> = crate::commands::get_saved_servers().iter().map(|e| folder(&e.id)).collect();
+    let mut all: Vec<SavedCopy> = std::fs::read_dir(root()).into_iter().flatten().flatten().filter_map(|e| {
+        Some(SavedCopy { id: e.file_name().into_string().ok()?, in_list: known.contains(&e.path()), copy: meta(&e.path())? })
+    }).collect();
+    all.sort_by(|a, b| a.copy.name.cmp(&b.copy.name));
+    all
+}
+
+/// Delete the copy of a server that is not in the list any more.
+#[tauri::command]
+pub fn delete_saved_copy(id: String) -> Result<(), String> {
+    let Some(c) = list_saved_copies().into_iter().find(|c| c.id == id) else { return Err("there is no such copy".into()) };
+    if c.in_list { return Err("this server is still in your list: switch its copy off in its settings".into()); }
+    std::fs::remove_dir_all(root().join(id)).map_err(|e| format!("could not delete the copy: {e}"))
+}
+
+/// Fetch a fresh copy now instead of waiting for the next one.
+#[tauri::command]
+pub fn save_server_copy_now(server_id: String) {
+    live(&server_id, |l| l.now = true);
+    WAKE.notify_waiters();
+}
+
+/// Delete the copy from this computer. Only while the switch is off.
+#[tauri::command]
+pub fn delete_server_copy(app: AppHandle, server_id: String) -> Result<(), String> {
+    if crate::commands::server_entry(&server_id).is_some_and(|e| e.keep_copy) { return Err("switch it off first".into()); }
+    if live(&server_id, |l| l.progress.is_some()) { return Err("the copy is being fetched right now; try again in a moment".into()); }
+    let dir = folder(&server_id);
+    close_saved(&server_id);
+    if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete the copy: {e}"))?; }
+    changed(&app, &server_id);
+    Ok(())
+}
+
+/// At a connection: the switch was put off while the host was away, so the server still thinks this person keeps a copy.
+pub(crate) async fn return_leave(state: &AppState, address: &str) {
+    if status(state, address, ServerRequest::AskForCopy { wanted: false }).await.is_ok() {
+        let _ = crate::commands::change_server_entry(address, |e| e.copy_leave_to_return = false);
+    }
+}
+
+// --- keeping ------------------------------------------------------------------------------------
+
+/// The owner answered (`CopyAnswered`).
+pub(crate) fn answered(app: &AppHandle, address: &str, allowed: bool) {
+    live(address, |l| { l.now = allowed; l.error = None; });
+    WAKE.notify_waiters();
+    changed(app, address);
+}
+
+/// Keep the copy fresh for as long as this connection lasts. Once per server.
+pub(crate) fn start_keeping(app: AppHandle, state: Arc<AppState>, address: String, conn: Arc<ServerConnection>) {
+    if live(&address, |l| std::mem::replace(&mut l.keeping, true)) { return; }
+    tokio::spawn(async move {
+        let dir = folder(&address);
+        let mut wait = Duration::ZERO;
+        loop {
+            // Waits for the wake-up from before looking, or one in between would be missed.
+            let woken = WAKE.notified();
+            tokio::pin!(woken);
+            woken.as_mut().enable();
+            let on = crate::commands::server_entry(&address).is_some_and(|e| e.keep_copy);
+            if !on || conn.connection.close_reason().is_some() || conn.moved_to.lock().unwrap().is_some() { break; }
+            let asked_now = live(&address, |l| std::mem::take(&mut l.now));
+            let age = meta(&dir).map(|m| Duration::from_secs(now_secs().saturating_sub(m.taken_at)));
+            if asked_now || (wait.is_zero() && age.is_none_or(|a| a >= every())) {
+                wait = match status(&state, &address, ServerRequest::GetCopyStatus).await {
+                    Ok(s) if s.allowed => {
+                        live(&address, |l| { l.progress = Some(0.0); l.error = None; });
+                        changed(&app, &address);
+                        let done = fetch(&app, &state, &address, &conn, &dir).await;
+                        live(&address, |l| { l.progress = None; l.error = done.clone().err(); });
+                        if let Err(e) = &done { eprintln!("[copies] {address}: {e}"); }
+                        changed(&app, &address);
+                        if done.is_ok() { Duration::ZERO } else { AGAIN }
+                    }
+                    // Not allowed (yet): the owner's answer wakes this up.
+                    Ok(_) => Duration::from_secs(60 * 60),
+                    Err(_) => AGAIN,
+                };
+            }
+            let next = if wait.is_zero() { every().saturating_sub(meta(&dir).map_or(Duration::ZERO, |m| Duration::from_secs(now_secs().saturating_sub(m.taken_at)))).max(Duration::from_secs(1)) } else { wait };
+            tokio::select! {
+                _ = &mut woken => {}
+                _ = conn.connection.closed() => break,
+                _ = tokio::time::sleep(next) => { wait = Duration::ZERO; }
+            }
+        }
+        live(&address, |l| { l.keeping = false; l.progress = None; });
+        // Switched on again (or connected again) while this was ending.
+        if crate::commands::server_entry(&address).is_some_and(|e| e.keep_copy) {
+            if let Some(c) = state.get_server(&address).ok().filter(|c| c.connection.close_reason().is_none() && c.on_fallback.lock().unwrap().is_none() && c.moved_to.lock().unwrap().is_none()) {
+                start_keeping(app, state, address, c);
+            }
+        }
+    });
+}
+
+/// One round: the database, checked and put in place, then the attachments.
+async fn fetch(app: &AppHandle, state: &AppState, address: &str, conn: &Arc<ServerConnection>, dir: &Path) -> Result<(), String> {
+    close_saved(address);
+    std::fs::create_dir_all(dir).map_err(|e| format!("could not make the folder for the copy: {e}"))?;
+    let latest = dir.join("latest.db");
+    if latest.exists() && !may_replace(state, address, &latest).await? { return Err("this copy (or another machine) is the host now, so it is not overwritten".into()); }
+    let server = match bridge::send_request(state, address, ServerRequest::GetServerInfo).await.map_err(|e| e.to_string())? {
+        ServerResponse::ServerInfo { name, server_id: Some(id), .. } => (name, id),
+        _ => return Err("this server has no signed history yet, so a copy of it cannot be checked".into()),
+    };
+    let partial = dir.join("incoming.db.partial");
+    let got = pull(app, state, address, &partial).await;
+    let checked = match got {
+        Ok((size, sha)) => check(&partial).await.map(|r| (size, sha, r)),
+        Err(e) => Err(e),
+    };
+    let (size, sha256, report) = match checked {
+        Ok((_, _, r)) if r.history_id != server.1 => Err("the copy is of another server".to_string()),
+        other => other,
+    }.inspect_err(|_| { let _ = std::fs::remove_file(&partial); })?;
+    if latest.exists() { std::fs::rename(&latest, dir.join("previous.db")).map_err(|e| format!("could not set the older copy aside: {e}"))?; }
+    std::fs::rename(&partial, &latest).map_err(|e| format!("could not save the copy: {e}"))?;
+    let mut m = Meta { name: server.0, taken_at: now_secs(), size, sha256, history_id: report.history_id.clone(), events: report.events, files: report.files.len() as u64, files_here: 0 };
+    save_meta(dir, &m)?;
+    m.files_here = attachments(app, address, conn, dir, &report.files).await?;
+    save_meta(dir, &m)
+}
+
+/// `HostTerm::copy_may_follow`: a copy that became the host holds things nobody else has. A copy that cannot be read holds nothing.
+async fn may_replace(state: &AppState, address: &str, latest: &Path) -> Result<bool, String> {
+    use farder_crypto::host_term::HostTerm;
+    if latest.with_extension("host").exists() { return Ok(false); } // `farder_server::copy_check::mark_as_host`
+    let Some(held) = check(latest).await.ok().and_then(|r| r.term).and_then(|h| HostTerm::from_bytes(&hex::decode(h).ok()?).ok()) else { return Ok(true) };
+    let ask = |r| async move { bridge::send_request(state, address, r).await.map_err(|e| e.to_string()) };
+    let host_term = match ask(ServerRequest::GetHostTerm).await? { ServerResponse::HostTerm { term } => term, _ => None };
+    let ServerResponse::PromotionInfo { host_key, .. } = ask(ServerRequest::GetPromotionInfo).await? else { return Ok(false) };
+    let key: Option<[u8; 32]> = hex::decode(host_key).ok().and_then(|b| b.try_into().ok());
+    Ok(key.is_some_and(|k| HostTerm::copy_may_follow(Some(&held), host_term.as_ref(), &k)))
+}
+
+async fn check(path: &Path) -> Result<sm::CopyReport, String> {
+    let p = path.to_path_buf();
+    tokio::task::spawn_blocking(move || sm::check_copy(&p)).await.map_err(|e| e.to_string())?
+}
+
+fn show(app: &AppHandle, address: &str, progress: f32) {
+    // Only whole percents are worth telling.
+    let old = live(address, |l| l.progress.replace(progress));
+    if old.is_none_or(|o| (o * 100.0) as u32 != (progress * 100.0) as u32) { changed(app, address); }
+}
+
+/// The database in pieces into `to`. Returns its size and SHA-256, which is the one the server announced.
+async fn pull(app: &AppHandle, state: &AppState, address: &str, to: &Path) -> Result<(u64, String), String> {
+    let ask = |r| async move { bridge::send_request(state, address, r).await.map_err(|e| e.to_string()) };
+    let (id, size, sha) = match ask(ServerRequest::SnapshotBegin).await? {
+        ServerResponse::SnapshotInfo { id, size, sha256 } => (id, size, sha256),
+        ServerResponse::Error { reason } => return Err(reason),
+        other => return Err(format!("unexpected response: {other:?}")),
+    };
+    let full = |e: std::io::Error| format!("could not write the copy (is the disk full?): {e}");
+    let mut f = std::fs::File::create(to).map_err(full)?;
+    let (mut hash, mut got) = (Sha256::new(), 0u64);
+    while got < size {
+        match ask(ServerRequest::SnapshotChunk { id, offset: got, len: PIECE }).await? {
+            ServerResponse::SnapshotData { data } if !data.is_empty() && data.len() as u64 <= size - got => {
+                hash.update(&data);
+                f.write_all(&data).map_err(full)?;
+                got += data.len() as u64;
+            }
+            ServerResponse::Error { reason } => return Err(reason),
+            _ => return Err("the server sent an empty or unexpected piece".into()),
+        }
+        show(app, address, 0.5 * got as f32 / size.max(1) as f32);
+    }
+    f.sync_all().map_err(full)?;
+    if hex::encode(hash.finalize()) != sha { return Err("the copy does not match the checksum the server gave".into()); }
+    Ok((size, sha))
+}
+
+/// Where the server keeps an attachment (`farder_server::attachments::content_path`).
+fn content_path(files: &Path, hash: &str) -> PathBuf { files.join(&hash[..2]).join(&hash[2..4]).join(hash) }
+
+/// `files/` gets exactly the attachments the copy refers to. Returns how many are there.
+async fn attachments(app: &AppHandle, address: &str, conn: &Arc<ServerConnection>, dir: &Path, wanted: &[(u64, String)]) -> Result<u64, String> {
+    let files = dir.join("files");
+    let mut keep = HashSet::new();
+    let mut here = 0;
+    for (n, (id, hash)) in wanted.iter().enumerate() {
+        let path = content_path(&files, hash);
+        keep.insert(path.clone());
+        // Checked when it was fetched; its name is its hash.
+        if path.exists() || download(conn, *id, hash, &path).await? { here += 1; }
+        show(app, address, 0.5 + 0.5 * (n + 1) as f32 / wanted.len() as f32);
+    }
+    // What the server deleted goes here too.
+    let mut look = vec![files];
+    while let Some(d) = look.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() { look.push(p); } else if !keep.contains(&p) { let _ = std::fs::remove_file(&p); }
+        }
+    }
+    Ok(here)
+}
+
+/// `false`: the server does not have it any more.
+async fn download(conn: &Arc<ServerConnection>, file_id: u64, hash: &str, to: &Path) -> Result<bool, String> {
+    let s = |e: &dyn std::fmt::Display| format!("an attachment did not arrive: {e}");
+    let (mut send, mut recv) = conn.connection.open_bi().await.map_err(|e| s(&e))?;
+    crate::commands::write_relay_session_marker(&mut send, conn).await?;
+    let ask = farder_protocol::codec::encode(&DownloadRequest { file_id }).map_err(|e| s(&e))?;
+    crate::connection::write_frame(&mut send, &ask).await.map_err(|e| s(&e))?;
+    let _ = send.finish();
+    let answer = crate::connection::read_frame(&mut recv).await.map_err(|e| s(&e))?;
+    let DownloadResponse::Start { file_size, .. } = farder_protocol::codec::decode(&answer).map_err(|e| s(&e))? else { return Ok(false) };
+    std::fs::create_dir_all(to.parent().unwrap()).map_err(|e| s(&e))?;
+    let partial = to.with_extension("partial");
+    let got: Result<(), String> = async {
+        let mut f = std::fs::File::create(&partial).map_err(|e| s(&e))?;
+        let (mut sum, mut left, mut buf) = (Sha256::new(), file_size, vec![0u8; 64 * 1024]);
+        while left > 0 {
+            let want = left.min(buf.len() as u64) as usize;
+            let n = tokio::time::timeout(bridge::REQUEST_TIMEOUT, recv.read(&mut buf[..want])).await.map_err(|e| s(&e))?.map_err(|e| s(&e))?.unwrap_or(0);
+            if n == 0 { return Err(s(&"the connection ended")); }
+            sum.update(&buf[..n]);
+            f.write_all(&buf[..n]).map_err(|e| s(&e))?;
+            left -= n as u64;
+        }
+        if hex::encode(sum.finalize()) != hash { return Err(s(&"it is not what the copy says it is")); }
+        Ok(())
+    }.await;
+    if let Err(e) = got { let _ = std::fs::remove_file(&partial); return Err(e); }
+    std::fs::rename(&partial, to).map_err(|e| s(&e))?;
+    Ok(true)
+}
+
+// --- reading it while the host is off --------------------------------------------------------------
+
+/// Start a read-only server on this computer that shows the copy, and return its address (loopback only).
+pub(crate) fn open_saved(address: &str) -> Result<String, String> {
+    let dir = folder(address);
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let open = open.get_or_insert_with(HashMap::new);
+    if let Some(s) = open.get_mut(&dir) { if s.running() { return Ok(s.address()); } }
+    let s = sm::serve_copy(&dir)?;
+    let at = s.address();
+    open.insert(dir, s);
+    Ok(at)
+}
+
+/// The host answers again (or the copy is about to change).
+pub(crate) fn close_saved(address: &str) {
+    let s = OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|m| m.remove(&folder(address)));
+    drop(s);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_server_has_a_folder_of_its_own_with_a_plain_name() {
+        let _env = crate::test_env::lock();
+        let (a, b) = (folder("farder://relayd/aa/"), folder("127.0.0.1:4435"));
+        assert_ne!(a, b);
+        assert!(a.file_name().unwrap().to_str().unwrap().bytes().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn a_copy_without_its_note_still_counts() {
+        let dir = std::env::temp_dir().join(format!("farder-copies-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(meta(&dir), None);
+        std::fs::write(dir.join("latest.db"), b"x").unwrap();
+        assert_eq!(meta(&dir), Some(Meta::default()));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}

@@ -3700,6 +3700,126 @@ async function brake() {
   await B.browser.close().catch(() => {});
 }
 
+// "Keep a copy of this server on my computer" (copies.rs). Run after `ubuntu`, in phases driven by ubuntu-suite.sh
+// `keepcopy` (COPY_PHASE): ask (B asks, A says no, then yes, B's copy is saved), down (host off: B reads its own copy),
+// back (host on again; switched off, the copy can be deleted).
+async function keepcopy() {
+  const name = process.env.UBU_NAME || "Ubuntu Server", phase = process.env.COPY_PHASE || "ask";
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
+    await c.page.locator(`.server-icon[title="${name}"]`).click();
+  }
+  const box = B.page.getByLabel("Keep a copy of this server on my computer");
+  const says = (t, ms = 30000) => B.page.locator(".connect-section [role=status]", { hasText: t }).waitFor({ timeout: ms });
+  const openTab = async () => {
+    await B.page.getByTitle("Server Settings").click();
+    await B.page.getByRole("button", { name: "Backup copy", exact: true }).click();
+    await box.waitFor({ timeout: 15000 });
+  };
+  const asks = A.page.locator(".session-banner", { hasText: "asks to keep a copy" });
+  const view = () => B.page.evaluate(async (nm) => {
+    const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+    return inv("get_server_copy", { serverId: s.id });
+  }, name);
+  if (phase === "ask") {
+    await check("A posts a picture, so the copy has a file to bring", async () => {
+      const { path, fileName } = await orangePng(stamp, "for-the-copy");
+      for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await dropAndSend(A, path, fileName, "picture for the copy " + stamp);
+      await seesText(B, "picture for the copy " + stamp, 30000);
+    });
+    if (!(await check("B switches the copy on: A is asked, and B is told to wait with nothing copied", async () => {
+      await openTab();
+      await box.click();
+      await says("Waiting for the owner");
+      await asks.waitFor({ timeout: 15000 });
+      await shot(A.page, "A-asked-for-a-copy"); await shot(B.page, "B-waits-for-the-owner");
+      const v = await view();
+      if (v.copy || v.allowed || !v.asked) throw new Error(JSON.stringify(v));
+    }))) return;
+    await check("A says no: B is told, and still nothing is copied", async () => {
+      await asks.getByRole("button", { name: "No", exact: true }).click();
+      await says("does not allow you");
+      await asks.waitFor({ state: "detached", timeout: 5000 });
+      if ((await view()).copy) throw new Error("a copy after a no");
+    });
+    await check("B asks again, A allows it, and the copy arrives by itself with the picture", async () => {
+      await box.click(); await B.page.waitForFunction(() => !document.querySelector(".connect-section input[type=checkbox]").checked, null, { timeout: 10000 });
+      await box.click(); await says("Waiting for the owner");
+      await asks.getByRole("button", { name: "Allow the copy" }).click({ timeout: 15000 });
+      await says("Last copy: just now", 60000);
+      const v = await view();
+      if (v.copy.files < 1 || v.copy.files_here !== v.copy.files || v.error) throw new Error(JSON.stringify(v));
+      await shot(B.page, "B-copy-saved");
+      return `${v.copy.size} bytes, ${v.copy.events} signed events, ${v.copy.files_here} of ${v.copy.files} files`;
+    });
+  } else if (phase === "down") {
+    await check("with the host off, B reads its own copy: the banner says so, the messages and the picture come from it", async () => {
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 120000 });
+      const { png } = await orangePng(stamp, "for-the-copy");
+      const r = await B.page.evaluate(async ([nm, caption]) => {
+        const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+        const info = await inv("get_server_info_v2", { serverId: s.id });
+        const general = info.channels.map((c) => c.base || c).find((c) => c.name === "general");
+        const msgs = await inv("fetch_history", { serverId: s.id, channelId: general.id, beforeId: null, limit: 50 });
+        const m = msgs.find((x) => x.content.includes(caption)), send = await inv("send_message", { serverId: s.id, channelId: general.id, content: "x", replyTo: null, attachmentIds: [] }).then(() => "sent", (e) => String(e));
+        return { route: await inv("get_connection_route", { serverId: s.id }), texts: msgs.map((x) => x.content), size: m?.attachments[0]?.file_size ?? m?.attachments[0]?.size, id: m?.attachments[0]?.id ?? m?.attachments[0]?.file_id, send };
+      }, [name, "picture for the copy " + stamp]);
+      if (r.route !== "this computer") throw new Error("route " + r.route);
+      if (!r.texts.some((t) => t.includes("hello from A to ubuntu " + stamp))) throw new Error("the copy lacks the old messages");
+      if (r.send === "sent") throw new Error("a copy took a message");
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await pictureLoads(B, "picture for the copy " + stamp);
+      await shot(B.page, "B-reads-its-own-copy");
+      return `${r.texts.length} messages; sending: ${r.send.slice(0, 60)}; picture of ${png.length} bytes shown`;
+    });
+    await check("the settings still open there: they say when the copy is from, and offer no fresh one", async () => {
+      await openTab();
+      await says("refreshed when the host is back");
+      if (await B.page.getByRole("button", { name: "Save a copy now" }).count()) throw new Error("offers a fresh copy with the host off");
+      if (await B.page.locator(".connect-section .error-text").count()) throw new Error(await B.page.locator(".connect-section .error-text").first().innerText());
+      await shot(B.page, "B-copy-settings-while-off");
+      await B.page.locator(".modal-close").first().click();
+    });
+  } else if (phase === "restarted") {
+    await check("B starts Farder while the host is off, and its own copy opens", async () => {
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 120000 });
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await seesText(B, "hello from A to ubuntu " + stamp, 30000);
+    });
+  } else {
+    await check("with the host back, B leaves its copy by itself and can send again", async () => {
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ state: "detached", timeout: 90000 });
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await sendText(B, "back with the host " + stamp);
+      await seesText(A, "back with the host " + stamp, 60000);
+    });
+    await check("a fresh copy can be saved at once, and replaces the one that was open", async () => {
+      await openTab();
+      const before = (await view()).copy;
+      await B.page.waitForTimeout(1500);
+      await B.page.getByRole("button", { name: "Save a copy now" }).click();
+      for (let i = 0; i < 60; i++) { const v = await view(); if (v.error) throw new Error(v.error); if (v.copy.taken_at > before.taken_at && v.progress === null) return `${v.copy.events} signed events`; await B.page.waitForTimeout(500); }
+      throw new Error("no newer copy");
+    });
+    await check("switched off, the copy stays until it is deleted, and then it is gone", async () => {
+      await box.click();
+      const del = B.page.getByRole("button", { name: "Delete the copy" });
+      await del.waitFor({ timeout: 15000 });
+      const v = await view(); if (!v.copy || v.on || v.allowed) throw new Error(JSON.stringify(v));
+      B.page.once("dialog", (d) => d.accept());
+      await del.click();
+      await del.waitFor({ state: "detached", timeout: 15000 });
+      if ((await view()).copy) throw new Error("still there");
+    });
+  }
+  await A.browser.close().catch(() => {});
+  await B.browser.close().catch(() => {});
+}
+
 // Reading a saved copy while the host is off (mesh step 2 + client failover). Run after `ubuntu`, in
 // phases driven by ubuntu-suite.sh `failover` (FAILOVER_PHASE):
 //   invite  A makes an invite for the copy machine (written to INVITE_OUT)
@@ -5273,6 +5393,7 @@ try {
   else if (scenario === "session-web") await sessionWeb();
   else if (scenario === "brake") await brake();
   else if (scenario === "failover") await failover();
+  else if (scenario === "keepcopy") await keepcopy();
   else if (scenario === "e2ee") await e2ee();
   else if (scenario === "density") await density();
   else if (scenario === "smallwin") await smallwin();

@@ -13,6 +13,7 @@ module relevant to what you're touching. New docs use
 - [`tauri-bridge.md`](tauri-bridge.md) — the server-event → UI-event bus (`bridge.rs`) and `send_request`.
 - [`tauri-voice.md`](tauri-voice.md) — the local voice engine (`VoiceController`, audio pipeline, cpal device layer).
 - [`camera.md`](camera.md) — cameras in calls.
+- [`copies.md`](copies.md) — "Keep a copy of this server on my computer", for when the host is off.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
 - [`forwarding.md`](forwarding.md) — passing a message on to another conversation.
 - [`soundboard.md`](soundboard.md) — short sounds played into a call.

@@ -241,6 +241,54 @@ fn server_command(bin: &std::path::Path) -> Command {
     cmd
 }
 
+/// `farder_server::copy_check::CopyReport`, as `farder-server --check-copy` prints it.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct CopyReport {
+    pub history_id: String,
+    pub events: u64,
+    /// The hosting term in it (`HostTerm::to_bytes`, hex).
+    pub term: Option<String>,
+    pub files: Vec<(u64, String)>,
+}
+
+/// Have the bundled server check a copy: undamaged, and a signed history that holds up. The app itself has no database code.
+pub fn check_copy(path: &std::path::Path) -> Result<CopyReport, String> {
+    let out = server_command(&find_server_binary()?).arg("--check-copy").arg(path)
+        .stdin(Stdio::null()).output().map_err(|e| format!("could not check the copy: {e}"))?;
+    if !out.status.success() {
+        let why = String::from_utf8_lossy(&out.stderr);
+        return Err(format!("the copy did not pass the check: {}", why.lines().last().unwrap_or("").trim_start_matches("Error: ")));
+    }
+    // The last line: a log line may come before it.
+    String::from_utf8_lossy(&out.stdout).lines().rev().find_map(|l| serde_json::from_str(l).ok()).ok_or_else(|| "the check gave no answer".into())
+}
+
+/// A saved copy, shown read-only on this computer. Ends when dropped.
+pub struct CopyServer { child: Child, port: u16 }
+
+impl CopyServer {
+    pub fn address(&self) -> String { format!("127.0.0.1:{}", self.port) }
+    pub fn running(&mut self) -> bool { matches!(self.child.try_wait(), Ok(None)) }
+}
+
+impl Drop for CopyServer {
+    fn drop(&mut self) { end(std::slice::from_mut(&mut self.child)); }
+}
+
+/// `dir` = a folder of `copies.rs`. Reachable from this computer only.
+pub fn serve_copy(dir: &std::path::Path) -> Result<CopyServer, String> {
+    let port = std::net::UdpSocket::bind("127.0.0.1:0").and_then(|s| s.local_addr()).map_err(|e| e.to_string())?.port();
+    let child = server_command(&find_server_binary()?)
+        .arg("--read-only")
+        .arg("--db").arg(dir.join("latest.db"))
+        .arg("--storage-dir").arg(dir.join("files"))
+        .arg("--data-dir").arg(dir.join("reader"))
+        .args(["--bind", &format!("127.0.0.1:{port}")])
+        .stdout(Stdio::null()).stderr(Stdio::null())
+        .spawn().map_err(|e| format!("could not open the copy: {e}"))?;
+    Ok(CopyServer { child, port })
+}
+
 /// The id of the server in this folder (its public key; the key is made if the server never had one).
 pub fn server_id(data_dir: &str) -> Result<[u8; 32], String> {
     farder_crypto::server_key::load_or_create(std::path::Path::new(data_dir))

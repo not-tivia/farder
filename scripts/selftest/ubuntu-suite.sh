@@ -28,7 +28,7 @@ WSLIP=$(hostname -I | awk '{print $1}')
 PS="powershell.exe -NoProfile -ExecutionPolicy Bypass -File"
 
 winrun() { # winrun <scenario>   (UBU_* come from the environment)
-  powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-ubuntu'; \$env:STATE='$DATA\\state.json'; \$env:RESULTS='$DATA\\r.json'; \$env:UBU_ADDR='${UBU_ADDR:-}'; \$env:UBU_TOKEN='${UBU_TOKEN:-}'; \$env:UBU_LINK='${UBU_LINK:-}'; \$env:UBU_NAME='${UBU_NAME:-}'; \$env:GUEST_PHASE='${GUEST_PHASE:-make}'; \$env:GUEST_ROUTE='${GUEST_ROUTE:-ubuntu}'; \$env:GUEST_SITE='${GUEST_SITE:-}'; \$env:GUEST_LINK_OUT='${GUEST_LINK_OUT:-}'; \$env:RESET_PASS='${RESET_PASS:-1}'; \$env:FAILOVER_PHASE='${FAILOVER_PHASE:-}'; \$env:FAILOVER_ADDR='${FAILOVER_ADDR:-}'; \$env:REPLICA_KEY='${REPLICA_KEY:-}'; \$env:INVITE_OUT='${INVITE_OUT:-}'; \$env:E2EE_WORD='${E2EE_WORD:-}'; \$env:KEEP_CHANNEL='${KEEP_CHANNEL:-}'; \$env:MENU_TRACE='${MENU_TRACE:-}'; node scripts\\selftest\\driver.mjs $1 2>&1" | cut -c1-300
+  powershell.exe -NoProfile -Command "Set-Location $WIN_PATH; \$env:SHOTS='$DATA\\shots-ubuntu'; \$env:STATE='$DATA\\state.json'; \$env:RESULTS='$DATA\\r.json'; \$env:UBU_ADDR='${UBU_ADDR:-}'; \$env:UBU_TOKEN='${UBU_TOKEN:-}'; \$env:UBU_LINK='${UBU_LINK:-}'; \$env:UBU_NAME='${UBU_NAME:-}'; \$env:GUEST_PHASE='${GUEST_PHASE:-make}'; \$env:GUEST_ROUTE='${GUEST_ROUTE:-ubuntu}'; \$env:GUEST_SITE='${GUEST_SITE:-}'; \$env:GUEST_LINK_OUT='${GUEST_LINK_OUT:-}'; \$env:RESET_PASS='${RESET_PASS:-1}'; \$env:FAILOVER_PHASE='${FAILOVER_PHASE:-}'; \$env:COPY_PHASE='${COPY_PHASE:-}'; \$env:FAILOVER_ADDR='${FAILOVER_ADDR:-}'; \$env:REPLICA_KEY='${REPLICA_KEY:-}'; \$env:INVITE_OUT='${INVITE_OUT:-}'; \$env:E2EE_WORD='${E2EE_WORD:-}'; \$env:KEEP_CHANNEL='${KEEP_CHANNEL:-}'; \$env:MENU_TRACE='${MENU_TRACE:-}'; node scripts\\selftest\\driver.mjs $1 2>&1" | cut -c1-300
 }
 fresh_pair() {
   [ -n "${PAIR_STARTED:-}" ] && monitor_check; PAIR_STARTED=1   # before -Fresh wipes the log
@@ -211,6 +211,30 @@ print('\'sent while on the copy\' in host:', has(host, 'sent while on the copy')
   pkill -x farder-server
 }
 
+suite_keepcopy() {  # "Keep a copy of this server on my computer"; keepcopy [relay]: the same through the real relay
+  local D="$TMP/keepcopy" PORT=4578; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  fresh_pair
+  start_copyhost() {
+    if [ "${1:-}" = relay ]; then
+      setsid nohup "$BIN" --relay "$RELAY" --name "Ubuntu Server" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
+      wait_for "$D/server.log" "registered with relay"; sleep 1
+    else start_direct $PORT "$D"; fi
+  }
+  start_copyhost "${1:-}"
+  export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
+  [ "${1:-}" = relay ] && export UBU_ADDR= UBU_TOKEN= UBU_LINK="farder://relayd/$(xxd -p -c 64 "$D/sd/server_id")/setup:$(token_of "$D/server.log")"
+  echo "== claim, invite, chat"; winrun ubuntu
+  COPY_PHASE=ask winrun keepcopy
+  echo "== the HOST IS STOPPED (kill -9: a PC that is switched off says no goodbye)"; pkill -9 -x farder-server; sleep 1
+  COPY_PHASE=down winrun keepcopy
+  echo "== both apps are closed and started again, the host still off"
+  monitor_check; $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null; $PS "$WIN_PATH\\scripts\\selftest\\start-pair.ps1" >/dev/null 2>&1
+  COPY_PHASE=restarted winrun keepcopy
+  echo "== the HOST IS STARTED again"; start_copyhost "${1:-}"
+  COPY_PHASE=back winrun keepcopy
+  pkill -x farder-server
+}
+
 suite_newchannel() {  # a channel the owner makes in the app carries posts and deletes on a log server, across a restart
   local D="$TMP/newchannel" PORT=4583; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   fresh_pair
@@ -363,6 +387,7 @@ for t in ('messages','events'):
 case "${1:-all}" in
   brake) suite_brake ;;
   failover) suite_failover ;;
+  keepcopy) suite_keepcopy "${2:-}" ;;
   e2ee) suite_e2ee ;;
   promote) suite_promote ;;
   ui) suite_ui ;;
@@ -377,7 +402,7 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1
