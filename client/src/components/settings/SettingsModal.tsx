@@ -16,6 +16,7 @@ import SoundSettings from "./SoundSettings";
 import StartupSettings from "./StartupSettings";
 import AccountRecoverySettings from "./AccountRecoverySettings";
 import UpdateSettings from "./UpdateSettings";
+import AboutSettings from "./AboutSettings";
 import AlertSubscriptions from "./AlertSubscriptions";
 import MyReminders from "./MyReminders";
 import HostedServers from "./HostedServers";
@@ -28,14 +29,14 @@ interface Props {
   start?: SectionId;
 }
 
-type SectionId = "appearance" | "layout" | "density" | "strip" | "buddy" | "gif" | "translation" | "voice" | "notifications" | "garble" | "autoplay" | "sound" | "startup" | "updates" | "recovery" | "privacy" | "hosted" | "alerts" | "reminders";
+type SectionId = "appearance" | "layout" | "density" | "strip" | "buddy" | "gif" | "translation" | "voice" | "notifications" | "garble" | "autoplay" | "sound" | "startup" | "updates" | "about" | "recovery" | "privacy" | "hosted" | "alerts" | "reminders";
 
 const GROUPS: { name: string; sections: { id: SectionId; label: string }[] }[] = [
   { name: "Look", sections: [{ id: "appearance", label: "Appearance" }, { id: "layout", label: "Window layout" }, { id: "density", label: "Message density" }] },
   { name: "People and messages", sections: [{ id: "buddy", label: "Buddy list" }, { id: "notifications", label: "Notifications" }, { id: "strip", label: "Edge strip" }, { id: "alerts", label: "Alerts" }, { id: "reminders", label: "Reminders" }] },
   { name: "Sound and media", sections: [{ id: "voice", label: "Voice" }, { id: "sound", label: "Sound" }, { id: "autoplay", label: "Autoplay" }, { id: "gif", label: "GIF Search" }] },
   { name: "Language", sections: [{ id: "translation", label: "Translation" }, { id: "garble", label: "Speech Garbler" }] },
-  { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }] },
+  { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }, { id: "about", label: "About Farder" }] },
 ];
 
 export default function SettingsModal({ onClose, start = "appearance" }: Props) {
@@ -87,6 +88,7 @@ export default function SettingsModal({ onClose, start = "appearance" }: Props) 
             {active === "sound" && <SoundSettings />}
             {active === "startup" && <StartupSettings />}
             {active === "updates" && <UpdateSettings />}
+            {active === "about" && <AboutSettings />}
             {active === "recovery" && <AccountRecoverySettings />}
             {active === "notifications" && <NotificationSettings />}
             {active === "garble" && <GarbleSettings />}

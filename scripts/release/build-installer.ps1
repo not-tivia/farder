@@ -18,6 +18,7 @@ $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 Set-Location $repo
 $env:CARGO_BUILD_JOBS = "$Jobs"
 $env:CMAKE_POLICY_VERSION_MINIMUM = "3.5"   # audiopus needs it with a new CMake
+if (Get-Command python -ErrorAction SilentlyContinue) { python scripts\release\make_notices.py --check; if ($LASTEXITCODE -ne 0) { throw "the licences are out of date: run scripts/release/make_notices.py" } }
 function Run([string]$what) { if ($LASTEXITCODE -ne 0) { throw "$what failed ($LASTEXITCODE)" } }
 
 cmd /c "cargo build -p farder-server --release 2>&1"; Run "server build"

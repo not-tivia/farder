@@ -39,6 +39,9 @@ const ps = (cmd) => spawnSync("powershell.exe", ["-NoProfile", "-Command", cmd],
 const running = () => ps(`Get-Process | ? { $_.Path -like '${APP}\\*' } | % { "$($_.Id) $($_.ProcessName)" }`).split(/\r?\n/).filter(Boolean);
 const installed = () => ps(`(Get-Item '${EXE}').VersionInfo.ProductVersion`);
 const traces = () => ps(`@(Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -eq '${NAME}').Count; @(Get-ChildItem -Recurse "$env:APPDATA\\Microsoft\\Windows\\Start Menu","$env:USERPROFILE\\Desktop" -Filter '${NAME}*' -ErrorAction SilentlyContinue).Count`).split(/\r?\n/).join(",");
+const LINK = "farder-update-test";
+/** What Windows opens for a link of this app: the program, and what it is handed. */
+const opens = () => ps(`(Get-ItemProperty 'HKCU:\\Software\\Classes\\${LINK}\\shell\\open\\command' -ErrorAction SilentlyContinue).'(default)'`);
 const realData = () => ps(`if (Test-Path "$env:USERPROFILE\\.farder") { (Get-ChildItem -Recurse -Force "$env:USERPROFILE\\.farder" | sort LastWriteTime | select -Last 1).LastWriteTime.Ticks } else { 'none' }`);
 
 // ---- the update site ----
@@ -66,7 +69,7 @@ function install(v) {
   expect(installed().startsWith(v), `installed ${installed()}, wanted ${v}`);
 }
 let browser;
-async function start(mode) {
+async function start(mode, args = []) {
   expect(screenFree(), "no screen is free for tests any more");
   if (mode) {
     fs.mkdirSync(DATA, { recursive: true });
@@ -74,7 +77,7 @@ async function start(mode) {
     const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {};
     fs.writeFileSync(f, JSON.stringify({ ...s, update_mode: mode, close_to_tray: false, notification_popup_style: "off" }));
   }
-  spawn(EXE, [], { detached: true, stdio: "ignore", env: { ...process.env, FARDER_AUDIO_BACKEND: "mock", WEBVIEW2_USER_DATA_FOLDER: path.join(ROOT, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` } }).unref();
+  spawn(EXE, args, { detached: true, stdio: "ignore", env: { ...process.env, FARDER_ONE_COPY: "1", FARDER_AUDIO_BACKEND: "mock", WEBVIEW2_USER_DATA_FOLDER: path.join(ROOT, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` } }).unref();
   let page;
   await until("the app's window", 40000, async () => {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP}`).catch(() => null);
@@ -162,6 +165,10 @@ await check("the Updates page and the notice, on screen", async () => {
   await page.getByRole("button", { name: "Check now" }).click();
   await page.getByText(`Farder ${NEW} (optional)`).waitFor();
   await page.screenshot({ path: path.join(ROOT, "settings.png") });
+  await page.getByRole("button", { name: "About Farder", exact: true }).click(); await page.getByText(`Farder ${OLD}`, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Everybody else's work in it" }).click(); await page.locator(".about-text", { hasText: "openh264" }).waitFor();
+  await page.screenshot({ path: path.join(ROOT, "about.png") });
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: /^Automatic/ }).click();
   await until("the setting", 5000, async () => (await call(page, "get_update_status")).mode === "auto");
 });
@@ -195,12 +202,40 @@ await check("Restart now: closes, updates and opens again by itself, with the sa
   return `back after ${Math.round((Date.now() - mark) / 1000 - 5)} s`;
 });
 
-// ---- leave nothing ----
-await check("uninstalling leaves no entry, shortcut or program", async () => {
+await check("Windows opens links of this app with it, and it has its own icon, name and maker", async () => {
+  const o = opens(); expect(o.toLowerCase().includes(EXE.toLowerCase()) && o.includes("%1"), "links open: " + (o || "nothing"));
+  const [maker, version] = ps(`$u = Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -eq '${NAME}'; $u.Publisher; $u.DisplayVersion`).split(/\r?\n/);
+  expect(maker === "Farder" && version === NEW, `${maker} ${version}`);
+  return o;
+});
+/** The copy the installer opened again: without the port this test looks through. */
+async function closeAll() {
   for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
   await until("the app to end", 15000, () => running().length === 0);
+}
+await closeAll();
+await check("an invite link given to the app asks before joining: when it was closed, and when it runs already", async () => {
+  const link = (n) => `farder://127.0.0.1:9/testlink${n}`, asks = () => page.getByRole("button", { name: "Join", exact: true });
+  page = await start(undefined, [link(1)]);
+  await page.locator('input[aria-label="PIN entry"]').first().fill("1234");
+  await asks().waitFor({ timeout: 60000 }); await page.screenshot({ path: path.join(ROOT, "link.png") });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click(); await asks().waitFor({ state: "detached" });
+  const before = running().filter((p) => /farder-client/.test(p)).join();
+  spawn(EXE, [link(2)], { detached: true, stdio: "ignore", env: { ...process.env, FARDER_ONE_COPY: "1" } }).unref();
+  await asks().waitFor({ timeout: 20000 }); await sleep(2000);
+  expect(running().filter((p) => /farder-client/.test(p)).join() === before, "a second copy stayed open");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click(); await quit(page);
+});
+await check("the licences are in the installed app", async () => {
+  page = await start(); const sizes = await page.evaluate(() => Promise.all(["farder.txt", "third-party.txt"].map(async (f) => { const t = await (await fetch("/licenses/" + f)).text(); return [t.length, /AFFERO|Made from:/.test(t)]; })));
+  expect(sizes[0][0] > 30000 && sizes[1][0] > 500000 && sizes.every((x) => x[1]), JSON.stringify(sizes)); await quit(page);
+});
+
+// ---- leave nothing ----
+await check("uninstalling leaves no entry, shortcut or program", async () => {
+  await closeAll();
   spawnSync(`"${path.join(APP, "uninstall.exe")}" /S`, { shell: true, windowsHide: true });
-  await until("no trace", 40000, () => traces() === "0,0" && !fs.existsSync(EXE));
+  await until("no trace", 40000, () => traces() === "0,0" && !fs.existsSync(EXE) && !opens());
 });
 await check("the person's own Farder data was not touched", async () => { expect(realData() === before, `${before} -> ${realData()}`); });
 site.close();

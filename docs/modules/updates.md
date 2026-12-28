@@ -43,8 +43,16 @@ The rules are the pure functions `channels`, `may_download` and `may_install_at_
 - The installer starts the new version without this process's environment. The test build therefore has its data
   folder built in (`FARDER_BUILD_TEST_DATA`, read at build time only).
 
+## The installer
+- For the person who runs it only (`installMode: currentUser`): no administrator question. It fetches Microsoft's WebView2 when a PC has none.
+- It tells Windows that `farder://` links open with Farder (`plugins.deep-link` in `tauri.conf.json`, which only the installer reads). The app gets the
+  link as an argument, also when it runs already (`window_behavior::on_second_launch`).
+- App icon and the installer's pictures: `scripts/release/make_icons.py`, drawn from the website's mark.
+- **Licences:** `client/public/licenses/` holds Farder's own and `third-party.txt`, everybody else's in the app and the server beside it; Settings > About
+  shows both. After any change of a lock file run `python3 scripts/release/make_notices.py`; `build-installer.ps1` refuses when they do not match (`--check`).
+
 ## Making a release
-1. Raise `version` in `client/src-tauri/tauri.conf.json`.
+1. Raise `version` in `client/src-tauri/tauri.conf.json`, and run `make_notices.py --check`.
 2. On Windows: `scripts\release\build-installer.ps1 -KeyFile ... -PasswordFile ...` (keys: `~/farder-release-keys`
    on the owner's PC, never in the repository or on GitHub; **if they are lost, no installed copy can ever be updated
    again**).

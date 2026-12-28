@@ -470,3 +470,6 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .sound-volume { display: flex; align-items: center; gap: 10px; font-size: 12px; }
 .sound-volume input { flex: 1; min-width: 60px; accent-color: var(--xp-blue); }
 .sound-foot { display: flex; flex-wrap: wrap; gap: 6px; }
+
+/* Settings > About Farder */
+.about-text { max-height: 320px; margin: 10px 0 0; padding: 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.45; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); }
