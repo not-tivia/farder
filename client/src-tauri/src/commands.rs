@@ -5569,16 +5569,14 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
 }
 
 /// The list entry of a server hosted here. A relayed server from before servers had keys gets its key now, and with it a new
-/// id: its link changes this once, and the pictures filed under the old link move along.
+/// id: its link changes this once, and what is filed under the old link moves along.
 fn hosted_link(entry_id: &str, target: Option<&crate::connection::RelayTarget>, data_dir: &str) -> Result<String, String> {
     let Some(t) = target else { return Ok(entry_id.to_string()) };
     let id = crate::server_manager::server_id(data_dir)?;
     if t.server_id == id { return Ok(entry_id.to_string()); }
-    let link = entry_id.replacen(&hex::encode(&t.server_id), &hex::encode(id), 1);
-    let avatar = |id: &str| farder_data_dir().join("server_avatars").join(format!("{}.png", id.replace([':', '.', '/'], "_")));
-    let _ = std::fs::rename(avatar(entry_id), avatar(&link));
-    let _ = std::fs::rename(crate::profile_sync::override_path(entry_id), crate::profile_sync::override_path(&link));
-    Ok(link)
+    let (old, new) = (hex::encode(&t.server_id), hex::encode(id));
+    crate::accounts::server_id_changed(&shared_data_dir(), &old, &new);
+    Ok(entry_id.replacen(&old, &new, 1))
 }
 
 /// Restart any locally-managed servers from the saved server list.
@@ -8613,7 +8611,10 @@ mod voice_settings_tests {
 mod hosted_link_tests {
     #[test]
     fn a_relayed_server_from_before_keys_gets_its_new_link_once() {
+        let _guard = crate::test_env::lock();
         let dir = std::env::temp_dir().join(format!("farder-hosted-link-{}", std::process::id()));
+        let prev = std::env::var("FARDER_DATA").ok();
+        std::env::set_var("FARDER_DATA", dir.join("data"));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("server_id"), [9u8; 32]).unwrap();
@@ -8629,6 +8630,7 @@ mod hosted_link_tests {
             assert_eq!(super::hosted_link(&new, Some(&read(&new)), &folder).unwrap(), new, "and stays");
         }
         assert_eq!(super::hosted_link("127.0.0.1:4435", None, &folder).unwrap(), "127.0.0.1:4435");
+        match prev { Some(p) => std::env::set_var("FARDER_DATA", p), None => std::env::remove_var("FARDER_DATA") }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
