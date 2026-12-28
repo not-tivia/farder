@@ -162,11 +162,12 @@ pub fn after_connect(app: AppHandle, state: Arc<AppState>, server_id: String, lo
     tokio::spawn(async move {
         let Ok(conn) = state.get_server(&server_id) else { return };
         if conn.moved_to.lock().unwrap().is_some() { return; }
+        // Counted now: writing something during the wait below brings the outbox up to date too, and what is refused then counts as well.
+        let had = refused(&log).map_or(0, |r| r.len());
         if conn.on_fallback.lock().unwrap().is_none() {
             crate::copies::hand_over(&conn, &server_id).await;
             if outbox(&log).is_ok_and(|p| p.exists()) { tokio::time::sleep(std::time::Duration::from_secs(8)).await; }
         }
-        let had = refused(&log).map_or(0, |r| r.len());
         {
             let _chain = state.device_chain_lock.lock().await;
             if let Err(e) = bring_up_to_date(&state, &conn, &server_id, &log).await { eprintln!("[outbox] {server_id}: {e}"); }
