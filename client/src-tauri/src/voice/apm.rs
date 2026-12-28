@@ -151,17 +151,20 @@ pub struct Cleaner {
     denoiser: Denoiser,
     volume: Option<AudioProcessing>,
     played: Vec<f32>,
+    /// Before and after echo removal, which turns a steady noise down while somebody else talks and lets it back afterwards.
+    raw_floor: Floor,
     floor: Floor,
 }
 
 impl Cleaner {
     pub fn new() -> Self {
-        Self { echo: None, denoiser: Denoiser::new(), volume: None, played: Vec::new(), floor: Floor::new() }
+        Self { echo: None, denoiser: Denoiser::new(), volume: None, played: Vec::new(), raw_floor: Floor::new(), floor: Floor::new() }
     }
 
     /// `played` is everything that went to the speakers since the last call, in order and without gaps.
     pub fn process(&mut self, frame: &mut [f32], played: &[f32], now: Cleaning) -> Heard {
         debug_assert_eq!(frame.len(), OPUS_FRAME_SAMPLES_MONO);
+        let above = self.raw_floor.above(rms(frame));
         if now.echo {
             let e = self.echo.get_or_insert_with(echo_remover);
             self.played.extend_from_slice(played);
@@ -176,7 +179,7 @@ impl Cleaner {
             self.echo = None;
             self.played.clear();
         }
-        let above = self.floor.above(rms(frame));
+        let above = above.min(self.floor.above(rms(frame)));
         // Also with noise removal off: the automatic gate listens to its verdict.
         let voice = self.denoiser.run(frame, now.noise);
         let heard = Heard { level: rms(frame), voice, above };
@@ -371,6 +374,21 @@ pub(crate) mod tests {
         let (_, open) = clean(&speech(4.8, 120.0), &[], Cleaning::DEFAULT);
         assert!(open[50..90].iter().all(|o| *o), "shut during speech");
         assert!(!open[115], "still open 0.5 s after the last word");
+    }
+
+    /// Echo removal turns the hiss down while the other one talks and lets it back afterwards: that is not somebody talking.
+    #[test]
+    fn hiss_stays_out_while_the_other_one_talks() {
+        let mut bad = Vec::new();
+        for seed in 1..=15 {
+            for loud in [0.01, 0.046, 0.15] {
+                let far = speech(12.0, 100.0 + seed as f32 * 3.0);
+                let (_, open) = clean(&hiss_of(seed, F * 600, loud), &far, Cleaning::DEFAULT);
+                let n = open.iter().filter(|o| **o).count();
+                if n > 0 { bad.push((seed, loud, n)); }
+            }
+        }
+        assert!(bad.is_empty(), "{} of 45 opened it: {bad:?}", bad.len());
     }
 
     /// What the rule costs in words, over a noise from none to as loud as the voice: hardly anything.

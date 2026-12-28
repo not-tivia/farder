@@ -2276,8 +2276,12 @@ mod controller_tests {
         let now = std::time::Instant::now;
         ctrl.notice_talking(now()).await;
         assert_eq!(emitter.count("voice://peer-speaking"), 0);
-        for seq in 0..10 { fake.dispatcher().dispatch(recv::tests::tone_frame(&key, &sid, seq, 0.2)).await; }
-        for _ in 0..100 { if recv::talked_at(&sid).is_some() { break; } tokio::time::sleep(std::time::Duration::from_millis(10)).await; }
+        // Their sound finds its way only once their track has started, a moment later.
+        for seq in 0..100 {
+            fake.dispatcher().dispatch(recv::tests::tone_frame(&key, &sid, seq, 0.2)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            if recv::talked_at(&sid).is_some() { break; }
+        }
         let heard = recv::talked_at(&sid).expect("the sound arrived");
         ctrl.notice_talking(heard).await;
         ctrl.notice_talking(heard + PAUSE / 2).await;
