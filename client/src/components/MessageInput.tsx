@@ -234,7 +234,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     // Only on a channel change — handleRemoveAttachment is stable enough here
     // and re-running this on every render would clear an attachment mid-pick.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [channelId]);
+  }, [serverId, channelId]);
 
   async function handleGifButtonClick() {
     try {

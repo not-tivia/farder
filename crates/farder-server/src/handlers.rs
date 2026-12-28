@@ -473,22 +473,42 @@ pub(crate) fn call_over(conn: &Connection, member: &PublicKey, channel_id: u64, 
     }).collect())
 }
 
-/// Somebody was taken out of a group, or left it: they are out of its call too. (`groups::change` took them off the list of who is in it.)
-fn out_of_group_call(conn: &Connection, state: &ServerState, member: &PublicKey, channel_id: u64, was_in: bool) -> Result<Vec<BroadcastEvent>> {
-    let mut events = Vec::new();
-    let rest = channels::dm_people(conn, channel_id)?;
-    let tell = |event| BroadcastEvent { target: EventTarget::Members(rest.clone()), event };
-    if was_in { events.push(tell(ServerEvent::MediaLeft { channel_id, public_key: member.clone() })); }
-    if let Some(stream) = state.media.channels.write().unwrap().get_mut(&channel_id) {
+/// `member` was put out of these conversations (a group they left; all of them after a kick or ban), and was in the call of `was_in`:
+/// closes their sound and pictures there and tells those who are left.
+fn out_of_calls(conn: &Connection, state: &ServerState, member: &PublicKey, only: Option<u64>, was_in: &[u64]) -> Result<Vec<BroadcastEvent>> {
+    let mut left: std::collections::BTreeMap<u64, Vec<_>> = was_in.iter().map(|id| (*id, Vec::new())).collect();
+    for (id, stream) in state.media.channels.write().unwrap().iter_mut().filter(|(id, _)| only.is_none_or(|o| o == **id)) {
         let theirs: Vec<_> = stream.sessions.iter().filter(|(_, s)| &s.public_key == member).map(|(sid, _)| *sid).collect();
-        for session_id in theirs {
-            stream.sessions.remove(&session_id);
-            stream.deafened.remove(&session_id);
-            stream.muted.remove(&session_id);
-            events.push(tell(ServerEvent::StreamLeft { channel_id, session_id }));
+        for sid in theirs {
+            stream.sessions.remove(&sid);
+            stream.deafened.remove(&sid);
+            stream.muted.remove(&sid);
+            left.entry(*id).or_default().push(sid);
         }
     }
-    if was_in && !rest.is_empty() { events.extend(call_over(conn, member, channel_id, true)?); }
+    let mut events = Vec::new();
+    for (channel_id, sessions) in left {
+        // A group nobody is left in is gone: nobody to tell.
+        if channels::get_channel(conn, channel_id)?.is_none() { continue; }
+        let mut tell = |event| -> Result<()> { events.push(BroadcastEvent { target: voice_audience(conn, channel_id)?, event }); Ok(()) };
+        for session_id in sessions { tell(ServerEvent::StreamLeft { channel_id, session_id })?; }
+        if was_in.contains(&channel_id) {
+            tell(ServerEvent::MediaLeft { channel_id, public_key: member.clone() })?;
+            events.extend(call_over(conn, member, channel_id, true)?);
+        }
+    }
+    Ok(events)
+}
+
+/// Removes somebody from the server with `remove`: out of every voice channel, call and group at once, and everybody there hears of it.
+fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
+    let groups = crate::groups::of(conn, member)?;
+    let was_in = channels::leave_all_voice(conn, member)?;
+    remove()?;
+    let mut events = out_of_calls(conn, state, member, None, &was_in)?;
+    for id in groups {
+        if !channels::dm_people(conn, id)?.is_empty() { events.extend(crate::groups::announce(conn, state, id)?); }
+    }
     Ok(events)
 }
 
@@ -1616,7 +1636,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            members::remove_member(conn, &member_key)?;
+            let gone = out_of_the_server(conn, state, &member_key, || members::remove_member(conn, &member_key))?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Members(vec![member_key.clone()]),
                 event: ServerEvent::YouWereKicked,
@@ -1630,6 +1650,7 @@ fn handle_request_inner(
             if let Some(audit_evt) = audit_emit(conn, member, Some(&member_key), "kick", json!({})) {
                 events.push(audit_evt);
             }
+            events.extend(gone);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1644,7 +1665,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            members::ban_member(conn, &member_key, reason.as_deref())?;
+            let gone = out_of_the_server(conn, state, &member_key, || members::ban_member(conn, &member_key, reason.as_deref()))?;
             let reason_for_audit = reason.clone();
             let reason_for_target_event = reason.clone();
             let target_for_audit = member_key.clone();
@@ -1671,6 +1692,7 @@ fn handle_request_inner(
             ) {
                 events.push(audit_evt);
             }
+            events.extend(gone);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -2302,13 +2324,13 @@ fn handle_request_inner(
                 }
             }
             let gone = match &change { farder_protocol::server::GroupChange::Remove(pk) => Some(pk.clone()), _ => None };
-            let was_in = match &gone { Some(pk) => channels::get_voice_participants(conn, channel_id)?.iter().any(|(p, _)| p == pk), None => false };
+            let was_in = match &gone { Some(pk) => channels::get_voice_participants(conn, channel_id)?.iter().any(|(p, _)| p == pk), None => false }.then_some(channel_id);
             if let Err(reason) = crate::groups::change(conn, member, channel_id, change)? {
                 return err(&reason);
             }
             let mut events = crate::groups::announce(conn, state, channel_id)?;
             if let Some(pk) = gone {
-                events.extend(out_of_group_call(conn, state, &pk, channel_id, was_in)?);
+                events.extend(out_of_calls(conn, state, &pk, Some(channel_id), was_in.as_slice())?);
                 events.push(BroadcastEvent { target: EventTarget::Members(vec![pk]), event: ServerEvent::GroupGone { channel_id } });
             }
             ok_with(ServerResponse::Ok, events)
@@ -6715,6 +6737,25 @@ mod tests {
         assert_eq!(rung(&join(&p[1])).unwrap(), [0, 3].into());
         // The one who calls gives up before anybody came: it stops ringing.
         assert_eq!(ended(&leave(&p[1])), 3);
+        // Leaving the group during the call ends it for the one who is left alone in it; so does a kick or a ban.
+        let mut rest: Vec<_> = vec![p[0].clone(), p[1].clone(), p[3].clone(), p[4].clone()];
+        for how in 0..3 {
+            for who in &rest[..2] {
+                join(who);
+                assert!(matches!(ask(who, ServerRequest::JoinStream { channel_id }).response, ServerResponse::StreamSessionStarted { .. }));
+            }
+            let who = rest.remove(0);
+            let r = match how {
+                0 => ask(&who, ServerRequest::ChangeGroup { channel_id, change: farder_protocol::server::GroupChange::Remove(who.clone()) }),
+                1 => handle_request(&conn, &mallory, true, ServerRequest::KickMember { member_key: who.clone() }, "", &state).unwrap(),
+                _ => handle_request(&conn, &mallory, true, ServerRequest::BanMember { member_key: who.clone(), reason: None }, "", &state).unwrap(),
+            };
+            assert!(!refused(&r), "{:?}", r.response);
+            assert_eq!(ended(&r), rest.len(), "{how}");
+            assert!(r.events.iter().any(|e| matches!((&e.event, &e.target), (ServerEvent::MediaLeft { public_key, .. }, EventTarget::Members(m)) if *public_key == who && m.len() == rest.len())), "{how}");
+            assert!(!state.media.channels.read().unwrap()[&channel_id].sessions.values().any(|s| s.public_key == who), "{how}");
+            leave(&rest[0]);
+        }
     }
 
     #[test]

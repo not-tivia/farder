@@ -1,6 +1,6 @@
 # Private calls
 
-> **File(s):** `client/src/lib/calls.ts`, `client/src/hooks/useCalls.ts`, `client/src/components/CallBar.tsx`; server: `JoinChannelMedia` ... `SetMute` and `voice_audience`, `call_partners`, `call_over`, `out_of_group_call`, `voice_refused` in `handlers.rs`, `cleanup_session` in `connection.rs`
+> **File(s):** `client/src/lib/calls.ts`, `client/src/hooks/useCalls.ts`, `client/src/components/CallBar.tsx`; server: `JoinChannelMedia` ... `SetMute` and `voice_audience`, `call_partners`, `call_over`, `out_of_calls`, `voice_refused` in `handlers.rs`, `cleanup_session` in `connection.rs`
 > **Last reviewed:** 2026-12-27
 
 A direct message is also a voice call between its two people, with the same engine and encryption as a voice channel. Buttons: under a person in
@@ -24,7 +24,7 @@ The same call between all people of a group; `CallView.group` is set and `name` 
   `useCalls` asks for once and the server keeps up to date). Joining does not ring.
 - **It is over when only one is left** (`call_over`): the last one is told, and it stops ringing wherever it still rang. So a caller who gives up before
   anybody came ends it too.
-- Leaving the group, or being taken out, is leaving its call (`out_of_group_call`): the server closes their sound and pictures at once.
+- Leaving the group, being taken out, or being kicked or banned from the server is leaving its call (`out_of_calls`): the server closes their sound and pictures at once.
 - Test: the server's `a_group_call_rings_everybody_goes_on_without_one_and_ends_with_the_last_but_one`, self-test `groups`.
 
 ## One at a time
