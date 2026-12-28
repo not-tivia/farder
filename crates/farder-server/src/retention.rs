@@ -3,7 +3,7 @@ use crate::state::ServerState;
 use anyhow::Result;
 use farder_crypto::identity::PublicKey;
 use farder_protocol::server::ServerEvent;
-use crate::events::EventTarget;
+use crate::events::{BroadcastEvent, EventTarget};
 use rusqlite::Connection;
 use std::sync::Arc;
 use std::time::Duration;
@@ -63,15 +63,17 @@ pub fn prune_activity_log(conn: &Connection) -> Result<u64> {
 /// and — worse for an E2EE channel — kept its own decrypted copies of messages
 /// the server had just anonymized. The server's promise is only as good as the
 /// clients' compliance, and a client cannot comply with a message it never gets.
-pub fn execute_pending_deletions(conn: &Connection, storage_dir: &str) -> Result<Vec<PublicKey>> {
+///
+/// The second list is for everybody else: a call or a group the member was still in.
+pub fn execute_pending_deletions(conn: &Connection, state: &ServerState) -> Result<(Vec<PublicKey>, Vec<BroadcastEvent>)> {
     let expired = members::list_expired_deletion_requests(conn)?;
-    let mut deleted = Vec::new();
+    let (mut deleted, mut events) = (Vec::new(), Vec::new());
     for req in &expired {
         info!(member = %req.member_key, "executing data deletion");
         // 1. Remove attachments
         let orphans = attachments::remove_attachments_for_author_messages(conn, &req.member_key)?;
         for fid in orphans {
-            let _ = attachments::cleanup_orphaned_file(conn, storage_dir, fid);
+            let _ = attachments::cleanup_orphaned_file(conn, &state.storage_dir, fid);
         }
         // 2. Anonymize messages
         let msg_count = messages::anonymize_messages_by_author(conn, &req.member_key)?;
@@ -80,12 +82,12 @@ pub fn execute_pending_deletions(conn: &Connection, storage_dir: &str) -> Result
         let reaction_count = reactions::delete_reactions_by_user(conn, &req.member_key)?;
         info!(member = %req.member_key, reactions = reaction_count, "removed reactions");
         // 4. Remove member record (includes member_roles)
-        members::remove_member(conn, &req.member_key)?;
+        events.extend(crate::handlers::out_of_the_server(conn, state, &req.member_key, || members::remove_member(conn, &req.member_key))?);
         // 5. Delete the deletion request
         members::delete_deletion_request(conn, &req.member_key)?;
         deleted.push(req.member_key.clone());
     }
-    Ok(deleted)
+    Ok((deleted, events))
 }
 
 /// Spawns a background Tokio task that periodically runs `purge_expired_messages`.
@@ -128,16 +130,17 @@ pub fn spawn_retention_task(
             // The lock is released BEFORE the broadcast: `broadcast_event` is
             // async, and holding a std Mutex across an await is how this
             // codebase has deadlocked itself before.
-            let deleted = {
+            let (deleted, events) = {
                 let conn = state.db.lock().unwrap();
-                match execute_pending_deletions(&conn, &state.storage_dir) {
-                    Ok(members) => members,
+                match execute_pending_deletions(&conn, &state) {
+                    Ok(done) => done,
                     Err(e) => {
                         tracing::warn!("data deletion error: {}", e);
-                        Vec::new()
+                        (Vec::new(), Vec::new())
                     }
                 }
             };
+            for b in events { crate::connection::broadcast_event(&state, b.target, b.event).await; }
             if !deleted.is_empty() {
                 info!(deletions = deleted.len(), "executed pending data deletions");
                 for public_key in deleted {
@@ -263,8 +266,14 @@ mod tests {
         // Create an already-expired deletion request for Alice (pk1)
         members::create_deletion_request_with_expires(&conn, &pk1, 1000, 2000).unwrap();
 
+        // She is still in a voice channel
+        let voice = channels::create_channel(&conn, "Voice", ChannelType::Voice, None, 1).unwrap();
+        channels::join_voice(&conn, voice, &pk1).unwrap();
+
         // Execute pending deletions
-        let deleted = execute_pending_deletions(&conn, "/tmp").unwrap();
+        let (deleted, events) = execute_pending_deletions(&conn, &ServerState::new_for_test().unwrap()).unwrap();
+        assert!(channels::get_voice_participants(&conn, voice).unwrap().is_empty());
+        assert!(events.iter().any(|b| matches!(b.event, ServerEvent::MediaLeft { channel_id, .. } if channel_id == voice)), "the others hear that she left");
         assert_eq!(deleted, vec![pk1.clone()], "the sweep names who it deleted");
 
         // Alice's messages should be anonymized (content = '[deleted]')

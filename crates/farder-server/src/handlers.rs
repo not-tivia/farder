@@ -509,7 +509,7 @@ fn out_of_calls(conn: &Connection, state: &ServerState, member: &PublicKey, only
 }
 
 /// Removes somebody from the server with `remove`: out of every voice channel, call and group at once, and everybody there hears of it.
-fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
+pub(crate) fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
     let groups = crate::groups::of(conn, member)?;
     let was_in = channels::leave_all_voice(conn, member)?;
     remove()?;
