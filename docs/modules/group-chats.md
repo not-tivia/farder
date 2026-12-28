@@ -15,6 +15,9 @@ kept on a server that all its people are on, like a direct message.
 - **The text is locked for each member separately:** a line has its own key, wrapped once for every member there is at that moment. So somebody who is
   added later cannot read what was written before, and somebody taken out cannot read what comes after. The wrapped part names the
   group and the text, so neither the server nor another member can change a line or move it to another group.
+  The server sees how many it is locked for, and which: a line (new or changed) that is not locked for exactly the people who are in the group
+  now is refused (`groups::not_for_all`), and the app locks it again for them (`sendLocked`). Else a line sent in the second after somebody
+  was added could never be read by them.
   Because of the wrapped keys a line can be about 3000 letters long in a group of ten (the server's limit is 8000 locked ones).
 - **Files, pictures, voice messages, stickers and GIFs** are locked too, here and in direct messages (`lib/lockedFiles.ts`): each with
   its own key before it is uploaded, as `attachment.bin`. The key, the name and the kind travel at the end of the locked text, so the
@@ -23,7 +26,7 @@ kept on a server that all its people are on, like a direct message.
   Older apps show a line that says they need a newer Farder. What was sent before this stays as it was.
 - **What the server still sees:** who is in the group, its name, who writes when, how long a line is and how big a file, and reactions.
 - **In the app** a conversation is a `Peer` (`privateChat.ts`): the other person's key, or the group's channel and people. All reading and
-  sending of private text goes through `lockText`, `readText` and `readPage`, also when a line is changed and for older pages.
+  sending of private text goes through `sendLocked`, `readText` and `readPage`, also when a line is changed and for older pages.
 - **Where:** "+" beside "Direct messages", "Make a group" under Add someone in messenger mode, the button with the number of people
   in the conversation. The dialog is in the main window, which other windows ask with the event `group:show`.
 - **Versions:** protocol version 4 (`MIN_VERSION_FOR_GROUPS`). An older app is told nothing about groups; with an older server the app

@@ -1,4 +1,4 @@
-import { chatName, lockText, peerOf, readMessage, readPage, readText } from "../lib/privateChat";
+import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -813,7 +813,7 @@ export function useServerEvents(): void {
         await executeReply(planned.plan, req, text, {
           sendMessage: (s, c, t) => api.sendMessage(s, c, t),
           submitEvent: (s, l, c, t, r, caps) => api.submitEvent(s, l, c, t, r, caps),
-          dmEncrypt: lockText,
+          sendLocked: (s, peer, t, send) => sendLocked(s, peer, t, [], send),
         });
         void respond({ ok: true });
       } catch (err) {

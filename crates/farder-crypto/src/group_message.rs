@@ -48,6 +48,14 @@ pub fn seal(our_sk: &[u8; 32], channel_id: u64, members: &[[u8; 32]], text: &str
     Ok(format!("{MARK}{}", hex::encode(out)))
 }
 
+/// Whom a message is locked for: the first 8 bytes of each key. `None`: not a group message. Anybody can see this much.
+pub fn readers(sealed: &str) -> Option<Vec<[u8; 8]>> {
+    let data = hex::decode(sealed.strip_prefix(MARK)?).ok()?;
+    let count = *data.first()? as usize;
+    if count == 0 || count > GROUP_MAX || data.len() < 1 + count * SLOT { return None; }
+    Some(data[1..1 + count * SLOT].chunks(SLOT).map(|s| s[..8].try_into().unwrap()).collect())
+}
+
 /// Opens a message by `author`. An error: not for us (written before we joined), changed on the way, or not a group message.
 pub fn open(our_sk: &[u8; 32], our_pk: &[u8; 32], channel_id: u64, author: &[u8; 32], sealed: &str) -> Result<String> {
     let Some(data) = sealed.strip_prefix(MARK) else { bail!("not a group message") };

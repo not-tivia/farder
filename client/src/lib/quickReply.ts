@@ -84,7 +84,8 @@ export function planReply(req: unknown, view: ReplyServerView | undefined): Plan
 export interface SendDeps {
   sendMessage(serverId: string, channelId: number, content: string): Promise<unknown>;
   submitEvent(serverId: string, logServerId: string, channelId: number, content: string, replyTo: null, caps: never[]): Promise<unknown>;
-  dmEncrypt(peerKey: string, plaintext: string): Promise<string>;
+  /** Locks it, then hands the locked text to `send` (again, when a group has changed meanwhile). */
+  sendLocked(serverId: string, peerKey: string, plaintext: string, send: (locked: string) => Promise<unknown>): Promise<unknown>;
 }
 
 /** Send `text` the way the message box would for this plan. */
@@ -92,8 +93,7 @@ export async function executeReply(plan: SendPlan, req: ReplyRequest, text: stri
   switch (plan.kind) {
     case "dm": {
       // Encrypt FIRST; if that fails nothing is sent (never fall back to plaintext).
-      const cipher = await deps.dmEncrypt(plan.peerKey, text);
-      await deps.sendMessage(req.serverId, req.channelId, cipher);
+      await deps.sendLocked(req.serverId, plan.peerKey, text, (locked) => deps.sendMessage(req.serverId, req.channelId, locked));
       return;
     }
     case "mesh":

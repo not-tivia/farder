@@ -1,4 +1,4 @@
-import { lockMessage, peerOf } from "../lib/privateChat";
+import { peerOf, sendLocked } from "../lib/privateChat";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Icon from "./Icon";
 import { useDensity } from "../hooks/useDensity";
@@ -641,7 +641,8 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     try {
       const dm = activeServer?.dms.find((d) => d.channel.id === message.channel_id), text = editContent.trim();
       // A private message leaves this computer locked, the changed one too.
-      await api.editMessage(serverId, message.id, dm ? await lockMessage(peerOf(dm), text, message.attachments.flatMap((a) => a.key ?? [])) : text);
+      const save = (words: string) => api.editMessage(serverId, message.id, words);
+      await (dm ? sendLocked(serverId, peerOf(dm), text, message.attachments.flatMap((a) => a.key ?? []), save) : save(text));
       setEditing(false); // only close the editor once the edit actually saved
     } catch (e) {
       toast.error(`Couldn't save edit: ${e}`);

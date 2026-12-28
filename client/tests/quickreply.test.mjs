@@ -61,7 +61,7 @@ function deps() {
     d: {
       sendMessage: async (...a) => { calls.push(["sendMessage", ...a]); },
       submitEvent: async (...a) => { calls.push(["submitEvent", ...a]); },
-      dmEncrypt: async (peer, t) => { calls.push(["dmEncrypt", peer, t]); return "CIPHER(" + t + ")"; },
+      sendLocked: async (s, peer, t, send) => { calls.push(["dmEncrypt", peer, t]); return send("CIPHER(" + t + ")"); },
     },
   };
 }
@@ -78,7 +78,7 @@ test("if DM encryption fails nothing is sent", async () => {
   const d = {
     sendMessage: async (...a) => { calls.push(a); },
     submitEvent: async (...a) => { calls.push(a); },
-    dmEncrypt: async () => { throw new Error("no identity"); },
+    sendLocked: async () => { throw new Error("no identity"); },
   };
   await assert.rejects(q.executeReply({ kind: "dm", peerKey: "p" }, req({ channelId: 50 }), "secret", d));
   assert.equal(calls.length, 0);
