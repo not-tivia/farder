@@ -4,7 +4,7 @@
 //! (`SnapshotBegin`): the server makes a consistent copy of its database with SQLite's `VACUUM INTO`,
 //! remembers it under an id, and tells the replica its size and SHA-256. The replica then reads it in
 //! pieces (`SnapshotChunk`) over the ordinary connection and checks the hash. Snapshots are short-lived
-//! (they are deleted after a few minutes) and there are at most a handful at once.
+//! (gone when the last piece is read, or 15 minutes after the last one asked for) and there are at most a handful at once.
 //!
 //! Why the database and not the signed log: channels, roles and categories live only in the database,
 //! not in the signed history, so a copy built from the log alone would lose them.
@@ -55,8 +55,9 @@ impl Snapshots {
     /// `len` bytes (at most `MAX_CHUNK`) of snapshot `id` from `offset`.
     pub fn chunk(&self, id: u64, offset: u64, len: u32) -> Result<Vec<u8>> {
         let (path, size) = {
-            let g = self.inner.lock().unwrap();
-            let e = g.1.get(&id).context("no such snapshot (it may have expired; start a new one)")?;
+            let mut g = self.inner.lock().unwrap();
+            let e = g.1.get_mut(&id).context("no such snapshot (it may have expired; start a new one)")?;
+            e.made = Instant::now(); // a slow line keeps a big one alive for as long as it takes
             (e.path.clone(), e.size)
         };
         if offset > size { bail!("offset is past the end"); }
@@ -65,6 +66,12 @@ impl Snapshots {
         f.seek(SeekFrom::Start(offset))?;
         let mut buf = vec![0u8; n];
         f.read_exact(&mut buf)?;
+        drop(f);
+        // Fetched to the end: it need not lie around (or count) any longer.
+        if n > 0 && offset + n as u64 == size {
+            self.inner.lock().unwrap().1.remove(&id);
+            let _ = std::fs::remove_file(&path);
+        }
         Ok(buf)
     }
 }
@@ -122,11 +129,8 @@ mod tests {
         let s = Snapshots::default();
         let (id, size, sha) = s.begin(&conn, &dir).unwrap();
         let mut all = Vec::new();
-        loop {
-            let c = s.chunk(id, all.len() as u64, 100).unwrap();
-            if c.is_empty() { break; }
-            all.extend(c);
-        }
+        assert!(s.chunk(id, size + 1, 10).is_err());
+        while (all.len() as u64) < size { all.extend(s.chunk(id, all.len() as u64, 100).unwrap()); }
         assert_eq!(all.len() as u64, size);
         assert_eq!(hex::encode(Sha256::digest(&all)), sha);
         // The pieces are a real database with the rows.
@@ -135,7 +139,8 @@ mod tests {
         let copy = Connection::open(&p).unwrap();
         assert_eq!(copy.query_row("SELECT COUNT(*) FROM t", [], |r| r.get::<_, i64>(0)).unwrap(), 2);
         assert!(s.chunk(999, 0, 10).is_err());
-        assert!(s.chunk(id, size + 1, 10).is_err());
+        assert!(s.chunk(id, 0, 10).is_err(), "gone once it was read to the end");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "only this test's own file is left");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

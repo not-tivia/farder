@@ -30,6 +30,7 @@ mod tenor;
 mod bridge;
 mod commands;
 mod connection;
+mod copies;
 mod e2ee_transport;
 mod device;
 mod default_relay;
@@ -275,6 +276,10 @@ pub fn run() {
             commands::extend_session,
             commands::keep_session_member,
             commands::set_replica,
+            copies::get_server_copy,
+            copies::set_keep_copy,
+            copies::save_server_copy_now,
+            copies::delete_server_copy,
             commands::list_replicas,
             commands::get_fallback_addresses,
             commands::set_fallback_addresses,

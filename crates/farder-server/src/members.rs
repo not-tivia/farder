@@ -38,7 +38,9 @@ pub fn is_replica(conn: &Connection, pk: &PublicKey) -> bool {
         .map(|n| n > 0).unwrap_or(false)
 }
 
+/// The owner's answer about keeping a copy: also settles the member's request.
 pub fn set_replica(conn: &Connection, pk: &PublicKey, enabled: bool) -> Result<()> {
+    conn.execute("DELETE FROM copy_requests WHERE public_key = ?1", params![pk.as_bytes().as_slice()])?;
     if enabled {
         conn.execute("INSERT OR IGNORE INTO replicas (public_key) VALUES (?1)", params![pk.as_bytes().as_slice()])?;
     } else {
@@ -47,8 +49,22 @@ pub fn set_replica(conn: &Connection, pk: &PublicKey, enabled: bool) -> Result<(
     Ok(())
 }
 
-pub fn list_replicas(conn: &Connection) -> Result<Vec<PublicKey>> {
-    let mut stmt = conn.prepare("SELECT public_key FROM replicas ORDER BY rowid")?;
+/// Remember that this member asks to keep a copy. `false`: they had asked already.
+pub fn ask_for_copy(conn: &Connection, pk: &PublicKey) -> Result<bool> {
+    Ok(conn.execute("INSERT OR IGNORE INTO copy_requests (public_key) VALUES (?1)", params![pk.as_bytes().as_slice()])? > 0)
+}
+
+pub fn asked_for_copy(conn: &Connection, pk: &PublicKey) -> Result<bool> {
+    Ok(conn.query_row("SELECT COUNT(*) FROM copy_requests WHERE public_key = ?1", params![pk.as_bytes().as_slice()], |r| r.get::<_, i64>(0))? > 0)
+}
+
+pub fn list_replicas(conn: &Connection) -> Result<Vec<PublicKey>> { list_keys(conn, "SELECT public_key FROM replicas ORDER BY rowid") }
+
+/// Who waits for an answer, longest first.
+pub fn list_copy_requests(conn: &Connection) -> Result<Vec<PublicKey>> { list_keys(conn, "SELECT public_key FROM copy_requests ORDER BY rowid") }
+
+fn list_keys(conn: &Connection, sql: &str) -> Result<Vec<PublicKey>> {
+    let mut stmt = conn.prepare(sql)?;
     let rows = stmt.query_map([], |r| r.get::<_, Vec<u8>>(0))?;
     let mut out = Vec::new();
     for r in rows {
@@ -80,6 +96,7 @@ pub fn register_bot_member(conn: &Connection, pk: &PublicKey, display_name: &str
 
 /// Hard-delete a member row (used to remove a bot).
 pub fn remove_member_row(conn: &Connection, pk: &PublicKey) -> Result<()> {
+    set_replica(conn, pk, false)?;
     conn.execute("DELETE FROM members WHERE public_key = ?1", params![pk.as_bytes().as_slice()])?;
     Ok(())
 }
@@ -319,6 +336,7 @@ pub fn revoke_member(conn: &Connection, pk: &PublicKey) -> Result<()> {
 pub fn remove_member(conn: &Connection, pk: &PublicKey) -> Result<()> {
     crate::groups::leave_all(conn, pk)?;
     crate::account_backup::forget(conn, pk)?;
+    set_replica(conn, pk, false)?;
     conn.execute(
         "DELETE FROM member_roles WHERE member_key = ?1",
         params![pk.as_bytes().as_slice()],

@@ -498,6 +498,9 @@ async fn over_real_connections_ending_a_session_tells_removes_and_closes_its_mem
     }).await else { panic!("create") };
 
     // A friend signs in with the code, works inside the session, and is held out of everything else.
+    // The server's own bots are members whose keys are in its database, and so in every copy of it.
+    let bot = { let conn = st.db.lock().unwrap(); let pk = farder_server::bots::get_or_create_system_identity(&conn).unwrap(); farder_server::bots::get_bot_secret(&conn, &pk).unwrap().unwrap() };
+    assert!(wire::Client::connect(addr, &Keypair::from_signing_key_bytes(&bot), None).await.err().unwrap().contains("own bots"));
     // A login that names another server's certificate (somebody passing the owner's answer on) gets in nowhere.
     assert!(wire::Client::connect_naming(addr, &owner_key, None, Some([8; 32])).await.err().unwrap().contains("signature"));
     let mut friend = wire::Client::connect(addr, &friend_key, Some(&code)).await.expect("friend joins with the code");

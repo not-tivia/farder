@@ -169,16 +169,7 @@ pub enum PullError {
     Other(anyhow::Error),
 }
 
-/// The hosting term a copy's database holds (`server_settings.host_term`, written by a promotion), or
-/// `None` if it was never promoted. Unreadable or absent counts as `None`.
-pub fn held_term(db: &Path) -> Option<u64> {
-    let conn = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
-    let hex_term: String = conn
-        .query_row("SELECT value FROM server_settings WHERE key = 'host_term'", [], |r| r.get(0))
-        .ok()?;
-    let bytes = hex::decode(hex_term).ok()?;
-    farder_crypto::host_term::HostTerm::from_bytes(&bytes).ok().map(|t| t.term)
-}
+pub use farder_server::copy_check::held_term;
 impl From<anyhow::Error> for PullError { fn from(e: anyhow::Error) -> Self { PullError::Other(e) } }
 
 /// Pull one snapshot, verify it, and install it as `<out>/latest.db` (moving the old one to `previous.db`).
@@ -234,15 +225,8 @@ pub async fn pull_once(s: &mut Session, out: &Path) -> std::result::Result<CopyI
 /// Is this file a sound copy of a Farder server? SQLite's own integrity check, then the signed history
 /// inside it must replay cleanly and its id must be the hash of its own first record.
 pub fn verify_copy(path: &Path, size: u64, sha: &str) -> Result<CopyInfo> {
-    let conn = rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-    if ok != "ok" { bail!("the copy is damaged: {ok}"); }
-    let g = farder_server::event_ingest::load_genesis(&conn)?.context("the copy has no signed history")?;
-    let state = farder_server::event_ingest::build_log_state(&conn)?.context("could not rebuild the history")
-        .context("the signed history in the copy does not replay cleanly")?;
-    let _ = state;
-    let events: i64 = conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?;
-    Ok(CopyInfo { size, sha256: sha.to_string(), history_id: g.server_id(), events: events as u64 })
+    let r = farder_server::copy_check::check(path)?;
+    Ok(CopyInfo { size, sha256: sha.to_string(), history_id: r.history_id, events: r.events })
 }
 
 /// Load a 32-byte key from `path` (hex), or make and save one (owner-only file permissions).
@@ -325,18 +309,10 @@ pub struct FileSync { pub fetched: u64, pub already_had: u64, pub removed: u64, 
 /// content-addressed one, so `farder-server --read-only --storage-dir out/files` serves them.
 pub async fn sync_files(s: &mut Session, out: &Path) -> Result<FileSync> {
     let files_dir = out.join("files");
-    let wanted: Vec<(u64, String)> = {
-        let db = rusqlite::Connection::open_with_flags(out.join("latest.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let redact_col = db.prepare("SELECT 1 FROM pragma_table_info('files') WHERE name = 'redacted_by'")?.exists([])?;
-        let sql = if redact_col { "SELECT id, hash FROM files WHERE redacted_by IS NULL" } else { "SELECT id, hash FROM files" };
-        let rows = db.prepare(sql)?.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, String>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-        rows
-    };
+    let wanted = farder_server::copy_check::files(&rusqlite::Connection::open_with_flags(out.join("latest.db"), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?)?;
     let mut r = FileSync::default();
     let mut keep = std::collections::HashSet::new();
     for (id, hash) in wanted {
-        // The hash becomes a path: only accept a plain SHA-256 so a damaged database cannot point outside.
-        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()) { r.unavailable += 1; continue; }
         let path = farder_server::attachments::content_path(&files_dir.to_string_lossy(), &hash);
         keep.insert(path.clone());
         if path.exists() && crate::sha256_hex_file(&path).ok().as_deref() == Some(hash.as_str()) { r.already_had += 1; continue; }

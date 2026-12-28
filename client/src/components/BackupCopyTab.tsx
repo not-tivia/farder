@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
+import KeepCopySection from "./KeepCopySection";
 import { useActiveServer } from "../context/ServerContext";
 import { publicKeyToString, memberDisplayName } from "../lib/types";
 
@@ -17,6 +18,7 @@ interface Props {
 export default function BackupCopyTab({ serverId, isOwner }: Props) {
   const server = useActiveServer();
   const [replicas, setReplicas] = useState<string[]>([]);
+  const [asking, setAsking] = useState<string[]>([]);
   const [text, setText] = useState("");
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -27,12 +29,16 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
   }, [serverId]);
 
   useEffect(() => {
-    if (isOwner) api.listReplicas(serverId).then(setReplicas).catch((e) => setError(String(e)));
+    if (!isOwner) return;
+    const look = () => { api.listReplicas(serverId).then((r) => { setReplicas(r.members); setAsking(r.asking); }).catch((e) => setError(String(e))); };
+    look();
+    window.addEventListener("farder:copy-asked", look);
+    return () => window.removeEventListener("farder:copy-asked", look);
   }, [serverId, isOwner]);
 
   async function toggleReplica(pk: string, on: boolean) {
     setBusy(true); setError(null);
-    try { setReplicas(await api.setReplica(serverId, pk, on)); }
+    try { setReplicas(await api.setReplica(serverId, pk, on)); setAsking((a) => a.filter((k) => k !== pk)); }
     catch (e) { setError(String(e)); }
     finally { setBusy(false); }
   }
@@ -59,12 +65,13 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
 
   return (
     <div style={{ padding: 8 }}>
+      <KeepCopySection serverId={serverId} isOwner={!!isOwner} />
       <div className="connect-section" style={{ fontSize: "var(--xp-font-size)" }}>
         {/* One element: .connect-section is a flex column, so loose text and <b> would each become a row. */}
         <div>
-          If the computer that hosts this server is switched off, you can still <b>read</b> the history from a saved
-          copy kept by another machine. Ask whoever runs one for its address (like 192.168.1.20:4435) and put it
-          here, one per line. You can read, but sending waits until the host is back. This is only on this device.
+          Somebody else may run a machine that shows a saved copy to everybody. Ask for its address (like
+          192.168.1.20:4435) and put it here, one per line: you can then <b>read</b> there while the host is off.
+          This is only on this device.
         </div>
       </div>
       <div className="connect-section">
@@ -78,7 +85,7 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
           <label className="connect-section-title">Who may keep a full copy of this server</label>
           <div style={{ fontSize: 11, marginBottom: 6 }}>
             A machine that keeps a copy sees <b>everything the host sees</b>, including channels others cannot open and
-            invite codes. Only allow computers you trust as much as the host. The copy program is <code>farder-replica</code>.
+            invite codes. A copy once made cannot be taken back. Only allow people you trust as much as yourself.
           </div>
           {(server?.members ?? []).filter((m) => !m.is_bot).map((m) => {
             const pk = publicKeyToString(m.public_key);
@@ -90,7 +97,7 @@ export default function BackupCopyTab({ serverId, isOwner }: Props) {
                 <input type="checkbox" checked={replicas.includes(pk)} disabled={busy}
                   aria-label={`${memberDisplayName(m.display_name)} (${pk.slice(0, 11)}) keeps a copy`}
                   onChange={(e) => toggleReplica(pk, e.target.checked)} />
-                <span>{memberDisplayName(m.display_name)} <code style={{ fontSize: 10, opacity: 0.7 }}>{pk.slice(0, 11)}...</code></span>
+                <span>{memberDisplayName(m.display_name)} <code style={{ fontSize: 10, opacity: 0.7 }}>{pk.slice(0, 11)}...</code>{asking.includes(pk) && <b> asks to</b>}</span>
               </label>
             );
           })}

@@ -1186,6 +1186,19 @@ pub struct ServerEntry {
     /// LOWER term is only read from (see `ServerConnection::moved_to`). Kept on this device only.
     #[serde(default)]
     pub host_term: Option<String>,
+    /// "Keep a copy of this server on my computer" (`copies.rs`).
+    #[serde(default)]
+    pub keep_copy: bool,
+}
+
+pub(crate) fn server_entry(address: &str) -> Option<ServerEntry> {
+    load_server_entries().into_iter().find(|e| e.id == address)
+}
+
+pub(crate) fn change_server_entry(address: &str, change: impl FnOnce(&mut ServerEntry)) -> Result<(), String> {
+    let mut entries = load_server_entries();
+    change(entries.iter_mut().find(|e| e.id == address).ok_or("unknown server")?);
+    std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap()).map_err(|e| e.to_string())
 }
 
 /// The verified hosting term this device holds for a saved server, if any.
@@ -1241,7 +1254,7 @@ fn save_server_entry(address: &str, name: &str) {
 fn save_server_entry_with_config(address: &str, name: &str, local: Option<LocalServerConfig>) {
     let mut entries = load_server_entries();
     if !entries.iter().any(|e| e.id == address) {
-        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None });
+        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None, keep_copy: false });
         let _ = std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap());
     }
 }
@@ -1323,7 +1336,9 @@ pub async fn connect_server(
     // Promotion: if the owner moved this server to another machine, that machine is tried FIRST.
     let known_term = entry_host_term(&address);
     let term_hosts: Vec<String> = known_term.as_ref().map(|t| t.addresses.iter().filter(|a| **a != address).cloned().collect()).unwrap_or_default();
-    let patience = if fallbacks.is_empty() && term_hosts.is_empty() { None } else { Some(std::time::Duration::from_secs(5)) };
+    // This computer's own copy comes last: a backup machine may hold a newer one.
+    let own_copy = crate::copies::exists(&address) && invite_code.is_none() && setup_token.is_none();
+    let patience = if fallbacks.is_empty() && term_hosts.is_empty() && !own_copy { None } else { Some(std::time::Duration::from_secs(5)) };
     let mut on_fallback: Option<String> = None;
     let mut reached: Option<_> = None;
     for th in &term_hosts {
@@ -1343,6 +1358,12 @@ pub async fn connect_server(
                         on_fallback = Some(fb.clone());
                         found = Some(t);
                         break;
+                    }
+                }
+                if found.is_none() && own_copy {
+                    match connect_saved_copy(&address, &keypair).await {
+                        Ok(t) => { on_fallback = Some(OWN_COPY.to_string()); found = Some(t); }
+                        Err(e) => eprintln!("[copies] {address}: {e}"),
                     }
                 }
                 match found {
@@ -1390,13 +1411,15 @@ pub async fn connect_server(
         server_version: AtomicU32::new(1),
     });
 
-    let handle = bridge::spawn_event_reader(app, address.clone(), Arc::clone(&server_conn), recv);
+    let handle = bridge::spawn_event_reader(app.clone(), address.clone(), Arc::clone(&server_conn), recv);
     *server_conn.event_reader_handle.lock().unwrap() = Some(handle);
 
     {
         let mut servers = state.servers.lock().unwrap();
         servers.insert(address.clone(), Arc::clone(&server_conn));
     }
+
+    if on_fallback.as_deref() != Some(OWN_COPY) { crate::copies::close_saved(&address); }
 
     // Fetch initial server info.
     let response = bridge::send_request(&state, &address, ServerRequest::GetServerInfo)
@@ -1484,6 +1507,8 @@ pub async fn connect_server(
                     Keypair::from_signing_key_bytes(keypair.signing_key_bytes()),
                     TermWatch { state: Arc::clone(state.inner()), address: address.clone(), owner: owner_public_key.clone(), log_server_id: server_id.clone(), known: best_n },
                 );
+            } else if server_entry(&address).is_some_and(|e| e.keep_copy && e.local.is_none()) {
+                crate::copies::start_keeping(app, Arc::clone(state.inner()), address.clone(), Arc::clone(&server_conn));
             }
 
             Ok(ConnectResult { server_name: name, member_count, channels, categories, roles, owner_public_key, relayed, server_id, on_fallback })
@@ -1491,6 +1516,26 @@ pub async fn connect_server(
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
+}
+
+/// The route shown while this computer's own copy is open (`get_connection_route`).
+pub(crate) const OWN_COPY: &str = "this computer";
+
+type Connected = (quinn::Endpoint, quinn::Connection, quinn::SendStream, quinn::RecvStream, Vec<u8>, bool);
+
+/// Open the copy kept on this computer (`copies.rs`) and connect to it. It needs a moment to start.
+async fn connect_saved_copy(address: &str, keypair: &Keypair) -> Result<Connected, String> {
+    let at = crate::copies::open_saved(address)?;
+    let mut last = String::new();
+    for _ in 0..20 {
+        match connect_one(&at, keypair, None, None, Some(std::time::Duration::from_millis(1000))).await {
+            Ok(t) => return Ok(t),
+            Err(e) => last = e,
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    crate::copies::close_saved(address);
+    Err(last)
 }
 
 /// One connection attempt to `address` (a relay link or host:port), optionally giving up after `patience`.
@@ -1557,17 +1602,26 @@ fn spawn_host_probe(prefer: Vec<String>, conn: Arc<ServerConnection>, keypair: K
 pub async fn set_replica(state: State<'_, Arc<AppState>>, server_id: String, member: String, enabled: bool) -> Result<Vec<String>, String> {
     let member = parse_public_key(&member)?;
     match bridge::send_request(&state, &server_id, ServerRequest::SetReplica { member, enabled }).await.map_err(|e| e.to_string())? {
-        ServerResponse::Replicas { members } => Ok(members.iter().map(|m| m.to_string()).collect()),
+        ServerResponse::Replicas { members, .. } => Ok(members.iter().map(|m| m.to_string()).collect()),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
 }
 
-/// Owner only: which members are allowed to keep a full copy.
+#[derive(serde::Serialize)]
+pub struct Replicas {
+    /// May keep a full copy.
+    pub members: Vec<String>,
+    /// Ask to, and wait for the owner's answer (`set_replica`).
+    pub asking: Vec<String>,
+}
+
+/// Owner only: which members are allowed to keep a full copy, and who asks to.
 #[tauri::command]
-pub async fn list_replicas(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<String>, String> {
+pub async fn list_replicas(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Replicas, String> {
+    let keys = |l: Vec<farder_crypto::identity::PublicKey>| l.iter().map(|m| m.to_string()).collect();
     match bridge::send_request(&state, &server_id, ServerRequest::ListReplicas).await.map_err(|e| e.to_string())? {
-        ServerResponse::Replicas { members } => Ok(members.iter().map(|m| m.to_string()).collect()),
+        ServerResponse::Replicas { members, asking } => Ok(Replicas { members: keys(members), asking: keys(asking) }),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
@@ -1719,6 +1773,7 @@ pub fn list_servers(state: State<'_, Arc<AppState>>) -> Vec<ServerEntry> {
         local: None,
         fallbacks: Vec::new(),
         host_term: None,
+        keep_copy: false,
     }).collect()
 }
 
@@ -2101,7 +2156,7 @@ pub(crate) async fn upload_file_internal(
 /// Write the RelayStreamRole::Session marker on a file-transfer stream when the
 /// connection is relayed (the server demuxes relay file streams by this token).
 /// A no-op for direct connections.
-async fn write_relay_session_marker(
+pub(crate) async fn write_relay_session_marker(
     send: &mut quinn::SendStream,
     conn: &crate::state::ServerConnection,
 ) -> Result<(), String> {
@@ -5629,6 +5684,7 @@ pub fn restart_local_servers(
                         local: entry.local.clone(),
                         fallbacks: entry.fallbacks.clone(),
                         host_term: entry.host_term.clone(),
+                        keep_copy: entry.keep_copy,
                     });
                 }
                 Err(e) => {

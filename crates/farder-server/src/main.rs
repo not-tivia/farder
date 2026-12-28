@@ -52,6 +52,10 @@ struct Args {
     /// --data-dir, then exit. The server must not be running.
     #[arg(long)]
     restore_from: Option<std::path::PathBuf>,
+    /// Check a copy of a server (`--check-copy <latest.db>`), print what it holds as one line of JSON, and exit. Fails when
+    /// the file is damaged or its signed history does not hold up. The app runs this on every copy it fetches.
+    #[arg(long)]
+    check_copy: Option<std::path::PathBuf>,
     /// With --restore-from: replace an existing server. The old data is moved aside, not deleted.
     #[arg(long)]
     force: bool,
@@ -188,6 +192,10 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     // One-shot jobs that do not start the server.
+    if let Some(copy) = &args.check_copy {
+        println!("{}", serde_json::to_string(&farder_server::copy_check::check(copy)?)?);
+        return Ok(());
+    }
     if let Some(from) = &args.restore_from {
         let m = farder_server::backup::restore_backup(
             from,

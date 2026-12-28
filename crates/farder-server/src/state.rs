@@ -232,6 +232,12 @@ impl ServerState {
         self.owner.read().await.clone()
     }
 
+    /// `current_owner` for code that cannot wait. `None` also while the owner is just being set.
+    pub fn owner_now(&self) -> Option<PublicKey> {
+        if let Some(ls) = self.log_state.lock().unwrap().as_ref() { return Some(ls.owner().clone()); }
+        self.owner.try_read().ok()?.clone()
+    }
+
     /// `current_owner`, as a yes/no about one person.
     pub async fn is_current_owner(&self, pk: &PublicKey) -> bool {
         self.current_owner().await.as_ref().map(|o| o == pk).unwrap_or(false)

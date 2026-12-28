@@ -3733,10 +3733,41 @@ sees EVERYTHING the host sees. Returns the replicas afterwards as `vk_...` keys.
 
 ---
 
-### `list_replicas(state, server_id) -> Result<Vec<String>, String>`
+### `list_replicas(state, server_id) -> Result<Replicas, String>`
 
-**What it does:** owner only: who may keep a full copy (`ListReplicas`).
+**What it does:** owner only: `members` may keep a full copy, `asking` wait for an answer (`ListReplicas`); all as `vk_...`
+keys. The answer to somebody who asks is `set_replica`.
 **invoke name:** `"list_replicas"` -> `listReplicas()`.
+
+---
+
+### `get_server_copy(state, server_id) -> Result<CopyView, String>`
+
+**What it does:** the copy of a server on this computer (`copies.md`): the switch, whether the owner allows it, the last
+copy, and progress or the last error. Works without a connection; then `supported`, `allowed` and `asked` are `false`.
+**invoke name:** `"get_server_copy"` -> `getServerCopy()`.
+
+---
+
+### `set_keep_copy(app, state, server_id, on) -> Result<(), String>`
+
+**What it does:** the switch. On: `AskForCopy`, and copying starts once the owner allows it. Off: nothing more is copied and
+the permission is given back; the copy stays. Refused for a server hosted here and for one older than protocol version 5.
+**invoke name:** `"set_keep_copy"` -> `setKeepCopy()`. **Side effects:** `servers.json` (`keep_copy`), `copy:changed`.
+
+---
+
+### `save_server_copy_now(server_id)`
+
+**What it does:** fetches a fresh copy now instead of waiting for the next one.
+**invoke name:** `"save_server_copy_now"` -> `saveServerCopyNow()`.
+
+---
+
+### `delete_server_copy(app, server_id) -> Result<(), String>`
+
+**What it does:** deletes the copy from this computer. Refused while the switch is on or a copy is being fetched.
+**invoke name:** `"delete_server_copy"` -> `deleteServerCopy()`.
 
 ---
 

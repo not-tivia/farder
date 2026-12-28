@@ -1,5 +1,8 @@
 # farder-replica (crates/farder-replica)
 
+> A person does not need this program: the app has the switch "Keep a copy of this server on my computer"
+> (`copies.md`). This is for a machine without the app, such as an always-on box.
+
 Keeps a verified copy of a Farder server's database on another machine, so friends can read the history while the
 host's computer is off. Design and status: `docs/mesh-hosting-status.md`.
 
@@ -42,7 +45,7 @@ pull is already consistent.
 | `Session::connect(addr, cert_fp, key, invite, setup_token)` | QUIC connect + authenticate. |
 | `Session::join_history(key, invite)` | Become a member of the signed history (same steps as the browser guest). |
 | `pull_once(session, out_dir) -> CopyInfo` | One verified snapshot pull; `PullError::NotAllowed` until the owner allows it. |
-| `verify_copy(path, size, sha)` | The checks a copy must pass before it replaces `latest.db`. |
+| `verify_copy(path, size, sha)` | The checks a copy must pass before it replaces `latest.db` (`farder_server::copy_check::check`, also `farder-server --check-copy FILE`). |
 | `load_or_create_key(path)` | The replica's own identity key (file mode 0600 on Unix). |
 | `sync_files(session, out_dir) -> FileSync` | Make `out_dir/files` match the attachments `latest.db` lists (fetch, check, remove). |
 | `Session::set_name(key, name)` | Signed profile with that name (what the member list shows). |
