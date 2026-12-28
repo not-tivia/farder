@@ -2983,7 +2983,7 @@ async function voice() {
       }
     });
     await check("A forbids Join for everyone in this channel's settings: B is out at once and cannot come back; as on the server again, B joins and both hear", async () => {
-      const id = (await call(B.page, "voice_get_state", {})).channel_id, item = (c) => c.page.locator(".channel-item", { hasText: vname }).first();
+      const item = (c) => c.page.locator(".channel-item", { hasText: vname }).first();
       const sent = async () => (await call(B.page, "voice_get_state", {})).channel_id;
       await item(A).click({ button: "right" });
       await A.page.getByText("Edit Channel", { exact: true }).click();
@@ -2998,7 +2998,7 @@ async function voice() {
         await B.page.locator(".voice-control-bar").waitFor({ state: "detached", timeout: 5000 });
         await shot(A.page, "A-channel-permissions"); await shot(B.page, "B-taken-out");
         await wait(500); const silent = await during(3000); if (silent) throw new Error(`A still hears B: ${silent}`);
-        const why = await call(B.page, "join_voice", { serverId: bSid, channelId: id }).then(() => "B got in again", String);
+        const why = await call(B.page, "join_voice", { serverId: bSid, channelId: chB }).then(() => "B got in again", String);
         if (!/may not join/.test(why)) throw new Error(why);
         // Kept: the dialog, opened again, shows what is stored.
         await A.page.locator(".settings-tab", { hasText: "General" }).click(); await A.page.locator(".settings-tab", { hasText: "Permissions" }).click();
