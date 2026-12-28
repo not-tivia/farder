@@ -884,7 +884,7 @@ async function forward() {
   }
   const dialog = (c) => c.page.locator(".modal-dialog:visible", { has: c.page.locator(".forward-what") });
   const open = async (c, text) => {
-    await c.page.locator(".message", { hasText: text }).last().locator(".message-content").click({ button: "right", position: { x: 5, y: 5 } });
+    await c.page.locator(".message", { hasText: text }).last().locator(".message-content").first().click({ button: "right", position: { x: 5, y: 5 } });
     await c.page.locator(".context-menu-item", { hasText: "Forward" }).click(); await dialog(c).waitFor();
   };
   const choose = async (c, name, server) => {
