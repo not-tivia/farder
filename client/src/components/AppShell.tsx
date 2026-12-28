@@ -86,7 +86,7 @@ export default function AppShell() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useReconnect();
-  useCalls();
+  useCalls(voice);
   const call = useCall();
 
   // Fetch membership status when connected to a log-mode (invite/join) server.

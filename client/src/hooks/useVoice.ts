@@ -10,7 +10,66 @@ export interface VoiceUiPeer {
   deafened: boolean;
 }
 
-export interface UseVoice {
+/** What to share and how, for the choosing window (`ShareSetupPopover`). Any window of Farder can start it; `voice://state-changed` tells them all. */
+export interface ShareSetup {
+  audioDevices: api.AudioOutputDevice[];
+  /** null: the usual for what is shared. See voiceStartScreenShare. */
+  shareSound: string | null;
+  setShareSound: (sound: string | null) => void;
+  /** Something went wrong with sharing, in words for the person. */
+  shareNote: string | null;
+  setShareNote: (note: string | null) => void;
+  displaySources: api.DisplaySource[];
+  sourceId: string | null;
+  setSourceId: (id: string | null) => void;
+  refreshDisplaySources: () => Promise<void>;
+  shareFps: number;
+  setShareFps: (fps: number) => void;
+  shareResId: "720" | "1080" | "source";
+  setShareResId: (id: "720" | "1080" | "source") => void;
+  startShare: () => Promise<void>;
+}
+
+export function useShareSetup(): ShareSetup {
+  const [audioDevices, setAudioDevices] = useState<api.AudioOutputDevice[]>([]);
+  const [shareSound, setShareSound] = useState<string | null>(null);
+  const [shareNote, setShareNote] = useState<string | null>(null);
+  useEffect(() => {
+    api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
+  }, []);
+  const [displaySources, setDisplaySources] = useState<api.DisplaySource[]>([]);
+  const [sourceId, setSourceId] = useState<string | null>(null);
+  useEffect(() => {
+    api.listDisplaySources().then((s) => {
+      setDisplaySources(s);
+      setSourceId((cur) => cur ?? s[0]?.id ?? null);
+    }).catch(() => {});
+  }, []);
+  const refreshDisplaySources = useCallback(async () => {
+    try {
+      const s = await api.listDisplaySources();
+      setDisplaySources(s);
+      setSourceId((cur) => (cur && s.some((x) => x.id === cur)) ? cur : (s[0]?.id ?? null));
+    } catch { /* ignore */ }
+  }, []);
+  // User-selectable quality (the share popover sets these). Resolution maps to a
+  // max width/height the backend downscales to; "source" = no downscale.
+  const [shareFps, setShareFps] = useState(30);
+  const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
+  const startShare = useCallback(async () => {
+    setShareNote(null);
+    const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
+    try {
+      const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSound);
+      if (silent) setShareNote(`You are sharing without sound: ${silent}.`);
+    } catch (e) {
+      setShareNote(`Sharing did not start. ${e}`);
+    }
+  }, [shareFps, shareResId, sourceId, shareSound]);
+  return { audioDevices, shareSound, setShareSound, shareNote, setShareNote, displaySources, sourceId, setSourceId, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId, startShare };
+}
+
+export interface UseVoice extends ShareSetup {
   inCall: boolean;
   muted: boolean;
   deafened: boolean;
@@ -27,29 +86,14 @@ export interface UseVoice {
   peerVolume: (pubkey: string) => number;
   setPeerVolume: (pubkey: string, v: number) => Promise<void>;
   isSharing: boolean;
-  startShare: () => Promise<void>;
   stopShare: () => Promise<void>;
-  audioDevices: api.AudioOutputDevice[];
-  /** null: the usual for what is shared. See voiceStartScreenShare. */
-  shareSound: string | null;
-  setShareSound: (sound: string | null) => void;
-  /** Something went wrong with sharing, in words for the person. */
-  shareNote: string | null;
   /** The processor does the work of sharing although the graphics card was chosen. */
   shareByProcessor: boolean;
-  displaySources: api.DisplaySource[];
-  sourceId: string | null;
-  setSourceId: (id: string | null) => void;
   someoneElseSharing: boolean;
   sharingPeers: Set<string>;
   watching: Set<string>;
   toggleWatch: (pubkey: string) => void;
   setGameAudioVolume: (pubkey: string, gain: number) => void;
-  refreshDisplaySources: () => Promise<void>;
-  shareFps: number;
-  setShareFps: (fps: number) => void;
-  shareResId: "720" | "1080" | "source";
-  setShareResId: (id: "720" | "1080" | "source") => void;
 }
 
 function normalize(state: api.VoiceState): { inCall: boolean; peers: VoiceUiPeer[] } {
@@ -76,28 +120,11 @@ export function useVoice(): UseVoice {
   const [connectionQuality, setConnectionQuality] =
     useState<{ rttMs: number; lossPct: number } | null>(null);
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
-  // Known C2 limitation: if the backend capture source terminates on its own
-  // (window closed, display unplugged), the send thread exits but no event is
-  // emitted, so isSharing stays true until the user stops manually or leaves.
-  // Phase E adds a backend-stop event to reconcile this.
+  const share = useShareSetup(), { setShareNote } = share;
   const [isSharing, setIsSharing] = useState(false);
   const [sharingPeers, setSharingPeers] = useState<Set<string>>(new Set());
   const [watching, setWatching] = useState<Set<string>>(new Set());
-  const [audioDevices, setAudioDevices] = useState<api.AudioOutputDevice[]>([]);
-  const [shareSound, setShareSound] = useState<string | null>(null);
-  const [shareNote, setShareNote] = useState<string | null>(null);
   const [shareByProcessor, setShareByProcessor] = useState(false);
-  useEffect(() => {
-    api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
-  }, []);
-  const [displaySources, setDisplaySources] = useState<api.DisplaySource[]>([]);
-  const [sourceId, setSourceId] = useState<string | null>(null);
-  useEffect(() => {
-    api.listDisplaySources().then((s) => {
-      setDisplaySources(s);
-      setSourceId((cur) => cur ?? s[0]?.id ?? null);
-    }).catch(() => {});
-  }, []);
 
   const applyState = useCallback((s: api.VoiceState) => {
     const n = normalize(s);
@@ -108,11 +135,11 @@ export function useVoice(): UseVoice {
     setPushToTalk(s.push_to_talk);
     setKeysBlocked(s.keys_blocked);
     setPeers(n.peers);
+    setIsSharing(s.sharing);
     if (!n.inCall) {
       setLocalSpeaking(false);
       setTransmitting(false);
       setConnectionQuality(null);
-      setIsSharing(false);
       setShareNote(null);
       setShareByProcessor(false);
       setSharingPeers(new Set());
@@ -141,6 +168,10 @@ export function useVoice(): UseVoice {
     listen<api.ConnectionQualityPayload>("voice://connection-quality", (e) =>
       setConnectionQuality({ rttMs: e.payload.rtt_ms, lossPct: e.payload.loss_pct })).then(safePush);
     listen<api.VideoEncoderRunning>("voice://share-encoder", (e) => setShareByProcessor(e.payload.instead !== null)).then(safePush);
+    listen("voice://share-ended", () => {
+      void api.voiceStopScreenShare().catch(() => {});
+      setShareNote("Sharing has ended: what you shared is not open any more.");
+    }).then(safePush);
     listen<{ pubkey: string; sharing: boolean }>("voice://peer-video-sharing", (e) => {
       setSharingPeers((prev) => {
         const next = new Set(prev);
@@ -161,30 +192,7 @@ export function useVoice(): UseVoice {
     return () => { cleanupRan = true; unlisten.forEach((u) => u()); };
   }, [applyState]);
 
-  const refreshDisplaySources = useCallback(async () => {
-    try {
-      const s = await api.listDisplaySources();
-      setDisplaySources(s);
-      setSourceId((cur) => (cur && s.some((x) => x.id === cur)) ? cur : (s[0]?.id ?? null));
-    } catch { /* ignore */ }
-  }, []);
-
-  // User-selectable quality (the share popover sets these). Resolution maps to a
-  // max width/height the backend downscales to; "source" = no downscale.
-  const [shareFps, setShareFps] = useState(30);
-  const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
-  const startShare = useCallback(async () => {
-    setShareNote(null);
-    setShareByProcessor(false);
-    const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
-    try {
-      const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSound);
-      setIsSharing(true);
-      if (silent) setShareNote(`You are sharing without sound: ${silent}.`);
-    } catch (e) {
-      setShareNote(`Sharing did not start. ${e}`);
-    }
-  }, [shareFps, shareResId, sourceId, shareSound]);
+  useEffect(() => { if (!isSharing) setShareByProcessor(false); }, [isSharing]);
   const stopShare = useCallback(async () => {
     try { await api.voiceStopScreenShare(); } catch {}
     setIsSharing(false);
@@ -223,5 +231,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, shareSound, setShareSound, shareNote, shareByProcessor, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
+  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
 }

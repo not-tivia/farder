@@ -45,6 +45,9 @@ pub struct VoiceState {
     /// A program that hides the keys from Farder (it runs as administrator): its name, for the voice bar.
     #[serde(default)]
     pub keys_blocked: Option<String>,
+    /// This person shares their screen: every window of Farder can show and stop it.
+    #[serde(default)]
+    pub sharing: bool,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -597,6 +600,7 @@ impl VoiceController {
                     transmitting: false,
                     push_to_talk: false,
                     keys_blocked: None,
+                    sharing: false,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
@@ -896,6 +900,7 @@ impl VoiceController {
                 transmitting: false,
                 push_to_talk: false,
                 keys_blocked: None,
+                    sharing: false,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);
@@ -1621,6 +1626,7 @@ impl VoiceController {
             let told = emitter_t.clone();
             encoder.tell = Box::new(move |r| told.emit("voice://share-encoder", serde_json::to_value(r).unwrap_or_default()));
             let mut sender = crate::voice::send_video::VideoSender::new(video_key, my_session_id, my_pk_bytes);
+            let (stopped, ended) = (stop_t.clone(), emitter_t.clone());
             crate::screenshare::run_encode_loop(rx, encoder, stop_t, force_t, fps, max_width, max_height, move |enc| {
                 // Self-preview: emit the same encoded frame locally so the sharer's
                 // stage shows exactly what's being sent (no second capture).
@@ -1632,6 +1638,8 @@ impl VoiceController {
                 );
                 sender.send(&enc, |b| { let _ = server_t.send_datagram(b); });
             });
+            // Nobody stopped it: what was shared is gone (its window was closed).
+            if !stopped.load(Ordering::Relaxed) { ended.emit("voice://share-ended", serde_json::json!({})); }
         });
 
         // Enable the Video track (after capture is up). If this fails the thread
@@ -1747,7 +1755,18 @@ impl VoiceController {
             }
             return Err(msg.into());
         }
+        self.say_sharing().await;
         Ok(silent)
+    }
+
+    /// Tells every window whether something is shared now.
+    async fn say_sharing(&self) {
+        let snap = {
+            let mut inner = self.inner.lock().await;
+            inner.state.sharing = inner.active.as_ref().is_some_and(|c| c.video_share.is_some());
+            inner.state.clone()
+        };
+        self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
     }
 
     /// Stop sharing: tear down capture, stop the send loop, disable the track.
@@ -1771,6 +1790,7 @@ impl VoiceController {
                     let _ = server.disable_track(TrackKind::ScreenAudio).await;
                 }
             }
+            self.say_sharing().await;
         }
         Ok(())
     }

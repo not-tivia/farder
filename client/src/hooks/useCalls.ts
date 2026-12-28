@@ -4,6 +4,8 @@ import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { CALL_DO_EVENT, RING_MS, getCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
+import { WATCH_APART } from "../components/ScreenShareStage";
+import type { UseVoice } from "./useVoice";
 import { announceCall, getOwnPk } from "./useServerEvents";
 
 const HANG_UP = "farder:hang-up";
@@ -29,7 +31,9 @@ const ringOnce = (ctx: AudioContext, loud: number) => twoNotes(ctx, loud, [523, 
  * Private calls (docs/modules/calls.md): a direct message is also a call between its two people. Lives in the main window, once.
  * The microphone is opened when BOTH are there, never while it rings.
  */
-export function useCalls(): void {
+export function useCalls(voice: UseVoice): void {
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
   const { state, dispatch } = useApp();
   const stateRef = useRef(state);
   stateRef.current = state;
@@ -117,6 +121,13 @@ export function useCalls(): void {
         await talk();
         return;
       }
+      if (r.action === "watch" && c.phase === "on") {
+        const v = voiceRef.current, who = [...v.sharingPeers][0];
+        if (!who) return;
+        v.toggleWatch(who);
+        if (r.apart && !v.watching.has(who)) window.dispatchEvent(new Event(WATCH_APART));
+        return;
+      }
       if (r.action === "mute" && c.phase === "on") {
         await api.voiceSetMute(!c.muted).catch(() => {});
         const l = getCall(); if (l?.phase === "on") setCall({ ...l, muted: !c.muted });
@@ -163,6 +174,13 @@ export function useCalls(): void {
     window.addEventListener(HANG_UP, hang);
     return () => { gone = true; un.forEach((u) => u()); window.removeEventListener(HANG_UP, hang); quiet(); window.clearTimeout(fade); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Who shares, for the call bar in every window.
+  const sharing = voice.isSharing, shared = voice.sharingPeers.size > 0, watching = voice.watching.size > 0;
+  useEffect(() => {
+    const c = getCall();
+    if (c?.phase === "on" && (!!c.sharing !== sharing || !!c.shared !== shared || !!c.watching !== watching)) setCall({ ...c, sharing, shared, watching });
+  }, [sharing, shared, watching, call?.phase]);
 
   useEffect(() => { if (lost) lostRef.current(); }, [lost]);
 }

@@ -1,8 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
+import { getCurrentWindow } from "@tauri-apps/api/window";
+import { useApp } from "../context/ServerContext";
+import { memberDisplayName, publicKeyToString } from "../lib/types";
 import { voiceRequestKeyframe } from "../lib/tauri-bridge";
 import type { UseVoice } from "../hooks/useVoice";
+
+/** Window event: show what is being watched in its own window, and stop watching when that is closed. */
+export const WATCH_APART = "farder:watch-apart";
 
 interface StageFrame { pubkey?: string; data: string; key: boolean; seq?: number; }
 
@@ -60,9 +66,14 @@ function useStreamPlayer(
 }
 
 export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
+  const { state } = useApp();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const dragRef = useRef<{ dx: number; dy: number } | null>(null);
+  /** Whose picture is only wanted in its own window. */
+  const apartRef = useRef<string | null>(null);
+  const voiceRef = useRef(voice);
+  voiceRef.current = voice;
   const [minimized, setMinimized] = useState(false);
   const [poppedOut, setPoppedOut] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
@@ -84,9 +95,23 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
 
   // The detached popout window tells us when it closes → restore the in-app panel.
   useEffect(() => {
-    const un = listen("voice://popout-closed", () => setPoppedOut(false));
+    const un = listen("voice://popout-closed", () => {
+      setPoppedOut(false);
+      const who = apartRef.current;
+      apartRef.current = null;
+      if (who && voiceRef.current.watching.has(who)) voiceRef.current.toggleWatch(who);
+    });
     return () => { un.then((u) => u()); };
   }, []);
+
+  // Asked for in a chat window or the buddy list: this window may not be on screen at all.
+  const [apart, setApart] = useState(0);
+  useEffect(() => {
+    const on = () => setApart((n) => n + 1);
+    window.addEventListener(WATCH_APART, on);
+    return () => window.removeEventListener(WATCH_APART, on);
+  }, []);
+  useEffect(() => { if (apart > 0 && showPeer) { apartRef.current = watchedPubkey; void openPopout(); } }, [apart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // When the popout (or a re-shown in-app panel) signals it's listening, force a
   // keyframe so it paints immediately instead of waiting for the periodic one.
@@ -100,7 +125,10 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
     try {
       const existing = await WebviewWindow.getByLabel("screenshare-popout");
       if (existing) { await existing.setFocus(); setPoppedOut(true); return; }
+      // On the screen this window is on.
+      const main = getCurrentWindow(), at = (await main.outerPosition()).toLogical(await main.scaleFactor());
       const w = new WebviewWindow("screenshare-popout", {
+        ...(at.x > -30000 /* minimised: it has no place */ ? { x: at.x + 40, y: at.y + 60 } : {}),
         url: "index.html?popout=screenshare",
         title: "Farder — Screen share",
         width: 640, height: 400, minWidth: 320, minHeight: 200,
@@ -145,7 +173,8 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   const posStyle: React.CSSProperties | undefined = pos
     ? { left: pos.x, top: pos.y, right: "auto", transform: "none" }
     : undefined;
-  const title = showSelf ? "You're sharing" : `${watchedPubkey?.slice(0, 8)}… is sharing`;
+  const member = Object.values(state.servers).flatMap((s) => s.members).find((m) => publicKeyToString(m.public_key) === watchedPubkey);
+  const title = showSelf ? "You're sharing" : `${member ? memberDisplayName(member.display_name) : "Your friend"} is sharing`;
 
   // While popped out, the in-app panel collapses to a small restore pill.
   if (poppedOut) {

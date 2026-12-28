@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { CALL_DO_EVENT, clock, getCall, onCall, type CallAction, type CallView } from "../lib/calls";
 import Icon from "./Icon";
+import CallShare from "./CallShare";
 import HoldToTalk from "./HoldToTalk";
 
 /** A private call, wherever it is shown: in the main window, the buddy list and the chat window of that person. */
@@ -12,7 +14,7 @@ export default function CallBar({ call }: { call: CallView }) {
     const t = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(t);
   }, [call.phase]);
-  const ask = (action: CallAction) => void emit(CALL_DO_EVENT, { action, server_id: call.server_id, channel_id: call.channel_id, name: call.name });
+  const ask = (action: CallAction) => void emit(CALL_DO_EVENT, { action, server_id: call.server_id, channel_id: call.channel_id, name: call.name, apart: getCurrentWebviewWindow().label !== "main" });
   return (
     <div className={`call-bar ${call.phase}`} role="status">
       <Icon name="phone" slot="call-bar" />
@@ -26,6 +28,7 @@ export default function CallBar({ call }: { call: CallView }) {
       {call.phase === "in" && <button className="call-btn yes" onClick={() => ask("answer")}>Answer</button>}
       {call.phase === "in" && <button className="call-btn no" onClick={() => ask("hangup")}>Decline</button>}
       {call.phase === "on" && <button className="call-btn" aria-pressed={!!call.muted} aria-label={call.muted ? "Unmute" : "Mute"} title={call.muted ? "Unmute" : "Mute"} onClick={() => ask("mute")}><Icon name={call.muted ? "mic-off" : "mic"} slot={call.muted ? "call-mic-off" : "call-mic"} /></button>}
+      {call.phase === "on" && <CallShare call={call} onWatch={() => ask("watch")} />}
       {(call.phase === "on" || call.phase === "out") && <button className="call-btn no" onClick={() => ask("hangup")}>Hang up</button>}
     </div>
   );
