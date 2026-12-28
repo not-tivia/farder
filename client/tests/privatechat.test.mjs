@@ -7,10 +7,13 @@ globalThis.window = { __TAURI_INTERNALS__: { invoke: async (cmd, a) => {
   calls.push([cmd, a]);
   if (cmd === "group_encrypt") return `g1.${a.members.length}|${a.plaintext}`;
   if (cmd === "group_decrypt") { if (!a.sealed.startsWith("g1.")) throw "not written for us"; return a.sealed.split("|")[1]; }
+  if (cmd === "list_dms") return [dm];
+  if (cmd === "list_groups") return [{ ...group(""), group: { ...group("").group, members: [person(1, "chris"), person(2, "Mara"), person(3, "Ben"), person(4, "Eva")] } }];
   if (cmd === "dm_encrypt") return `dm|${a.plaintext}`;
   if (cmd === "dm_decrypt") { if (!a.ciphertextHex.startsWith("dm|")) throw "no"; return a.ciphertextHex.slice(3); }
 } } };
 const p = await import(process.env.PRIVATECHAT_JS);
+const lock = (peer, text, files = []) => p.sendLocked("s", peer, text, files, async (locked) => locked);
 
 const key = (n) => ({ bytes: Array.from({ length: 32 }, () => n) });
 const vk = (n) => "vk_" + Array.from({ length: 32 }, () => n.toString(16).padStart(2, "0")).join("");
@@ -25,8 +28,8 @@ test("a group is called by its name, or by its people but you", () => {
 });
 
 test("text for a group is locked for its people, a direct message for the other one", async () => {
-  assert.equal(await p.lockText(p.peerOf(dm), "hi"), "dm|hi");
-  assert.equal(await p.lockText(p.peerOf(group("")), "hi"), "g1.3|hi");
+  assert.equal(await lock(p.peerOf(dm), "hi"), "dm|hi");
+  assert.equal(await lock(p.peerOf(group("")), "hi"), "g1.3|hi");
   assert.deepEqual(calls.at(-1), ["group_encrypt", { channelId: 7, members: [vk(1), vk(2), vk(3)], plaintext: "hi" }]);
 });
 
@@ -42,7 +45,7 @@ test("a group message is opened as the one who wrote it; what cannot be opened i
 test("files of a private message: key and name come out of the locked text, and the text shows none of it", async () => {
   const ref = { keyHex: "ab".repeat(32), fileName: "cat.png", mimeType: "image/png" }, stored = { file_id: 5, name: "attachment.bin", mime_type: "application/octet-stream" };
   for (const d of [dm, group("")]) {
-    const peer = p.peerOf(d), content = await p.lockMessage(peer, "look", [ref]);
+    const peer = p.peerOf(d), content = await lock(peer, "look", [ref]);
     const m = await p.readMessage(peer, { author: key(2), content, attachments: [stored] });
     assert.deepEqual([m.content, m.attachments], ["look", [{ file_id: 5, name: "cat.png", mime_type: "image/png", key: ref }]]);
     assert.equal(await p.readText(peer, vk(2), content), "look");
@@ -56,4 +59,13 @@ test("of what was written before you came, one note stays", async () => {
   const page = ["g1.3|new", "x", "y", "z"].map((content, i) => ({ id: 9 - i, author: key(2), content }));
   assert.deepEqual((await p.readPage(p.peerOf(group("")), page)).map((m) => [m.id, m.content]), [[9, "new"], [8, p.NOT_FOR_YOU]]);
   assert.equal((await p.readPage(p.peerOf(dm), page)).length, 4);
+});
+
+test("somebody was added a moment ago: the line is locked again, for them too; any other refusal is the answer", async () => {
+  const sent = [];
+  const send = (no) => async (locked) => { sent.push(locked); if (locked !== "g1.4|hi") throw no; return 12; };
+  assert.equal(await p.sendLocked("s", p.peerOf(group("")), "hi", [], send("the people in this group have changed. Send it again.")), 12);
+  assert.deepEqual(sent, ["g1.3|hi", "g1.4|hi"]);
+  await assert.rejects(p.sendLocked("s", p.peerOf(group("")), "hi", [], send("you are timed out")), /timed out/);
+  assert.equal(sent.length, 3);
 });

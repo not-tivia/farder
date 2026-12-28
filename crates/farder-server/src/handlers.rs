@@ -1037,6 +1037,7 @@ fn handle_request_inner(
             }
 
             if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
+            if let Some(reason) = crate::groups::not_for_all(conn, channel_id, &content)? { return err(&reason); }
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
 
@@ -1088,6 +1089,7 @@ fn handle_request_inner(
             if let Some(denied) = require_plaintext_channel(conn, state, member, msg.channel_id) {
                 return denied;
             }
+            if let Some(reason) = crate::groups::not_for_all(conn, msg.channel_id, &new_content)? { return err(&reason); }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
             let edited_at = updated.edited_at.unwrap_or(0);
@@ -5424,6 +5426,25 @@ mod tests {
     }
     fn change(conn: &Connection, who: &PublicKey, channel_id: u64, change: farder_protocol::server::GroupChange) -> HandleResult {
         ask(conn, who, false, ServerRequest::ChangeGroup { channel_id, change })
+    }
+
+    #[test]
+    fn a_line_for_a_group_is_locked_for_everybody_who_is_in_it_now() {
+        let (conn, _) = setup();
+        let (a, b, c) = (add_member(&conn, "A"), add_member(&conn, "B"), add_member(&conn, "C"));
+        let group = new_group(&conn, &a, &[&b]);
+        let sk: [u8; 32] = [7; 32];
+        let locked = |people: &[&PublicKey]| farder_crypto::group_message::seal(&sk, group, &people.iter().map(|p| *p.as_bytes()).collect::<Vec<_>>(), "hi").unwrap();
+        let say = |content: String| ask(&conn, &a, false, ServerRequest::SendMessage { channel_id: group, content, reply_to: None, attachment_ids: vec![] });
+        let ServerResponse::MessageSent { id, .. } = say(locked(&[&a, &b])).response else { panic!("refused") };
+        change(&conn, &a, group, farder_protocol::server::GroupChange::Add(c.clone()));
+        // The writer's app has not heard of C yet.
+        assert!(refused(say(locked(&[&a, &b]))).starts_with(crate::groups::CHANGED));
+        assert!(refused(ask(&conn, &a, false, ServerRequest::EditMessage { message_id: id, new_content: locked(&[&a, &b]) })).starts_with(crate::groups::CHANGED));
+        assert!(matches!(say(locked(&[&c, &a, &b])).response, ServerResponse::MessageSent { .. }));
+        change(&conn, &a, group, farder_protocol::server::GroupChange::Remove(b.clone()));
+        assert!(refused(say(locked(&[&a, &b, &c]))).starts_with(crate::groups::CHANGED), "B is out");
+        assert!(matches!(say(locked(&[&a, &c])).response, ServerResponse::MessageSent { .. }));
     }
 
     #[test]

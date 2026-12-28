@@ -1,4 +1,4 @@
-import { lockMessage, peerOf, refOf } from "../lib/privateChat";
+import { peerOf, refOf, sendLocked } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
@@ -306,7 +306,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
       const item = bookIndex.find((b) => b.name === name);
       if (item) await bookApi.bookUploadSealed(serverId, channelId, item.id).then((f) => files.push(f), (e) => console.error("[message-input:inline-emoji]", name, e));
     }
-    await api.sendMessage(serverId, channelId, await lockMessage(peerOf(privateWith!), text, files.map(refOf)), replyTo, files.length ? files.map((f) => f.file_id) : undefined);
+    await sendLocked(serverId, peerOf(privateWith!), text, files.map(refOf), (locked) => api.sendMessage(serverId, channelId, locked, replyTo, files.length ? files.map((f) => f.file_id) : undefined));
   }
 
   async function resolveInlineEmojiAttachments(text: string, currentAttachments: number[]): Promise<number[]> {
