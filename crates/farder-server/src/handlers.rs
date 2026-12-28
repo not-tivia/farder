@@ -66,7 +66,7 @@ fn doors_changed(conn: &Connection, state: &ServerState) -> Result<BroadcastEven
     Ok(BroadcastEvent { target: EventTarget::All, event: ServerEvent::CopyDoors { doors: members::list_doors(conn, state.owner_now().as_ref())? } })
 }
 
-fn current_unix_ms() -> u64 {
+pub(crate) fn current_unix_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
@@ -177,7 +177,7 @@ pub fn check_run_command_channel_auth(
 
 /// Why `member` may not write in this channel, or None. Every way in asks this, a signed event for its author.
 /// Timeouts are the caller's to check.
-fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, channel_id: u64) -> Result<Option<String>> {
+pub(crate) fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, channel_id: u64) -> Result<Option<String>> {
     let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(Some("channel not found".to_string())) };
 
     if channel.channel_type == ChannelType::Dm {
@@ -848,6 +848,8 @@ pub fn content_block_reason(state: &crate::state::ServerState, member: &PublicKe
 // ---------------------------------------------------------------------------
 
 /// What someone is told when they try to change something on a read-only copy.
+/// Begins every refusal of a copy that stands in for the host.
+pub const HOST_OFF: &str = "the host is off";
 pub const READ_ONLY_COPY: &str = "the host of this server is offline, so you are reading a saved copy: you can read the history, but sending and changes wait until the host is back";
 
 /// The requests a read-only copy still answers: reading history, members and info.
@@ -934,7 +936,17 @@ fn handle_request_dispatch(
         if let Some(moved) = state.moved_to.lock().unwrap().as_ref() {
             return err(&format!("this server moved to a new host ({moved})"));
         }
-        return err(READ_ONLY_COPY);
+        return match (state.stand_in.get(), &request) {
+            (Some(s), ServerRequest::SubmitEvent { event }) => match s.take(conn, state, member, event) {
+                Ok(new) => {
+                    let events = new.map(|message| BroadcastEvent { target: EventTarget::Subscribers(message.channel_id), event: ServerEvent::NewMessage { message } });
+                    ok_with(ServerResponse::EventAccepted { event_hash: event.hash(), timestamp: event.core.timestamp }, events.into_iter().collect())
+                }
+                Err(e) => err(&format!("{HOST_OFF}: {e:#}")),
+            },
+            (Some(_), _) => err(&format!("{HOST_OFF}: only messages in ordinary channels can be sent, the rest waits until the host is back")),
+            _ => err(READ_ONLY_COPY),
+        };
     }
     if !is_destructive(&request) {
         return handle_request_inner(conn, member, is_owner, request, storage_dir, state);
@@ -3068,7 +3080,8 @@ fn handle_request_inner(
             if ls.device_owner(&device).is_some_and(|owner| owner != member) {
                 return err("that device does not belong to your account");
             }
-            let event = crate::event_ingest::load_chain_head(conn, member, &device)?;
+            let kept = state.stand_in.get().and_then(|s| s.head(member, &device));
+            let event = match kept { Some(e) => Some(e), None => crate::event_ingest::load_chain_head(conn, member, &device)? };
             ok(ServerResponse::OwnChainHead { event })
         }
         ServerRequest::GetHostTerm => {
@@ -3081,6 +3094,7 @@ fn handle_request_inner(
             let term = crate::promotion::stored_term(conn)?.map_or(0, |t| t.term);
             ok(ServerResponse::PromotionInfo { host_key, head_event, term, read_only: state.is_read_only(), address: crate::address::movable(conn, state).map(hex::encode).unwrap_or_default() })
         }
+        ServerRequest::PromoteToHost { .. } if state.stand_in.get().is_some() => err("this copy stands in for the host and cannot become the host itself"),
         ServerRequest::PromoteToHost { term } => {
             // The signed term is the authority, not the sender: anyone connected may carry it.
             match crate::promotion::promote(conn, state, term) {
@@ -3330,6 +3344,11 @@ fn handle_request_inner(
                 Some(ls) => ls,
                 None => return err("server is not running the event log (no genesis yet)"),
             };
+            // Handed in twice: by its author and by whoever stood in for this host (`stand_in.rs`), or the first answer got lost.
+            let hash = event.hash();
+            if crate::event_ingest::is_stored(conn, &hash)? {
+                return ok(ServerResponse::EventAccepted { event_hash: hash, timestamp: event.core.timestamp });
+            }
 
             // 1a. A guest (browser-link joiner) may only join and post. The signed history gives
             //     ordinary members more (making invites, for one); a guest must not reach any of it,
@@ -11882,6 +11901,102 @@ mod tests {
 
     fn now_ts() -> u64 {
         crate::db::now()
+    }
+
+    /// The whole way: a copy that is behind takes messages, is started again, and the host gets them from two sides.
+    #[test]
+    fn a_stand_in_takes_messages_and_the_host_ends_up_with_each_of_them_once() {
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let host = state.db.lock().unwrap();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 9, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&host, &invite);
+        let everyone: u64 = host.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let (alice, dev) = (Keypair::generate(), Keypair::generate());
+        members::register_member(&host, &alice.public_key(), "Alice").unwrap();
+        members::assign_role(&host, &alice.public_key(), everyone).unwrap();
+        let open = channels::create_channel(&host, "open", ChannelType::Text, None, 0).unwrap();
+        let closed = channels::create_channel(&host, "news", ChannelType::Text, None, 1).unwrap();
+        channels::set_channel_override(&host, closed, everyone, 0, permissions::SEND_MESSAGES).unwrap();
+        let sid = f.g.server_id();
+        let next = |after: Option<&Event>, payload: EP| Event::next(&dev, alice.public_key(), sid.clone(), after, 5, 5, payload);
+        let say = |after: &Event, channel_id: u64, text: &str| next(Some(after), EP::MessagePosted { channel_id, content: text.into(), reply_to: None, attachments: vec![] });
+        let give = |conn: &Connection, state: &Arc<ServerState>, who: &PublicKey, e: &Event| match handle_request(conn, who, false, ServerRequest::SubmitEvent { event: e.clone() }, "", state).unwrap().response {
+            ServerResponse::EventAccepted { event_hash, .. } => { assert_eq!(event_hash, e.hash()); Ok(()) }
+            ServerResponse::Error { reason } => Err(reason),
+            other => panic!("{other:?}"),
+        };
+        let texts = |conn: &Connection| -> Vec<(String, bool)> {
+            let mut s = conn.prepare("SELECT content, id > ?1 FROM messages WHERE channel_id = ?2 ORDER BY id").unwrap();
+            let r = s.query_map(rusqlite::params![crate::stand_in::HELD_IDS as i64, open as i64], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            r.map(|x| x.unwrap()).collect()
+        };
+        let is = |v: &[(&str, bool)]| v.iter().map(|(t, held)| (t.to_string(), *held)).collect::<Vec<_>>();
+        let a = alice.public_key();
+        let cert = next(None, EP::DeviceAuthorized { cert: DeviceCert::create(&alice, &dev.public_key(), 1) });
+        let joined = next(Some(&cert), EP::MemberJoined { member: a.clone(), invite: invite.hash() });
+        let one = say(&joined, open, "one");
+        for e in [&cert, &joined, &one] { give(&host, &state, &a, e).unwrap(); }
+
+        // The copy is made here, and Alice says one more thing the copy never hears of.
+        let dir = std::env::temp_dir().join(format!("farder-standin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (latest, kept) = (dir.join("latest.db"), dir.join("messages.held"));
+        host.execute("VACUUM INTO ?1", [latest.to_str().unwrap()]).unwrap();
+        let before = std::fs::read(&latest).unwrap();
+        let two = say(&one, open, "two");
+        give(&host, &state, &a, &two).unwrap();
+
+        let start = || {
+            let conn = db::open_file(crate::stand_in::prepare(&latest).unwrap().to_str().unwrap()).unwrap();
+            let st = fake_state();
+            *st.log_state.lock().unwrap() = crate::event_ingest::build_log_state(&conn).unwrap();
+            st.read_only.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(st.stand_in.set(crate::stand_in::StandIn::open(&conn, &st, &kept).unwrap()).is_ok());
+            (conn, st)
+        };
+        let (conn, st) = start();
+        let (three, four) = (say(&two, open, "three"), say(&say(&two, open, "three"), open, "four"));
+        give(&conn, &st, &a, &three).unwrap();
+        give(&conn, &st, &a, &four).unwrap();
+        give(&conn, &st, &a, &three).unwrap(); // its answer got lost
+        assert_eq!(texts(&conn), is(&[("one", false), ("three", true), ("four", true)]));
+        let refused = |e: &Event| { let r = give(&conn, &st, &a, e).unwrap_err(); assert!(r.starts_with(HOST_OFF), "{r}"); r };
+        assert!(refused(&say(&three, open, "a second number four")).contains("non-contiguous seq"), "words the app knows as a broken chain");
+        assert!(refused(&say(&say(&four, open, "x"), open, "a hole")).contains("non-contiguous seq"));
+        assert!(refused(&say(&four, closed, "not allowed")).contains("SEND_MESSAGES"));
+        refused(&next(Some(&four), EP::MemberRemoved { member: a.clone() }));
+        let mut forged = say(&four, open, "x");
+        forged.core.payload = say(&four, open, "y").core.payload;
+        refused(&forged);
+        assert!(give(&conn, &st, &f.owner.public_key(), &say(&four, open, "x")).is_err(), "only for oneself");
+        assert!(matches!(handle_request(&conn, &a, false, ServerRequest::SendMessage { channel_id: open, content: "x".into(), reply_to: None, attachment_ids: vec![] }, "", &st).unwrap().response, ServerResponse::Error { .. }));
+        let ServerResponse::OwnChainHead { event: Some(head) } = handle_request(&conn, &a, false, ServerRequest::GetOwnChainHead { device: four.core.device.clone() }, "", &st).unwrap().response else { panic!() };
+        assert_eq!(head.hash(), four.hash());
+
+        // The app that keeps the copy is closed and opened again.
+        drop(conn);
+        let (conn, st) = start();
+        let five = say(&four, open, "five");
+        give(&conn, &st, &a, &five).unwrap();
+        assert_eq!(texts(&conn), is(&[("one", false), ("three", true), ("four", true), ("five", true)]));
+        assert!(std::fs::read(&latest).unwrap() == before, "the copy itself never changes");
+
+        // The host is back. The keeper hands over what it has, Alice hands over hers, and she goes on.
+        let keeper = f.owner.public_key();
+        for e in farder_crypto::held::read(&kept).unwrap() { give(&host, &state, &keeper, &e).unwrap(); }
+        for e in [&three, &four, &five] { give(&host, &state, &a, e).unwrap(); }
+        assert!(give(&host, &state, &a, &say(&three, open, "a second number four")).is_err());
+        give(&host, &state, &a, &say(&five, open, "six")).unwrap();
+        assert_eq!(texts(&host), is(&[("one", false), ("two", false), ("three", false), ("four", false), ("five", false), ("six", false)]));
+
+        // A newer copy holds them already: nothing is shown twice.
+        drop(conn);
+        std::fs::remove_file(&latest).unwrap();
+        host.execute("VACUUM INTO ?1", [latest.to_str().unwrap()]).unwrap();
+        assert_eq!(texts(&start().0), texts(&host));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

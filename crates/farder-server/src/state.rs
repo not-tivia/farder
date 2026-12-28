@@ -149,6 +149,8 @@ pub struct ServerState {
     pub host_identity: std::sync::Mutex<Option<[u8; 32]>>,
     /// This machine's own key, in relay mode (`address`).
     pub server_key: std::sync::OnceLock<std::sync::Arc<farder_crypto::identity::Keypair>>,
+    /// Set on a copy that also takes messages while the host is off (`stand_in.rs`). It stays `read_only` for all the rest.
+    pub stand_in: std::sync::OnceLock<crate::stand_in::StandIn>,
 
     /// Set when this server learned (`NotifyHostTerm`) that a newer term moved the host elsewhere:
     /// the new host's addresses, joined for the refusal message. `None` otherwise.
@@ -211,6 +213,7 @@ impl ServerState {
             host_identity: std::sync::Mutex::new(None),
             server_key: std::sync::OnceLock::new(),
             on_promoted: std::sync::Mutex::new(None),
+            stand_in: Default::default(),
             session_scope: StdRwLock::new(HashMap::new()),
             closers: Mutex::new(HashMap::new()),
             pending_closes: Mutex::new(Vec::new()),

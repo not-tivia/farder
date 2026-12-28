@@ -284,6 +284,11 @@ pub fn load_events_in_order(conn: &Connection) -> Result<Vec<Event>> {
 }
 
 /// The newest accepted event of one device chain (`author`, `device`), or `None` if it has none.
+/// This very event is in the history already.
+pub fn is_stored(conn: &Connection, event_hash: &str) -> Result<bool> {
+    Ok(conn.query_row("SELECT EXISTS(SELECT 1 FROM events WHERE event_hash = ?1)", [event_hash], |r| r.get(0))?)
+}
+
 pub fn load_chain_head(conn: &Connection, author: &farder_crypto::identity::PublicKey, device: &str) -> Result<Option<Event>> {
     let mut stmt = conn.prepare(
         "SELECT event_body FROM events WHERE author = ?1 AND device = ?2 ORDER BY seq DESC LIMIT 1",
