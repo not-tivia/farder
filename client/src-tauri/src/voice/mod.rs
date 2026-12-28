@@ -500,6 +500,8 @@ struct Inner {
 /// A peer event that arrived before our call was set up (see `Inner::early`).
 enum EarlyEvent {
     KeyOffer { session_id: SessionId, kind: TrackKind, sender: PublicKey, wrapped: Vec<u8> },
+    /// They need our key again: the one we sent on joining may have come before they were ready for it.
+    Joined { session_id: SessionId, muted: bool, deafened: bool },
 }
 
 /// At most this many early events are held (a join takes well under a second).
@@ -857,8 +859,11 @@ impl VoiceController {
         // Replay the key offers that arrived while we were setting up; each starts the held tracks it names.
         let early = std::mem::take(&mut self.inner.lock().await.early);
         for e in early {
-            let EarlyEvent::KeyOffer { session_id, kind, sender, wrapped } = e;
-            self.on_stream_key_offer(session_id, kind, sender, wrapped).await;
+            match e {
+                EarlyEvent::KeyOffer { session_id, kind, sender, wrapped } => self.on_stream_key_offer(session_id, kind, sender, wrapped).await,
+                EarlyEvent::Joined { session_id: who, .. } if who == session_id => {} // ourselves
+                EarlyEvent::Joined { session_id, muted, deafened } => self.on_peer_stream_joined(session_id, muted, deafened).await,
+            }
         }
         if may_not_speak { self.only_listens().await; }
         Ok(())
@@ -1629,7 +1634,11 @@ impl VoiceController {
         // joined, and the server does not replay tracks to a late joiner, so without this the person who joins
         // second hears nobody who was already there (found 2026-11-28: the selftest's frames-heard check).
         let audio = {
-            let inner = self.inner.lock().await;
+            let mut inner = self.inner.lock().await;
+            if inner.active.is_none() {
+                if inner.early.len() < EARLY_EVENTS_MAX { inner.early.push(EarlyEvent::Joined { session_id, muted, deafened }); }
+                return;
+            }
             inner.active.as_ref().map(|c| (c.server.clone(), c.channel_id, c.audio_key))
         };
         if let Some((server, channel_id, audio_key)) = audio {
@@ -2247,6 +2256,30 @@ mod controller_tests {
             factory,
         ));
         (ctrl, emitter)
+    }
+
+    /// Both answer at the same moment: B asks for the sound of A while A is still opening the microphone.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn somebody_who_joins_while_we_set_up_gets_our_key_too() {
+        struct Slow(StdMutex<Option<Arc<VoiceController>>>);
+        impl VoicePipelineFactory for Slow {
+            fn spawn(&self, _: PipelineParams) -> Result<Box<dyn VoicePipelineHandle>, String> {
+                let (ctrl, h) = (self.0.lock().unwrap().take().unwrap(), tokio::runtime::Handle::current());
+                std::thread::spawn(move || h.block_on(async {
+                    ctrl.on_peer_stream_joined([9u8; 16], false, false).await; // word of our own joining
+                    ctrl.on_peer_stream_joined([8u8; 16], true, false).await;
+                })).join().unwrap();
+                Ok(Box::new(NoopPipelineHandle))
+            }
+        }
+        let slow = Arc::new(Slow(StdMutex::new(None)));
+        let ctrl = Arc::new(VoiceController::with_runtime(MockEmitter::new() as Arc<dyn VoiceEventEmitter>, slow.clone()));
+        *slow.0.lock().unwrap() = Some(ctrl.clone());
+        let member = VoiceMember { public_key: Keypair::generate().public_key(), display_name: "B".into(), joined_at: 1 };
+        let server = FakeServerSession::new_with_members(vec![member]);
+        ctrl.join(7, server.clone()).await.unwrap();
+        assert_eq!(server.offered_kinds.lock().unwrap().len(), 2, "once on joining, once more for B");
+        assert_eq!(server.calls().last().unwrap(), "enable_track", "and the track is announced after the key");
     }
 
     /// Spin up a controller and join a call, returning the controller, the
