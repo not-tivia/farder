@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { SealedUploadOutcome } from "../tauri-bridge";
+import type { SealedAttachmentRef } from "../types";
 import type { BookItem } from "./types";
 
 export async function bookListItems(): Promise<BookItem[]> {
@@ -25,8 +27,13 @@ export async function bookMigrateLegacyFavorites(): Promise<number> {
   return invoke<number>("book_migrate_legacy_favorites");
 }
 
-export async function bookSaveFromUrl(serverId: string, fileId: number, name?: string): Promise<BookItem> {
-  return invoke<BookItem>("book_save_from_url", { serverId, fileId, name: name ?? null });
+/** Uploads it locked, for one private conversation. */
+export async function bookUploadSealed(serverId: string, channelId: number, itemId: string): Promise<SealedUploadOutcome> {
+  return invoke<SealedUploadOutcome>("book_upload_sealed", { serverId, channelId, itemId });
+}
+
+export async function bookSaveFromUrl(serverId: string, fileId: number, name?: string, key?: SealedAttachmentRef): Promise<BookItem> {
+  return invoke<BookItem>("book_save_from_url", { serverId, fileId, name: name ?? null, key: key ?? null });
 }
 
 export async function bookItemAbsolutePath(id: string): Promise<string> {

@@ -915,6 +915,32 @@ async function forward() {
     await dialog(A).getByText("This is from a private conversation").waitFor(); await send(A);
     await general(B, first); await arrived(B, words); await pictureLoads(B, words);
   });
+  await check("A picture in a private message: B sees it, also after A changed the words; the server has neither its name nor its contents", async () => {
+    const own = await orangePng(`private${run}`), text = `only for you ${run}`;
+    await A.page.locator(first).click(); await A.page.locator(".dm-item:visible", { hasText: "Bob" }).first().click();
+    await dropAndSend(A, own.path, own.fileName, text); await pictureLoads(A, text);
+    await B.page.locator(first).click(); await B.page.locator(".dm-item:visible", { hasText: "Alice" }).first().click();
+    await seesText(B, text, 30000); await pictureLoads(B, text);
+    await B.page.locator(".message", { hasText: text }).getByText(own.fileName).first().waitFor();
+    await shot(B.page, "B-private-picture");
+    const kept = await A.page.evaluate(async ({ stamp, png }) => {
+      const ask = (c, a) => window.__TAURI_INTERNALS__.invoke(c, a), s = (await ask("list_servers")).find((x) => x.name === `SelfTest ${stamp}`);
+      const dm = (await ask("list_dms", { serverId: s.id })).find((d) => !d.group);
+      const [m] = await ask("fetch_history", { serverId: s.id, channelId: dm.channel.id, beforeId: null, limit: 1 });
+      return { id: m.id, sid: s.id, files: m.attachments.map((a) => [a.name, a.mime_type, a.size > png]), raw: JSON.stringify(m) };
+    }, { stamp, png: own.png.length });
+    if (JSON.stringify(kept.files) !== '[["attachment.bin","application/octet-stream",true]]' || kept.raw.includes("private") || kept.raw.includes("orange")) throw new Error("the server keeps: " + kept.raw.slice(0, 400));
+    const line = A.page.locator(".message", { hasText: text }).last();
+    await line.locator(".message-content").first().click({ button: "right", position: { x: 5, y: 5 } });
+    await A.page.locator(".context-menu-item", { hasText: "Edit" }).click();
+    await A.page.locator(".message-edit-input").fill(`changed ${run}`); await A.page.locator(".message-edit-input").press("Enter");
+    await seesText(B, `changed ${run}`, 15000);
+    // Read again from the server.
+    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(first).click(); await B.page.locator(".dm-item:visible", { hasText: "Alice" }).first().click();
+    await seesText(B, `changed ${run}`, 30000); await pictureLoads(B, `changed ${run}`);
+    await general(B, first);
+  });
   await check("The same picture sent by B as well arrives with the picture", async () => {
     await general(A, first);
     await dropAndSend(B, path, fileName, `mine too ${run}`); await seesText(A, `mine too ${run}`, 30000); await pictureLoads(A, `mine too ${run}`);

@@ -7,6 +7,8 @@ import type { TenorGif, GifSearchSettings } from "../lib/gifSearch";
 interface Props {
   serverId: string;
   channelId: number;
+  /** In a private conversation: sends the picture, which was locked on this computer. */
+  sendLocked?: (file: api.SealedUploadOutcome) => Promise<void>;
   onClose: () => void;
 }
 
@@ -84,7 +86,7 @@ function GifTile({
   );
 }
 
-export default function GifPicker({ serverId, channelId, onClose }: Props) {
+export default function GifPicker({ serverId, channelId, sendLocked, onClose }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -167,8 +169,8 @@ export default function GifPicker({ serverId, channelId, onClose }: Props) {
 
   async function send(gif: TenorGif) {
     try {
-      const fileId = await api.fetchUrl(serverId, gif.full_url, channelId);
-      await api.sendMessage(serverId, channelId, "", undefined, [fileId]);
+      if (sendLocked) await sendLocked(await api.uploadSealedUrl(serverId, channelId, gif.full_url));
+      else await api.sendMessage(serverId, channelId, "", undefined, [await api.fetchUrl(serverId, gif.full_url, channelId)]);
       onClose();
     } catch (e) {
       setError(String(e));

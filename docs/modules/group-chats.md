@@ -16,8 +16,12 @@ kept on a server that all its people are on, like a direct message.
   added later cannot read what was written before, and somebody taken out cannot read what comes after. The wrapped part names the
   group and the text, so neither the server nor another member can change a line or move it to another group.
   Because of the wrapped keys a line can be about 3000 letters long in a group of ten (the server's limit is 8000 locked ones).
-- **Not locked:** files and pictures; whoever runs the server can open them. The server also sees who is in the group, its name, who
-  writes when, and how long a line is.
+- **Files, pictures, voice messages, stickers and GIFs** are locked too, here and in direct messages (`lib/lockedFiles.ts`): each with
+  its own key before it is uploaded, as `attachment.bin`. The key, the name and the kind travel at the end of the locked text, so the
+  file is as private as the words. Opening one checks its name and contents like in an encrypted channel (`download_sealed_file`); a
+  file of a kind that is not allowed there cannot be sent. A linked picture is fetched by the sender's computer, not by the server.
+  Older apps show a line that says they need a newer Farder. What was sent before this stays as it was.
+- **What the server still sees:** who is in the group, its name, who writes when, how long a line is and how big a file, and reactions.
 - **In the app** a conversation is a `Peer` (`privateChat.ts`): the other person's key, or the group's channel and people. All reading and
   sending of private text goes through `lockText`, `readText` and `readPage`, also when a line is changed and for older pages.
 - **Where:** "+" beside "Direct messages", "Make a group" under Add someone in messenger mode, the button with the number of people

@@ -39,6 +39,19 @@ test("a group message is opened as the one who wrote it; what cannot be opened i
   assert.equal(await p.readText(p.peerOf(dm), vk(2), "from before they were locked"), "from before they were locked");
 });
 
+test("files of a private message: key and name come out of the locked text, and the text shows none of it", async () => {
+  const ref = { keyHex: "ab".repeat(32), fileName: "cat.png", mimeType: "image/png" }, stored = { file_id: 5, name: "attachment.bin", mime_type: "application/octet-stream" };
+  for (const d of [dm, group("")]) {
+    const peer = p.peerOf(d), content = await p.lockMessage(peer, "look", [ref]);
+    const m = await p.readMessage(peer, { author: key(2), content, attachments: [stored] });
+    assert.deepEqual([m.content, m.attachments], ["look", [{ file_id: 5, name: "cat.png", mime_type: "image/png", key: ref }]]);
+    assert.equal(await p.readText(peer, vk(2), content), "look");
+  }
+  // From before files were locked, and one that was not written for you.
+  assert.deepEqual((await p.readMessage(p.peerOf(dm), { author: key(2), content: "dm|old", attachments: [stored] })).attachments, [stored]);
+  assert.deepEqual((await p.readMessage(p.peerOf(group("")), { author: key(2), content: "x", attachments: [stored] })).attachments, []);
+});
+
 test("of what was written before you came, one note stays", async () => {
   const page = ["g1.3|new", "x", "y", "z"].map((content, i) => ({ id: 9 - i, author: key(2), content }));
   assert.deepEqual((await p.readPage(p.peerOf(group("")), page)).map((m) => [m.id, m.content]), [[9, "new"], [8, p.NOT_FOR_YOU]]);

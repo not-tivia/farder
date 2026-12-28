@@ -20,7 +20,7 @@ export default function InlineBookEmoji({ attachment, serverId, altText }: Props
   useEffect(() => {
     if (imageUrl != null) return;
     let cancelled = false;
-    api.downloadFile(serverId, attachment.file_id).then((r) => {
+    api.openAttachment(serverId, attachment).then((r) => {
       if (!cancelled && r.data_url) {
         inlineImageCache.set(attachment.file_id, r.data_url);
         setImageUrl(r.data_url);

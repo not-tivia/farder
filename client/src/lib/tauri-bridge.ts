@@ -415,6 +415,11 @@ export async function uploadSealedFile(serverId: string, channelId: number, file
   return invoke<SealedUploadOutcome>("upload_sealed_file", { serverId, channelId, filePath });
 }
 
+/** The picture behind a link, fetched by this computer and locked: for a private conversation, whose links the server must not see. */
+export async function uploadSealedUrl(serverId: string, channelId: number, url: string): Promise<SealedUploadOutcome> {
+  return invoke<SealedUploadOutcome>("upload_sealed_url", { serverId, channelId, url });
+}
+
 /** A file on its way from one conversation to another (`key_hex`: locked again, for a locked channel). */
 export interface ForwardedFile { file_id: number; content_hash: string; size: number; key_hex: string | null; file_name: string; mime_type: string }
 /** Takes an attachment (`key`: of a locked channel) and uploads it for another conversation, on any connected server. Nothing is saved on this computer. */
@@ -755,6 +760,14 @@ export interface DownloadResult {
 
 export async function downloadFile(serverId: string, fileId: number): Promise<DownloadResult> {
   return invoke<DownloadResult>("download_file", { serverId, fileId });
+}
+
+/** The same for an attachment as the message has it: one of a private conversation is unlocked and checked here. */
+export async function openAttachment(serverId: string, a: { file_id: number; key?: { keyHex: string; fileName: string; mimeType: string } }): Promise<DownloadResult> {
+  if (!a.key) return downloadFile(serverId, a.file_id);
+  const r = await downloadSealedFile(serverId, a.file_id, a.key.keyHex, a.key.fileName, a.key.mimeType);
+  if (r.kind === "refused") throw new Error(r.reason);
+  return r;
 }
 
 export interface FavoriteEntry {

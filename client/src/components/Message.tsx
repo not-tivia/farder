@@ -1,4 +1,4 @@
-import { lockText, peerOf } from "../lib/privateChat";
+import { lockMessage, peerOf } from "../lib/privateChat";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Icon from "./Icon";
 import { useDensity } from "../hooks/useDensity";
@@ -641,7 +641,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     try {
       const dm = activeServer?.dms.find((d) => d.channel.id === message.channel_id), text = editContent.trim();
       // A private message leaves this computer locked, the changed one too.
-      await api.editMessage(serverId, message.id, dm ? await lockText(peerOf(dm), text) : text);
+      await api.editMessage(serverId, message.id, dm ? await lockMessage(peerOf(dm), text, message.attachments.flatMap((a) => a.key ?? [])) : text);
       setEditing(false); // only close the editor once the edit actually saved
     } catch (e) {
       toast.error(`Couldn't save edit: ${e}`);
@@ -1216,6 +1216,7 @@ function AttachmentDisplay({
   canTakeDown: boolean;
 }) {
   const [imageUrl, setImageUrl] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; isRightClick: boolean } | null>(null);
@@ -1252,12 +1253,12 @@ function AttachmentDisplay({
       return;
     }
     setLoading(true);
-    api.downloadFile(serverId, attachment.file_id).then((r) => {
+    api.openAttachment(serverId, attachment).then((r) => {
       if (r.data_url) {
         imageCache.set(attachment.file_id, r.data_url);
         setImageUrl(r.data_url);
       }
-    }).catch(() => {}).finally(() => setLoading(false));
+    }).catch((e) => { if (attachment.key) setRefused(e instanceof Error ? e.message : String(e)); }).finally(() => setLoading(false));
   }, [attachment.file_id, isImage, isAudio, serverId, gated]);
 
   async function handleSaveToBook() {
@@ -1265,7 +1266,7 @@ function AttachmentDisplay({
     const name = window.prompt(`Save "${attachment.name ?? "image"}" to your book. Name it:`, defaultName);
     if (!name) return;
     try {
-      await bookApi.bookSaveFromUrl(serverId, attachment.file_id, name);
+      await bookApi.bookSaveFromUrl(serverId, attachment.file_id, name, attachment.key);
     } catch (e) {
       console.error("[book:save-from-chat] failed:", e);
     }
@@ -1275,7 +1276,7 @@ function AttachmentDisplay({
   async function handleSave() {
     setDownloading(true);
     try {
-      const result = await api.downloadFile(serverId, attachment.file_id);
+      const result = await api.openAttachment(serverId, attachment);
       if (result.saved_path) alert(`Saved to ${result.saved_path}`);
     } catch (e) {
       alert(`Download failed: ${e}`);
@@ -1291,6 +1292,7 @@ function AttachmentDisplay({
     setMenu(null);
   }
 
+  if (refused) return <div className="error-text"><Icon name="lock" /> {refused}</div>;
   if (attachment.redacted_by_moderator != null) {
     const who = attachment.redacted_by_moderator ? "a moderator" : "the uploader";
     return (

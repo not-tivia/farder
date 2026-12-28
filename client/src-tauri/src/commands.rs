@@ -9649,8 +9649,39 @@ pub async fn upload_sealed_file(
     seal_and_upload(&state, &server_id, channel_id, data, &raw_name).await
 }
 
+/// The picture behind a link, for a private conversation: this computer fetches it, so the server learns neither the link nor the picture.
+#[tauri::command]
+pub async fn upload_sealed_url(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, url: String) -> Result<SealedUploadOutcome, String> {
+    let data = fetch_picture(&url).await?;
+    let ending = picture_ending(&data).ok_or("There is no picture behind this link.")?;
+    seal_and_upload(&state, &server_id, channel_id, data, &format!("picture.{ending}")).await
+}
+
+fn picture_ending(data: &[u8]) -> Option<&'static str> {
+    match farder_crypto::file_policy::sniff(data)?.mime {
+        "image/png" => Some("png"),
+        "image/jpeg" => Some("jpg"),
+        "image/gif" => Some("gif"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+async fn fetch_picture(url: &str) -> Result<Vec<u8>, String> {
+    const BIGGEST: usize = 25 * 1024 * 1024;
+    if !url.starts_with("https://") && !url.starts_with("http://") { return Err("This is not a link to a picture.".into()); }
+    let net = reqwest::Client::builder().timeout(std::time::Duration::from_secs(20)).build().map_err(|e| e.to_string())?;
+    let mut answer = net.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|e| format!("The picture could not be fetched: {e}"))?;
+    let mut data = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|e| format!("The picture could not be fetched: {e}"))? {
+        if data.len() + part.len() > BIGGEST { return Err("The picture is too big.".into()); }
+        data.extend_from_slice(&part);
+    }
+    Ok(data)
+}
+
 /// The part of `upload_sealed_file` after reading the file.
-async fn seal_and_upload(state: &AppState, server_id: &str, channel_id: u64, data: Vec<u8>, raw_name: &str) -> Result<SealedUploadOutcome, String> {
+pub(crate) async fn seal_and_upload(state: &AppState, server_id: &str, channel_id: u64, data: Vec<u8>, raw_name: &str) -> Result<SealedUploadOutcome, String> {
     use farder_crypto::file_policy;
 
     // Refuse here, where the user can still pick a different file.
@@ -9689,6 +9720,18 @@ pub struct FileKey {
     mime_type: String,
 }
 
+impl FileKey {
+    /// The file, its safe name and its kind as its bytes show it, or why not.
+    pub(crate) fn open(&self, locked: &[u8]) -> Result<(Vec<u8>, String, String), String> {
+        use farder_crypto::file_policy;
+        let key: [u8; 32] = hex::decode(&self.key_hex).ok().and_then(|b| b.try_into().ok()).ok_or("malformed attachment key")?;
+        let data = file_policy::open_file(&key, locked).map_err(|_| "This file could not be unscrambled.".to_string())?;
+        let name = file_policy::safe_filename(&self.file_name).map_err(|e| e.to_string())?;
+        let mime = file_policy::check_contents(&data, &self.mime_type).map_err(|e| e.to_string())?.mime.to_string();
+        Ok((data, name, mime))
+    }
+}
+
 /// A file taken along with a forwarded message.
 #[derive(serde::Serialize)]
 pub struct ForwardedFile {
@@ -9712,17 +9755,10 @@ pub async fn forward_file(
     to_channel: u64,
     seal: bool,
 ) -> Result<ForwardedFile, String> {
-    use farder_crypto::file_policy;
     let (data, name, mime) = download_file_raw(&state, &from_server, file_id).await?;
     let (data, name, mime) = match key {
         None => (data, name, mime),
-        Some(k) => {
-            let key: [u8; 32] = hex::decode(&k.key_hex).ok().and_then(|b| b.try_into().ok()).ok_or("malformed attachment key")?;
-            let data = file_policy::open_file(&key, &data).map_err(|_| "This file could not be unscrambled.".to_string())?;
-            let name = file_policy::safe_filename(&k.file_name).map_err(|e| e.to_string())?;
-            let mime = file_policy::check_contents(&data, &k.mime_type).map_err(|e| e.to_string())?.mime.to_string();
-            (data, name, mime)
-        }
+        Some(k) => k.open(&data)?,
     };
     if seal {
         let o = seal_and_upload(&state, &to_server, to_channel, data, &name).await?;

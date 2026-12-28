@@ -7,6 +7,8 @@ import { useBookItemSrc } from "./BookItemTile";
 interface Props {
   serverId: string;
   channelId: number;
+  /** In a private conversation: sends the picture, which was locked on this computer. */
+  sendLocked?: (file: api.SealedUploadOutcome) => Promise<void>;
   onClose: () => void;
 }
 
@@ -61,7 +63,7 @@ function StickerTile({
   );
 }
 
-export default function SendStickerPicker({ serverId, channelId, onClose }: Props) {
+export default function SendStickerPicker({ serverId, channelId, sendLocked, onClose }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
   const [items, setItems] = useState<BookItem[]>([]);
   const [search, setSearch] = useState("");
@@ -97,8 +99,8 @@ export default function SendStickerPicker({ serverId, channelId, onClose }: Prop
 
   async function send(item: BookItem) {
     try {
-      const fileId = await bookApi.bookGetFileForServer(serverId, item.id);
-      await api.sendMessage(serverId, channelId, "", undefined, [fileId]);
+      if (sendLocked) await sendLocked(await bookApi.bookUploadSealed(serverId, channelId, item.id));
+      else await api.sendMessage(serverId, channelId, "", undefined, [await bookApi.bookGetFileForServer(serverId, item.id)]);
       onClose();
     } catch (e) {
       setError(String(e));

@@ -36,6 +36,11 @@ test("a picture goes along once, one that was taken down does not", () => {
   assert.equal(f.forwardOf("s", msg({ content: "", attachments: [{ ...pic, redacted_by_moderator: true }] }), false, undefined, true), null);
 });
 
+test("a file of a private conversation goes along with its key", () => {
+  const k = { keyHex: "k", fileName: "cat.png", mimeType: "image/png" };
+  assert.deepEqual(f.forwardOf("s", msg({ attachments: [{ ...pic, key: k }] }), false, undefined, true).files, [{ file_id: 9, name: "cat.png", key: k }]);
+});
+
 test("words drawn garbled for the reader are forwarded garbled", () => {
   const m = msg({ garble: { mode: "moo", phrase: null, moderation: true } });
   assert.notEqual(f.forwardOf("s", m, false, undefined, false).text, "hello");
@@ -61,14 +66,16 @@ test("to a channel, a person, somebody new, a group and a locked channel", async
   await go({}, { logServerId: null, dms: [] });
   assert.deepEqual(names(), ["forward_file", "send_message"]);
   await go({ kind: "person", who: { key: vk(3) } });
-  assert.equal(calls.at(-1)[1].content, `dm|${f.withMark("hello")}`);
+  assert.equal(calls[0][1].seal, true, "locked before it is uploaded");
+  assert.ok(calls.at(-1)[1].content.startsWith(`dm|${f.withMark("hello")}\n`) && calls.at(-1)[1].content.endsWith('[["k2","cat.png","image/png"]]'));
   assert.deepEqual(calls.at(-1)[1].attachmentIds, [90]);
   await go({ kind: "person", channel_id: 0, fresh: true, who: { key: vk(3) } });
   assert.deepEqual(names(), ["open_dm", "forward_file", "dm_encrypt", "send_message"]);
   assert.equal(calls.at(-1)[1].channelId, 55);
   const dms = [{ channel: { id: 7 }, participant: null, last_message: null, group: { name: "", owner: vk(1), me: vk(1), members: [{ public_key: key(1) }, { public_key: key(2) }] } }];
   await go({ kind: "person", group: 2 }, { ...place, dms });
-  assert.equal(calls.at(-1)[1].content, `g1|${f.withMark("hello")}`);
+  assert.equal(calls[0][1].seal, true);
+  assert.ok(calls.at(-1)[1].content.startsWith(`g1|${f.withMark("hello")}\n`));
   await go({ encrypted: true });
   assert.deepEqual(names(), ["forward_file", "send_sealed_message"]);
   assert.equal(calls[0][1].seal, true);

@@ -5,7 +5,7 @@
 
 import * as api from "./tauri-bridge";
 import { displayGarble } from "./garble";
-import { NOT_FOR_YOU, lockText, peerOf } from "./privateChat";
+import { NOT_FOR_YOU, lockMessage, peerOf, refOf } from "./privateChat";
 import type { DmEntry, MessageInfo, SealedAttachmentRef, SealedDecryptEntry } from "./types";
 import { isDeletedUser } from "./types";
 import type { BuddyEntry } from "./buddy";
@@ -31,7 +31,7 @@ export interface Forward {
 /** What can be forwarded of a message: what the reader sees of it. Null: nothing (deleted, not readable, a poll). */
 export function forwardOf(serverId: string, m: MessageInfo, own: boolean, sealed: SealedDecryptEntry | undefined, dm: boolean): Forward | null {
   if (isDeletedUser(m.author) || m.widget || m.content === NOT_FOR_YOU) return null;
-  let text = m.content, files: ForwardFile[] = (m.attachments ?? []).filter((a) => a.redacted_by_moderator == null).map((a) => ({ file_id: a.file_id, name: a.name }));
+  let text = m.content, files: ForwardFile[] = (m.attachments ?? []).filter((a) => a.redacted_by_moderator == null).map((a) => ({ file_id: a.file_id, name: a.name, ...(a.key && { key: a.key }) }));
   if (m.is_e2ee && m.sealed != null && text === "") {
     if (sealed?.kind !== "decrypted") return null;
     const keys = sealed.attachments ?? [];
@@ -53,18 +53,18 @@ export interface OwnSealed { eventHash: string; content: string; attachments: Se
 export async function deliver(f: Forward, to: BuddyEntry, place: Place, note: string, sealed: (own: OwnSealed) => void): Promise<void> {
   const sid = to.server_id;
   const channelId = to.fresh ? (await api.openDm(sid, to.who!.key)).channel.id : to.channel_id;
-  const files: api.ForwardedFile[] = [];
-  for (const x of f.files) files.push(await api.forwardFile(f.server_id, x.file_id, x.key ?? null, sid, channelId, to.encrypted));
   const dm = place.dms.find((d) => d.channel.id === channelId), peer = to.kind === "channel" ? null : dm ? peerOf(dm) : to.who?.key;
   if (peer === undefined) throw new Error("This conversation is not there any more.");
+  const files: api.ForwardedFile[] = [];
+  for (const x of f.files) files.push(await api.forwardFile(f.server_id, x.file_id, x.key ?? null, sid, channelId, to.encrypted || peer !== null));
   const log = place.logServerId;
   if (to.encrypted && !log) throw new Error("This channel is locked, but the server has no log.");
   const say = async (text: string, with_: typeof files) => {
     if (to.encrypted) {
       const sent = await api.sendSealedMessage(sid, log!, channelId, text, null, with_.map((x) => ({ ...x, key_hex: x.key_hex! })));
-      sealed({ eventHash: sent.event_hash, content: text, attachments: with_.map((x) => ({ keyHex: x.key_hex!, fileName: x.file_name, mimeType: x.mime_type })) });
+      sealed({ eventHash: sent.event_hash, content: text, attachments: with_.map(refOf) });
     } else if (peer !== null) {
-      await api.sendMessage(sid, channelId, await lockText(peer, text), undefined, with_.map((x) => x.file_id));
+      await api.sendMessage(sid, channelId, await lockMessage(peer, text, with_.map(refOf)), undefined, with_.map((x) => x.file_id));
     } else if (log) {
       await api.submitEvent(sid, log, channelId, text, null, with_.map((x) => ({ contentHash: x.content_hash, declaredType: x.mime_type, size: x.size })));
     } else {
