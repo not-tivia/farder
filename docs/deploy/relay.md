@@ -15,7 +15,7 @@ A Farder relay is a lightweight hop server that sits between two Farder clients.
 
 ## 0. The fast path
 
-On a fresh Debian/Ubuntu VPS, `deploy/relay/bootstrap.sh` does steps 1, 2 and 4 in one go — installs Docker, opens both ports, builds and starts the relay, backs up its identity, and prints the `default_relay.rs` snippet from step 5:
+On a fresh Debian/Ubuntu VPS, `deploy/relay/bootstrap.sh` does steps 1, 2 and 4 in one go — installs Docker, opens both ports, builds and starts the relay, backs up its identity, and prints the line for step 5:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/not-tivia/farder/main/deploy/relay/bootstrap.sh | bash
@@ -207,22 +207,26 @@ Copy the first field — the 64 hex characters before the two spaces. That is yo
 
 ## 5. Tell the client about the default relay
 
-Edit `client/src-tauri/src/default_relay.rs` and fill in your relay's address and the fingerprint you copied in step 4:
+Edit `RELAYS` in `crates/farder-protocol/src/default_relay.rs` with your relay's address and the fingerprint you copied in step 4:
 
 ```rust
-pub const DEFAULT_RELAY: Option<DefaultRelay> = Some(DefaultRelay {
-    addr: "203.0.113.42:4433",          // raw IP:port - NOT a hostname (see step 3)
-    cert_fp_hex: "<the 64 hex chars>",  // from step 4
-});
+pub const RELAYS: &[(&str, &str)] = &[
+    ("203.0.113.42:4433", "<the 64 hex chars>"),  // raw IP:port - NOT a hostname (see step 3)
+];
 ```
 
-Then rebuild the client:
+Then rebuild the client (`cd client && npm run tauri build`) and the servers.
 
-```bash
-cd client && npm run tauri build
-```
+This list is the single source of truth: relayed server creation, compact `farder://relayd/...` invite links, invite previews, link embeds, proxied media, and the webhook ingest URL shown in Channel Settings all read from it. Nothing else needs editing when the relay moves — but everyone does need a rebuilt client, because the pinned fingerprint lives in the binary.
 
-This one constant is the single source of truth for the relay in the client: relayed server creation, compact `farder://relayd/...` invite links, invite previews, link embeds, proxied media, and the webhook ingest URL shown in Channel Settings all read from it. Nothing else needs editing when the relay moves — but everyone does need a rebuilt client, because the pinned fingerprint lives in the binary.
+### A second relay
+
+With one relay, every relayed server is out of reach while it is down. Set up another machine the same way (its own identity: do **not** copy the first one's) and add it at the **end** of `RELAYS`.
+
+- Servers hosted in the app register at all relays in the list; a headless one with `--relay farder` (what `deploy/server` uses), or with `--relay` for each.
+- The same links work at both. Apps try the first, give it 3 seconds, then the next; an app that was connected through a relay that goes down comes back through the other by itself.
+- Webhook addresses and the web page belong to the first relay: those wait until it is back.
+- Who may answer under an address is proved at each relay by itself; each keeps the newest host of an address in `claims/`.
 
 ---
 
@@ -279,7 +283,7 @@ The relay has two built-in abuse controls:
 
 **This is important, and it is the step we got wrong once already.** `relay_cert.der` plus `relay_key.der` are the relay's identity. If they are deleted or regenerated (e.g. the volume was wiped, or the VPS went away), the fingerprint changes: every client binary built with the old fingerprint refuses to connect, every invite link carrying the old fingerprint is dead, and the only way back is to rebuild and redistribute the client.
 
-Back it up the moment the relay first starts, and again before anything destructive to the host.
+Back it up the moment the relay first starts, and again before anything destructive to the host. `claims/` next to it (which machine is the newest host of each address) belongs in the later backups too.
 
 ```bash
 # Docker -- ask the container for its volume name first.

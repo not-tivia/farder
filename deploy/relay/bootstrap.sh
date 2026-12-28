@@ -7,7 +7,7 @@
 #
 # It installs Docker if missing, opens UDP 4433 + TCP 8080, builds and starts
 # the relay, backs up the relay's identity (its cert), and prints the exact
-# default_relay.rs snippet the client needs. Safe to re-run.
+# line the client needs in default_relay.rs. Safe to re-run.
 #
 # Overrides: FARDER_DIR (clone path), FARDER_REPO (git url), FARDER_PUBLIC_IP,
 # FARDER_RELAY_BACKUP (path to a relay-data tarball to restore, so the new relay
@@ -181,12 +181,10 @@ Webhooks:     http://$IP:8080/webhook/<server_id>/<token>
 Fingerprint:  $FP
 Backup:       $BACKUP   <- copy this off the VPS
 
-Put this in client/src-tauri/src/default_relay.rs, then rebuild the client:
+Add this line to RELAYS in crates/farder-protocol/src/default_relay.rs (a second relay goes at the end),
+then rebuild the client and the servers:
 
-pub const DEFAULT_RELAY: Option<DefaultRelay> = Some(DefaultRelay {
-    addr: "$IP:4433",
-    cert_fp_hex: "$FP",
-});
+    ("$IP:4433", "$FP"),
 
 Logs:  ${COMPOSE[*]} logs -f
 SNIP

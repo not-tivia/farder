@@ -59,7 +59,7 @@ pub struct CopyView {
 }
 
 #[derive(Default)]
-struct Live { keeping: bool, now: bool, progress: Option<f32>, error: Option<String> }
+struct Live { keeping: bool, now: bool, moving: bool, progress: Option<f32>, error: Option<String> }
 
 static LIVE: Mutex<Option<HashMap<String, Live>>> = Mutex::new(None);
 static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
@@ -410,6 +410,10 @@ async fn download(conn: &Arc<ServerConnection>, file_id: u64, hash: &str, to: &P
 pub(crate) fn open_saved(address: &str) -> Result<String, String> {
     let dir = folder(address);
     let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    // Asked while `OPEN` is held: `move_out` closes the copy after saying so, and it must not come back.
+    if live(address, |l| l.moving) || crate::commands::server_entry(address).is_some_and(|e| e.local.is_some()) {
+        return Err("this server runs on this computer now; its old copy is not used any more".into());
+    }
     let open = open.get_or_insert_with(HashMap::new);
     if let Some(s) = open.get_mut(&dir) { if s.running() { return Ok(s.address()); } }
     let s = sm::serve_copy(&dir)?;
@@ -424,6 +428,20 @@ pub(crate) fn close_saved(address: &str) {
     drop(s);
 }
 
+/// While this lives nobody opens the copy: its files are moving into the server that runs here from now on. Without it the app,
+/// which reconnects as soon as the copy closes, opens it again before the new server answers, and Windows keeps the files locked.
+pub(crate) struct Moving(String);
+
+pub(crate) fn move_out(address: &str) -> Moving {
+    live(address, |l| l.moving = true);
+    close_saved(address);
+    Moving(address.to_string())
+}
+
+impl Drop for Moving {
+    fn drop(&mut self) { live(&self.0, |l| l.moving = false); }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -434,6 +452,16 @@ mod tests {
         let (a, b) = (folder("farder://relayd/aa/"), folder("127.0.0.1:4435"));
         assert_ne!(a, b);
         assert!(a.file_name().unwrap().to_str().unwrap().bytes().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn a_copy_that_is_moving_out_is_not_opened_again() {
+        let _env = crate::test_env::lock();
+        let refused = || open_saved("farder://relay/moving/").unwrap_err().contains("runs on this computer now");
+        let moving = move_out("farder://relay/moving/");
+        assert!(refused());
+        drop(moving);
+        assert!(!refused());
     }
 
     #[test]

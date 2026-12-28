@@ -28,8 +28,9 @@ struct Args {
 
     /// If set, run relay-only: register with this relay instead of binding a
     /// public listener (hides the server's IP).
+    /// `farder` = the relays Farder comes with. Several (`--relay A --relay B`): it is reachable while at least one is up.
     #[arg(long)]
-    relay: Option<SocketAddr>,
+    relay: Vec<String>,
 
     /// Directory for the server's stable relay identity (server_id).
     #[arg(long, default_value = "./server-data")]
@@ -340,13 +341,18 @@ async fn main() -> Result<()> {
     // a newer hosting term exists (now, then every 10 minutes). Runs in the background: start-up never waits.
     let _copy_probe = farder_server::promotion::spawn_copy_probe(Arc::clone(&state));
 
-    if let Some(relay_addr) = args.relay {
+    if !args.relay.is_empty() {
         let server_key = Arc::new(farder_crypto::server_key::load_or_create(&args.data_dir)?);
         // Record the relay routing id (hex) so webhook URLs use the value the relay
         // routes by (NOT the mesh genesis).
         *state.relay_server_id.lock().unwrap() = Some(hex::encode(server_key.public_key().as_bytes()));
-        info!("Relay-only mode: registering with relay {}", relay_addr);
-        farder_server::relay::serve_via_relay_until(state, relay_addr, server_key, farder_server::shutdown::requested()).await?;
+        let mut relays = Vec::new();
+        for r in &args.relay {
+            if r == "farder" { relays.extend(farder_protocol::default_relay::relays().into_iter().map(|(addr, _)| addr)); }
+            else { relays.push(r.parse().with_context(|| format!("--relay {r}: not an ip:port"))?); }
+        }
+        info!("Relay-only mode: registering with {:?}", relays);
+        farder_server::relay::serve_via_relays_until(state, &relays, server_key, farder_server::shutdown::requested()).await?;
         return Ok(());
     }
 

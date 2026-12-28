@@ -267,7 +267,7 @@ async function offlineStart() {
     await p.locator(".message-input").waitFor();
     if (await lost.count()) throw new Error("B was not connected to begin with");
     const pid = fs.readFileSync(`${process.env.DATAROOT}/pids.txt`, "utf8").trim().split(/\s+/)[0];
-    execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]);
+    execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `. '${import.meta.dirname}/drop-tray-icon.ps1'; $null = Remove-TrayIcon ${pid}; Stop-Process -Id ${pid} -Force`]);
     const t0 = Date.now();
     for (const name of [`SelfTest ${stamp}`, `Direct ${stamp}`]) {
       await icon(name).click();
@@ -3750,7 +3750,7 @@ async function takeover() {
       await shot(A.page, "A-asked-to-confirm");
       await A.page.getByRole("button", { name: "Run it here" }).click();
       await A.page.locator(".recovery-banner").waitFor({ state: "detached", timeout: 120000 });
-      let f; for (let i = 0; i < 60; i++) { f = await facts(A); if (f.local && f.route === null) break; await A.page.waitForTimeout(1000); }
+      let f; for (let i = 0; i < 60; i++) { f = await facts(A); if (f.local && f.route === null && !f.copy) break; await A.page.waitForTimeout(1000); }
       if (!f.local || f.route !== null || f.moved !== null || f.link !== before.link || f.copy) throw new Error(JSON.stringify(f));
     });
     await check("B comes back by itself with the link it always had, and both can write", async () => {
@@ -3774,6 +3774,28 @@ async function takeover() {
       const f = await facts(A); if (!f.local || f.route !== null || f.moved !== null) throw new Error(JSON.stringify(f));
     });
   }
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
+// Two relays (ubuntu-suite.sh `tworelays`). Run after `ubuntu`, each time one of them was stopped.
+async function tworelays() {
+  const name = process.env.UBU_NAME, phase = process.env.COPY_PHASE;
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  await check(`with only the ${phase} relay left, both apps come back by themselves and can write`, async () => {
+    for (const c of [A, B]) await c.page.locator(`.server-icon[title="${name}"]`).click();
+    for (const [from, to, who] of [[A, B, "A"], [B, A, "B"]]) {
+      const text = `over the ${phase} relay from ${who} ${stamp}`, box = from.page.getByPlaceholder(/Type a message/);
+      // The app notices a dead relay only after a while; until then what is sent waits or fails, so send again.
+      let there = false;
+      for (let i = 0; i < 24 && !there; i++) {
+        if (await box.isEnabled().catch(() => false)) await sendText(from, `${text} ${i}`).catch(() => {});
+        there = await seesText(to, text, 5000).then(() => true, () => false);
+      }
+      if (!there) throw new Error(`${who}'s message did not arrive`);
+    }
+  });
+  await check("and somebody new can be invited", async () => (await makeInvite(A)).slice(0, 60));
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
@@ -5486,6 +5508,7 @@ try {
   else if (scenario === "voice") await voice();
   else if (scenario === "popup-size") await popupSize();
   else if (scenario === "phone") await phone();
+  else if (scenario === "tworelays") await tworelays();
   else if (scenario === "admin-garble") await adminGarble();
   else if (scenario === "strip") await strip();
   else if (scenario === "direct-relaunch") await directRelaunch();

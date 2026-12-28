@@ -465,18 +465,12 @@ fn preview_cache() -> &'static std::sync::Mutex<std::collections::HashMap<String
 }
 
 async fn fetch_preview_via_relay(
-    relay_addr: std::net::SocketAddr,
-    relay_fp: Vec<u8>,
+    relays: Vec<(std::net::SocketAddr, Vec<u8>)>,
     target: farder_protocol::messages::PreviewTarget,
     code: String,
 ) -> Result<farder_protocol::messages::PreviewOutcome, String> {
     use farder_protocol::messages::Message;
-    let endpoint = crate::tls::make_pinned_relay_endpoint(relay_fp).map_err(|e| e.to_string())?;
-    let conn = endpoint
-        .connect(relay_addr, "farder-relay")
-        .map_err(|e| e.to_string())?
-        .await
-        .map_err(|e| e.to_string())?;
+    let (_endpoint, conn) = crate::default_relay::connect_any(relays).await?;
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
     let msg = farder_protocol::codec::encode(&Message::ProxyInvitePreview { target, code })
         .map_err(|e| e.to_string())?;
@@ -526,22 +520,18 @@ pub async fn get_invite_preview(link: String) -> Result<InvitePreviewResult, Str
         crate::connection::unwrap_web_invite(&link).unwrap_or_else(|| link.clone());
 
     // Work out (relay endpoint, target, code) from the link form.
-    let (relay_addr, relay_fp, target, code) =
+    let (relays, target, code) =
         if let Some(t) = crate::connection::parse_relay_target(&effective) {
             if t.invite_token.is_empty() {
                 return Ok(none_result);
             }
             (
-                t.relay_addr,
-                t.cert_fp.clone(),
+                farder_protocol::default_relay::with_spares(t.relay_addr, &t.cert_fp),
                 PreviewTarget::Registered { server_id: t.server_id.clone() },
                 t.invite_token.clone(),
             )
         } else if let Some((addr, code)) = crate::connection::parse_direct_invite(&effective) {
-            let Some((def_addr, def_fp)) = crate::default_relay::default_relay() else {
-                return Ok(none_result); // no default relay in this build → no direct previews
-            };
-            (def_addr, def_fp, PreviewTarget::Direct { addr }, code)
+            (farder_protocol::default_relay::relays(), PreviewTarget::Direct { addr }, code)
         } else {
             return Ok(none_result);
         };
@@ -549,7 +539,7 @@ pub async fn get_invite_preview(link: String) -> Result<InvitePreviewResult, Str
     // 8s client-side budget (the relay's own budget is 5s).
     let outcome = match tokio::time::timeout(
         std::time::Duration::from_secs(8),
-        fetch_preview_via_relay(relay_addr, relay_fp, target, code),
+        fetch_preview_via_relay(relays, target, code),
     )
     .await
     {
@@ -621,15 +611,7 @@ pub async fn get_link_embed(url: String) -> Result<farder_protocol::messages::Em
         }
     }
 
-    let Some((relay_addr, relay_fp)) = crate::default_relay::default_relay() else {
-        return Ok(farder_protocol::messages::EmbedOutcome::Unavailable);
-    };
-    let endpoint = crate::tls::make_pinned_relay_endpoint(relay_fp).map_err(|e| e.to_string())?;
-    let conn = endpoint
-        .connect(relay_addr, "farder-relay")
-        .map_err(|e| e.to_string())?
-        .await
-        .map_err(|e| e.to_string())?;
+    let (_endpoint, conn) = crate::default_relay::connect_default().await?;
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
     let msg = farder_protocol::codec::encode(&Message::ProxyLinkEmbed { url: url.clone() })
         .map_err(|e| e.to_string())?;
@@ -673,12 +655,7 @@ pub async fn get_proxied_media(url: String) -> Result<ProxiedMedia, String> {
     use farder_protocol::messages::Message;
     use base64::Engine;
 
-    let Some((relay_addr, relay_fp)) = crate::default_relay::default_relay() else {
-        return Err("no default relay".into());
-    };
-    let endpoint = crate::tls::make_pinned_relay_endpoint(relay_fp).map_err(|e| e.to_string())?;
-    let conn = endpoint.connect(relay_addr, "farder-relay")
-        .map_err(|e| e.to_string())?.await.map_err(|e| e.to_string())?;
+    let (_endpoint, conn) = crate::default_relay::connect_default().await?;
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| e.to_string())?;
     let msg = farder_protocol::codec::encode(&Message::ProxyMedia { url }).map_err(|e| e.to_string())?;
     crate::connection::write_frame(&mut send, &msg).await.map_err(|e| e.to_string())?;
@@ -1577,9 +1554,7 @@ async fn connect_one(
 ) -> Result<(quinn::Endpoint, quinn::Connection, quinn::SendStream, quinn::RecvStream, Vec<u8>, bool), String> {
     let attempt = async {
         if let Some(target) = crate::connection::parse_relay_target(address) {
-            let endpoint = crate::tls::make_pinned_relay_endpoint(target.cert_fp.clone()).map_err(|e| e.to_string())?;
-            let (conn, send, recv, token) = connect_via_relay(endpoint.clone(), &target, keypair, setup_token)
-                .await.map_err(|e| e.to_string())?;
+            let (endpoint, conn, send, recv, token) = crate::connection::connect_via_any_relay(&target, keypair, setup_token).await.map_err(|e| e.to_string())?;
             Ok::<_, String>((endpoint, conn, send, recv, token, true))
         } else {
             let addr: std::net::SocketAddr = address.parse().map_err(|e: std::net::AddrParseError| e.to_string())?;
@@ -1589,7 +1564,9 @@ async fn connect_one(
             Ok((endpoint, conn, send, recv, token, false))
         }
     };
-    match patience {
+    // Each further relay it may have to ask takes its time too.
+    let spares = crate::connection::parse_relay_target(address).map_or(0, |t| t.everywhere().len() as u32 - 1);
+    match patience.map(|d| d + crate::default_relay::TRY_NEXT * spares) {
         Some(d) => tokio::time::timeout(d, attempt).await.map_err(|_| format!("{address} did not answer in {} seconds", d.as_secs()))?,
         None => attempt.await,
     }
@@ -1828,19 +1805,32 @@ pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, c
         let _ = std::fs::remove_dir_all(&to);
         return Err(e);
     }
-    crate::copies::close_saved(&server_id);
-    if let Err(e) = std::fs::rename(from.join("files"), to.join("files")) {
-        if from.join("files").exists() { eprintln!("[promotion] the attachments stay in {}: {e}", from.display()); }
+    let _moving = crate::copies::move_out(&server_id);
+    let (files, there) = (from.join("files"), to.join("files"));
+    if files.exists() {
+        let _ = std::fs::remove_dir(&there); // the read-only server may have made an empty one
+        if let Err(e) = when_released(|| std::fs::rename(&files, &there)).await { eprintln!("[promotion] the attachments stay in {}: {e}", from.display()); }
     }
     let template = "blank".to_string();
     change_server_entry(&server_id, |e| { e.keep_copy = false; e.local = Some(LocalServerConfig { data_dir: data_dir.clone(), template: template.clone() }); })?;
-    let (info, child) = sm::spawn_server_with_data_dir(&name, &template, &data_dir, Some(target.relay_addr), None)?;
+    let (info, child) = sm::spawn_server_with_data_dir(&name, &template, &data_dir, Some(target.relay_addrs()), None)?;
     procs.register(info, child);
-    if !from.join("files").exists() { let _ = std::fs::remove_dir_all(&from); }
+    if !files.exists() {
+        if let Err(e) = when_released(|| std::fs::remove_dir_all(&from)).await { eprintln!("[promotion] the old copy stays in {}: {e}", from.display()); }
+    }
     if let Some(c) = state.servers.lock().unwrap().get(&server_id) {
         c.connection.close(0u32.into(), b"this computer is the host now");
     }
     Ok(())
+}
+
+/// Windows keeps the files of a program that just ended locked for a moment: try for up to 3 seconds.
+async fn when_released(f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..15 {
+        if f().is_ok() { return Ok(()); }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    f()
 }
 
 /// `Some(address)` when this server is currently reached through a backup address (a read-only saved
@@ -5430,7 +5420,7 @@ pub async fn create_local_server(
         &name,
         &template,
         &privacy,
-        relay.as_ref().map(|(a, _)| *a),
+        relay.as_ref().map(|(a, fp)| farder_protocol::default_relay::with_spares(*a, fp).into_iter().map(|(a, _)| a).collect()),
     )?;
     let port = info.port;
     let relayed = info.relayed;
@@ -5443,15 +5433,8 @@ pub async fn create_local_server(
         let target = crate::connection::RelayTarget {
             relay_addr,
             server_id: crate::server_manager::server_id(&local_data_dir)?.to_vec(),
-            cert_fp: cert_fp.clone(),
+            cert_fp,
             invite_token: String::new(), // owner: no invite
-        };
-        let endpoint = match crate::tls::make_pinned_relay_endpoint(cert_fp.clone()) {
-            Ok(e) => e,
-            Err(e) => {
-                let _ = crate::server_manager::stop_server(&procs, port);
-                return Err(e.to_string());
-            }
         };
         // Wait for the just-spawned local server to register with the relay,
         // then connect. We give it a ~1s head start and poll GENTLY (every
@@ -5462,7 +5445,7 @@ pub async fn create_local_server(
         let connected = tokio::time::timeout(std::time::Duration::from_secs(30), async {
             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
             loop {
-                match crate::connection::connect_via_relay(endpoint.clone(), &target, &keypair, None).await {
+                match crate::connection::connect_via_any_relay(&target, &keypair, None).await {
                     Ok(t) => return t,
                     Err(e) => {
                         last_error = format!("{e:#}");
@@ -5472,7 +5455,7 @@ pub async fn create_local_server(
             }
         })
         .await;
-        let (conn, send, recv, session_token) = match connected {
+        let (endpoint, conn, send, recv, session_token) = match connected {
             Ok(t) => t,
             Err(_) => {
                 crate::server_manager::stop_server(&procs, port)?;
@@ -5760,7 +5743,8 @@ pub fn restart_local_servers(
             // respawn it in relay mode and keep the same id. A direct server gets
             // a fresh local port (and id) each launch.
             let target = crate::connection::parse_relay_target(&entry.id);
-            let relay_addr = target.as_ref().map(|t| t.relay_addr);
+            let relays = target.as_ref().map(|t| t.relay_addrs());
+            let relayed = relays.is_some();
             let link = match hosted_link(&entry.id, target.as_ref(), &local.data_dir) {
                 Ok(link) => link,
                 Err(e) => {
@@ -5773,12 +5757,12 @@ pub fn restart_local_servers(
                 &entry.name,
                 &local.template,
                 &local.data_dir,
-                relay_addr,
+                relays,
                 // Keep the address it had, so people who joined can still find it.
                 entry.id.strip_prefix("127.0.0.1:").and_then(|p| p.parse::<u16>().ok()),
             ) {
                 Ok((info, child)) => {
-                    let new_id = if relay_addr.is_some() {
+                    let new_id = if relayed {
                         link
                     } else {
                         format!("127.0.0.1:{}", info.port)

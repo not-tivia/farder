@@ -6,8 +6,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tracing::warn;
 
-/// More are not kept: those not seen for the longest time go first.
+/// Above this many, claims of servers still on their first machine are dropped, those that were away for the longest time first,
+/// and never one that is registered now. A claim of a server that moved holds somebody back, so it stays until there are more than
+/// `MOST_CHANGED` files (the disk must not be filled).
 const MOST: usize = 100_000;
+const MOST_CHANGED: usize = 1_000_000;
 /// How many new ones may come before the number is looked at again.
 const LOOK_EVERY: usize = 1000;
 
@@ -17,7 +20,7 @@ impl Claims {
     pub fn in_dir(data_dir: &Path) -> Self {
         let c = Self { dir: data_dir.join("claims"), written: AtomicUsize::new(0) };
         if let Err(e) = std::fs::create_dir_all(&c.dir) { warn!("cannot keep claims in {}: {e}", c.dir.display()); }
-        c.trim(MOST);
+        c.trim(MOST, MOST_CHANGED, |_| false);
         c
     }
 
@@ -30,18 +33,33 @@ impl Claims {
         Some((claim, holder))
     }
 
-    pub fn remember(&self, address: &[u8], claim: &[u8]) {
+    /// `here`: is this address registered at the moment?
+    pub fn remember(&self, address: &[u8], claim: &[u8], here: impl Fn(&[u8]) -> bool) {
         let (file, part) = (self.file(address), self.dir.join(format!("{}.part", hex::encode(address))));
         if let Err(e) = std::fs::write(&part, claim).and_then(|_| std::fs::rename(&part, &file)) { warn!("could not keep a claim: {e}"); }
-        if self.written.fetch_add(1, Ordering::Relaxed) % LOOK_EVERY == LOOK_EVERY - 1 { self.trim(MOST); }
+        if self.written.fetch_add(1, Ordering::Relaxed) % LOOK_EVERY == LOOK_EVERY - 1 { self.trim(MOST, MOST_CHANGED, here); }
     }
 
-    fn trim(&self, most: usize) {
+    /// The host of `address` came again, or left just now.
+    pub fn still_there(&self, address: &[u8]) {
+        let r = std::fs::File::options().append(true).open(self.file(address)).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+        if let Err(e) = r { if e.kind() != std::io::ErrorKind::NotFound { warn!("could not renew a claim: {e}"); } }
+    }
+
+    fn trim(&self, most: usize, most_changed: usize, here: impl Fn(&[u8]) -> bool) {
         let mut all: Vec<_> = std::fs::read_dir(&self.dir).into_iter().flatten().flatten()
             .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
-        if all.len() <= most { return; }
+        let mut over = all.len().saturating_sub(most);
+        if over == 0 { return; }
         all.sort();
-        for (_, old) in &all[..all.len() - most] { let _ = std::fs::remove_file(old); }
+        let mut changed = Vec::new();
+        for (_, old) in &all {
+            if over == 0 { break; }
+            if old.file_name().and_then(|n| hex::decode(n.to_str()?).ok()).is_some_and(|a| here(&a)) { continue; }
+            if std::fs::read(old).ok().and_then(|c| AddressClaim::from_bytes(&c).ok()).is_some_and(|c| c.steps.len() > 1 || c.term().is_some()) { changed.push(old); }
+            else if std::fs::remove_file(old).is_ok() { over -= 1; }
+        }
+        for old in &changed[..changed.len().saturating_sub(most_changed)] { let _ = std::fs::remove_file(old); }
     }
 }
 
@@ -56,7 +74,7 @@ mod tests {
         let (host, owner) = (Keypair::generate(), Keypair::generate());
         let id = *host.public_key().as_bytes();
         let claim = AddressClaim::first(&host, "h".into(), owner.public_key(), 5).to_bytes();
-        Claims::in_dir(dir.path()).remember(&id, &claim);
+        Claims::in_dir(dir.path()).remember(&id, &claim, |_| false);
         let again = Claims::in_dir(dir.path());
         assert_eq!(again.newest(&id).unwrap().0, claim);
         assert!(again.newest(&[7; 32]).is_none());
@@ -65,12 +83,23 @@ mod tests {
     }
 
     #[test]
-    fn only_so_many_are_kept_and_the_oldest_go() {
+    fn a_flood_of_new_addresses_never_makes_it_forget_a_server_that_moved() {
         let dir = tempfile::tempdir().unwrap();
         let c = Claims::in_dir(dir.path());
-        for n in 0..5u8 { c.remember(&[n; 32], b"x"); std::thread::sleep(std::time::Duration::from_millis(15)); }
-        c.trim(2);
+        let (host, owner) = (Keypair::generate(), Keypair::generate());
+        let id = *host.public_key().as_bytes();
+        let first = AddressClaim::first(&host, "h".into(), owner.public_key(), 5);
+        let term = farder_crypto::host_term::HostTerm::sign(&owner, "h".into(), 1, [9; 32], vec![], "e".into(), 6);
+        c.remember(&id, &first.with_term(term).unwrap().to_bytes(), |_| false); // the oldest file of all
+        for n in 0..5u8 { std::thread::sleep(std::time::Duration::from_millis(15)); c.remember(&[n; 32], &first.to_bytes(), |_| false); }
+        c.trim(4, 100, |a| a == [0; 32]);
         let left: Vec<bool> = (0..5u8).map(|n| c.file(&[n; 32]).exists()).collect();
-        assert_eq!(left, [false, false, false, true, true]);
+        assert_eq!(left, [true, false, false, true, true], "the first is registered now");
+        assert!(c.newest(&id).is_some());
+        // Shown again is in use: then the oldest is another one.
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        c.still_there(&[3; 32]);
+        c.trim(2, 100, |_| false);
+        assert!(c.file(&[3; 32]).exists() && !c.file(&[4; 32]).exists() && c.newest(&id).is_some());
     }
 }

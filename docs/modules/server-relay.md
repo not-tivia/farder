@@ -10,13 +10,13 @@ and `docs/modules/tauri-voice.md`/`server-connection.md` for the surrounding flo
 
 ## How it's turned on
 
-`farder-server --relay <addr> [--data-dir <dir>]`. When `--relay` is set,
+`farder-server --relay <addr> [--relay <another>] [--data-dir <dir>]` (`farder` as the address = the relays Farder comes with). When `--relay` is set,
 `main.rs` calls `relay::serve_via_relay` instead of binding the direct endpoint.
 `--data-dir` (default `./server-data`) holds the server's key (`server_key`) and its public half, the id (`server_id`): `farder_crypto::server_key`, see `crypto.md`.
 
 ## Public surface
 
-- `serve_via_relay_until(state, relay_addr, server_key, stop) -> Result<()>`: the same as the next one until the future `stop` resolves;
+- `serve_via_relays_until(state, relays, server_key, stop) -> Result<()>`: the same as the next one, at every relay in the list, until the future `stop` resolves;
   then it closes the relay line (`shutdown::goodbye`), which ends every client's stream at once. `main.rs` uses this one.
 - `address.rs`: this server's claim to its address (`server_settings.address_claim`, so every copy has it). `renew` makes it, and
   says it again when the owner changed (at each registration, every 30 seconds while registered, and before every snapshot);

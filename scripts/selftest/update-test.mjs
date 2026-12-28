@@ -19,6 +19,12 @@ const exeOf = (v) => path.join(ROOT, `${NAME}_${v}_x64-setup.exe`);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = 0;
 
+/** Force the app closed, its icon next to the clock included. */
+function end() {
+  const ids = running().map((p) => p.split(" ")[0]); if (!ids.length) return;
+  const drop = path.join(import.meta.dirname, "drop-tray-icon.ps1");
+  spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `. '${drop}'; ${ids.map((i) => `$null = Remove-TrayIcon ${i}; Stop-Process -Id ${i} -Force`).join("; ")}`], { windowsHide: true });
+}
 async function check(name, fn) {
   try { const d = await fn(); console.log(`PASS ${name}${d ? "  -- " + d : ""}`); }
   catch (e) {
@@ -26,7 +32,7 @@ async function check(name, fn) {
     const open = browser?.contexts()[0]?.pages().find((p) => /tauri/.test(p.url()));
     await open?.screenshot({ path: path.join(ROOT, `fail-${failed}.png`), timeout: 5000 }).catch(() => {});
     // An app left open would make the next checks fail too: they would look at the old one.
-    for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
+    end();
     await browser?.close().catch(() => {});
   }
 }
@@ -210,7 +216,7 @@ await check("Windows opens links of this app with it, and it has its own icon, n
 });
 /** The copy the installer opened again: without the port this test looks through. */
 async function closeAll() {
-  for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
+  end();
   await until("the app to end", 15000, () => running().length === 0);
 }
 await closeAll();
