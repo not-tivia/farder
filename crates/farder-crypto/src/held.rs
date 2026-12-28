@@ -11,6 +11,39 @@ use std::path::Path;
 /// The events in the file, in the order they came. A last one that was cut off (power loss) does not count: it was never confirmed.
 pub fn read(path: &Path) -> std::io::Result<Vec<Event>> { scan(path).map(|(events, _)| events) }
 
+/// Some of the good part (it ends at `end`), from a place this gave before (or 0) on, and the place after them. Stops after about `most` bytes.
+pub fn read_from(path: &Path, from: u64, end: u64, most: usize) -> std::io::Result<(Vec<Event>, u64)> {
+    use std::io::{Read, Seek, SeekFrom};
+    let (mut events, mut at) = (vec![], from);
+    if from >= end { return Ok((events, from)); }
+    let mut f = std::fs::File::open(path)?;
+    f.seek(SeekFrom::Start(from))?;
+    let mut f = std::io::BufReader::new(f);
+    while end - at > 4 && at - from < most as u64 {
+        let mut len = [0; 4];
+        f.read_exact(&mut len)?;
+        let len = u32::from_be_bytes(len) as u64;
+        if len > end - at - 4 { break; } // not a place this gave
+        let mut one = vec![0; len as usize];
+        f.read_exact(&mut one)?;
+        let Ok(event) = Event::from_bytes(&one) else { break };
+        events.push(event);
+        at += 4 + len;
+    }
+    Ok((events, at))
+}
+
+/// Two lots put together: every event once, each device's own in the order of its chain. A copy and the host refuse a later one that comes first.
+pub fn together(mut events: Vec<Event>, more: Vec<Event>) -> Vec<Event> {
+    let mut known: std::collections::HashSet<String> = events.iter().map(|e| e.hash()).collect();
+    events.extend(more.into_iter().filter(|e| known.insert(e.hash())));
+    let whose = |e: &Event| (e.core.author.clone(), e.core.device.to_string());
+    let mut of: std::collections::HashMap<_, Vec<Event>> = Default::default();
+    for e in &events { of.entry(whose(e)).or_default().push(e.clone()); }
+    let mut of: std::collections::HashMap<_, _> = of.into_iter().map(|(k, mut v)| { v.sort_by_key(|e| e.core.seq); (k, v.into_iter()) }).collect();
+    events.iter().map(|e| of.get_mut(&whose(e)).and_then(|v| v.next()).expect("one for each place")).collect()
+}
+
 fn scan(path: &Path) -> std::io::Result<(Vec<Event>, u64)> {
     let bytes = match std::fs::read(path) {
         Ok(b) => b,
@@ -93,6 +126,15 @@ mod tests {
         assert_eq!(hashes(&read(&path).unwrap()), hashes(&e[..2]));
         append(&path, &e[2]).unwrap();
         assert_eq!(hashes(&read(&path).unwrap()), hashes(&e));
+        // In parts, from where the last one ended.
+        let all = end(&path).unwrap();
+        let (some, next) = read_from(&path, 0, all, 1).unwrap();
+        assert_eq!(hashes(&some), hashes(&e[..1]));
+        let (rest, next) = read_from(&path, next, all, 1 << 20).unwrap();
+        assert_eq!((hashes(&rest), next), (hashes(&e[1..]), all));
+        assert!(read_from(&path, next, all, 1 << 20).unwrap().0.is_empty());
+        assert!(read_from(&path, 3, all, 1 << 20).unwrap().0.is_empty(), "a made-up place");
+        assert_eq!(hashes(&together(vec![e[2].clone()], vec![e[0].clone(), e[2].clone(), e[1].clone()])), hashes(&e));
         replace(&path, &e[1..]).unwrap();
         assert_eq!(hashes(&read(&path).unwrap()), hashes(&e[1..]));
         replace(&path, &[]).unwrap();

@@ -28,7 +28,8 @@ or depends on the state of an encrypted group. It waits, and the app says so.
   after that there is none. The rest is checked as the copy knows it.
 - Held messages have ids from `HELD_IDS` (2^52) up. The host gives them their real ids; the page drops the held rows at every reconnect,
   read marks come down with them (`withoutHeld`), and a page from another place replaces what is shown (`fromAnotherPlace`).
-- Limits: 1000 waiting messages of one person, 20,000 together. An author can only hand in their own.
+- Limits: 1000 waiting messages of one person, 20,000 together. A member can only hand in their own; somebody who may keep a copy also brings
+  what others wrote (below).
 - It cannot become the host (`PromoteToHost` is refused). Taking the server over starts from the copy (`run_server_here`), and the new host is handed the file like
   the old one would be.
 
@@ -37,6 +38,20 @@ or depends on the state of an encrypted group. It waits, and the app says so.
 Every app tries the host, its own backup addresses, then the open copies in the host's order; a copy that is not open to others comes last
 (`connect_server`). Every 20 seconds it asks the host, then the copies that come before the one it is at, and moves when one answers
 (`spawn_host_probe`). On arriving somewhere else it brings its own messages along.
+
+## Two copies telling each other
+
+The computer everybody meets at can go off too. So an app that is at another member's copy and keeps one itself (`copies::share_held`, from
+`outbox::after_connect`):
+
+1. brings what its own file holds (`SubmitEvent`, also other people's: allowed for the owner and whoever may keep a copy);
+2. asks every 10 seconds for what was taken there since the last time (`FetchHeld { from }` -> `HeldEvents { events, next }`; the same people only,
+   because the file is from all ordinary channels) and puts it into its own file, each device's events in the order of their chain
+   (`held::together`). At most 64 MB.
+
+When that copy goes away, the app opens its own and everything said there is in it, also from people who are not online any more. Whether an event is
+genuine is checked where it is used: `StandIn::check` when the copy opens, and the host at the end. `keep_too` never writes while the own copy's server runs.
+Protocol version 8; an older copy is only read and written like before.
 
 ## Handing over
 
@@ -56,10 +71,10 @@ authors' apps wait 8 seconds, so that the messages normally arrive in the order 
 
 ## Not yet
 
-A private message, a file or a reaction while the host is off; two open copies telling each other what they took (an author who is offline by then is only
-at the first one, until the host is back); several hosts at the same time while everything is up.
+A private message, a file or a reaction while the host is off; what was said in the last seconds before a copy goes off, when its author is gone too, is
+only there until that computer or the author is back; several hosts at the same time while everything is up.
 
 ## Tests
 
 `handlers::tests::a_stand_in_takes_messages_and_the_host_ends_up_with_each_of_them_once`; `held.rs`, `outbox.rs`, `heldmessages.test.mjs`; with two real
-apps: `bash scripts/selftest/ubuntu-suite.sh door` (two people, a refused message), `keepcopy` (alone, with a restart) and `takeover`.
+apps: `bash scripts/selftest/ubuntu-suite.sh door` (two people, a refused message), `shared` (the host and then the open copy go off), `keepcopy` (alone, with a restart) and `takeover`.

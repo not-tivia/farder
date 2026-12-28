@@ -172,6 +172,7 @@ pub fn after_connect(app: AppHandle, state: Arc<AppState>, server_id: String, lo
             let _chain = state.device_chain_lock.lock().await;
             if let Err(e) = bring_up_to_date(&state, &conn, &server_id, &log).await { eprintln!("[outbox] {server_id}: {e}"); }
         }
+        tokio::spawn(crate::copies::share_held(Arc::clone(&state), Arc::clone(&conn), server_id.clone(), log.clone()));
         if refused(&log).map_or(0, |r| r.len()) > had { let _ = app.emit("held:refused", serde_json::json!({ "server_id": server_id })); }
     });
 }

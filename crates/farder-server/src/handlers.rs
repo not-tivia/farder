@@ -937,7 +937,7 @@ fn handle_request_dispatch(
             return err(&format!("this server moved to a new host ({moved})"));
         }
         return match (state.stand_in.get(), &request) {
-            (Some(s), ServerRequest::SubmitEvent { event }) => match s.take(conn, state, member, event) {
+            (Some(s), ServerRequest::SubmitEvent { event }) => match s.take(conn, state, member, is_owner || members::is_replica(conn, member), event) {
                 Ok(new) => {
                     let events = new.map(|message| BroadcastEvent { target: EventTarget::Subscribers(message.channel_id), event: ServerEvent::NewMessage { message } });
                     ok_with(ServerResponse::EventAccepted { event_hash: event.hash(), timestamp: event.core.timestamp }, events.into_iter().collect())
@@ -3085,6 +3085,13 @@ fn handle_request_inner(
             let kept = state.stand_in.get().and_then(|s| s.head(member, &device));
             let event = match kept { Some(e) => Some(e), None => crate::event_ingest::load_chain_head(conn, member, &device)? };
             ok(ServerResponse::OwnChainHead { event })
+        }
+        ServerRequest::FetchHeld { from } => {
+            // They are from every ordinary channel, also those a member may not read.
+            if !(is_owner || members::is_replica(conn, member)) { return err("only for those who may keep a copy of this server"); }
+            let Some(s) = state.stand_in.get() else { return err("nothing is kept for the host here") };
+            let (events, next) = s.since(from)?;
+            ok(ServerResponse::HeldEvents { events, next })
         }
         ServerRequest::GetHostTerm => {
             // Any member; the host and a read-only copy answer the same way. `None` = original host.
@@ -11622,6 +11629,7 @@ mod tests {
                 | ServerRequest::AskForCopy { .. }
                 | ServerRequest::GetCopyStatus
                 | ServerRequest::OfferCopy { .. }
+                | ServerRequest::FetchHeld { .. }
                 | ServerRequest::GetChannelOverrides { .. }
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
@@ -11995,6 +12003,37 @@ mod tests {
         assert!(matches!(handle_request(&conn, &a, false, ServerRequest::SendMessage { channel_id: open, content: "x".into(), reply_to: None, attachment_ids: vec![] }, "", &st).unwrap().response, ServerResponse::Error { .. }));
         let ServerResponse::OwnChainHead { event: Some(head) } = handle_request(&conn, &a, false, ServerRequest::GetOwnChainHead { device: four.core.device.clone() }, "", &st).unwrap().response else { panic!() };
         assert_eq!(head.hash(), four.hash());
+
+        // Another copy asks for them: only who may keep one, and only as they were signed.
+        let fetch = |who: &PublicKey, from: u64| match handle_request(&conn, who, false, ServerRequest::FetchHeld { from }, "", &st).unwrap().response {
+            ServerResponse::HeldEvents { events, next } => Some((events, next)),
+            ServerResponse::Error { reason } => { eprintln!("{reason}"); None }
+            other => panic!("{other:?}"),
+        };
+        let bob = f.owner.public_key(); // in the signed history, and an ordinary member as far as these calls say
+        assert!(fetch(&bob, 0).is_none() && fetch(&a, 0).is_none(), "an ordinary member");
+        members::set_replica(&conn, &bob, true).unwrap();
+        let (got, next) = fetch(&bob, 0).unwrap();
+        assert_eq!(got.iter().map(|e| e.hash()).collect::<Vec<_>>(), [three.hash(), four.hash()]);
+        assert!(fetch(&bob, next).unwrap().0.is_empty());
+        let mut made_up = say(&four, open, "words she never wrote");
+        assert!(give(&conn, &st, &bob, &forged).is_err());
+        made_up = Event::sign(made_up.core, &Keypair::generate());
+        assert!(give(&conn, &st, &bob, &made_up).is_err(), "signed by somebody else's device");
+        // A second copy, whose holder brings what Alice wrote here. She is not there herself.
+        {
+            let kept2 = dir.join("other.held");
+            let conn2 = db::open_file({ let d = dir.join("two"); std::fs::create_dir_all(&d).unwrap(); let l = d.join("latest.db"); std::fs::copy(&latest, &l).unwrap(); crate::stand_in::prepare(&l).unwrap() }.to_str().unwrap()).unwrap();
+            let st2 = fake_state();
+            *st2.log_state.lock().unwrap() = crate::event_ingest::build_log_state(&conn2).unwrap();
+            st2.read_only.store(true, std::sync::atomic::Ordering::SeqCst);
+            assert!(st2.stand_in.set(crate::stand_in::StandIn::open(&conn2, &st2, &kept2).unwrap()).is_ok());
+            assert!(give(&conn2, &st2, &bob, &three).is_err(), "Bob may not keep a copy as far as this one knows");
+            conn2.execute("INSERT INTO replicas (public_key) VALUES (?1)", [bob.as_bytes().as_slice()]).unwrap();
+            for e in &got { give(&conn2, &st2, &bob, e).unwrap(); give(&conn2, &st2, &bob, e).unwrap(); }
+            assert_eq!(texts(&conn2), is(&[("one", false), ("three", true), ("four", true)]));
+            assert_eq!(farder_crypto::held::read(&kept2).unwrap().len(), 2);
+        }
 
         // The app that keeps the copy is closed and opened again.
         drop(conn);

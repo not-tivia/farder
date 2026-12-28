@@ -264,7 +264,10 @@ pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen 
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 7;
+pub const SERVER_PROTOCOL_VERSION: u32 = 8;
+
+/// The first version where open copies tell each other what they took (`FetchHeld`), and take from a holder what others wrote.
+pub const MIN_VERSION_FOR_SHARED_HELD: u32 = 8;
 
 /// The first version where somebody who keeps a copy can let the other members read it (`OfferCopy`).
 pub const MIN_VERSION_FOR_DOORS: u32 = 7;
@@ -1000,6 +1003,9 @@ pub enum ServerRequest {
     /// From somebody who may keep a copy: while the host is off, the others may read it at this relay id (the key their reader
     /// has). `None`: not any more. Answer: `CopyStatus`. MIN_VERSION_FOR_DOORS.
     OfferCopy { door: Option<[u8; 32]> },
+    /// To a copy that stands in for the host, from somebody who may keep a copy: the messages it took, from this place in its file on
+    /// (0 = the start, then `HeldEvents.next`). MIN_VERSION_FOR_SHARED_HELD.
+    FetchHeld { from: u64 },
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1028,6 +1034,7 @@ impl ServerRequest {
                 | ServerRequest::GetPromotionInfo
                 | ServerRequest::NotifyHostTerm { .. }
                 | ServerRequest::GetCopyStatus
+                | ServerRequest::FetchHeld { .. }
         )
     }
 }
@@ -1219,6 +1226,8 @@ pub enum ServerResponse {
     /// `holders` = everybody the owner allows: members may know who holds their messages.
     CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey>, #[serde(default)] doors: Vec<CopyDoor> },
     ChannelOverrides { overrides: Vec<OverrideInfo> },
+    /// Answer to `FetchHeld`: some of them, in the order they were taken. None: that was all for now.
+    HeldEvents { events: Vec<farder_crypto::event_log::Event>, next: u64 },
 }
 
 /// Where a member lets the others read their copy while the host is off.

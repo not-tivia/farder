@@ -28,7 +28,8 @@ The copy is a plain file: whoever can use this computer can read it. The switch 
 ## How it is fetched
 
 Over the app's own connection to the server, so it works through a relay too. `start_keeping` runs one task per server while
-connected: a copy at once if there is none, then one every 30 minutes, and again 5 minutes after a failure.
+connected: a copy at once if there is none, then one every 30 minutes, and again 5 minutes after a failure. Each is the whole database
+again, so above 83 MB they come less often (`stays`: about 4 GB a day at most; 1 GB every six hours; at least one a day), to spare the disks.
 
 1. `SnapshotBegin`, then `SnapshotChunk` pieces of 256 KB into `incoming.db.partial`; size and SHA-256 must be the announced ones.
 2. The app has no database code, so the bundled server checks the file: `farder-server --check-copy FILE` (integrity, and the

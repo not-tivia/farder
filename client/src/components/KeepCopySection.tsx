@@ -49,7 +49,7 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
       </label>
       <div className="connect-hint">
         If the host is switched off or breaks, you can still read everything here. The copy is refreshed every half hour
-        while you are connected.
+        while you are connected; a very big server less often, to spare your disk.
       </div>
       <div className="connect-hint">
         {!isOwner && <>The owner is asked first, and nothing is copied before they say yes. </>}

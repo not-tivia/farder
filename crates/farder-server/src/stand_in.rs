@@ -109,9 +109,16 @@ impl StandIn {
         Ok(())
     }
 
-    /// `SubmitEvent`. The answer to an event that is kept already is the same as the first time.
-    pub fn take(&self, conn: &Connection, state: &ServerState, member: &PublicKey, event: &Event) -> Result<Option<MessageInfo>> {
-        anyhow::ensure!(event.core.author == *member, "somebody else's messages wait for the host");
+    /// `FetchHeld`: what is in the file from there on.
+    pub fn since(&self, from: u64) -> Result<(Vec<Event>, u64)> {
+        let kept = self.kept.lock().unwrap(); // nothing is written meanwhile
+        Ok(held::read_from(&self.path, from, kept.end, 1 << 20)?)
+    }
+
+    /// `SubmitEvent`. The answer to an event that is kept already is the same as the first time. Somebody who may keep a copy
+    /// (`holder`) also brings what others wrote on theirs; who wrote it shows in the signature, which `check` looks at.
+    pub fn take(&self, conn: &Connection, state: &ServerState, member: &PublicKey, holder: bool, event: &Event) -> Result<Option<MessageInfo>> {
+        anyhow::ensure!(holder || event.core.author == *member, "somebody else's messages wait for the host");
         if !self.check(conn, state, event)? { return Ok(None); }
         {
             let mut kept = self.kept.lock().unwrap();
