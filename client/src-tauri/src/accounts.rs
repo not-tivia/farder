@@ -37,6 +37,7 @@ const COMPUTER_SETTINGS: &[&str] = &[
     "audio_master_volume", "audio_max_db", "input_device", "output_device", "translation_enabled",
     "translation_default_target", "translation_seen_first_run", "translation_names",
     "video_encoder",
+    "presence_games",
 ];
 
 /// The folder of an account inside `base`. `None` for a name this app did not make (it becomes a path).

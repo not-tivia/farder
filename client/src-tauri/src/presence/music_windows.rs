@@ -17,6 +17,7 @@ use windows::Media::Control::{
 pub struct MusicSource;
 
 impl crate::presence::PresenceSource for MusicSource {
+    fn wanted(&self) -> bool { crate::commands::read_presence_music() }
     fn current(&self) -> Option<Presence> {
         let p = read_now_playing().ok().flatten();
         log_change(&p);

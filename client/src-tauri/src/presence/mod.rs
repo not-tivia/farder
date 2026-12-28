@@ -3,6 +3,7 @@
 //! dedup so unchanged values are never re-sent.
 
 pub mod availability;
+pub mod games;
 #[cfg(windows)]
 pub mod music_windows;
 
@@ -17,10 +18,10 @@ use crate::state::AppState;
 // Source trait
 // ---------------------------------------------------------------------------
 
-/// A producer of the local user's current activity. The music source is the
-/// only implementation today; a game source (foreground-app + allowlist) can
-/// plug in later by implementing this trait.
+/// A producer of the local user's current activity: a game (`games.rs`) or a song (`music_windows.rs`).
 pub trait PresenceSource: Send + Sync {
+    /// Its own switch in the settings. Off: it is not asked at all.
+    fn wanted(&self) -> bool;
     /// The current activity, or `None` if nothing to report right now.
     fn current(&self) -> Option<Presence>;
 }
@@ -38,14 +39,13 @@ pub trait PresenceSource: Send + Sync {
 pub static PRESENCE_WAKE: std::sync::LazyLock<tokio::sync::Notify> =
     std::sync::LazyLock::new(tokio::sync::Notify::new);
 
-/// Whether the poller has anything to do: presence on AND the music source on
-/// (the only source that exists today; a game source will add its own gate).
+/// Whether the poller has anything to do: presence on AND one of the sources on.
 pub fn polling_wanted() -> bool {
-    crate::commands::read_presence_enabled() && crate::commands::read_presence_music()
+    crate::commands::read_presence_enabled() && (crate::commands::read_presence_music() || games::wanted())
 }
 
 /// Holds all registered sources and computes the presence that should be sent
-/// to servers, honoring the two settings gates (presence_enabled, presence_music).
+/// to servers, honoring the settings (presence_enabled, and one for each source).
 pub struct PresenceManager {
     pub sources: Vec<Box<dyn PresenceSource>>,
 }
@@ -59,23 +59,16 @@ impl PresenceManager {
     ///
     /// Returns `None` when:
     /// - presence is disabled globally (`presence_enabled = false`), OR
-    /// - the music gate is off (`presence_music = false`) — the only source
-    ///   type that exists today; when a game source is added it gets its own gate.
+    /// - no source that is switched on has something. The first one that has wins, so a game goes before a song.
     pub fn compute(&self) -> Option<Presence> {
         if !crate::commands::read_presence_enabled() {
             return None;
         }
-        // Only the music source exists today; gate it individually.
-        // When a game source arrives, check its own flag here too.
-        if !crate::commands::read_presence_music() {
-            return None;
-        }
-        for s in &self.sources {
-            if let Some(p) = s.current() {
-                return Some(p);
-            }
-        }
-        None
+        self.first()
+    }
+
+    fn first(&self) -> Option<Presence> {
+        self.sources.iter().filter(|s| s.wanted()).find_map(|s| s.current())
     }
 }
 
@@ -85,12 +78,11 @@ impl PresenceManager {
 
 /// Build the set of presence sources for the current platform.
 ///
-/// On Windows the GSMTC music source is included; on other platforms the list
-/// is empty (presence manager always returns `None`).
+/// Windows only; on other platforms the list is empty (presence manager always returns `None`).
 pub fn default_sources() -> Vec<Box<dyn PresenceSource>> {
     #[cfg(windows)]
     {
-        vec![Box::new(crate::presence::music_windows::MusicSource)]
+        vec![Box::new(games::GameSource), Box::new(music_windows::MusicSource)]
     }
     #[cfg(not(windows))]
     {
@@ -215,8 +207,9 @@ mod tests {
     use super::*;
     use farder_protocol::server::PresenceKind;
 
-    struct Mock(Option<Presence>);
+    struct Mock(Option<Presence>, bool);
     impl PresenceSource for Mock {
+        fn wanted(&self) -> bool { self.1 }
         fn current(&self) -> Option<Presence> {
             self.0.clone()
         }
@@ -232,12 +225,11 @@ mod tests {
             state: Some("Artist Name".into()),
         };
         let manager = PresenceManager::new(vec![
-            Box::new(Mock(None)),
-            Box::new(Mock(Some(p.clone()))),
+            Box::new(Mock(None, true)),
+            Box::new(Mock(Some(Presence { kind: PresenceKind::Game, details: "Switched off".into(), state: None }), false)),
+            Box::new(Mock(Some(p.clone()), true)),
         ]);
-        // Verify the source-merge logic: first Some wins.
-        let first = manager.sources.iter().find_map(|s| s.current());
-        assert_eq!(first, Some(p));
+        assert_eq!(manager.first(), Some(p));
     }
 
     #[test]

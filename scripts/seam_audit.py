@@ -19,10 +19,10 @@ bridge_rs = (ROOT / "client/src-tauri/src/bridge.rs").read_text()
 # 1. invoke("...") names
 invokes = set(re.findall(r'invoke(?:<[^>]*>)?\(\s*["\']([a-zA-Z0-9_]+)["\']', bridge_ts))
 
-# registered commands: every `module::fn` and bare `fn` inside generate_handler![...]
+# registered commands: every `module::fn` (the last two parts of a longer path) and bare `fn` inside generate_handler![...]
 block = re.search(r'generate_handler!\[(.*?)\]', main_rs, re.S).group(1)
 registered = set()
-for entry in re.findall(r'([a-zA-Z_][a-zA-Z0-9_]*)\s*::\s*([a-zA-Z_][a-zA-Z0-9_]*)', block):
+for entry in re.findall(r'([a-zA-Z_][a-zA-Z0-9_]*)\s*::\s*([a-zA-Z_][a-zA-Z0-9_]*)(?!\w|\s*::)', block):
     registered.add(entry[1])
 for entry in re.findall(r'(?:^|,)\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*(?:,|$)', block):
     if '::' not in entry and entry.strip():

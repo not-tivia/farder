@@ -4,6 +4,7 @@
 > - `client/src-tauri/src/presence/mod.rs` — `PresenceSource` trait, `PresenceManager`, `push_presence_everywhere`, `run`
 > - `client/src-tauri/src/presence/availability.rs` — online, away, busy
 > - `client/src/lib/myStatus.ts`, `components/StatusItems.tsx`, `components/StatusDot.tsx` — choosing and showing it
+> - `client/src-tauri/src/presence/games.rs` — which game is open; `components/settings/GameSettings.tsx` its settings
 > - `client/src-tauri/src/presence/music_windows.rs` — Windows GSMTC music source (`#[cfg(windows)]`)
 > - `client/src-tauri/src/commands.rs` — presence settings commands
 > - `client/src-tauri/src/lib.rs` — starts `presence::run`, `generate_handler!` registration
@@ -20,13 +21,13 @@
 >
 > **Layer:** Protocol + Server + Client (Rust) + Client (TypeScript/React)
 > **Last reviewed:** 2026-06-23
-> **Verification status:** UNVERIFIED at runtime (requires owner's Windows 2-client run + server sidecar rebuild)
+> **Verification status:** games: self-test on Windows with a stand-in game; music: see the feature matrix
 
 ## Purpose
 
-Shows what a member is currently doing — automatically — in the member list: "Listening to Song – Artist" (music phase), later "Playing Game" (games phase). Privacy-first: opt-in, off by default, no persistence.
+Shows what a member is currently doing — automatically — in the member list: "Playing Hades" or "Listening to Song – Artist". Privacy-first: opt-in, off by default, no persistence.
 
-The architecture is source-agnostic: the `PresenceSource` trait is the only contract a new source must satisfy. Adding game detection requires no protocol or UI changes.
+The `PresenceSource` trait is the only contract a new source must satisfy.
 
 ---
 
@@ -110,11 +111,12 @@ Unlike identity/display-name/avatar/status (signed to prevent a malicious server
 
 ```rust
 pub trait PresenceSource: Send + Sync {
+    fn wanted(&self) -> bool;             // its own switch
     fn current(&self) -> Option<Presence>;
 }
 ```
 
-This is the only interface a new presence source must implement. The `MusicSource` is the sole implementation today.
+Implemented by `GameSource` and `MusicSource`.
 
 ### `PresenceManager`
 
@@ -124,25 +126,26 @@ pub struct PresenceManager {
 }
 ```
 
-`compute() -> Option<Presence>`: iterates the sources in order and returns the first `Some`. Before iterating, checks both settings gates (see below). The merge priority when multiple sources are active: **first source in the `sources` vec wins**. Today only one source exists; the documented order for when games arrives is **game > music** (game source placed first in `default_sources()`).
+`compute() -> Option<Presence>`: iterates the sources in order and returns the first `Some`. Checks the main switch first, and skips sources that are switched off. The first one with something wins: **game before music**.
 
 ### `default_sources()`
 
-Platform factory: on Windows, returns `[Box::new(MusicSource)]`; on non-Windows, returns an empty `Vec`. This is the only `cfg(windows)` branch in the manager — the trait, `PresenceManager`, and `push_presence_everywhere` are all cross-platform.
+Platform factory: on Windows, returns `[GameSource, MusicSource]`; on non-Windows, returns an empty `Vec`. This is the only `cfg(windows)` branch in the manager — the trait, `PresenceManager`, and `push_presence_everywhere` are all cross-platform.
 
 ### `run`
 
 Spawned in `client/src-tauri/src/lib.rs` setup. Works out activity and availability, pushes them, then sleeps until `PRESENCE_WAKE`: a
-setting changed, a status was chosen, or a server was connected. Only with music sharing or `auto_away` on does it also look every 5 seconds.
+setting changed, a status was chosen, or a server was connected. Only with music or game sharing or `auto_away` on does it also look every 5 seconds.
 
 ### Settings gates
 
-Two settings in `~/.farder/settings.json`:
+Three settings in `~/.farder/settings.json`:
 
 - `presence_enabled` (bool, default `false`) — master "Share my activity" toggle.
 - `presence_music` (bool, default `false`) — "Share music" per-source toggle.
+- `presence_game` (bool, default `false`) — "Share the game I'm playing".
 
-`PresenceManager::compute()` returns `None` (and `push_presence_everywhere` sends a clear) when either is false. Switching one off wakes `run`, which sends the clear and goes back to sleep.
+`PresenceManager::compute()` returns `None` (and `push_presence_everywhere` sends a clear) when the first is false, or both others are. Switching one off wakes `run`, which sends the clear and goes back to sleep.
 
 ### `push_presence_everywhere`
 
@@ -209,25 +212,25 @@ Both are shown: the activity line (if set) and the manual status line. Allows th
 
 ---
 
-## GameSource contract (future games phase)
+## Games (`presence/games.rs`)
 
-The game detection source is **not implemented**; it is designed for as a drop-in. The exact contract a future `GameSource` must satisfy:
+Switch "Share the game I'm playing" (`presence_game`, off by default, under "Share my activity"). While it is on, every 5 seconds:
+programs that have a window (`EnumWindows`, `QueryFullProcessImageNameW`), each looked up once by where it is installed.
 
-1. **Trait implementation:** `GameSource` must implement `PresenceSource`:
-   ```rust
-   fn current(&self) -> Option<Presence>
-   ```
-   Return `Presence { kind: PresenceKind::Game, details: <game name as String>, state: None }` when a game from the allowlist is in the foreground; `None` otherwise.
+A program is a game when, in this order:
+1. the person said so, or said never (`presence_games`: path to `{ path, name }`, kept per computer; no name: never shown);
+2. its file is one of a few well-known games that sit in no games folder (`KNOWN`), and not one of the programs in `NEVER`;
+3. it is in `steamapps\common\<folder>`: the name is in Steam's `appmanifest_*.acf` beside it;
+4. it is in the folder of an Epic game (`ProgramData\Epic\...\Manifests\*.item`), or in `XboxGames\<name>`;
+5. Windows has recognised it (`HKCU\System\GameConfigStore`): named by its own file details, otherwise by its folder.
 
-2. **Detection method:** a Windows foreground-app detector (e.g. `GetForegroundWindow` / `GetWindowText` + process name via `QueryFullProcessImageName`) reads the active window/process name every poll tick and matches it against the allowlist.
+With several open, the one in front counts, otherwise the one from before until it is closed. A game goes before a song.
 
-3. **Allowlist:** a per-app allowlist (`presence_game_allowlist: Vec<String>`) stored in `settings.json` (or a separate file). The user must explicitly add an executable name or window title pattern. No game is shared without the user adding it. The Settings UI (Privacy & Data) must include an allowlist editor.
+**Privacy.** Only the name is sent. Other programs are never shown unless the person adds them, which is why there is no guessing from
+"fills the screen". (The first design asked for a list the person fills in by hand; this recognises games instead, with "Never show this one".)
+Nothing inside a game is read: the same questions Task Manager asks, so nothing for an anti-cheat to mind.
 
-4. **Settings gate:** a new boolean setting `presence_games` (default `false`) in `settings.json`. `PresenceManager::compute()` must check this gate before calling `GameSource::current()`.
-
-5. **Merge priority:** `default_sources()` must return `[Box::new(GameSource), Box::new(MusicSource)]` — game source first so game activity takes priority over music when both are active.
-
-6. **No protocol or UI changes required:** the `Presence { kind: Game, ... }` value already round-trips through the protocol and `formatPresence` already handles `kind == "Game"`. The only additions needed are the source implementation, the allowlist setting, and the `presence_games` gate.
+Settings screen: `settings/GameSettings.tsx`. Commands: `get_games`, `set_game`, `set_presence_game`.
 
 ---
 
@@ -258,7 +261,7 @@ Pause / toggle off / disconnect
 - **Protocol serde:** `presence_roundtrips()` in `crates/farder-protocol/src/server.rs`.
 - **Server unit tests** (`crates/farder-server/src/handlers.rs`): `test_update_presence_some_stores_and_broadcasts`, `test_update_presence_none_removes_and_broadcasts`, `test_update_presence_details_too_long_returns_error`, `test_update_presence_state_too_long_returns_error`, `test_get_members_includes_stored_presence`, `test_update_presence_keyed_to_authenticated_sender`.
 - **Client dedup tests** (`client/src-tauri/src/presence/mod.rs`): `compute_returns_first_some`, `presence_equality_for_dedup`, `dedup_record_and_read`.
-- **Runtime (UNVERIFIED):** requires owner, Windows, 2 clients, server sidecar rebuild. See task-7-brief for the full runtime checklist.
+- **Games** (`presence/games.rs` tests): what counts as a game and its name. Self-test `dropped` (Windows): B opens a stand-in game (`stand-in-game.ps1`), A sees its name; renamed, hidden, switched off, closed.
 
 ## Online or not
 

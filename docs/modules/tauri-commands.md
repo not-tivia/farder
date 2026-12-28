@@ -1919,6 +1919,17 @@ skips the music source on the next tick.
 
 ---
 
+### `get_games() -> Games`, `set_game(path, name, forget)`, `set_presence_game(enabled)`
+
+**What they do** (`presence/games.rs`, `docs/modules/presence.md`): `get_games` gives `{ on, now, says, open }`: whether sharing games is on,
+the game friends see now, the person's own choices, and other programs with a window to choose from (each `{ path, name }`). It looks anew
+each time; with the switch off it does not look for a game. `set_game` says that a program is a game called `name`, or never shown
+(`name` null), or, with `forget`, that Farder decides again. `set_presence_game` writes `"presence_game"` (default `false`).
+
+**invoke names:** `"get_games"`, `"set_game"`, `"set_presence_game"` → `getGames()`, `setGame(path, name, forget)`, `setPresenceGame(enabled)`.
+
+---
+
 ## Group 18 — Invites and account deletion
 
 ---
