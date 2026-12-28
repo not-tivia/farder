@@ -52,17 +52,26 @@ fn relay_client_endpoint() -> Result<Endpoint> {
 /// Connect to the relay, register under `server_key`, and serve bridged streams.
 /// Reconnects with capped backoff if the relay connection drops.
 pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()> {
-    serve_via_relay_until(state, relay_addr, server_key, std::future::pending()).await
+    serve_via_relays_until(state, &[relay_addr], server_key, std::future::pending()).await
 }
 
-/// The same until `stop` resolves; then the relay is told, which ends every client's stream at once.
-pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>, stop: impl std::future::Future<Output = ()>) -> Result<()> {
+/// The same at every relay in the list, until `stop` resolves; then they are told, which ends every client's stream at once.
+pub async fn serve_via_relays_until(state: Arc<ServerState>, relays: &[SocketAddr], server_key: Arc<Keypair>, stop: impl std::future::Future<Output = ()>) -> Result<()> {
     let endpoint = relay_client_endpoint()?;
     let _ = state.server_key.set(Arc::clone(&server_key));
     let own = *server_key.public_key().as_bytes();
+    let mut all = tokio::task::JoinSet::new(); // dropped on return, which ends them
+    for relay_addr in relays.iter().copied() {
+        let (endpoint, server_key, at_own, at_old) = (endpoint.clone(), Arc::clone(&server_key), Arc::clone(&state), Arc::clone(&state));
+        all.spawn(async move {
+            tokio::select! {
+                r = keep_serving(&endpoint, at_own, relay_addr, &server_key, own) => r,
+                r = serve_taken_over(&endpoint, at_old, relay_addr, &server_key) => r,
+            }
+        });
+    }
     tokio::select! {
-        r = keep_serving(&endpoint, Arc::clone(&state), relay_addr, &server_key, own) => r,
-        r = serve_taken_over(&endpoint, state, relay_addr, &server_key) => r,
+        r = all.join_next() => r.context("no relay to serve at")??,
         _ = stop => {
             info!("stopping");
             crate::shutdown::goodbye(&endpoint).await;
@@ -146,7 +155,7 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_k
                     Ok(dg) => {
                         if dg.len() < 4 { continue; }
                         let handle = u32::from_be_bytes([dg[0], dg[1], dg[2], dg[3]]);
-                        let sender_pk = { dg_state.relay_voice_handles.read().await.get(&handle).copied() };
+                        let sender_pk = { dg_state.relay_voice_handles.read().await.get(&(dg_conn.stable_id(), handle)).copied() };
                         if let Some(pk) = sender_pk {
                             crate::connection::process_inbound_voice_frame(&dg_state, pk, dg.slice(4..), &media_config).await;
                         }
@@ -219,14 +228,14 @@ async fn run_relay_primary(state: Arc<ServerState>, server_id: [u8; 32], relay_c
     let pk_bytes = outcome.pk_bytes;
     // Phase 5b: bind this relayed member to its routing handle for voice.
     state.voice_connections.write().await.insert(pk_bytes, crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle });
-    state.relay_voice_handles.write().await.insert(handle, pk_bytes);
+    state.relay_voice_handles.write().await.insert((relay_conn.stable_id(), handle), pk_bytes);
 
     let loop_result = main_loop(
         Arc::clone(&state), outcome.public_key.clone(), outcome.is_owner, &mut send, &mut recv, outcome.event_rx,
     ).await;
 
     crate::connection::forget_voice_sink(&state, &pk_bytes, &crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle }).await;
-    state.relay_voice_handles.write().await.remove(&handle);
+    state.relay_voice_handles.write().await.remove(&(relay_conn.stable_id(), handle));
     cleanup_session(&state, &outcome.public_key, outcome.pk_bytes, &outcome.event_tx, &outcome.session_token).await;
     loop_result
 }

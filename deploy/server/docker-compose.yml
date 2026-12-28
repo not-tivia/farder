@@ -12,7 +12,7 @@ services:
     restart: unless-stopped
     init: true              # so `docker stop` ends it at once instead of after 10 seconds
     user: "${FARDER_UID:-1000}:${FARDER_GID:-1000}"
-    command: ["--relay", "${FARDER_RELAY:-45.61.136.29:4433}", "--name", "${FARDER_NAME:-My Farder Server}"]
+    command: ["--relay", "${FARDER_RELAY:-farder}", "--name", "${FARDER_NAME:-My Farder Server}"]
     environment:
       RUST_LOG: info
     volumes:

@@ -115,18 +115,17 @@ spawning: the addr must parse as a `SocketAddr` and the fingerprint must be
 exactly 64 lowercase hex characters (32 bytes). It returns `None` for the
 direct path and `Some(RelayTarget)` for the two relay paths.
 
-`default_relay()` (in `default_relay.rs`) is the accessor for the configured
-Farder default relay, returning a `(SocketAddr, cert_fingerprint_bytes)` pair
-parsed from the compile-time constant. Self-host mode uses the caller-supplied
-addr and fingerprint instead.
+The relays Farder comes with are listed once, in `farder_protocol::default_relay::RELAYS` (`FARDER_RELAYS=ip:port/fingerprint,...`
+replaces them in a self-test). `default_relay()` in the client's `default_relay.rs` is the first of them.
 
-`default_relay_webhook_base()` (same file) is the other consumer of that
-constant: the relay's IP on `DEFAULT_RELAY_WEBHOOK_PORT` (8080, the relay's
-`--webhook-bind` default) as `http://<ip>:8080`, surfaced to the UI by the
-`relay_webhook_base` command so the incoming-webhook ingest URL is derived
-rather than hardcoded. `DEFAULT_RELAY` is therefore the **only** place a relay
-move is recorded in the client — but because the cert fingerprint is pinned in
-the binary, a move still requires rebuilding and redistributing the client.
+`with_spares(addr, fp)` gives that relay and, if it is one of the list, the others: servers register at all of them, so a server
+in a link can be asked for at each. `RelayTarget::everywhere()` is the same for a target; `connect_via_any_relay` tries them in
+order (3 seconds each while there is another), then logs in once. `connect_any` / `connect_default` do it for previews, embeds and
+pictures, starting with the one that answered last.
+
+`default_relay_webhook_base()` is the first relay's IP on `DEFAULT_RELAY_WEBHOOK_PORT` (8080, the relay's `--webhook-bind` default)
+as `http://<ip>:8080`, shown in the UI through `relay_webhook_base`. The fingerprints are pinned in the program, so a relay that moves
+means a rebuilt client.
 Deploy steps: `docs/deploy/relay.md`.
 
 **Spawn command for a relayed server:**

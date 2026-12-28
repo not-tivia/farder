@@ -20,9 +20,9 @@ pub struct ManagedServer {
 pub enum ServerMode {
     /// Bind a public UDP listener on `port`.
     Direct { port: u16 },
-    /// Dial out to `relay_addr` and register (no local bind); the stable
+    /// Dial out to these relays and register (no local bind); the stable
     /// server_id lives in the data dir.
-    Relay { relay_addr: SocketAddr },
+    Relay { relays: Vec<SocketAddr> },
 }
 
 /// Build the farder-server CLI args for the given mode. Pure (testable).
@@ -40,9 +40,8 @@ pub fn build_server_args(name: &str, template: &str, data_dir: &std::path::Path,
             args.push("--bind".into());
             args.push(format!("0.0.0.0:{}", port));
         }
-        ServerMode::Relay { relay_addr } => {
-            args.push("--relay".into());
-            args.push(relay_addr.to_string());
+        ServerMode::Relay { relays } => {
+            for r in relays { args.push("--relay".into()); args.push(r.to_string()); }
             args.push("--data-dir".into());
             args.push(data_dir.to_string_lossy().into_owned());
         }
@@ -301,24 +300,25 @@ pub fn server_id(data_dir: &str) -> Result<[u8; 32], String> {
         .map_err(|e| format!("the server's key: {e:#}"))
 }
 
-/// Spawn a farder-server process. `relay` = Some(relay_addr) starts
+/// Spawn a farder-server process. `relay` = Some(relays) starts
 /// it in relay mode (makes its key, dials the relay, no bind); None is a
 /// direct server bound to a local port.
 pub fn spawn_server(
     name: &str,
     template: &str,
     _privacy: &str,
-    relay: Option<SocketAddr>,
+    relay: Option<Vec<SocketAddr>>,
 ) -> Result<(ManagedServer, Child), String> {
-    let port = new_number(relay.is_some(), None)?;
+    let relayed = relay.is_some();
+    let port = new_number(relayed, None)?;
     let data_dir = server_data_dir(name)?;
     let server_bin = find_server_binary()?;
 
     let mode = match relay {
-        Some(relay_addr) => {
+        Some(relays) => {
             // Made here, before the server starts, so the caller can read the id from the folder.
             server_id(&data_dir.to_string_lossy())?;
-            ServerMode::Relay { relay_addr }
+            ServerMode::Relay { relays }
         }
         None => ServerMode::Direct { port },
     };
@@ -337,27 +337,28 @@ pub fn spawn_server(
         data_dir: data_dir.to_string_lossy().to_string(),
         template: template.to_string(),
         privacy: _privacy.to_string(),
-        relayed: relay.is_some(),
+        relayed,
     };
     Ok((info, child))
 }
 
 /// Spawn a server using an existing data directory (for restarting on app
-/// relaunch). `relay_addr` = Some(addr) respawns in relay mode (reuses the
+/// relaunch). `relays` = Some respawns in relay mode (reuses the
 /// existing key in the data dir); None is a direct server.
 pub fn spawn_server_with_data_dir(
     name: &str,
     template: &str,
     data_dir: &str,
-    relay_addr: Option<SocketAddr>,
+    relays: Option<Vec<SocketAddr>>,
     preferred_port: Option<u16>,
 ) -> Result<(ManagedServer, Child), String> {
-    let port = new_number(relay_addr.is_some(), preferred_port)?;
+    let relayed = relays.is_some();
+    let port = new_number(relayed, preferred_port)?;
     let data_path = PathBuf::from(data_dir);
     let server_bin = find_server_binary()?;
 
-    let mode = match relay_addr {
-        Some(addr) => ServerMode::Relay { relay_addr: addr },
+    let mode = match relays {
+        Some(relays) => ServerMode::Relay { relays },
         None => ServerMode::Direct { port },
     };
     let args = build_server_args(name, template, &data_path, &mode);
@@ -375,7 +376,7 @@ pub fn spawn_server_with_data_dir(
         data_dir: data_dir.to_string(),
         template: template.to_string(),
         privacy: "invite-only".to_string(),
-        relayed: relay_addr.is_some(),
+        relayed,
     };
     Ok((info, child))
 }
@@ -404,7 +405,8 @@ mod tests {
     #[test]
     fn relay_mode_args_use_relay_and_data_dir_not_bind() {
         let addr: SocketAddr = "203.0.113.42:4433".parse().unwrap();
-        let args = build_server_args("MyServer", "blank", Path::new("/tmp/s"), &ServerMode::Relay { relay_addr: addr });
+        let args = build_server_args("MyServer", "blank", Path::new("/tmp/s"), &ServerMode::Relay { relays: vec![addr, "203.0.113.43:4433".parse().unwrap()] });
+        assert_eq!(args.iter().filter(|a| *a == "--relay").count(), 2, "at every relay");
         assert!(args.iter().any(|a| a == "--relay"));
         assert!(args.iter().any(|a| a == "203.0.113.42:4433"));
         assert!(args.iter().any(|a| a == "--data-dir"));

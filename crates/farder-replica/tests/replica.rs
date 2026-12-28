@@ -882,11 +882,16 @@ async fn real_relay() -> (std::process::Child, SocketAddr, String, tempfile::Tem
 
 /// A server that is only on the relay. Returns its log too.
 async fn on_relay(relay: SocketAddr, db: &std::path::Path, data: &std::path::Path, read_only: bool) -> (std::process::Child, std::path::PathBuf) {
+    on_relays(&[relay], db, data, read_only).await
+}
+
+async fn on_relays(relays: &[SocketAddr], db: &std::path::Path, data: &std::path::Path, read_only: bool) -> (std::process::Child, std::path::PathBuf) {
     let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-server");
     let log = data.with_extension(format!("{}.log", now_secs()));
     let out = std::fs::File::create(&log).unwrap();
     let mut cmd = std::process::Command::new(&bin);
-    cmd.args(["--relay", &relay.to_string(), "--name", "Relay Test", "--db"]).arg(db)
+    for r in relays { cmd.args(["--relay", &r.to_string()]); }
+    cmd.args(["--name", "Relay Test", "--db"]).arg(db)
         .arg("--storage-dir").arg(data.join("files")).arg("--data-dir").arg(data);
     if read_only { cmd.arg("--read-only"); }
     let child = cmd.stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
@@ -976,4 +981,32 @@ async fn a_copy_that_takes_over_answers_under_the_old_address_and_the_old_host_s
     let mut back = back.expect("the address after a restart");
     assert!(matches!(send(&mut back, general, "and on it goes").await, ServerResponse::MessageSent { .. }));
     for c in [&mut old, &mut copy, &mut relay_child] { let _ = c.kill(); let _ = c.wait(); }
+}
+
+#[tokio::test]
+async fn a_server_at_two_relays_stays_reachable_when_either_goes_down() {
+    let (mut one, a, fa, _d1) = real_relay().await;
+    let (mut two, b, fb, _d2) = real_relay().await;
+    std::env::set_var("FARDER_RELAYS", format!("{a}/{fa},{b}/{fb}"));
+    let work = tempfile::tempdir().unwrap();
+    let data = work.path().join("host");
+    let (mut host, log) = on_relays(&[a, b], &work.path().join("host.db"), &data, false).await;
+    for r in [a, b] { assert!(wait_for_log(&log, &format!("registered with relay {r}"), 15).await, "{}", std::fs::read_to_string(&log).unwrap()); }
+    let said = std::fs::read_to_string(&log).unwrap();
+    let token = said.split("token instead: ").nth(1).unwrap().chars().take_while(|c| c.is_ascii_hexdigit()).collect::<String>();
+    let owner = Keypair::generate();
+    // The link names the first relay.
+    let route = farder_replica::Route::Relay { addr: a, cert_fp: Some(hex::decode(&fa).unwrap()), id: identity_of(&data) };
+    let mut o = Session::open(&route, &owner, None, Some(token)).await.unwrap();
+    let ServerResponse::ServerInfo { channels, .. } = o.ask(ServerRequest::GetServerInfo).await.unwrap() else { panic!() };
+    let general = channels.iter().find(|c| c.name == "general").unwrap().id;
+    assert!(matches!(send(&mut o, general, "over the first relay").await, ServerResponse::MessageSent { .. }));
+    // The first relay is gone: the same link leads there over the second one.
+    drop(o);
+    let _ = one.kill(); let _ = one.wait();
+    let mut o = tokio::time::timeout(Duration::from_secs(60), Session::open(&route, &owner, None, None)).await.expect("in time").expect("over the second relay");
+    assert!(history_has(&mut o, general, "over the first relay").await);
+    assert!(matches!(send(&mut o, general, "over the second relay").await, ServerResponse::MessageSent { .. }));
+    std::env::remove_var("FARDER_RELAYS");
+    for c in [&mut host, &mut two] { let _ = c.kill(); let _ = c.wait(); }
 }

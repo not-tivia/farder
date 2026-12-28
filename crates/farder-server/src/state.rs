@@ -89,7 +89,7 @@ pub struct ServerState {
     /// The keys of `clients`, for the request handlers: they are not async. Changed only while `clients` is locked for writing.
     pub online: StdRwLock<HashSet<[u8; 32]>>,
     pub voice_connections: RwLock<HashMap<[u8; 32], VoiceSink>>,
-    pub relay_voice_handles: RwLock<HashMap<u32, [u8; 32]>>,
+    pub relay_voice_handles: RwLock<HashMap<(usize, u32), [u8; 32]>>,
     pub subscriptions: RwLock<HashMap<u64, HashSet<[u8; 32]>>>,
     pub owner: RwLock<Option<PublicKey>>,
     pub setup_token: Mutex<Option<[u8; 32]>>,

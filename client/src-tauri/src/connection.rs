@@ -20,6 +20,16 @@ pub struct RelayTarget {
     pub invite_token: String,
 }
 
+impl RelayTarget {
+    /// The same server at each relay that has it: the one in the link first.
+    pub fn everywhere(&self) -> Vec<RelayTarget> {
+        farder_protocol::default_relay::with_spares(self.relay_addr, &self.cert_fp).into_iter()
+            .map(|(relay_addr, cert_fp)| RelayTarget { relay_addr, cert_fp, ..self.clone() }).collect()
+    }
+
+    pub fn relay_addrs(&self) -> Vec<SocketAddr> { self.everywhere().iter().map(|t| t.relay_addr).collect() }
+}
+
 /// Parse a relay link, or `None` if `s` is not a well-formed relay link (e.g. a
 /// direct `farder://addr/code` link or anything else).
 pub fn parse_relay_target(s: &str) -> Option<RelayTarget> {
@@ -186,6 +196,31 @@ pub async fn run_client_handshake(
     }
 }
 
+/// Reach a relayed server through any relay that has it (no login yet). Keep the endpoint as long as the connection.
+async fn open_via_any_relay(target: &RelayTarget) -> Result<(Endpoint, Connection, SendStream, RecvStream)> {
+    let all = target.everywhere();
+    let mut last = None;
+    for (i, t) in all.iter().enumerate() {
+        let endpoint = crate::tls::make_pinned_relay_endpoint(t.cert_fp.clone())?;
+        let attempt = open_via_relay(endpoint.clone(), t);
+        let got = if i + 1 < all.len() {
+            tokio::time::timeout(crate::default_relay::TRY_NEXT, attempt).await.unwrap_or_else(|_| Err(anyhow::anyhow!("the relay {} did not answer", t.relay_addr)))
+        } else { attempt.await };
+        match got {
+            Ok((conn, send, recv)) => return Ok((endpoint, conn, send, recv)),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.unwrap_or_else(|| anyhow::anyhow!("no relay to try")))
+}
+
+/// `connect_via_relay` through any relay that has the server.
+pub async fn connect_via_any_relay(target: &RelayTarget, keypair: &Keypair, setup_token: Option<String>) -> Result<(Endpoint, Connection, SendStream, RecvStream, Vec<u8>)> {
+    let (endpoint, conn, mut send, mut recv) = open_via_any_relay(target).await?;
+    let token = log_in_via_relay(target, keypair, setup_token, &mut send, &mut recv).await?;
+    Ok((endpoint, conn, send, recv, token))
+}
+
 /// Connect to a relayed server THROUGH its relay. The relay bridges the client's
 /// streams to the server, so the server only ever sees the relay's address
 /// (closes Gap #3). The caller must pass an endpoint that pins the relay's cert
@@ -199,16 +234,20 @@ pub async fn connect_via_relay(
     keypair: &Keypair,
     setup_token: Option<String>,
 ) -> Result<(Connection, SendStream, RecvStream, Vec<u8>)> {
-    let to = LoginTo::relayed(&target.server_id)?;
     let (conn, mut send, mut recv) = open_via_relay(endpoint, target).await?;
+    let session_token = log_in_via_relay(target, keypair, setup_token, &mut send, &mut recv).await?;
+    Ok((conn, send, recv, session_token))
+}
+
+async fn log_in_via_relay(target: &RelayTarget, keypair: &Keypair, setup_token: Option<String>, send: &mut SendStream, recv: &mut RecvStream) -> Result<Vec<u8>> {
+    let to = LoginTo::relayed(&target.server_id)?;
     // An empty token means "no invite" -- the owner auto-claims a fresh server.
     let invite = if target.invite_token.is_empty() {
         None
     } else {
         Some(target.invite_token.clone())
     };
-    let session_token = run_client_handshake(&mut send, &mut recv, to, keypair, invite, setup_token).await?;
-    Ok((conn, send, recv, session_token))
+    run_client_handshake(send, recv, to, keypair, invite, setup_token).await
 }
 
 /// One question to a server without logging in (the account is lost). `link` is any link to that server, expired
@@ -216,9 +255,7 @@ pub async fn connect_via_relay(
 pub async fn ask_before_login(link: &str, question: &ClientFrame) -> Result<ServerFrame> {
     let link = unwrap_web_invite(link).unwrap_or_else(|| link.trim().to_string());
     let (_endpoint, _conn, mut send, mut recv) = if let Some(target) = parse_relay_target(&link) {
-        let endpoint = crate::tls::make_pinned_relay_endpoint(target.cert_fp.clone())?;
-        let (conn, send, recv) = open_via_relay(endpoint.clone(), &target).await?;
-        (endpoint, conn, send, recv)
+        open_via_any_relay(&target).await?
     } else {
         let address = link.strip_prefix("farder://").unwrap_or(&link).split('/').next().unwrap_or("");
         let address: SocketAddr = address.parse().map_err(|_| anyhow::anyhow!("that is not a Farder link"))?;

@@ -67,8 +67,20 @@ impl Session {
         Self::open(&Route::Direct { addr, cert_fp }, key, invite, setup_token).await
     }
 
-    /// The same by any route.
+    /// The same by any route. When a relay Farder comes with does not have the server, the others are tried.
     pub async fn open(route: &Route, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
+        let Route::Relay { addr, cert_fp: Some(fp), id } = route else { return Self::open_one(route, key, invite, setup_token).await };
+        let mut last = None;
+        for (addr, fp) in farder_protocol::default_relay::with_spares(*addr, fp) {
+            match Self::open_one(&Route::Relay { addr, cert_fp: Some(fp), id: *id }, key, invite.clone(), setup_token.clone()).await {
+                Ok(s) => return Ok(s),
+                Err(e) => last = Some(e),
+            }
+        }
+        Err(last.expect("at least one relay was tried"))
+    }
+
+    async fn open_one(route: &Route, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
         let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
         let (Route::Direct { addr, cert_fp } | Route::Relay { addr, cert_fp, .. }) = route;
         ep.set_default_client_config(farder_tls::client_config(cert_fp.clone())?);
@@ -316,7 +328,7 @@ pub fn invite_from_link(s: &str) -> Result<(Option<Route>, String)> {
     let body = inner.strip_prefix("farder://").unwrap_or(&inner);
     // relayd/ID/CODE = the relay Farder comes with; relay/ADDRESS/ID/FINGERPRINT/CODE = another one.
     let relayed = body.strip_prefix("relayd/").and_then(|r| r.split_once('/'))
-        .map(|(id, code)| (farder_protocol::default_relay::ADDR, id, farder_protocol::default_relay::CERT_FP_HEX, code))
+        .map(|(id, code)| (farder_protocol::default_relay::RELAYS[0].0, id, farder_protocol::default_relay::RELAYS[0].1, code))
         .or_else(|| {
             let mut p = body.strip_prefix("relay/")?.splitn(4, '/');
             Some((p.next()?, p.next()?, p.next()?, p.next()?))
