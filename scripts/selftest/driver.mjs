@@ -4041,7 +4041,7 @@ async function keepcopy() {
     });
   } else if (phase === "doorback") {
     await check("with the host back, both are there again with every message once and in order, they go on talking, and no copy is open any more", async () => {
-      for (const c of [A, B]) { await c.page.locator(".recovery-banner").waitFor({ state: "detached", timeout: 90000 }); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
+      for (const c of [A, B]) { await c.page.locator(".recovery-banner", { hasText: "The host is offline" }).waitFor({ state: "detached", timeout: 90000 }); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
       await sendText(A, "after the copy " + stamp); await seesText(B, "after the copy " + stamp, 60000);
       await sendText(B, "after the copy too " + stamp); await seesText(A, "after the copy too " + stamp, 60000);
       const want = ["too late for the copy, A", "too late for the copy, B", "held one, A", "held two, B", "held three, A", "held four, B", "held five, B"];

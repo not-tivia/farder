@@ -358,6 +358,7 @@ async fn main() -> Result<()> {
     // a newer hosting term exists (now, then every 10 minutes). Runs in the background: start-up never waits.
     let _copy_probe = farder_server::promotion::spawn_copy_probe(Arc::clone(&state));
 
+    let mut others = None;
     if !args.relay.is_empty() {
         let server_key = Arc::new(farder_crypto::server_key::load_or_create(&args.data_dir)?);
         // Record the relay routing id (hex) so webhook URLs use the value the relay
@@ -374,9 +375,11 @@ async fn main() -> Result<()> {
             return Ok(());
         }
         let state = Arc::clone(&state);
-        tokio::spawn(async move {
-            if let Err(e) = farder_server::relay::serve_via_relays_until(state, &relays, server_key, std::future::pending()).await { tracing::warn!("not reachable for others any more: {e:#}"); }
-        });
+        let (tell, told) = tokio::sync::oneshot::channel::<()>();
+        // Those who came over the relay hear of the end like those who came here: both say goodbye.
+        others = Some((tell, tokio::spawn(async move {
+            if let Err(e) = farder_server::relay::serve_via_relays_until(state, &relays, server_key, async { let _ = told.await; }).await { tracing::warn!("not reachable for others any more: {e:#}"); }
+        })));
     }
 
     let (endpoint, cert_fp) = make_server_endpoint(args.bind)?;
@@ -392,7 +395,8 @@ async fn main() -> Result<()> {
             },
             _ = &mut stop => {
                 info!("Stopping");
-                farder_server::shutdown::goodbye(&endpoint).await;
+                let over_relay = async { if let Some((tell, task)) = others.take() { let _ = tell.send(()); let _ = task.await; } };
+                tokio::join!(farder_server::shutdown::goodbye(&endpoint), over_relay);
                 break;
             }
         };
