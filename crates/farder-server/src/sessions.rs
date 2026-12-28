@@ -446,6 +446,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::ListBanned | R::CreateInvite { .. } | R::UpdatePresence { .. }
         | R::SetChannelOverride { .. } | R::SetCategoryOverride { .. } | R::CreateThread { .. }
         | R::RequestDeletion | R::CancelDeletion | R::GetDeletionStatus | R::FetchUrl { .. } | R::OpenDm { .. }
+        | R::CreateGroup { .. } | R::ChangeGroup { .. } | R::ListGroups
         | R::ListDms | R::BlockUser { .. } | R::UnblockUser { .. } | R::GetPendingMembers | R::AddBot { .. }
         | R::RemoveBot { .. } | R::SetBotPollInterval { .. } | R::GetBotPollInterval | R::AddBotAlert { .. }
         | R::RemoveBotAlert { .. } | R::ListBotAlerts { .. } | R::SubscribeBot { .. } | R::UnsubscribeBot { .. }

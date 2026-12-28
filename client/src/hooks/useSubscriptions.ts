@@ -1,8 +1,8 @@
+import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { catchUp, threadChannel } from "../lib/history";
-import { publicKeyToString } from "../lib/types";
 import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
 
 /**
@@ -60,7 +60,7 @@ export function useSubscriptions(): void {
           const dm = at.dms.find((d) => d.channel.id === id);
           const channel = dm?.channel ?? (id === at.threadChannelId ? threadChannel(at, id) : at.channels.find((c) => c.id === id));
           if (!channel) continue;
-          await catchUp(dispatch, sid, channel, dm ? publicKeyToString(dm.participant.public_key) : null)
+          await catchUp(dispatch, sid, channel, dm ? peerOf(dm) : null)
             .catch((e) => console.warn("[subscribe] could not check for missed messages:", e));
         }
       }, (e) => {

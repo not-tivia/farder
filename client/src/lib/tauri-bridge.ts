@@ -603,9 +603,17 @@ export async function openDm(serverId: string, targetKey: string): Promise<{ cha
   return invoke("open_dm", { serverId, targetKey });
 }
 
+/** The private conversations of a server: direct messages and group chats, the last written in first. */
 export async function listDms(serverId: string): Promise<DmEntry[]> {
-  return invoke<DmEntry[]>("list_dms", { serverId });
+  const [dms, groups] = await Promise.all([invoke<DmEntry[]>("list_dms", { serverId }), invoke<DmEntry[]>("list_groups", { serverId })]);
+  const last = (d: DmEntry) => d.last_message?.timestamp ?? 0;
+  return groups.length ? [...dms, ...groups].sort((a, b) => last(b) - last(a)) : dms;
 }
+
+export const createGroup = (serverId: string, name: string, members: string[]): Promise<DmEntry> => invoke<DmEntry>("create_group", { serverId, name, members });
+export const changeGroup = (serverId: string, channelId: number, change: { name: string } | { add: string } | { remove: string }): Promise<void> => invoke<void>("change_group", { serverId, channelId, change });
+export const groupEncrypt = (channelId: number, members: string[], plaintext: string): Promise<string> => invoke<string>("group_encrypt", { channelId, members, plaintext });
+export const groupDecrypt = (channelId: number, author: string, sealed: string): Promise<string> => invoke<string>("group_decrypt", { channelId, author, sealed });
 
 export async function blockUser(serverId: string, targetKey: string): Promise<void> {
   await invoke("block_user", { serverId, targetKey });

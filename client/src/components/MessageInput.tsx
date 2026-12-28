@@ -1,3 +1,4 @@
+import { lockText, peerOf } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
@@ -458,9 +459,8 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
       let messageContent = text;
       const dm = activeServer?.dms.find(d => d.channel.id === channelId);
       if (dm) {
-        const peerPk = publicKeyToString(dm.participant.public_key);
         try {
-          messageContent = await api.dmEncrypt(peerPk, text);
+          messageContent = await lockText(peerOf(dm), text);
         } catch {
           setError("Encryption failed — message not sent");
           return;

@@ -398,13 +398,14 @@ pub fn create_dm_channel(conn: &Connection, user_a: &farder_crypto::identity::Pu
 }
 
 /// Find an existing DM channel between two users. Returns None if no such channel exists.
+/// Never a group chat that both are in: what is meant for one person must not land there.
 pub fn find_dm_channel(conn: &Connection, user_a: &farder_crypto::identity::PublicKey, user_b: &farder_crypto::identity::PublicKey) -> Result<Option<ChannelInfo>> {
     let sql = format!(
         "SELECT {} FROM channels WHERE id IN (\
             SELECT channel_id FROM dm_participants WHERE user_key = ?1 \
             INTERSECT \
             SELECT channel_id FROM dm_participants WHERE user_key = ?2\
-        ) AND deleted = 0 LIMIT 1",
+        ) AND id NOT IN (SELECT channel_id FROM group_chats) AND deleted = 0 LIMIT 1",
         CHANNEL_SELECT
     );
     let row = conn
@@ -429,7 +430,7 @@ pub fn list_dm_channels(conn: &Connection, user: &farder_crypto::identity::Publi
     let channel_sql = format!(
         "SELECT {} FROM channels WHERE id IN (\
             SELECT channel_id FROM dm_participants WHERE user_key = ?1\
-        ) AND deleted = 0",
+        ) AND id NOT IN (SELECT channel_id FROM group_chats) AND deleted = 0",
         CHANNEL_SELECT
     );
     let mut stmt = conn.prepare(&channel_sql)?;

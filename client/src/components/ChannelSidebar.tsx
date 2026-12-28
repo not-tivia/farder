@@ -1,3 +1,5 @@
+import { chatName, peerOf } from "../lib/privateChat";
+import { showGroup } from "./GroupHost";
 import ServerText from "./ServerText";
 import { useVoiceKeys } from "../hooks/useVoiceKeys";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
@@ -386,7 +388,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   async function handleSelectChannel(channel: ChannelInfo) {
     if (!serverId) return;
     const dm = dms.find((d) => d.channel.id === channel.id);
-    await selectChannel(dispatch, serverId, channel, dm ? publicKeyToString(dm.participant.public_key) : null);
+    await selectChannel(dispatch, serverId, channel, dm ? peerOf(dm) : null);
   }
 
   async function handleMoveChannel(channelId: number, targetCategoryId: number | null, targetPosition: number) {
@@ -566,9 +568,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           {uncategorized.map(renderChannel)}
           {sortedCategories.map(renderCategory)}
           {/* Direct Messages */}
-          {dms.length > 0 && (
+          {(dms.length > 0 || members.length > 1) && (
             <>
-              <div className="channel-category" style={{ marginTop: 8 }}>Direct messages</div>
+              <div className="channel-category with-new" style={{ marginTop: 8 }}><span>Direct messages</span><button className="group-new" title="New group chat" aria-label="New group chat" onClick={() => showGroup(serverId, null)}><Icon name="plus" /></button></div>
               {dms.map(dm => {
                 const isActive = currentChannelId === dm.channel.id;
                 const lastRead = readState?.[dm.channel.id] ?? 0;
@@ -580,8 +582,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}`}
                     onClick={() => handleSelectChannel(dm.channel)}
                   >
-                    <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />
-                    <span>{dm.participant.display_name}</span>
+                    {dm.group ? <span className="group-face"><Icon name="people" /></span> : <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />}
+                    <span>{chatName(dm)}</span>
                   </div>
                 );
               })}

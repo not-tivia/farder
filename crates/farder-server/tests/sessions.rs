@@ -177,6 +177,8 @@ fn a_session_member_is_marked_can_post_in_the_session_channel_and_is_refused_eve
         ("member profile of someone else", g(ServerRequest::GetMemberProfile { member_key: other.clone() })),
         ("open a DM", g(ServerRequest::OpenDm { target_key: other.clone() })),
         ("list DMs", g(ServerRequest::ListDms)),
+        ("make a group chat", g(ServerRequest::CreateGroup { name: "x".into(), members: vec![other.clone()] })),
+        ("list group chats", g(ServerRequest::ListGroups)),
         ("search", g(ServerRequest::Search { query: "hi".into(), channel_id: None, limit: 10 })),
         ("search in the session channel", g(ServerRequest::Search { query: "hi".into(), channel_id: Some(s.channel_id), limit: 10 })),
         ("create invite", g(ServerRequest::CreateInvite { max_uses: None, expires_in_secs: None, target_channel: None })),

@@ -1,6 +1,7 @@
 import type { Dispatch } from "react";
 import type { AppAction, PerServerState } from "../context/ServerContext";
 import * as api from "./tauri-bridge";
+import { readPage } from "./privateChat";
 import type { ChannelInfo, MessageInfo } from "./types";
 import { flattenMessageInfoV2, isE2eeChannel } from "./types";
 
@@ -32,17 +33,13 @@ export function threadChannel(server: Pick<PerServerState, "channels">, id: numb
   return server.channels.find((c) => c.id === id) ?? { id, class: "Plaintext" };
 }
 
-/** The newest page of a channel, oldest first, readable (`peerPk`: a direct message's other person). */
+/** The newest page of a channel, oldest first, readable (`peerPk`: a private conversation's `Peer`). */
 async function fetchLatest(serverId: string, channel: Loadable, peerPk?: string | null): Promise<MessageInfo[]> {
   const msgs = isE2eeChannel(channel)
     ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, channel.id))
     : await api.fetchHistory(serverId, channel.id);
-  // A direct message is stored encrypted; one from before that shows as it is.
-  const readable = peerPk
-    ? await Promise.all(msgs.map(async (m) => {
-        try { return { ...m, content: await api.dmDecrypt(peerPk, m.content) }; } catch { return m; }
-      }))
-    : msgs;
+  // A private conversation is stored encrypted.
+  const readable = peerPk ? await readPage(peerPk, msgs) : msgs;
   return readable.reverse();
 }
 

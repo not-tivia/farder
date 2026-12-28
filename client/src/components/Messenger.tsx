@@ -1,3 +1,4 @@
+import { showGroup } from "./GroupHost";
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
@@ -85,6 +86,11 @@ function AddSomeone({ onApps, onDone }: { onApps: () => void; onDone: () => void
         <p>Make a link and send it to them. When they open it, you are in each other's list.</p>
         <button className="xp-button" disabled={busy} onClick={() => void invite()}>{busy ? "One moment..." : "Make a link"}</button>
         <More>Everybody you invite this way is in the same circle and can see and write to each other. The circle runs on this computer, so messages in it only arrive while Farder is open here. It can also run on a computer that is always on.</More>
+      </section>
+      <section>
+        <h3>Group chat</h3>
+        <p>Write with several of your people at once, up to ten. Only they can read it.</p>
+        <button className="xp-button" onClick={() => showGroup(null, null)}>Make a group</button>
       </section>
       <section>
         <h3>People from other apps</h3>

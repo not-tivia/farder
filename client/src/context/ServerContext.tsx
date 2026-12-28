@@ -538,7 +538,15 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return { ...state, readState: { ...state.readState, [channelId]: lastMessageId } };
     }
     case "SET_DMS":
-      return { ...state, dms: action.payload };
+    {
+      // Out of a group (or it is gone): it does not stay open.
+      const gone = (id: number | null) => id !== null && state.dms.some((d) => d.group && d.channel.id === id) && !action.payload.some((d) => d.channel.id === id);
+      return {
+        ...state, dms: action.payload,
+        ...(gone(state.currentChannelId) ? { currentChannelId: null } : {}),
+        ...(gone(state.dmPanelChannelId) ? { dmPanelChannelId: null } : {}),
+      };
+    }
     case "DM_CREATED": {
       const { channel, participant } = action.payload;
       const newEntry: DmEntry = { channel, participant, last_message: null };
