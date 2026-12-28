@@ -2469,8 +2469,8 @@ async function voice() {
     await shot(B.page, "B-voice-channel");
   });
   await check("both join the voice channel; each side's roster lists both people", async () => {
-    await call(A.page, "join_voice", { serverId: aSid, channelId: chA });
-    await call(B.page, "join_voice", { serverId: bSid, channelId: chB });
+    // With a click, as a person does: the bar with the buttons and the messages belongs to it.
+    for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: vname }).first().click(); await c.page.getByTitle("Disconnect").waitFor(); }
     await new Promise((r) => setTimeout(r, 2500));
     for (const [name, page, s] of [["A", A.page, aSid], ["B", B.page, bSid]]) {
       const roster = await call(page, "get_voice_state", { serverId: s, channelId: chA });
@@ -2478,9 +2478,7 @@ async function voice() {
       if (names.length !== 2) throw new Error(`${name} sees ${JSON.stringify(roster).slice(0, 160)}`);
     }
   });
-  await check("both start the audio engine (test microphone: a sentence); each one HEARS the other: frames decrypted and decoded", async () => {
-    await call(A.page, "voice_join", { serverId: aSid, channelId: chA });
-    await call(B.page, "voice_join", { serverId: bSid, channelId: chB });
+  await check("the audio engine runs at both (test microphone: a sentence); each one HEARS the other: frames decrypted and decoded", async () => {
     await new Promise((r) => setTimeout(r, 6000));
     const heard = {};
     for (const [name, page] of [["A", A.page], ["B", B.page]]) {
@@ -2719,15 +2717,14 @@ async function voice() {
     for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
     await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
   }
-  await call(A.page, "voice_leave", {}).catch(() => {});
-  await call(B.page, "voice_leave", {}).catch(() => {});
   await check("B leaves: A's roster drops to one", async () => {
-    await call(B.page, "leave_voice", { serverId: bSid, channelId: chB });
+    await B.page.getByTitle("Disconnect").click();
     await new Promise((r) => setTimeout(r, 2500));
     const roster = await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA });
     if (roster.length !== 1) throw new Error("A still sees " + roster.length);
   });
-  await call(A.page, "leave_voice", { serverId: aSid, channelId: chA }).catch(() => {});
+  await A.page.getByTitle("Disconnect").click().catch(() => {});
+  await A.page.getByTitle("Disconnect").waitFor({ state: "hidden" }).catch(() => {});
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
 }
