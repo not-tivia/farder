@@ -5,7 +5,7 @@
 
 import * as api from "./tauri-bridge";
 import { displayGarble } from "./garble";
-import { NOT_FOR_YOU, lockMessage, peerOf, refOf } from "./privateChat";
+import { NOT_FOR_YOU, peerOf, refOf, sendLocked } from "./privateChat";
 import type { DmEntry, MessageInfo, SealedAttachmentRef, SealedDecryptEntry } from "./types";
 import { isDeletedUser } from "./types";
 import type { BuddyEntry } from "./buddy";
@@ -64,7 +64,7 @@ export async function deliver(f: Forward, to: BuddyEntry, place: Place, note: st
       const sent = await api.sendSealedMessage(sid, log!, channelId, text, null, with_.map((x) => ({ ...x, key_hex: x.key_hex! })));
       sealed({ eventHash: sent.event_hash, content: text, attachments: with_.map(refOf) });
     } else if (peer !== null) {
-      await api.sendMessage(sid, channelId, await lockMessage(peer, text, with_.map(refOf)), undefined, with_.map((x) => x.file_id));
+      await sendLocked(sid, peer, text, with_.map(refOf), (locked) => api.sendMessage(sid, channelId, locked, undefined, with_.map((x) => x.file_id)));
     } else if (log) {
       await api.submitEvent(sid, log, channelId, text, null, with_.map((x) => ({ contentHash: x.content_hash, declaredType: x.mime_type, size: x.size })));
     } else {

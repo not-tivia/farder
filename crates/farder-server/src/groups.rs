@@ -150,6 +150,22 @@ pub fn entry(conn: &Connection, state: &crate::state::ServerState, channel_id: u
     })
 }
 
+/// Start of the answer to a message that is not locked for exactly the people who are in the group now. The app looks who is in it and
+/// locks it again (`privateChat.ts`, `GROUP_CHANGED`); without this, somebody who was just added could never read it.
+pub const CHANGED: &str = "the people in this group have changed";
+
+/// `None`: fine, or not a group.
+pub fn not_for_all(conn: &Connection, channel_id: u64, content: &str) -> Result<Option<String>> {
+    if !is_group(conn, channel_id)? { return Ok(None); }
+    let Some(mut locked_for) = farder_crypto::group_message::readers(content) else { return Ok(None) };
+    let mut now = Vec::new();
+    for pk in people(conn, channel_id)? {
+        if members::get_member(conn, &pk)?.is_some_and(|m| !m.banned && !m.revoked) { now.push(<[u8; 8]>::try_from(&pk.as_bytes()[..8])?); }
+    }
+    locked_for.sort_unstable(); locked_for.dedup(); now.sort_unstable(); now.dedup();
+    Ok((locked_for != now).then(|| format!("{CHANGED}. Send it again.")))
+}
+
 /// Tells everybody in it how it is now. Nothing when nobody is left.
 pub fn announce(conn: &Connection, state: &crate::state::ServerState, channel_id: u64) -> Result<Vec<BroadcastEvent>> {
     let all = people(conn, channel_id)?;

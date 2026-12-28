@@ -329,6 +329,7 @@ pub fn run() {
             commands::update_channel,
             commands::update_category,
             commands::set_channel_override,
+            commands::get_channel_overrides,
             commands::pick_file,
             commands::upload_file,
             commands::download_file,

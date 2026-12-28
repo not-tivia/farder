@@ -252,3 +252,13 @@ The connection handler (outside these modules) drives the handshake:
 - **`@everyone` role is builtin = 1** — the resolution helpers fetch it with `WHERE name = '@everyone' AND builtin = 1`. If this row is missing (shouldn't happen on a properly initialized server), the permission query returns 0 and all members silently lose their base permissions. Initialization code must create this role.
 - **Overrides are role-scoped, not member-scoped** — there are no per-member overrides, only per-role. A member's overrides are the union of overrides for all roles they hold. If two roles have conflicting overrides at the same level, allow always wins over deny within that level (the union of allows is applied after the union of denies).
 - **Guests are capped.** A member who joined with a guest link (`members.guest_expires_at` set) never holds more than `GUEST_ALLOWED` (view, read, send), whatever roles or overrides they are given; the cap is applied in all three resolvers in `handlers.rs` (`cap_guest`). Their session ends at the link's expiry (`authenticate_existing_member` refuses an expired guest).  An already-connected guest is refused every request once the link expires.
+
+## One channel, and losing access during a call
+
+- `OF_ONE_CHANNEL` lists what can be allowed or forbidden for one channel or category. Any other bit is refused when it is set and counts
+  for nothing in `resolve`. Allowing something needs the same power in that channel oneself.
+- Being in a voice channel takes `VIEW_CHANNEL` and `CONNECT`, when joining and also later: after every change of roles, permissions or
+  channels (`handlers::changes_voice_powers`) `handlers::put_out_refused` takes out whoever may not be there any more, and
+  `close_refused_tracks` closes what somebody may not send any more. Everybody is told (`MediaLeft`, `StreamLeft`); the app of the
+  person hangs up on its own `StreamLeft` (`VoiceController::on_peer_stream_left`) and says so (`voice://put-out`). Private calls have no roles.
+- **Writing:** `handlers::may_write` is the one rule for every way in: `SendMessage`, bot commands, and a signed event (`SubmitEvent`, asked for its author, with timeouts).

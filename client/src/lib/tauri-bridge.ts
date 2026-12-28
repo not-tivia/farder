@@ -655,6 +655,11 @@ export async function updateCategory(serverId: string, categoryId: number, opts:
   return invoke<void>("update_category", { serverId, categoryId, ...opts });
 }
 
+export interface ChannelOverride { role_id: number; allow: number; deny: number }
+export async function getChannelOverrides(serverId: string, channelId: number): Promise<ChannelOverride[]> {
+  return invoke<ChannelOverride[]>("get_channel_overrides", { serverId, channelId });
+}
+
 export async function setChannelOverride(serverId: string, channelId: number, roleId: number, allow: number, deny: number): Promise<void> {
   return invoke<void>("set_channel_override", { serverId, channelId, roleId, allow, deny });
 }

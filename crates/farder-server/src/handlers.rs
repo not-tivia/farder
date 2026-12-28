@@ -162,8 +162,13 @@ pub fn check_run_command_channel_auth(
     }
 
     // 3. Channel-level check (mirrors SendMessage).
-    let channel = channels::get_channel(conn, channel_id)?
-        .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
+    may_write(conn, member, is_owner, channel_id)
+}
+
+/// Why `member` may not write in this channel, or None. Every way in asks this, a signed event for its author.
+/// Timeouts are the caller's to check.
+fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, channel_id: u64) -> Result<Option<String>> {
+    let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(Some("channel not found".to_string())) };
 
     if channel.channel_type == ChannelType::Dm {
         // DM: caller must be a participant and not blocked by the other party (mirrors SendMessage).
@@ -509,7 +514,7 @@ fn out_of_calls(conn: &Connection, state: &ServerState, member: &PublicKey, only
 }
 
 /// Removes somebody from the server with `remove`: out of every voice channel, call and group at once, and everybody there hears of it.
-fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
+pub(crate) fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
     let groups = crate::groups::of(conn, member)?;
     let was_in = channels::leave_all_voice(conn, member)?;
     remove()?;
@@ -540,6 +545,26 @@ fn track_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owne
     let refused = members::is_timed_out(conn, member, current_unix_ms())?.is_some()
         || voice_refused(conn, member, channel_id, is_owner, needed)?.is_some();
     Ok(refused.then_some(reason))
+}
+
+/// What somebody needs to be in a voice channel. Asked when they join, and again when permissions change.
+const TO_BE_IN_VOICE: u64 = permissions::VIEW_CHANNEL | permissions::CONNECT;
+
+/// Takes everybody out of the voice channels they may no longer be in. Private calls have no roles.
+pub fn put_out_refused(conn: &Connection, state: &ServerState, owner: Option<&PublicKey>) -> Result<Vec<BroadcastEvent>> {
+    // Collected first: `out_of_calls` takes the same lock.
+    let mut there: std::collections::BTreeSet<(u64, [u8; 32])> = state.media.channels.read().unwrap().iter()
+        .flat_map(|(id, stream)| stream.sessions.values().map(|s| (*id, *s.public_key.as_bytes()))).collect();
+    there.extend(channels::everybody_in_voice(conn)?);
+    let mut events = Vec::new();
+    for (channel_id, key) in there {
+        let who = PublicKey::from_bytes(key);
+        if voice_refused(conn, &who, channel_id, owner == Some(&who), TO_BE_IN_VOICE)?.is_none() { continue; }
+        if channels::get_channel(conn, channel_id)?.is_none_or(|c| c.channel_type != ChannelType::Voice) { continue; }
+        let was_in = channels::leave_voice(conn, channel_id, &who)?;
+        events.extend(out_of_calls(conn, state, &who, Some(channel_id), if was_in { std::slice::from_ref(&channel_id) } else { &[] })?);
+    }
+    Ok(events)
 }
 
 /// May this event have changed who may talk or share somewhere?
@@ -989,27 +1014,8 @@ fn handle_request_inner(
                 return err("too many attachments (max 10)");
             }
 
-            let channel = channels::get_channel(conn, channel_id)?
-                .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
-
-            if channel.channel_type == ChannelType::Dm {
-                // DM: check participation and blocks.
-                if !channels::is_dm_participant(conn, channel_id, member)? {
-                    return err("not a participant in this DM");
-                }
-                let others = channels::list_dm_channels(conn, member)?;
-                if let Some((_, other_key)) = others.iter().find(|(ch, _)| ch.id == channel_id) {
-                    if members::is_blocked(conn, member, other_key)? {
-                        return err("this user is blocked");
-                    }
-                }
-            } else {
-                // Normal channel: check permissions.
-                let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-                if !permissions::has(perms, permissions::SEND_MESSAGES) {
-                    return err("missing SEND_MESSAGES permission");
-                }
-            }
+            if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
+            if let Some(reason) = crate::groups::not_for_all(conn, channel_id, &content)? { return err(&reason); }
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
 
@@ -1061,6 +1067,7 @@ fn handle_request_inner(
             if let Some(denied) = require_plaintext_channel(conn, state, member, msg.channel_id) {
                 return denied;
             }
+            if let Some(reason) = crate::groups::not_for_all(conn, msg.channel_id, &new_content)? { return err(&reason); }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
             let edited_at = updated.edited_at.unwrap_or(0);
@@ -2041,6 +2048,10 @@ fn handle_request_inner(
             if !permissions::has(perms, permissions::MANAGE_CHANNEL) {
                 return err("missing MANAGE_CHANNEL permission");
             }
+            // Only what concerns one channel, and only what the caller may do there too.
+            let before = channels::get_channel_overrides(conn, channel_id)?.into_iter().find(|o| o.role_id == role_id).map_or(0, |o| o.allow);
+            if (allow | deny) & !permissions::OF_ONE_CHANNEL != 0 { return err("that cannot be set for one channel"); }
+            if allow & !before & !perms != 0 { return err("you can only allow what you may do here yourself"); }
             channels::set_channel_override(conn, channel_id, role_id, allow, deny)?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::All,
@@ -2061,6 +2072,12 @@ fn handle_request_inner(
                 events.push(audit_evt);
             }
             ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::GetChannelOverrides { channel_id } => {
+            let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
+            if !permissions::has(perms, permissions::MANAGE_CHANNEL) { return err("missing MANAGE_CHANNEL permission"); }
+            ok(ServerResponse::ChannelOverrides { overrides: channels::get_channel_overrides(conn, channel_id)? })
         }
 
         ServerRequest::SetCategoryOverride {
@@ -2597,8 +2614,8 @@ fn handle_request_inner(
                     return err("not a voice channel");
                 }
                 let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-                if !permissions::has(perms, permissions::CONNECT) {
-                    return err("missing CONNECT permission");
+                if !permissions::has(perms, TO_BE_IN_VOICE) {
+                    return err("you may not join this voice channel");
                 }
             }
             // Whoever comes second answers: only the first one makes it ring.
@@ -2701,7 +2718,7 @@ fn handle_request_inner(
 
         ServerRequest::JoinStream { channel_id } => {
             use crate::media_stream::ServerSession;
-            if let Some(reason) = voice_refused(conn, member, channel_id, is_owner, permissions::CONNECT)? {
+            if let Some(reason) = voice_refused(conn, member, channel_id, is_owner, TO_BE_IN_VOICE)? {
                 return err(reason);
             }
             let member_bytes = *member.as_bytes();
@@ -3442,6 +3459,14 @@ fn handle_request_inner(
                 if channels::get_channel(conn, *channel_id)?.is_none() {
                     return err("channel not found");
                 }
+            }
+            // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
+            if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
+                | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
+            {
+                let author = &event.core.author;
+                if let Some(denied) = require_not_timed_out(conn, author)? { return Ok(denied); }
+                if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
             }
 
             // 4. Persist the event (source of truth) + derive the message row + its
@@ -5363,6 +5388,25 @@ mod tests {
     }
 
     #[test]
+    fn a_line_for_a_group_is_locked_for_everybody_who_is_in_it_now() {
+        let (conn, _) = setup();
+        let (a, b, c) = (add_member(&conn, "A"), add_member(&conn, "B"), add_member(&conn, "C"));
+        let group = new_group(&conn, &a, &[&b]);
+        let sk: [u8; 32] = [7; 32];
+        let locked = |people: &[&PublicKey]| farder_crypto::group_message::seal(&sk, group, &people.iter().map(|p| *p.as_bytes()).collect::<Vec<_>>(), "hi").unwrap();
+        let say = |content: String| ask(&conn, &a, false, ServerRequest::SendMessage { channel_id: group, content, reply_to: None, attachment_ids: vec![] });
+        let ServerResponse::MessageSent { id, .. } = say(locked(&[&a, &b])).response else { panic!("refused") };
+        change(&conn, &a, group, farder_protocol::server::GroupChange::Add(c.clone()));
+        // The writer's app has not heard of C yet.
+        assert!(refused(say(locked(&[&a, &b]))).starts_with(crate::groups::CHANGED));
+        assert!(refused(ask(&conn, &a, false, ServerRequest::EditMessage { message_id: id, new_content: locked(&[&a, &b]) })).starts_with(crate::groups::CHANGED));
+        assert!(matches!(say(locked(&[&c, &a, &b])).response, ServerResponse::MessageSent { .. }));
+        change(&conn, &a, group, farder_protocol::server::GroupChange::Remove(b.clone()));
+        assert!(refused(say(locked(&[&a, &b, &c]))).starts_with(crate::groups::CHANGED), "B is out");
+        assert!(matches!(say(locked(&[&a, &c])).response, ServerResponse::MessageSent { .. }));
+    }
+
+    #[test]
     fn a_direct_message_never_lands_in_a_group_of_the_same_two() {
         let (conn, _) = setup();
         let (a, b) = (add_member(&conn, "A"), add_member(&conn, "B"));
@@ -6862,6 +6906,62 @@ mod tests {
         assert!(r.events.iter().any(|e| changes_voice_powers(&e.event)));
         assert_eq!(close_refused_tracks(&conn, &state, Some(&owner)).unwrap().len(), 2);
         assert!(enable(&alice, TrackKind::Audio).is_some());
+    }
+
+    #[test]
+    fn whoever_may_not_be_in_a_voice_channel_any_more_is_taken_out_at_once() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let (alice, bob) = (add_member(&conn, "Alice"), add_member(&conn, "Bob"));
+        let channel_id = channels::create_channel(&conn, "Voice", ChannelType::Voice, None, 0).unwrap();
+        let staff = members::create_role(&conn, "Staff", permissions::CONNECT, None, 1, false, false).unwrap();
+        members::assign_role(&conn, &bob, staff).unwrap();
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1 AND name = '@everyone'", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let refused = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        let join = |who: &PublicKey| !refused(&ask(who, ServerRequest::JoinChannelMedia { channel_id })) && !refused(&ask(who, ServerRequest::JoinStream { channel_id }));
+        let there = || channels::get_voice_participants(&conn, channel_id).unwrap().into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        let set = |role_id, allow, deny| assert!(!refused(&ask(&owner, ServerRequest::SetChannelOverride { channel_id, role_id, allow, deny })));
+        for who in [&owner, &alice, &bob] { assert!(join(who)); }
+        assert!(put_out_refused(&conn, &state, Some(&owner)).unwrap().is_empty());
+
+        // Everybody loses it but Staff and the owner.
+        set(staff, permissions::CONNECT, 0);
+        for lost in [permissions::CONNECT, permissions::VIEW_CHANNEL] {
+            assert!(there().contains(&alice));
+            set(everyone, 0, lost);
+            set(staff, permissions::CONNECT | permissions::VIEW_CHANNEL, 0);
+            let events = put_out_refused(&conn, &state, Some(&owner)).unwrap();
+            assert!(events.iter().any(|e| matches!(&e.event, ServerEvent::MediaLeft { public_key, .. } if public_key == &alice)));
+            assert_eq!(events.iter().filter(|e| matches!(e.event, ServerEvent::StreamLeft { .. })).count(), 1);
+            assert!(there().contains(&owner) && there().contains(&bob) && !there().contains(&alice));
+            assert!(!state.media.channels.read().unwrap()[&channel_id].sessions.values().any(|s| s.public_key == alice));
+            assert!(!join(&alice) && refused(&ask(&alice, ServerRequest::JoinStream { channel_id })), "and stays out");
+            set(everyone, 0, 0);
+            assert!(join(&alice));
+        }
+    }
+
+    #[test]
+    fn what_a_role_may_do_in_a_channel_is_shown_and_is_about_that_channel_only() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let (alice, bob) = (add_member(&conn, "Alice"), add_member(&conn, "Bob"));
+        let channel_id = make_channel(&conn);
+        let keeper = members::create_role(&conn, "Keeper", permissions::MANAGE_CHANNEL, None, 1, false, false).unwrap();
+        members::assign_role(&conn, &alice, keeper).unwrap();
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, who == &owner, req, "", &state).unwrap().response;
+        let set = |allow, deny| ServerRequest::SetChannelOverride { channel_id, role_id: keeper, allow, deny };
+        for too_much in [permissions::ADMIN, permissions::MANAGE_SERVER, permissions::BAN_MEMBERS, permissions::MANAGE_MESSAGES] {
+            assert!(matches!(ask(&alice, set(too_much, 0)), ServerResponse::Error { .. }));
+        }
+        assert!(matches!(ask(&alice, set(permissions::SEND_MESSAGES, permissions::SPEAK)), ServerResponse::Ok));
+        assert!(matches!(ask(&bob, ServerRequest::GetChannelOverrides { channel_id }), ServerResponse::Error { .. }));
+        let ServerResponse::ChannelOverrides { overrides } = ask(&alice, ServerRequest::GetChannelOverrides { channel_id }) else { panic!() };
+        assert_eq!(overrides, vec![farder_protocol::server::OverrideInfo { role_id: keeper, allow: permissions::SEND_MESSAGES, deny: permissions::SPEAK }]);
+        // One stored by an older version counts for nothing beyond the channel either.
+        channels::set_channel_override(&conn, channel_id, keeper, permissions::ADMIN, 0).unwrap();
+        assert!(!permissions::has(resolve_member_perms(&conn, &alice, channel_id, false).unwrap(), permissions::MANAGE_MESSAGES));
     }
 
     #[test]
@@ -11480,6 +11580,7 @@ mod tests {
                 | ServerRequest::AnnounceCopy { .. }
                 | ServerRequest::AskForCopy { .. }
                 | ServerRequest::GetCopyStatus
+                | ServerRequest::GetChannelOverrides { .. }
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
@@ -11779,6 +11880,44 @@ mod tests {
 
     fn now_ts() -> u64 {
         crate::db::now()
+    }
+
+    #[test]
+    fn a_signed_message_needs_the_same_leave_to_write_as_any_other() {
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 9, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&conn, &invite);
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let (alice, dev) = (Keypair::generate(), Keypair::generate());
+        members::register_member(&conn, &alice.public_key(), "Alice").unwrap();
+        members::assign_role(&conn, &alice.public_key(), everyone).unwrap();
+        let mut head: Option<Event> = None;
+        let mut say = |payload: EP| -> std::result::Result<(), String> {
+            let e = Event::next(&dev, alice.public_key(), f.g.server_id(), head.as_ref(), 5, 5, payload);
+            match handle_request(&conn, &alice.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &state).unwrap().response {
+                ServerResponse::EventAccepted { .. } => { head = Some(e); Ok(()) }
+                ServerResponse::Error { reason } => Err(reason),
+                other => panic!("{other:?}"),
+            }
+        };
+        say(EP::DeviceAuthorized { cert: DeviceCert::create(&alice, &dev.public_key(), 1) }).unwrap();
+        say(EP::MemberJoined { member: alice.public_key(), invite: invite.hash() }).unwrap();
+        let text = |channel_id| EP::MessagePosted { channel_id, content: "hi".into(), reply_to: None, attachments: vec![] };
+        let open = channels::create_channel(&conn, "open", ChannelType::Text, None, 0).unwrap();
+        let closed = channels::create_channel(&conn, "news", ChannelType::Text, None, 1).unwrap();
+        channels::set_channel_override(&conn, closed, everyone, 0, permissions::SEND_MESSAGES).unwrap();
+        say(text(open)).unwrap();
+        assert!(say(text(closed)).is_err(), "a channel she may only read");
+        // A conversation of two others.
+        let (bob, carol) = (add_member(&conn, "Bob"), add_member(&conn, "Carol"));
+        let ServerResponse::DmOpened { channel, .. } = handle_request(&conn, &bob, false, ServerRequest::OpenDm { target_key: carol }, "", &fake_state()).unwrap().response else { panic!() };
+        assert!(say(text(channel.id)).is_err(), "somebody else's private conversation");
+        members::set_timeout(&conn, &alice.public_key(), current_unix_ms() + 60_000, None).unwrap();
+        assert!(say(text(open)).is_err(), "while timed out");
+        members::clear_timeout(&conn, &alice.public_key()).unwrap();
+        say(text(open)).unwrap();
     }
 
     fn event_is_stored(conn: &Connection, event: &Event) -> bool {

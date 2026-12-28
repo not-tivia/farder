@@ -37,6 +37,9 @@ pub const ALL_PERMISSIONS: u64 = VIEW_CHANNEL
 /// two-client self-test). STREAM too since it is enforced (2026-12-27): until then
 /// everybody could share, and leaving it out would have taken that away. Existing servers
 /// keep what was stored when they were created, except for [`allow_voice_once`].
+/// What can be allowed or forbidden for one channel or category. The rest is about the whole server.
+pub const OF_ONE_CHANNEL: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | MANAGE_MESSAGES | CONNECT | SPEAK | STREAM | MANAGE_CHANNEL;
+
 pub const DEFAULT_EVERYONE: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK | STREAM;
 
 /// Gives @everyone of a server made before SPEAK and STREAM were enforced both of them, once:
@@ -115,7 +118,7 @@ pub fn resolve(ctx: ResolutionContext) -> u64 {
     let mut combined_allow = 0u64;
     let mut combined_deny = 0u64;
     for ov in &ctx.category_overrides {
-        combined_allow |= ov.allow;
+        combined_allow |= ov.allow & OF_ONE_CHANNEL;
         combined_deny |= ov.deny;
     }
     perms &= !combined_deny;
@@ -125,7 +128,7 @@ pub fn resolve(ctx: ResolutionContext) -> u64 {
     let mut combined_allow = 0u64;
     let mut combined_deny = 0u64;
     for ov in &ctx.channel_overrides {
-        combined_allow |= ov.allow;
+        combined_allow |= ov.allow & OF_ONE_CHANNEL;
         combined_deny |= ov.deny;
     }
     perms &= !combined_deny;

@@ -268,6 +268,8 @@ pub const SERVER_PROTOCOL_VERSION: u32 = 6;
 
 /// The lowest version that passes on the letters of a direct call (`CallLetter`).
 pub const MIN_VERSION_FOR_DIRECT_CALLS: u32 = 6;
+/// The first version that answers `GetChannelOverrides`. An older server hangs up on a request it does not know.
+pub const MIN_VERSION_FOR_CHANNEL_RULES: u32 = 6;
 
 /// The lowest version where a member can ask to keep a copy of the server (`AskForCopy` and the events around it).
 pub const MIN_VERSION_FOR_COPIES: u32 = 5;
@@ -985,6 +987,9 @@ pub enum ServerRequest {
     AskForCopy { wanted: bool },
     /// Whether the caller may keep a copy. Answer: `CopyStatus`.
     GetCopyStatus,
+    /// What each role may or may not do in one channel, apart from the server's own rules. Needs MANAGE_CHANNEL there.
+    /// Answer: `ChannelOverrides`.
+    GetChannelOverrides { channel_id: u64 },
     // --- direct calls (MIN_VERSION_FOR_DIRECT_CALLS) ---
     /// For the other person in the call of this direct message, while both are in it: sealed for them, so nothing in between can
     /// read it (it holds an internet address). At most [`MAX_CALL_LETTER`] bytes. Answer: `Ok`.
@@ -1207,6 +1212,7 @@ pub enum ServerResponse {
     /// Answer to `AskForCopy` and `GetCopyStatus`. The owner is always allowed.
     /// `holders` = everybody the owner allows: members may know who holds their messages.
     CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey> },
+    ChannelOverrides { overrides: Vec<OverrideInfo> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.

@@ -673,6 +673,12 @@ The TypeScript wrapper (`updateChannel`) handles this automatically by setting
 
 ---
 
+### `get_channel_overrides(state, server_id, channel_id) -> Result<Vec<OverrideInfo>, String>`
+
+What each role may or may not do in one channel (`{ role_id, allow, deny }`), as stored. Needs MANAGE_CHANNEL there; an older server
+answers with an error. `set_channel_override` replaces a role's whole row, so read this first.
+**invoke name:** `"get_channel_overrides"` → `getChannelOverrides()`. Used by `settings/ChannelPermissions.tsx`.
+
 ### `set_channel_override(state, server_id, channel_id, role_id, allow, deny) -> Result<(), String>`
 
 **What it does:** sets a per-role permission override on a channel. `allow` and

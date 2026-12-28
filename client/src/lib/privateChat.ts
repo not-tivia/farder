@@ -32,14 +32,33 @@ export function chatName(d: DmEntry): string {
   return groupName(d.group);
 }
 
-export function lockText(peer: Peer, text: string): Promise<string> {
+function lockText(peer: Peer, text: string): Promise<string> {
   const g = groupOf(peer);
   return g ? api.groupEncrypt(g.channelId, g.members, text) : api.dmEncrypt(peer, text);
 }
 
 /** The same with files, which were locked before they were uploaded. */
-export const lockMessage = (peer: Peer, text: string, files: SealedAttachmentRef[]): Promise<string> => lockText(peer, withKeys(text, files));
+const lockMessage = (peer: Peer, text: string, files: SealedAttachmentRef[]): Promise<string> => lockText(peer, withKeys(text, files));
 export const refOf = (f: { key_hex: string | null; file_name: string; mime_type: string }): SealedAttachmentRef => ({ keyHex: f.key_hex!, fileName: f.file_name, mimeType: f.mime_type });
+
+/** What the server answers (groups.rs) when a line is not locked for exactly the people who are in the group now. */
+const GROUP_CHANGED = "the people in this group have changed";
+
+/** Lock and send. Somebody may have been added a moment ago, before this app heard of it: then it is locked again for the people there
+ *  are now. Every line that is sent or changed goes through here. */
+export async function sendLocked<T>(serverId: string, peer: Peer, text: string, files: SealedAttachmentRef[], send: (locked: string) => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await send(await lockMessage(peer, text, files));
+    } catch (e) {
+      const g = groupOf(peer);
+      if (!g || tries === 3 || !String(e).includes(GROUP_CHANGED)) throw e;
+      const now = (await api.listDms(serverId)).find((d) => d.channel.id === g.channelId);
+      if (!now) throw e;
+      peer = peerOf(now);
+    }
+  }
+}
 
 /** The text of one message. `author`: who the server says wrote it. */
 export async function readText(peer: Peer, author: string, content: string): Promise<string> {

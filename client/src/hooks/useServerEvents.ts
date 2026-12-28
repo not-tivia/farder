@@ -1,4 +1,4 @@
-import { chatName, lockText, peerOf, readMessage, readPage, readText } from "../lib/privateChat";
+import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -813,7 +813,7 @@ export function useServerEvents(): void {
         await executeReply(planned.plan, req, text, {
           sendMessage: (s, c, t) => api.sendMessage(s, c, t),
           submitEvent: (s, l, c, t, r, caps) => api.submitEvent(s, l, c, t, r, caps),
-          dmEncrypt: lockText,
+          sendLocked: (s, peer, t, send) => sendLocked(s, peer, t, [], send),
         });
         void respond({ ok: true });
       } catch (err) {
@@ -1028,6 +1028,15 @@ export function useServerEvents(): void {
       // for the voice roster, so the log view rides on it rather than the
       // server broadcasting a second copy of every join to every admin.
       window.dispatchEvent(new CustomEvent("farder:voice-activity"));
+    }).then(safePush);
+
+    // The server took this person out of the voice channel: they may not be in it any more.
+    listen<{ channel_id: number }>("voice://put-out", (e) => {
+      for (const [sid, v] of Object.entries(stateRef.current.servers)) if (v.currentVoiceChannelId === e.payload.channel_id) {
+        const name = v.channels.find((c) => c.id === e.payload.channel_id)?.name;
+        dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: sid });
+        toast.info(name ? `You were taken out of ${name}: you may not join it any more.` : "You were taken out of the voice channel: you may not join it any more.");
+      }
     }).then(safePush);
 
     listen("server:voice_left", (e) => {

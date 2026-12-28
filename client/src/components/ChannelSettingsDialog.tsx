@@ -1,20 +1,16 @@
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
-import type { ChannelInfo, RoleInfo, WebhookInfo, WebhookTokenResult } from "../lib/types";
+import type { ChannelInfo, WebhookInfo, WebhookTokenResult } from "../lib/types";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { isE2eeChannel } from "../lib/types";
 import { E2eeConfirmDialog } from "./ConfirmDialog";
 import Icon from "./Icon";
+import ChannelPermissions from "./settings/ChannelPermissions";
 
 interface Props {
   channel: ChannelInfo;
   onClose: () => void;
 }
-
-// Permission bit constants (must match server)
-const VIEW_CHANNEL = 1 << 0;
-const READ_MESSAGES = 1 << 1;
-const SEND_MESSAGES = 1 << 2;
 
 export default function ChannelSettingsDialog({ channel, onClose }: Props) {
   const activeServer = useActiveServer();
@@ -83,15 +79,6 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
       setError(String(e));
     } finally {
       setSaving(false);
-    }
-  }
-
-  async function handleSetOverride(roleId: number, allow: number, deny: number) {
-    if (!serverId) return;
-    try {
-      await api.setChannelOverride(serverId, channel.id, roleId, allow, deny);
-    } catch (e) {
-      setError(String(e));
     }
   }
 
@@ -206,20 +193,8 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
             </div>
           )}
 
-          {activeTab === "permissions" && (
-            <div className="settings-tab-content">
-              <p className="settings-help">
-                What each role may do in this channel. Inherit means: as set for the whole server.
-              </p>
-              {roles.map((role) => (
-                <RolePermissionRow
-                  key={role.id}
-                  role={role}
-                  channelId={channel.id}
-                  onSet={handleSetOverride}
-                />
-              ))}
-            </div>
+          {activeTab === "permissions" && serverId && (
+            <ChannelPermissions serverId={serverId} channel={channel} roles={roles} />
           )}
 
           {activeTab === "webhooks" && (
@@ -363,56 +338,6 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
           onConfirm={runE2eeAction}
         />
       )}
-    </div>
-  );
-}
-
-function RolePermissionRow({ role, channelId: _channelId, onSet }: { role: RoleInfo; channelId: number; onSet: (roleId: number, allow: number, deny: number) => void }) {
-  const [viewAllow, setViewAllow] = useState(false);
-  const [viewDeny, setViewDeny] = useState(false);
-  const [sendAllow, setSendAllow] = useState(false);
-  const [sendDeny, setSendDeny] = useState(false);
-
-  function apply() {
-    let allow = 0;
-    let deny = 0;
-    if (viewAllow) allow |= VIEW_CHANNEL | READ_MESSAGES;
-    if (viewDeny) deny |= VIEW_CHANNEL | READ_MESSAGES;
-    if (sendAllow) allow |= SEND_MESSAGES;
-    if (sendDeny) deny |= SEND_MESSAGES;
-    onSet(role.id, allow, deny);
-  }
-
-  return (
-    <div className="permission-row">
-      <div className="permission-role-name" style={{ color: role.color ?? undefined }}>
-        {role.name}
-      </div>
-      <div className="permission-checks">
-        <label className="permission-check">
-          <span>View</span>
-          <select value={viewAllow ? "allow" : viewDeny ? "deny" : "inherit"} onChange={(e) => {
-            setViewAllow(e.target.value === "allow");
-            setViewDeny(e.target.value === "deny");
-          }}>
-            <option value="inherit">Inherit</option>
-            <option value="allow">Allow</option>
-            <option value="deny">Deny</option>
-          </select>
-        </label>
-        <label className="permission-check">
-          <span>Send</span>
-          <select value={sendAllow ? "allow" : sendDeny ? "deny" : "inherit"} onChange={(e) => {
-            setSendAllow(e.target.value === "allow");
-            setSendDeny(e.target.value === "deny");
-          }}>
-            <option value="inherit">Inherit</option>
-            <option value="allow">Allow</option>
-            <option value="deny">Deny</option>
-          </select>
-        </label>
-        <button className="xp-button" onClick={apply}>Apply</button>
-      </div>
     </div>
   );
 }
