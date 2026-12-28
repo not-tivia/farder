@@ -2126,7 +2126,10 @@ async function popup() {
   if (!(await check("a message arrives: B's pop-up window shows it", async () => {
     await sendText(A, "popup ping " + stamp);
     pop = await pageMatching(B, /[?&]notify=1/, 30000);
-    await pop.locator(".notify-popup-card", { hasText: "popup ping " + stamp }).first().waitFor({ timeout: 30000 });
+    // On a failure: what was on the pop-up in the first two seconds (a full-screen program makes it a short one without the words).
+    const early = pop.locator(".notify-popup-card").first().waitFor({ timeout: 2000 }).then(() => pop.locator(".notify-popup-stack").innerHTML()).catch(() => "no card");
+    try { await pop.locator(".notify-popup-card", { hasText: "popup ping " + stamp }).first().waitFor({ timeout: 30000 }); }
+    catch (e) { throw new Error(`${String(e.message).split("\n")[0]} The pop-up had: ${(await early).slice(0, 300)}`); }
     await shot(pop, "B-popup");
   }))) return;
   await check("the pop-up has a Reply button, and a reply typed there reaches A", async () => {
