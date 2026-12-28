@@ -456,3 +456,16 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .mini-chat-go { position: absolute; top: 2px; right: 2px; display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 1px solid var(--f-line); border-radius: 50%; background: var(--f-box); color: var(--f-ink); cursor: pointer; opacity: 0; }
 .mini-chat-line:hover .mini-chat-go, .mini-chat-go:focus-visible { opacity: 1; }
 .mini-chat-go .ico { width: 13px; height: 13px; }
+
+/* Soundboard */
+.soundboard { display: flex; flex-direction: column; gap: 10px; }
+.soundboard p { margin: 0; }
+.sound-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 6px; max-height: 240px; overflow-y: auto; }
+.sound-key { min-height: 38px; padding: 6px 8px; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.sound-key:hover { border-color: var(--xp-blue); }
+.sound-key.playing { background: var(--xp-blue); color: var(--f-on); }
+.sound-row { grid-column: 1 / -1; display: flex; gap: 6px; }
+.sound-row .connect-input { flex: 1; min-width: 0; margin: 0; }
+.sound-volume { display: flex; align-items: center; gap: 10px; font-size: 12px; }
+.sound-volume input { flex: 1; min-width: 60px; accent-color: var(--xp-blue); }
+.sound-foot { display: flex; flex-wrap: wrap; gap: 6px; }

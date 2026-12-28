@@ -26,6 +26,8 @@ pub struct SendTaskConfig {
     /// Read for every frame, so the settings apply mid-call.
     pub cleaning: Box<dyn Fn() -> Cleaning + Send>,
     pub gate: GateMode,
+    /// A sound from the soundboard goes out whatever the gates say; the microphone does not come along through them.
+    pub clip: Arc<crate::soundboard::Clip>,
     pub session_id: SessionId,
     pub stream_key: [u8; 32],
     pub speaker_pk: [u8; 32],
@@ -90,26 +92,32 @@ pub fn run(
         if frame_count % 5 == 0 {
             let _ = cfg.input_level_tx.send((heard.level, send));
         }
-        if !send {
-            sending = false;
+        let clip = cfg.clip.next_sent();
+        let mut out = Vec::new();
+        if send {
+            held.push_back(frame);
+            if gated && !sending {
+                if let Some(first) = held.front_mut() { ramp(first, 0.0, 1.0); }
+            }
+            if gated && detector.closing() {
+                if let Some(last) = held.back_mut() { ramp(last, 1.0, 0.0); }
+            }
+            out.extend(held.drain(..));
+            if let (Some(c), Some(last)) = (&clip, out.last_mut()) {
+                last.iter_mut().zip(c).for_each(|(m, c)| *m = (*m + c).clamp(-1.0, 1.0));
+            }
+        } else {
             if !open {
                 held.clear();
             } else {
                 if held.len() == LEAD_IN { held.pop_front(); }
                 held.push_back(frame);
             }
-            continue;
+            out.extend(clip);
         }
-        held.push_back(frame);
-        if gated && !sending {
-            if let Some(first) = held.front_mut() { ramp(first, 0.0, 1.0); }
-        }
-        if gated && detector.closing() {
-            if let Some(last) = held.back_mut() { ramp(last, 1.0, 0.0); }
-        }
-        sending = true;
+        sending = send;
 
-        for frame in held.drain(..) {
+        for frame in out {
             // `seq` counts what is sent, not time: a jump in it makes the listener's app play 40 ms of filler first.
             let sealed = encoder.encode(&frame).map_err(|e| format!("encode: {e}")).and_then(|pkt| {
                 seal_audio_packet_to_wire(&cfg.stream_key, seq, &cfg.session_id, &cfg.speaker_pk, &pkt).map_err(|e| format!("seal: {e}"))
@@ -153,6 +161,7 @@ mod tests {
             pcm_rx: rx,
             cleaning: Box::new(|| Cleaning::OFF),
             gate: GateMode::Open,
+            clip: Default::default(),
             session_id: [7u8; 16],
             stream_key: [0xAA; 32],
             speaker_pk: [0xBB; 32],
@@ -195,6 +204,42 @@ mod tests {
         run(cfg, muted, speak_tx);
 
         assert_eq!(sink.lock().unwrap().len(), 0, "muted send must emit nothing");
+    }
+
+    /// What went out, opened and decoded again.
+    fn heard(sent: &[Bytes]) -> Vec<f32> {
+        use farder_protocol::media_datagram::OuterHeader;
+        let mut dec = crate::opus_codec::OpusDecoder::new(OPUS_SAMPLE_RATE, 1).unwrap();
+        sent.iter().flat_map(|d| {
+            let (_, sealed) = OuterHeader::parse(d).unwrap();
+            let pkt = farder_crypto::media::open_audio_wire_frame(&[0xAA; 32], sealed).unwrap();
+            dec.decode(&pkt.2).unwrap()
+        }).collect()
+    }
+    fn strength(pcm: &[f32], hz: f32) -> f32 {
+        let (s, c) = pcm.iter().enumerate().fold((0.0, 0.0), |(s, c), (i, x)| { let a = 2.0 * std::f32::consts::PI * hz * i as f32 / OPUS_SAMPLE_RATE as f32; (s + x * a.sin(), c + x * a.cos()) });
+        2.0 * (s * s + c * c).sqrt() / pcm.len() as f32
+    }
+
+    /// Muted, and without the push-to-talk key: the sound goes out, the microphone (440 Hz) does not. Open: both.
+    #[test]
+    fn a_sound_goes_out_without_the_microphone_unless_that_is_open() {
+        for (is_muted, key, mic) in [(true, true, false), (false, false, false), (false, true, true)] {
+            let (mut cfg, tx, sink) = build_cfg();
+            cfg.gate = GateMode::Live { push_to_talk: Arc::new(AtomicBool::new(true)), talking: Arc::new(AtomicBool::new(key)) };
+            let frames = 40;
+            cfg.clip.play(make_sine_chunk(1500.0, OPUS_FRAME_SAMPLES_MONO * frames).samples);
+            let pcm = make_sine_chunk(440.0, OPUS_FRAME_SAMPLES_MONO * (frames + 10)).samples;
+            for c in pcm.chunks(OPUS_FRAME_SAMPLES_MONO) { tx.send(PcmChunk { samples: c.to_vec(), timestamp_ms: 0 }).unwrap(); }
+            drop(tx);
+            run(cfg, Arc::new(AtomicBool::new(is_muted)), watch::channel(false).0);
+            let sent = sink.lock().unwrap();
+            assert_eq!(sent.len(), if mic { frames + 10 } else { frames });
+            let pcm = heard(&sent);
+            let during = &pcm[OPUS_FRAME_SAMPLES_MONO * 10..OPUS_FRAME_SAMPLES_MONO * 35];
+            assert!(strength(during, 1500.0) > 0.2, "the sound: {}", strength(during, 1500.0));
+            assert_eq!(strength(during, 440.0) > 0.05, mic, "the microphone: {}", strength(during, 440.0));
+        }
     }
 
     #[test]

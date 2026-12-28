@@ -2785,6 +2785,36 @@ async function voice() {
       for (const c of [A, B]) if (await button(c, false).count()) await button(c, false).click().catch(() => {});
     }
   });
+  await check("soundboard: B, muted, plays a sound that A hears; Stop ends it; one added from a file plays too", async () => {
+    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
+    const p = B.page, box = p.getByRole("dialog", { name: "Sounds" }), key = (name) => box.locator(".sound-key", { hasText: name });
+    await call(p, "voice_set_mute", { muted: true });
+    try {
+      await new Promise((r) => setTimeout(r, 600));
+      const before = await heard(2000);
+      await p.getByTitle("Play a sound").first().click();
+      await key("Sad trombone").click(); const trombone = await heard(3000);
+      await shot(p, "B-sounds");
+      await key("Sad trombone").click(); await new Promise((r) => setTimeout(r, 300)); await box.getByRole("button", { name: "Stop" }).click(); await new Promise((r) => setTimeout(r, 400));
+      const stopped = await heard(1500);
+      // Two seconds of a tone, stereo, 44.1 kHz.
+      const n = 88200, wav = Buffer.alloc(44 + n * 4);
+      wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(2, 22);
+      wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(176400, 28); wav.writeUInt16LE(4, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(n * 4, 40);
+      for (let i = 0; i < n; i++) for (const c of [0, 2]) wav.writeInt16LE(Math.round(Math.sin(i * 0.1) * 9000), 44 + i * 4 + c);
+      await box.getByLabel("Sound file").setInputFiles({ name: "my_beep.wav", mimeType: "audio/wav", buffer: wav });
+      await key("my beep").click(); const own = await heard(2600);
+      const mine = (await call(p, "list_sounds", {})).sounds.find((s) => s.name === "my beep");
+      if (Math.abs(mine.ms - 2000) > 60) throw new Error("the file became " + mine.ms + " ms");
+      await call(p, "change_sound", { id: mine.id, name: null });
+      const said = `frames A hears: muted ${before}, the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
+      if (before > 3 || trombone < 110 || stopped > 5 || own < 85) throw new Error(said);
+      return said;
+    } finally {
+      await box.getByRole("button", { name: "Close" }).click().catch(() => {});
+      await call(p, "voice_set_mute", { muted: false });
+    }
+  });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
     const hears = async () => {
@@ -2851,6 +2881,9 @@ async function voice() {
         await call(B.page, "voice_set_mute", { muted: false }); await wait(500);
         const toB = async () => (await state()).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
         const was = await toB(), silent = await during(3000), still = (await toB()) - was;
+        const [horn] = (await call(B.page, "list_sounds", {})).sounds;
+        const quiet = await call(B.page, "play_sound", { id: horn.id }).then(() => "it played", String);
+        if (!/listen here, but not talk/.test(quiet)) throw new Error("a sound without the right to talk: " + quiet);
         if (!(await state()).muted || silent !== 0 || still < 50) throw new Error(`A heard ${silent}, B heard ${still}: ${JSON.stringify(await state()).slice(0, 200)}`);
         await flip("Talk", true); await flip("Show their screen or camera", true);
         await until("the note should go, still muted", (s) => s.muted && !s.may_not_speak);

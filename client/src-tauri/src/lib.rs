@@ -53,6 +53,7 @@ mod screen_audio;
 mod screen_audio_wasapi;
 mod audio_limit;
 mod site_sound;
+mod soundboard;
 mod autostart;
 mod edge_strip;
 mod buddy;
@@ -469,6 +470,13 @@ pub fn run() {
             commands::voice_start_camera,
             commands::voice_send_camera,
             commands::voice_stop_camera,
+            soundboard::list_sounds,
+            soundboard::add_sound,
+            soundboard::change_sound,
+            soundboard::set_sound_volume,
+            soundboard::get_sound,
+            soundboard::play_sound,
+            soundboard::stop_sound,
             commands::voice_request_keyframe,
             commands::list_display_sources,
             commands::list_audio_output_devices,

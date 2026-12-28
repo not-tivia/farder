@@ -5,6 +5,7 @@ import { CALL_DO_EVENT, clock, getCall, onCall, type CallAction, type CallView }
 import Icon from "./Icon";
 import CallShare from "./CallShare";
 import HoldToTalk from "./HoldToTalk";
+import { SoundsButton } from "./Soundboard";
 
 /** A private call, wherever it is shown: in the main window, the buddy list and the chat window of that person. */
 export default function CallBar({ call }: { call: CallView }) {
@@ -29,6 +30,7 @@ export default function CallBar({ call }: { call: CallView }) {
       {call.phase === "in" && <button className="call-btn no" onClick={() => ask("hangup")}>Decline</button>}
       {call.phase === "on" && <button className="call-btn" aria-pressed={!!call.muted} aria-label={call.muted ? "Unmute" : "Mute"} title={call.muted ? "Unmute" : "Mute"} onClick={() => ask("mute")}><Icon name={call.muted ? "mic-off" : "mic"} slot={call.muted ? "call-mic-off" : "call-mic"} /></button>}
       {call.phase === "on" && <button className="call-btn" aria-pressed={!!call.camera} aria-label={call.camera ? "Turn your camera off" : "Turn your camera on"} title={call.camera ? "Turn your camera off" : "Turn your camera on"} onClick={() => ask("camera")}><Icon name="camera" slot="call-camera" /></button>}
+      {call.phase === "on" && <SoundsButton className="call-btn" />}
       {call.phase === "on" && call.cameras && getCurrentWebviewWindow().label !== "main" && <button className="call-btn yes wide" onClick={() => ask("cameras")}><Icon name="camera" slot="call-camera" />Show their camera</button>}
       {call.phase === "on" && call.cameraNote && <p className="hold-talk-note" role="status">{call.cameraNote}</p>}
       {call.phase === "on" && <CallShare call={call} onWatch={() => ask("watch")} />}
