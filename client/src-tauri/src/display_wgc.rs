@@ -3,7 +3,8 @@
 //! Windows-only — the mock backend covers every other host (incl. Linux CI).
 #![cfg(windows)]
 
-use crate::display::{DisplayBackend, DisplayFormat, DisplaySource, DisplaySourceKind, VideoFrame};
+use crate::display::{DisplayBackend, DisplayFormat, DisplaySource, DisplaySourceKind, GpuFrame, Pace, VideoFrame};
+use crate::gpu_video::Shrinker;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, SyncSender};
 use std::sync::{Arc, Mutex};
@@ -25,12 +26,31 @@ struct CaptureFlags {
     sink: SyncSender<VideoFrame>,
     stop: Arc<AtomicBool>,
     started: Instant,
+    format: DisplayFormat,
 }
 
 struct FrameHandler {
     sink: SyncSender<VideoFrame>,
     stop: Arc<AtomicBool>,
     started: Instant,
+    format: DisplayFormat,
+    pace: Pace,
+    /// Pictures stay on the graphics card until this is set.
+    refused: Arc<AtomicBool>,
+    shrinker: Option<Shrinker>,
+}
+
+impl FrameHandler {
+    fn on_card(&mut self, frame: &Frame) -> Result<Option<GpuFrame>, String> {
+        let from = (frame.width(), frame.height());
+        let (w, h) = crate::display::fit_dims(from.0, from.1, self.format.max_width, self.format.max_height);
+        let to = (w & !1, h & !1);
+        if !self.shrinker.as_ref().is_some_and(|s| s.from == from && s.to == to) {
+            self.shrinker = None;
+            self.shrinker = Some(Shrinker::new(frame.device(), frame.device_context(), from, to, self.format.fps)?);
+        }
+        self.shrinker.as_mut().expect("just made").shrink(frame.as_raw_texture(), &self.refused)
+    }
 }
 
 impl GraphicsCaptureApiHandler for FrameHandler {
@@ -38,7 +58,8 @@ impl GraphicsCaptureApiHandler for FrameHandler {
     type Error = Box<dyn std::error::Error + Send + Sync>;
 
     fn new(ctx: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        Ok(Self { sink: ctx.flags.sink, stop: ctx.flags.stop, started: ctx.flags.started })
+        let f = ctx.flags;
+        Ok(Self { sink: f.sink, stop: f.stop, started: f.started, format: f.format, pace: Pace::new(f.format.fps), refused: Arc::new(AtomicBool::new(!f.format.gpu)), shrinker: None })
     }
 
     fn on_frame_arrived(
@@ -54,6 +75,24 @@ impl GraphicsCaptureApiHandler for FrameHandler {
             capture_control.stop();
             return Ok(());
         }
+        // Before anything is done with it: a screen can be four times as fast as what is shared.
+        if !self.pace.due(Instant::now()) { return Ok(()); }
+        let timestamp_ms = self.started.elapsed().as_millis() as u64;
+        if !self.refused.load(Ordering::Relaxed) {
+            match self.on_card(frame) {
+                Ok(None) => return Ok(()), // the encoder is behind
+                Ok(Some(g)) => {
+                    let _ = self.sink.try_send(VideoFrame { width: g.width, height: g.height, stride: 0, pixels: Vec::new(), timestamp_ms, gpu: Some(g) });
+                    return Ok(());
+                }
+                Err(e) => {
+                    eprintln!("[screenshare] not on the graphics card: {e}");
+                    *crate::video_encoder::REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(e);
+                    self.refused.store(true, Ordering::Relaxed);
+                }
+            }
+        }
+        self.shrinker = None;
         let width = frame.width();
         let height = frame.height();
         // We need PACKED RGBA (stride == width*4). windows-capture 2.0.0's
@@ -74,7 +113,8 @@ impl GraphicsCaptureApiHandler for FrameHandler {
             height,
             stride: (width * 4) as usize,
             pixels: raw[..packed_len].to_vec(),
-            timestamp_ms: self.started.elapsed().as_millis() as u64,
+            timestamp_ms,
+            gpu: None,
         };
         // Non-blocking: if the encoder is behind, drop the frame (live policy).
         let _ = self.sink.try_send(vf);
@@ -86,9 +126,8 @@ impl GraphicsCaptureApiHandler for FrameHandler {
     }
 }
 
-/// Captures at the monitor's native resolution; DisplayFormat.max_width/max_height
-/// are advisory in Phase B (the drop-if-full frame channel bounds throughput).
-/// Downscaling to the target size is a Phase C concern.
+/// Captures at the monitor's native resolution. On the graphics card the picture is shrunk to
+/// DisplayFormat.max_width/max_height right away; a picture in normal memory is shrunk by the encode loop.
 //
 // DESIGN NOTE — why start_free_threaded (external CaptureControl) rather than
 // a flag-in-frame pattern:
@@ -226,7 +265,7 @@ impl DisplayBackend for WgcDisplayBackend {
         let stop = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::sync_channel::<VideoFrame>(4); // 4 frames of slack
         let now = Instant::now();
-        let flags = CaptureFlags { sink: tx, stop: stop.clone(), started: now };
+        let flags = CaptureFlags { sink: tx, stop: stop.clone(), started: now, format };
 
         // start_free_threaded spawns the WGC capture thread and returns a
         // CaptureControl handle immediately. This lets stop_capture call

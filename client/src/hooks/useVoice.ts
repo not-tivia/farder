@@ -35,6 +35,8 @@ export interface UseVoice {
   setShareSound: (sound: string | null) => void;
   /** Something went wrong with sharing, in words for the person. */
   shareNote: string | null;
+  /** The processor does the work of sharing although the graphics card was chosen. */
+  shareByProcessor: boolean;
   displaySources: api.DisplaySource[];
   sourceId: string | null;
   setSourceId: (id: string | null) => void;
@@ -84,6 +86,7 @@ export function useVoice(): UseVoice {
   const [audioDevices, setAudioDevices] = useState<api.AudioOutputDevice[]>([]);
   const [shareSound, setShareSound] = useState<string | null>(null);
   const [shareNote, setShareNote] = useState<string | null>(null);
+  const [shareByProcessor, setShareByProcessor] = useState(false);
   useEffect(() => {
     api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
   }, []);
@@ -111,6 +114,7 @@ export function useVoice(): UseVoice {
       setConnectionQuality(null);
       setIsSharing(false);
       setShareNote(null);
+      setShareByProcessor(false);
       setSharingPeers(new Set());
       setWatching(new Set());
     }
@@ -136,6 +140,7 @@ export function useVoice(): UseVoice {
     }).then(safePush);
     listen<api.ConnectionQualityPayload>("voice://connection-quality", (e) =>
       setConnectionQuality({ rttMs: e.payload.rtt_ms, lossPct: e.payload.loss_pct })).then(safePush);
+    listen<api.VideoEncoderRunning>("voice://share-encoder", (e) => setShareByProcessor(e.payload.instead !== null)).then(safePush);
     listen<{ pubkey: string; sharing: boolean }>("voice://peer-video-sharing", (e) => {
       setSharingPeers((prev) => {
         const next = new Set(prev);
@@ -170,6 +175,7 @@ export function useVoice(): UseVoice {
   const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
   const startShare = useCallback(async () => {
     setShareNote(null);
+    setShareByProcessor(false);
     const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
     try {
       const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSound);
@@ -183,6 +189,7 @@ export function useVoice(): UseVoice {
     try { await api.voiceStopScreenShare(); } catch {}
     setIsSharing(false);
     setShareNote(null);
+    setShareByProcessor(false);
   }, []);
 
   const join = useCallback((serverId: string, channelId: number) => api.voiceJoin(serverId, channelId), []);
@@ -216,5 +223,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, shareSound, setShareSound, shareNote, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
+  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, shareSound, setShareSound, shareNote, shareByProcessor, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
 }

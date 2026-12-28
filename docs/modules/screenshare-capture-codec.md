@@ -1,218 +1,84 @@
-# Screenshare capture + codec (Phase B loopback)
+# Screen sharing: capture and compression
 
-> **File(s):** `client/src-tauri/src/display.rs`, `client/src-tauri/src/display_wgc.rs`, `client/src-tauri/src/video_encoder.rs`, `client/src-tauri/src/screenshare.rs`, `client/src/components/ScreensharePreview.tsx`
+> **File(s):** `client/src-tauri/src/display.rs`, `client/src-tauri/src/display_wgc.rs`, `client/src-tauri/src/gpu_video.rs`, `client/src-tauri/src/video_encoder.rs`, `client/src-tauri/src/screenshare.rs`, `client/src/components/settings/VideoEncoderSettings.tsx`, `client/src/components/ScreensharePreview.tsx`
 > **Layer:** Tauri command / Frontend component
-> **Last reviewed:** 2026-06-13
+> **Last reviewed:** 2026-12-27
 
 ## Purpose
 
-Phase B proves the local capture → H.264 encode → WebCodecs decode path end to
-end on one machine. It owns: the `DisplayBackend` seam (mock vs. real WGC), the
-`H264Encoder` (RGBA → YUV → Annex-B), the encode loop and two Tauri preview
-commands, and the React WebCodecs viewer component. It deliberately does NOT do
-any networking — frames are emitted as Tauri events and consumed in the same
-webview. Networking is a Phase C concern.
-
-**Phase B scope:** local loopback only. One preview at a time. No screen audio.
-No real share UI (the viewer is wired into VoiceSettings as a developer section).
-
-**Roadmap:**
-- Phase C — carry the encoded video over the Phase A media-datagram transport
-  (fragment/reassemble already built; see `docs/modules/media-datagram.md`).
-- Phase D — capture and mix screen audio into the stream.
-- Phase E — build the real in-call screen-share UI (participant view, share
-  toggle, permission request).
-
----
-
-## The DisplayBackend seam
-
-`display.rs` defines the `DisplayBackend` trait — the abstraction between the
-capture pipeline and the platform-specific screen-grab implementation.
-
-### `DisplayBackend` trait
+Takes the picture of a screen or window, shrinks it to the chosen size and compresses it to H.264, on the graphics card
+or with the processor. How the result reaches friends is in `voice-video-transport.md`; this file ends at `EncodedFrame`.
 
 ```
-fn enumerate_sources() -> Result<Vec<DisplaySource>, String>
-fn start_capture(source_id, format) -> Result<Receiver<VideoFrame>, String>
-fn stop_capture() -> Result<(), String>
-fn backend_name() -> &'static str
+Windows Graphics Capture -> Pace (is this one due?)
+  graphics card:  Shrinker (video processor: scale, NV12) -> GpuEncoder (Media Foundation) -> EncodedFrame
+  processor:      copy to normal memory -> downscale_nearest -> H264Encoder (openh264)     -> EncodedFrame
 ```
 
-**`VideoFrame` contract:** RGBA8888, row-major, packed — `stride == width * 4`
-(no row padding). `pixels.len() >= height * width * 4`. `timestamp_ms` is
-milliseconds since capture started (monotonic, not wall clock).
+## Who compresses: the setting and the way back
 
-**`DisplayFormat`:** `fps: u32`, `max_width: u32`, `max_height: u32`.
-In Phase B the WGC backend captures at the monitor's native resolution; the
-format dimensions are advisory (a bounded channel bounds throughput; downscaling
-is Phase C).
+Settings > Voice > "Screen sharing uses": **Graphics card** (default) or **Processor**, setting key `video_encoder`
+(`"gpu"` / `"cpu"`), kept per computer (`accounts.rs::COMPUTER_SETTINGS`). It counts from the next sharing.
 
-### `make_display_backend() -> Box<dyn DisplayBackend>`
+With the graphics card chosen, any failure leads to the processor, at the start or in the middle of a sharing:
+- the capture cannot shrink on the card: it says so in `video_encoder::REFUSED` and hands over ordinary pictures;
+- the encoder cannot start, stops answering or gives nothing back: `VideoEncoder` calls `GpuFrame::refuse()`, the capture
+  reads that and hands over ordinary pictures from the next one on, and the processor starts with a keyframe.
 
-Returns the backend for the current environment, selected at runtime:
+It stays that way until the sharing ends. `voice://share-encoder` (`{ by, name, instead }`) goes out when it is known who
+does it and when that changes; `instead` is the reason when it is not what was chosen. The voice bar then shows a line
+(`useVoice.shareByProcessor`), and the setting shows the reason.
 
-1. `FARDER_DISPLAY_BACKEND=mock` (or any non-Windows host) → `MockDisplayBackend`
-2. `FARDER_DISPLAY_BACKEND` unset + Windows → `WgcDisplayBackend`
-3. `FARDER_DISPLAY_BACKEND=wgc` + Windows → `WgcDisplayBackend`
+## `DisplayBackend` (`display.rs`)
 
-The mock delivers synthetic gradient frames in a background thread; it is what
-all tests and CI run (Linux/WSL has no display capture).
+`enumerate_sources`, `start_capture(source_id, DisplayFormat) -> Receiver<VideoFrame>`, `stop_capture`, `backend_name`.
+`make_display_backend()` picks `WgcDisplayBackend` on Windows and `MockDisplayBackend` (a moving gradient with a counter)
+elsewhere or with `FARDER_DISPLAY_BACKEND=mock`.
 
-### Mock backend (`MockDisplayBackend`)
+- **`DisplayFormat`**: `fps`, `max_width`, `max_height`, and `gpu`: leave the pictures on the graphics card.
+- **`VideoFrame`**: with `gpu: None`, packed RGBA (`stride == width * 4`). With `gpu: Some`, `pixels` is empty and the
+  picture is a texture that already has the final size. `GpuFrame` cannot exist outside Windows.
+- **`Pace`**: which of the pictures that come in are used, so that there are `fps` a second however fast the screen is. A
+  picture up to a quarter interval early counts, otherwise 30 of a 60 Hz screen would become 20.
+- **`fit_dims`**: largest size that fits, never larger than the original. H.264 needs even sides, so callers clear the last bit.
 
-`display.rs`. Generates frames with a scrolling color gradient plus a
-5×7-pixel digit counter overlay so each frame is visually distinct. Frames are
-sent into a `mpsc::sync_channel(4)`. Stops when `stop_capture()` is called
-(sets an `AtomicBool` that the generator thread checks after each frame, then
-joins the thread).
+### Windows (`display_wgc.rs`)
 
-### Real backend — Windows Graphics Capture (`WgcDisplayBackend`)
+The `windows-capture` crate, RGBA, on its own thread. `on_frame_arrived` asks `Pace` first, before anything is copied.
+Windows only delivers a picture when something changed, so a stop flag alone would never be seen: `stop_capture` ends the
+session from outside through `CaptureControl::stop()`.
 
-`display_wgc.rs` (`#![cfg(windows)]`). Uses the `windows-capture` 2.0.0 crate.
+## The graphics card (`gpu_video.rs`, Windows only)
 
-**Capture flow:**
-1. `enumerate_sources()` calls `Monitor::enumerate()` and returns one
-   `DisplaySource` per monitor (id: `"monitor:<1-based-index>"`).
-2. `start_capture()` parses the `"monitor:<N>"` id, calls
-   `Monitor::from_index(N)` (1-based), builds `Settings` with
-   `ColorFormat::Rgba8`, and calls `FrameHandler::start_free_threaded(settings)`
-   which spawns the WGC session on its own thread and returns a `CaptureControl`
-   handle.
-3. `FrameHandler::on_frame_arrived()` calls `frame.buffer()` then
-   `buffer.as_raw_nopadding_buffer()` to get a packed RGBA slice (stride =
-   width * 4), copies it into a `VideoFrame`, and does a non-blocking `try_send`
-   to the channel (drops the frame if the encoder is behind — live policy).
-4. `stop_capture()` calls `CaptureControl::stop()` to tear down the WGC session
-   and join its thread.
+- **`Shrinker`**: Direct3D 11 video processor, for one size in and one out (made anew when a window is resized). Scales and
+  converts to NV12, BT.709 limited range, into one of 8 textures. A texture is free again when nobody holds its `GpuFrame`;
+  with none free the encoder is behind and the picture is left out.
+- **`GpuEncoder`**: the first hardware H.264 encoder that works with the card that draws the screen (NVIDIA, AMD and Intel all
+  come through Media Foundation). They are asynchronous: unlock, then one picture in for every `METransformNeedInput`.
+  Baseline profile, no B-frames, low latency, constant bitrate, a keyframe every 2 seconds.
+- Friends with an older Farder must be able to watch, so the stream has to look like that of openh264: SPS and PPS are put
+  before a keyframe when the card leaves them out, and whether it is a keyframe is read from the stream, not believed.
+- Some cards give a picture back only when the next one comes in (`late`).
+- `mfplat.dll` is loaded when needed. Windows "N" does not have it, and a program linked to it would not start there.
+- It uses `windows` 0.62 (as `windows-062`), the version `windows-capture` hands its textures over in; the rest of the app uses 0.58.
 
-**External-stop design (key invariant):** WGC only calls `on_frame_arrived` when
-the screen content changes. On a static or idle screen, no frames arrive, so a
-stop flag checked only inside the callback would never be seen — `stop_capture`
-would block indefinitely (and the capture session would keep running, a privacy
-bug). `start_free_threaded` solves this: it returns a `CaptureControl` that can
-tear down the session from OUTSIDE the callback, regardless of frame delivery.
-The `AtomicBool` flag is kept only as belt-and-braces for in-flight frames that
-arrive after `control.stop()` is called.
+## The processor (`video_encoder.rs`)
 
-**Leaf API names to confirm on Windows (owner-verification required):**
-- `CaptureControl<FrameHandler, <FrameHandler as GraphicsCaptureApiHandler>::Error>` — exact generic type.
-- `FrameHandler::start_free_threaded(settings) -> Result<CaptureControl<...>, Error>`.
-- `CaptureControl::stop() -> Result<(), Error>` — stops the session and joins the capture thread.
-- `frame.buffer() -> Result<FrameBuffer, Error>` — frame accessor.
-- `buffer.as_raw_nopadding_buffer() -> Result<&[u8], Error>` — packed RGBA accessor (stride = width * 4).
-- `Monitor::enumerate() -> Result<Vec<Monitor>, Error>`.
-- `Monitor::from_index(usize) -> Result<Monitor, Error>` — 1-based index.
-- `Monitor::name() -> Result<String, Error>`, `Monitor::width() -> Result<u32, Error>`, `Monitor::height() -> Result<u32, Error>`.
+`H264Encoder` wraps `openh264`: packed RGBA -> planar YUV -> Annex-B with SPS/PPS before each keyframe. It refuses padded
+rows. `VideoEncoder` is what the encode loop uses: it looks at each picture and takes the card or the processor.
+Both encoders must stay on the thread that made them.
 
----
+## The encode loop (`screenshare.rs::run_encode_loop`)
 
-## H264Encoder (`video_encoder.rs`)
+Runs on its own thread until `stop` is set or the capture ends. The first picture is a keyframe; `force_keyframe` asks for
+another when a viewer joins, and it is asked for again until one was really made. An encode error drops that picture.
+When nothing has moved for 200 ms the last picture is sent once more, and again whenever a viewer joins, because a still
+screen delivers no pictures at all.
 
-Wraps `openh264::encoder::Encoder`. Converts packed RGBA frames to planar YUV
-(via `RgbaSliceU8` / `YUVBuffer::from_rgb_source`) then encodes to Annex-B
-H.264. The output byte stream has H.264 start codes (`0x00 0x00 0x00 0x01`)
-with SPS/PPS inline before each IDR.
+## Commands
 
-**`!Send` constraint:** the `openh264` `Encoder` is not `Send`. The encoder must
-be constructed on and used from the same thread — the dedicated capture/encode
-thread spawned by `start_screenshare_preview`. It must never be passed across a
-thread boundary.
-
-### `H264Encoder::new() -> Result<Self, String>`
-
-Constructs the encoder with fixed `EncoderConfig`:
-- Bitrate: 3 Mbps (`BitRate::from_bps(3_000_000)`)
-- Max frame rate: 30 fps (`FrameRate::from_hz(30.0)`)
-- Intra-frame period: 60 frames (~2 s keyframe interval) (`IntraFramePeriod::from_num_frames(60)`)
-
-These are Phase B starting values; Phase C quality tuning (and NVENC hardware
-acceleration) will revisit them.
-
-### `H264Encoder::force_keyframe(&mut self)`
-
-Forces the NEXT encoded frame to be an IDR keyframe. Called once before the
-first frame so a fresh decoder can start decoding immediately. Should be called
-again whenever a new viewer attaches mid-stream (not yet exposed to Phase B
-callers but the mechanism is in place).
-
-### `H264Encoder::encode(&mut self, frame: &VideoFrame) -> Result<EncodedFrame, String>`
-
-Converts the RGBA frame to YUV via `RgbaSliceU8::new` + `YUVBuffer::from_rgb_source`,
-then calls `enc.encode(&yuv)` and returns the resulting bitstream. Checks that
-`stride == width * 4` and `pixels.len() >= height * width * 4` (fails loudly on
-a padded frame rather than producing garbage output). A keyframe is detected by
-matching `FrameType::IDR | FrameType::I` on the bitstream result.
-
-**`EncodedFrame`:**
-```
-pub struct EncodedFrame {
-    pub data: Vec<u8>,          // Annex-B NAL byte stream; SPS/PPS inline before IDR
-    pub is_keyframe: bool,      // true for IDR/I frames
-    pub timestamp_ms: u64,      // from the input VideoFrame
-}
-```
-
----
-
-## Encode loop and Tauri commands (`screenshare.rs`)
-
-### `run_encode_loop(rx, encoder, stop, sink)`
-
-The encode loop. Factored out so it is testable without a Tauri runtime.
-
-**Must run on its own thread:** because `H264Encoder` is `!Send`, the encoder is
-constructed inside the thread spawned by `start_screenshare_preview` and passed
-directly to `run_encode_loop` — it never crosses a thread boundary.
-
-Forces a keyframe first, then loops: receive a `VideoFrame` from `rx`, encode
-it, pass the `EncodedFrame` to `sink`. Encode errors drop the frame (live
-policy — a single frame loss is preferable to stalling the pipeline). Exits when
-`stop` is set or the channel closes (capture ended).
-
-**Parameters:**
-- `rx: Receiver<VideoFrame>` — channel from the DisplayBackend.
-- `encoder: H264Encoder` — takes ownership; must be constructed on the calling thread.
-- `stop: Arc<AtomicBool>` — set externally by `stop_screenshare_preview`.
-- `sink: impl FnMut(EncodedFrame)` — called for each successfully encoded frame.
-
----
-
-### `start_screenshare_preview(app, fps, max_width, max_height) -> Result<(), String>`
-
-**What it does:** starts a local capture→encode→emit loop. One preview at a time.
-
-**Parameters:**
-- `fps` — target frames per second (passed to `DisplayFormat`; advisory for WGC backend).
-- `max_width`, `max_height` — advisory max dimensions (see DisplayFormat note).
-
-**Returns:** `Ok(())` once the capture and encode thread are running. Errors if a
-preview is already active (`"a screenshare preview is already running"`), if the
-encoder fails to init (pre-flight check), or if the capture backend fails to
-start.
-
-**Side effects:**
-1. Calls `make_display_backend()` and `backend.start_capture()`.
-2. Stores the `ActivePreview` (stop flag + backend handle) in a `static Mutex`.
-3. Spawns a `std::thread` that constructs `H264Encoder` and calls
-   `run_encode_loop`. The sink base64-encodes each `EncodedFrame` and calls
-   `app.emit("screenshare:frame", { data, key, ts })`.
-
-**invoke name:** `"start_screenshare_preview"` → `startScreensharePreview(fps, maxWidth, maxHeight)`.
-
----
-
-### `stop_screenshare_preview() -> Result<(), String>`
-
-**What it does:** stops the active preview — sets the stop flag (which exits the
-encode loop) and calls `backend.stop_capture()` (which tears down the WGC
-session / joins the mock generator thread).
-
-**Side effects:** takes `ActivePreview` from the static slot (idempotent — a
-second call finds `None` and is a no-op); calls `stop.store(true)`;
-calls `backend.stop_capture()`.
-
-**invoke name:** `"stop_screenshare_preview"` → `stopScreensharePreview()`.
+`get_video_encoder`, `set_video_encoder`, `start_screenshare_preview`, `stop_screenshare_preview`: see `tauri-commands.md`.
+The preview is a sharing to yourself: the same capture and loop, 3 Mbit/s, one at a time (`ACTIVE`).
 
 ---
 
@@ -234,12 +100,12 @@ See `docs/modules/tauri-bridge.md` for the full event catalog entry.
 React component. Listens for `screenshare:frame` events, decodes via the
 browser's `VideoDecoder` API (WebCodecs), and paints to a `<canvas>`.
 
-**Codec string:** `"avc1.42E01E"` — Constrained Baseline profile 4.2, level 3.0.
+**Codec string:** `"avc1.42E033"` — Constrained Baseline, level 5.1, the same as for a real sharing.
 
 **Annex-B mode:** `decoder.configure()` is called WITHOUT a `description` field.
 This is correct for Annex-B input (start-code-prefixed NALs). Passing a
 `description` (the AVCC/MP4 extradata form) would cause the decoder to expect a
-length-prefixed stream and reject the Annex-B output from openh264.
+length-prefixed stream and reject the Annex-B output of both encoders.
 
 **Key-first gate:** the decoder must start on a keyframe. The component tracks
 `gotKeyRef` and silently drops all delta frames until the first keyframe is seen.
@@ -252,8 +118,8 @@ Once a keyframe arrives it is decoded and subsequent deltas are accepted.
 The event listener (wired in a separate `useEffect`) reads `decoderRef.current`
 on each frame. `stop()` calls `dec.close()` and clears the ref.
 
-**Mount location:** imported and rendered in `VoiceSettings.tsx` as a dev-only
-section. Not part of the real share UI (Phase E).
+**Mount location:** imported and rendered in `VoiceSettings.tsx` as a
+section. Labelled "Try screen sharing" there; the real sharing is `ScreenShareStage.tsx`.
 
 **Bridge wrappers:** `startScreensharePreview(fps, maxWidth, maxHeight)` and
 `stopScreensharePreview()` in `client/src/lib/tauri-bridge.ts`.
@@ -280,40 +146,15 @@ section. Not part of the real share UI (Phase E).
 |---|---|---|
 | `"screenshare:frame"` | `start_screenshare_preview` encode thread | Decodes the Annex-B chunk via WebCodecs; paints the canvas |
 
-## Integration map
+## How it is tested
 
-- **`display.rs`** — `DisplayBackend` trait + `make_display_backend()` factory + `MockDisplayBackend`.
-- **`display_wgc.rs`** — `WgcDisplayBackend`: Windows-only real capture; selected by `make_display_backend()` on Windows.
-- **`video_encoder.rs`** — `H264Encoder`: RGBA → YUV → Annex-B; `EncodedFrame` output type.
-- **`screenshare.rs`** — `run_encode_loop` + Tauri commands; owns the static `ACTIVE` preview slot.
-- **`ScreensharePreview.tsx`** — WebCodecs decode + canvas paint; listens for `screenshare:frame`.
-- **`VoiceSettings.tsx`** — mounts `<ScreensharePreview>` for Phase B development.
-- **`tauri-bridge.ts`** — `startScreensharePreview` / `stopScreensharePreview` wrappers.
-- **`media-datagram.md`** — Phase C will carry the encoded video over the Phase A
-  datagram transport (fragment/reassemble already built for audio; video frame IDs
-  extend the same wire format).
+- `cargo test`: the loop, `Pace`, sizes, a still picture, the processor.
+- `scripts/selftest/gpu-video` (Windows, `cargo run`): the real `Shrinker` and `GpuEncoder` with pictures made there. Decodes
+  with openh264 and checks colours, sizes, keyframes and headers, and measures the work of both ways.
+- Self-test `voice`: one app shares, the other decodes with WebCodecs as the app does, once per encoder, and a viewer who comes later.
 
 ## Known gotchas
 
-- **`H264Encoder` is `!Send`:** the encoder must be constructed and used on a
-  single thread. In `start_screenshare_preview`, the encoder is built INSIDE the
-  spawned thread and passed directly into `run_encode_loop`. Never move it across
-  a thread boundary or store it in a `Mutex` for use from multiple threads.
-- **Annex-B, no description:** `VideoDecoder.configure()` must be called without
-  a `description` for Annex-B input. Adding a `description` would switch the
-  decoder to AVCC (length-prefixed) mode and break all frames.
-- **Key-first gating is mandatory:** if the decoder receives a delta before a
-  keyframe, it will error or produce garbage. The `gotKeyRef` gate in
-  `ScreensharePreview.tsx` and the `force_keyframe()` call at loop start together
-  ensure the first emitted frame is always a keyframe.
-- **WGC static-screen hang (external stop design):** WGC only delivers frames on
-  screen change. The stop flag inside `on_frame_arrived` is never seen on a static
-  screen. Always stop via `CaptureControl::stop()` (called from `stop_capture()`),
-  not by waiting for the flag to propagate through a frame callback.
-- **One preview at a time:** the `ACTIVE` static slot enforces this. Calling
-  `start_screenshare_preview` while a preview is running returns an error; the
-  caller must call `stop_screenshare_preview` first.
-- **WGC leaf API names not CI-verified:** the `display_wgc.rs` code carries
-  `OWNER-CONFIRM` comments for the exact API names on `windows-capture` 2.0.0
-  that cannot be validated on Linux/WSL CI. See the leaf API list above; the
-  owner must verify these compile and behave correctly on Windows.
+- **No `description`** in `VideoDecoder.configure()`: with one it expects another format than Annex-B.
+- **A decoder must start with a keyframe**: viewers drop everything before the first.
+- **Cards limit how many encoders run at once** (some NVIDIA cards, a few). Farder closes its old one before it opens another.

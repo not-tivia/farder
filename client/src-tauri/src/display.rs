@@ -32,6 +32,53 @@ pub struct DisplayFormat {
     pub fps: u32,
     pub max_width: u32,
     pub max_height: u32,
+    /// Leave the pictures on the graphics card, shrunk to fit (`VideoFrame::gpu`), as long as it takes them.
+    pub gpu: bool,
+}
+
+/// Largest (even) `WxH` that fits `(sw, sh)` within `(max_w, max_h)` keeping the
+/// aspect ratio. NEVER upscales (returns the source dims unchanged when it
+/// already fits). Downscaled dims are forced even (H.264 / YUV420 requires it).
+pub fn fit_dims(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    if sw == 0 || sh == 0 || (sw <= max_w && sh <= max_h) {
+        return (sw, sh);
+    }
+    let scale = f32::min(max_w as f32 / sw as f32, max_h as f32 / sh as f32);
+    let dw = (((sw as f32 * scale).round() as u32).max(2)) & !1;
+    let dh = (((sh as f32 * scale).round() as u32).max(2)) & !1;
+    (dw, dh)
+}
+
+/// Which of the pictures that come in are used, so that there are `fps` a second however fast the screen is.
+pub struct Pace {
+    each: Duration,
+    next: Option<Instant>,
+}
+
+impl Pace {
+    pub fn new(fps: u32) -> Self {
+        Self { each: Duration::from_nanos(1_000_000_000 / fps.max(1) as u64), next: None }
+    }
+
+    pub fn due(&mut self, now: Instant) -> bool {
+        // A little early counts: 30 of 60 a second means every other one, also when that one comes a moment too soon.
+        if self.next.is_some_and(|n| now + self.each / 4 < n) { return false; }
+        // In step with before, unless there was nothing for a while.
+        let from = self.next.filter(|n| *n + self.each > now).unwrap_or(now);
+        self.next = Some(from + self.each);
+        true
+    }
+}
+
+#[cfg(windows)]
+pub use crate::gpu_video::GpuFrame;
+/// Only Windows has one.
+#[cfg(not(windows))]
+pub enum GpuFrame {}
+#[cfg(not(windows))]
+impl GpuFrame {
+    pub fn refuse(&self) { match *self {} }
+    pub fn again(&self) -> GpuFrame { match *self {} }
 }
 
 /// A captured frame in RGBA8888, row-major, packed (stride = width * 4).
@@ -39,8 +86,10 @@ pub struct VideoFrame {
     pub width: u32,
     pub height: u32,
     pub stride: usize,
+    /// Empty when it is on the graphics card.
     pub pixels: Vec<u8>,
     pub timestamp_ms: u64,
+    pub gpu: Option<GpuFrame>,
 }
 
 pub trait DisplayBackend: Send + Sync {
@@ -246,6 +295,7 @@ impl DisplayBackend for MockDisplayBackend {
                     stride,
                     pixels: buf.clone(),
                     timestamp_ms: started.elapsed().as_millis() as u64,
+                    gpu: None,
                 };
                 if tx.send(frame).is_err() {
                     break;
@@ -317,6 +367,26 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_fast_screen_is_thinned_out_to_what_was_asked_for() {
+        let start = Instant::now();
+        // How many of the pictures of ten seconds are used, each up to `off` microseconds late.
+        let used = |screen: u64, fps: u32, off: u64| {
+            let mut p = Pace::new(fps);
+            (0..screen * 10).filter(|n| p.due(start + Duration::from_micros(n * 1_000_000 / screen + n * 7919 % (off + 1)))).count()
+        };
+        for (screen, fps) in [(60, 30), (144, 30), (144, 60), (165, 60), (240, 120), (60, 60), (30, 60)] {
+            let want = fps.min(screen as u32) as usize * 10;
+            for off in [0, 1500] {
+                let n = used(screen, fps, off);
+                assert!(n.abs_diff(want) <= want / 20, "{fps} of {screen}, {off}: {n} instead of {want}");
+            }
+        }
+        // After a pause it goes on at once, and does not catch up.
+        let mut p = Pace::new(30);
+        assert!(p.due(start) && p.due(start + Duration::from_secs(5)) && !p.due(start + Duration::from_millis(5010)));
+    }
+
+    #[test]
     fn mock_enumerate_returns_one_source() {
         let backend = MockDisplayBackend::new();
         let sources = backend.enumerate_sources().unwrap();
@@ -334,6 +404,7 @@ mod tests {
             fps: 30,
             max_width: 1280,
             max_height: 720,
+            gpu: false,
         };
         let rx = backend.start_capture("mock-display", format).unwrap();
 
@@ -368,6 +439,7 @@ mod tests {
             fps: 30,
             max_width: 640,
             max_height: 360,
+            gpu: false,
         };
         let rx = backend.start_capture("mock-display", format).unwrap();
         let frame = rx.recv_timeout(Duration::from_millis(500)).unwrap();
@@ -386,6 +458,7 @@ mod tests {
             fps: 30,
             max_width: 1280,
             max_height: 720,
+            gpu: false,
         };
         let rx = backend.start_capture("mock-display", format).unwrap();
         let frame = rx.recv_timeout(Duration::from_millis(500)).unwrap();
@@ -420,6 +493,7 @@ mod tests {
             fps: 30,
             max_width: 1280,
             max_height: 720,
+            gpu: false,
         };
         let _rx = backend.start_capture("mock-display", format).unwrap();
         std::thread::sleep(Duration::from_millis(50));
@@ -441,6 +515,7 @@ mod tests {
             fps: 30,
             max_width: 1280,
             max_height: 720,
+            gpu: false,
         };
         let _rx = backend.start_capture("mock-display", format).unwrap();
         let result = backend.start_capture("mock-display", format);

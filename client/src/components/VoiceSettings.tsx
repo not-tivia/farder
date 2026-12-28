@@ -25,6 +25,7 @@ import RadioOption from "./settings/RadioOption";
 import SoundCleaningSettings from "./settings/SoundCleaningSettings";
 import VoiceKeySettings from "./settings/VoiceKeySettings";
 import TalkOverlaySettings from "./settings/TalkOverlaySettings";
+import VideoEncoderSettings from "./settings/VideoEncoderSettings";
 import ScreensharePreview from "./ScreensharePreview";
 
 // Keep in sync with sensitivity_to_threshold() in the Rust voice module.
@@ -252,7 +253,11 @@ export default function VoiceSettings() {
       </SettingsSection>
 
       <div className="settings-divider" />
-      <SettingsSection label="Screen Share (preview &mdash; Phase B)">
+      <VideoEncoderSettings />
+
+      <div className="settings-divider" />
+      <SettingsSection label="Try screen sharing">
+        <p className="settings-help">Shows your screen here the way friends would see it. Nobody else sees it.</p>
         <ScreensharePreview />
       </SettingsSection>
     </div>
