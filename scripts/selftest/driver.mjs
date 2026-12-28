@@ -3700,6 +3700,83 @@ async function brake() {
   await B.browser.close().catch(() => {});
 }
 
+// The owner's app becomes the host from its own copy (`run_server_here`). Run after `ubuntu` over a relay, in phases driven by
+// ubuntu-suite.sh `takeover`: own (A keeps a copy), take (host off: A runs the server), after (the old host is on again),
+// restarted (both apps were closed).
+async function takeover() {
+  const name = process.env.UBU_NAME || "Ubuntu Server", phase = process.env.COPY_PHASE;
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
+    await c.page.locator(`.server-icon[title="${name}"]`).click();
+  }
+  const facts = (c) => c.page.evaluate(async (nm) => {
+    const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+    return { link: s.id, local: !!s.local, route: await inv("get_connection_route", { serverId: s.id }), moved: await inv("get_moved_host", { serverId: s.id }), copy: (await inv("get_server_copy", { serverId: s.id })).copy };
+  }, name);
+  const bothTalk = async (what) => {
+    for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+    for (const [from, to, who] of [[A, B, "A"], [B, A, "B"]]) {
+      const box = from.page.getByPlaceholder(/Type a message/);
+      for (let i = 0; i < 90 && !(await box.isEnabled().catch(() => false)); i++) await from.page.waitForTimeout(1000);
+      const text = `${what} from ${who} ${stamp}`;
+      await sendText(from, text);
+      await seesText(to, text, 60000);
+    }
+  };
+  if (phase === "own") {
+    await check("A, the owner, keeps a copy without having to ask anybody", async () => {
+      const { path, fileName } = await orangePng(stamp, "for-the-takeover");
+      for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await dropAndSend(A, path, fileName, "picture before it all " + stamp);
+      await seesText(B, "picture before it all " + stamp, 30000);
+      await A.page.getByTitle("Server Settings").click();
+      await A.page.getByRole("button", { name: "Backup copy", exact: true }).click();
+      await A.page.getByLabel("Keep a copy of this server on my computer").click();
+      await A.page.locator(".connect-section [role=status]", { hasText: "Last copy: just now" }).waitFor({ timeout: 60000 });
+      const f = await facts(A); if (f.copy.files_here !== 1) throw new Error(JSON.stringify(f));
+      await A.page.locator(".modal-close").first().click();
+    });
+  } else if (phase === "take") {
+    const run = A.page.getByRole("button", { name: "Run the server from this computer" });
+    if (!(await check("with the host off A reads its copy and is offered to run the server", async () => {
+      await run.waitFor({ timeout: 120000 }); await shot(A.page, "A-offered-to-run-it");
+    }))) return;
+    await check("A runs it: no backup banner, the same link, hosted by A's app", async () => {
+      const before = await facts(A);
+      await run.click();
+      await shot(A.page, "A-asked-to-confirm");
+      await A.page.getByRole("button", { name: "Run it here" }).click();
+      await A.page.locator(".recovery-banner").waitFor({ state: "detached", timeout: 120000 });
+      let f; for (let i = 0; i < 60; i++) { f = await facts(A); if (f.local && f.route === null) break; await A.page.waitForTimeout(1000); }
+      if (!f.local || f.route !== null || f.moved !== null || f.link !== before.link || f.copy) throw new Error(JSON.stringify(f));
+    });
+    await check("B comes back by itself with the link it always had, and both can write", async () => {
+      await bothTalk("after the takeover");
+      await pictureLoads(B, "picture before it all " + stamp);
+      const f = await facts(B); if (f.route !== null || f.moved !== null) throw new Error(JSON.stringify(f));
+      await shot(B.page, "B-on-the-new-host");
+    });
+  } else if (phase === "after") {
+    await check("with the old host on again, both stay on the new one", async () => {
+      await A.page.waitForTimeout(15000);
+      await bothTalk("still after the takeover");
+      for (const c of [A, B]) { const f = await facts(c); if (f.moved !== null || f.route !== null) throw new Error(JSON.stringify(f)); }
+    });
+    await check("somebody new can still be invited, and the invite leads to the new host", async () => {
+      return (await makeInvite(A)).slice(0, 60);
+    });
+  } else {
+    await check("after a restart A's app runs the server again under the same link", async () => {
+      await bothTalk("after a restart, after the takeover");
+      const f = await facts(A); if (!f.local || f.route !== null || f.moved !== null) throw new Error(JSON.stringify(f));
+    });
+  }
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 // "Keep a copy of this server on my computer" (copies.rs). Run after `ubuntu`, in phases driven by ubuntu-suite.sh
 // `keepcopy` (COPY_PHASE): ask (B asks, A says no, then yes, B's copy is saved), down (host off: B reads its own copy),
 // back (host on again; switched off, the copy can be deleted).
@@ -5394,6 +5471,7 @@ try {
   else if (scenario === "brake") await brake();
   else if (scenario === "failover") await failover();
   else if (scenario === "keepcopy") await keepcopy();
+  else if (scenario === "takeover") await takeover();
   else if (scenario === "e2ee") await e2ee();
   else if (scenario === "density") await density();
   else if (scenario === "smallwin") await smallwin();
