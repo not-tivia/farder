@@ -1175,7 +1175,25 @@ corresponding raw file from `~/.farder/favorites/<id>`.
 ### `list_dms(state, server_id) -> Result<Vec<Value>, String>`
 
 **ServerRequest:** `ListDms`.
-**invoke name:** `"list_dms"` → `listDms()`.
+**invoke name:** `"list_dms"` → `listDms()`, which also asks `list_groups` and returns both in one list.
+
+---
+
+### `list_groups(state, server_id)`, `create_group(state, server_id, name, members)`, `change_group(state, server_id, channel_id, change)`
+
+**What they do:** group chats (`group-chats.md`). `change` is one of `{ name }`, `{ add: key }`, `{ remove: key }`; removing your own key
+is leaving. A server older than protocol version 4 has no groups: the list is empty, the other two say so.
+**Returns:** the groups as `DmEntry` with `participant: null` and `group: { name, owner, me, members }`; the new one; nothing.
+**ServerRequest:** `ListGroups`, `CreateGroup`, `ChangeGroup`. **Event:** `server:groups_changed` (ask again).
+**invoke names:** `listDms()`, `createGroup()`, `changeGroup()`.
+
+---
+
+### `group_encrypt(state, channel_id, members, plaintext)`, `group_decrypt(state, channel_id, author, sealed) -> Result<String, String>`
+
+**What they do:** lock a line for each member of a group, and open one. Opening fails when it was not written for you, was not
+written by `author`, or was moved from another group. **Connects to:** `farder_crypto::group_message`.
+**invoke names:** `groupEncrypt()`, `groupDecrypt()`, used through `lib/privateChat.ts` only.
 
 ---
 

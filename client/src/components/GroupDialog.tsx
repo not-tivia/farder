@@ -1,17 +1,16 @@
 import { useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
-import { GROUP_MAX, chatName } from "../lib/privateChat";
+import { GROUP_MAX, chatName, peerOf } from "../lib/privateChat";
 import { selectChannel } from "../lib/selectChannel";
-import { peerOf } from "../lib/privateChat";
 import { getLayout } from "../lib/layout";
 import { isDeletedUser, memberDisplayName, publicKeyToString, type DmEntry, type MemberInfo } from "../lib/types";
 import Dialog from "./Dialog";
 import MemberAvatar from "./MemberAvatar";
 
-function Person({ serverId, m, children, onClick }: { serverId: string; m: MemberInfo; children?: React.ReactNode; onClick?: () => void }) {
+function Person({ serverId, m, children, pick }: { serverId: string; m: MemberInfo; children?: React.ReactNode; pick?: boolean }) {
   const face = <><MemberAvatar className="dm-avatar-mini" serverId={serverId} publicKey={publicKeyToString(m.public_key)} profileHash={m.profile_hash} name={m.display_name} /><span className="group-name">{memberDisplayName(m.display_name)}</span>{children}</>;
-  return onClick ? <label className="group-person" >{face}</label> : <div className="group-person">{face}</div>;
+  return pick ? <label className="group-person">{face}</label> : <div className="group-person">{face}</div>;
 }
 
 /** Makes a group chat, or (`channelId`) shows who is in one: add, take out, name, leave. */
@@ -47,14 +46,14 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
     } catch (e) { setError(String(e)); }
     setBusy(false);
   })();
-  const add = async () => { for (const pk of picked) await api.changeGroup(serverId, channelId!, { add: pk }); };
+  const add = async () => { for (const pk of picked) { await api.changeGroup(serverId, channelId!, { add: pk }); setPicked((all) => all.filter((k) => k !== pk)); } };
 
   const choose = (
     <>
       {others.length > 7 && <input className="connect-input" type="search" aria-label="Find someone" placeholder="Find someone" value={find} onChange={(e) => setFind(e.target.value)} />}
       <div className="group-list">
         {shown.map((m) => (
-          <Person key={key(m)} serverId={serverId} m={m} onClick={() => {}}>
+          <Person key={key(m)} serverId={serverId} m={m} pick>
             <input type="checkbox" checked={picked.includes(key(m))} disabled={busy || (room <= 0 && !picked.includes(key(m)))} onChange={(e) => setPicked(e.target.checked ? [...picked, key(m)] : picked.filter((k) => k !== key(m)))} />
           </Person>
         ))}

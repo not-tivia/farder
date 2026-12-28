@@ -12,6 +12,8 @@ module relevant to what you're touching. New docs use
 - [`accounts.md`](accounts.md) — several accounts on one computer: folders, switching, logging out.
 - [`tauri-bridge.md`](tauri-bridge.md) — the server-event → UI-event bus (`bridge.rs`) and `send_request`.
 - [`tauri-voice.md`](tauri-voice.md) — the local voice engine (`VoiceController`, audio pipeline, cpal device layer).
+- [`camera.md`](camera.md) — cameras in calls.
+- [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
 
 ## Server (`crates/farder-server/`)
 - [`server-handlers.md`](server-handlers.md) — request dispatch, per-request permissions + DB effects + event broadcasts.

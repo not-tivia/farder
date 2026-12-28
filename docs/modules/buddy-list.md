@@ -92,4 +92,6 @@ wants MSN back and not a Discord: servers and channels are out of sight, the mai
   (`handle_list_close`). The tray icon, the shortcut and notifications open the list (`buddy::open_app`); an invite link still opens
   the main window, which asks about it.
 
+**Group chats** have a section of their own in the list (`group-chats.md`).
+
 Farder people still meet on a server: two of them without a common one cannot write to each other.
