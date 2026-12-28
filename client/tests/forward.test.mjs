@@ -75,6 +75,11 @@ test("to a channel, a person, somebody new, a group and a locked channel", async
   assert.deepEqual(own, [{ eventHash: "e1", content: f.withMark("hello"), attachments: [{ keyHex: "k2", fileName: "cat.png", mimeType: "image/png" }] }]);
 });
 
+test("in a chat window a forwarded picture without words still shows as forwarded", async () => {
+  const b = await import(process.env.BUDDY_JS);
+  assert.equal(f.unmark(b.lineText(msg({ content: f.withMark(""), attachments: [pic] }), false, undefined)), "[file: cat.png]");
+});
+
 test("a group that is gone gets nothing, and nothing goes there unlocked", async () => {
   calls.length = 0;
   await assert.rejects(f.deliver({ server_id: "s", text: "hello", files: [], locked: true }, { server_id: "t", channel_id: 7, kind: "person", group: 2, label: "x", encrypted: false }, place, "", () => {}));

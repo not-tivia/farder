@@ -10,7 +10,7 @@ import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, Sea
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
 import { formatPresence } from "./presence";
-import { forwardOf } from "./forward";
+import { forwardOf, unmark } from "./forward";
 import type { CallView } from "./calls";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
@@ -316,7 +316,8 @@ export function lineText(m: MessageInfo, isOwn: boolean, sealed: SealedDecryptEn
   // author keeps their own words. A small window must not undo that.
   if (m.garble && !isOwn) text = displayGarble(text, m.garble, m.event_hash ?? `m${m.id}`);
   const files = attachmentNote(m.attachments ?? []);
-  return [text, files].filter(Boolean).join(" ");
+  // Only files, forwarded: the mark keeps a line of its own.
+  return [text, files].filter(Boolean).join(unmark(text) === "" ? "\n" : " ");
 }
 
 /** The transcript of one conversation, or null when it does not exist (any more). */

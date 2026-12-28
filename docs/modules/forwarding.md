@@ -17,5 +17,6 @@ on any connected server, with an optional line of one's own after it.
   the log for a channel. A conversation that is gone gets nothing.
 - **Private words into an open channel:** the dialog says who will be able to read them.
 - **The same file from several people:** the server keeps one copy and remembers everybody who handed over the bytes
-  (`file_uploaders`, `attachments::is_uploader`), so each of them can attach it. Before 2026-12-27 only the first one could.
+  (`file_uploaders`, `attachments::is_uploader`), so each of them can attach it. On a server from before
+  2026-12-27 only the first one can: a picture forwarded there arrives without it.
 - **The dialog** lives in the main window; other windows ask for it with the event `forward:show`.
