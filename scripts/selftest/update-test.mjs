@@ -208,6 +208,12 @@ await check("Windows opens links of this app with it, and it has its own icon, n
   expect(maker === "Farder" && version === NEW, `${maker} ${version}`);
   return o;
 });
+/** The copy the installer opened again: without the port this test looks through. */
+async function closeAll() {
+  for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
+  await until("the app to end", 15000, () => running().length === 0);
+}
+await closeAll();
 await check("an invite link given to the app asks before joining: when it was closed, and when it runs already", async () => {
   const link = (n) => `farder://127.0.0.1:9/testlink${n}`, asks = () => page.getByRole("button", { name: "Join", exact: true });
   page = await start(undefined, [link(1)]);
@@ -227,8 +233,7 @@ await check("the licences are in the installed app", async () => {
 
 // ---- leave nothing ----
 await check("uninstalling leaves no entry, shortcut or program", async () => {
-  for (const p of running()) spawnSync("taskkill.exe", ["/F", "/PID", p.split(" ")[0]], { windowsHide: true });
-  await until("the app to end", 15000, () => running().length === 0);
+  await closeAll();
   spawnSync(`"${path.join(APP, "uninstall.exe")}" /S`, { shell: true, windowsHide: true });
   await until("no trace", 40000, () => traces() === "0,0" && !fs.existsSync(EXE) && !opens());
 });
