@@ -11,7 +11,7 @@ mod gpu_video;
 #[path = "../../../../client/src-tauri/src/video_encoder.rs"]
 mod video_encoder;
 /// Only for `display.rs`.
-mod audio { pub fn log_once(what: &str) { println!("{what}"); } }
+mod audio { pub fn log_once(_: &str, what: &str) { println!("{what}"); } }
 
 use display::{Pace, VideoFrame};
 use gpu_video::Shrinker;
