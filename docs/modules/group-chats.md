@@ -8,7 +8,7 @@ A private conversation of up to ten people, next to the direct messages. It has 
 kept on a server that all its people are on, like a direct message.
 
 - **On the server:** a channel of type `Dm` with its people in `dm_participants` and a row in `group_chats` (name, who made it).
-  So everything that guards a direct message guards a group too; no role and no owner of the server gets into it.
+  So everything that guards a direct message guards a group too: no role and no owner of the server can ask for its messages.
 - **Who may do what:** anybody in it adds people and changes the name; only its maker takes others out; everybody may leave. When the
   maker leaves, whoever has been in it the longest takes over; when the last one leaves, it is deleted. A kick or ban from the
   server also ends the membership. Not possible: bots, temporary members, somebody who blocked you or whom you blocked.
@@ -16,7 +16,8 @@ kept on a server that all its people are on, like a direct message.
   added later cannot read what was written before, and somebody taken out cannot read what comes after. The wrapped part names the
   group and the text, so neither the server nor another member can change a line or move it to another group.
   Because of the wrapped keys a line can be about 3000 letters long in a group of ten (the server's limit is 8000 locked ones).
-- **What the server does see:** who is in the group, its name, who writes when, and how long a line is.
+- **Not locked:** files and pictures; whoever runs the server can open them. The server also sees who is in the group, its name, who
+  writes when, and how long a line is.
 - **In the app** a conversation is a `Peer` (`privateChat.ts`): the other person's key, or the group's channel and people. All reading and
   sending of private text goes through `lockText`, `readText` and `readPage`, also when a line is changed and for older pages.
 - **Where:** "+" beside "Direct messages", "Make a group" under Add someone in messenger mode, the button with the number of people
