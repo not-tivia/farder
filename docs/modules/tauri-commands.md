@@ -3752,7 +3752,7 @@ copy, and progress or the last error. Works without a connection; then `supporte
 ### `set_keep_copy(app, state, server_id, on) -> Result<(), String>`
 
 **What it does:** the switch. On: `AskForCopy`, and copying starts once the owner allows it. Off: nothing more is copied and
-the permission is given back; the copy stays. Refused for a server hosted here and for one older than protocol version 5.
+the permission is given back (at the next connection, when the host is off); the copy stays. On is refused for a server hosted here and for one older than protocol version 5.
 **invoke name:** `"set_keep_copy"` -> `setKeepCopy()`. **Side effects:** `servers.json` (`keep_copy`), `copy:changed`.
 
 ---
@@ -3768,6 +3768,20 @@ the permission is given back; the copy stays. Refused for a server hosted here a
 
 **What it does:** deletes the copy from this computer. Refused while the switch is on or a copy is being fetched.
 **invoke name:** `"delete_server_copy"` -> `deleteServerCopy()`.
+
+---
+
+### `list_saved_copies() -> Vec<SavedCopy>`
+
+**What it does:** every copy of a server on this computer (`id`, `in_list`, `copy`), also of servers that left the list.
+**invoke name:** `"list_saved_copies"` -> `listSavedCopies()`. Shown in Settings > Privacy & Data.
+
+---
+
+### `delete_saved_copy(id) -> Result<(), String>`
+
+**What it does:** deletes such a copy; refused while its server is in the list (then the switch in its settings decides).
+**invoke name:** `"delete_saved_copy"` -> `deleteSavedCopy()`.
 
 ---
 

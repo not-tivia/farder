@@ -172,14 +172,23 @@ pub enum PullError {
 pub use farder_server::copy_check::held_term;
 impl From<anyhow::Error> for PullError { fn from(e: anyhow::Error) -> Self { PullError::Other(e) } }
 
+/// The term of a copy that this host must not replace, because the copy (or another machine) is the host now.
+async fn not_to_overwrite(s: &mut Session, latest: &Path) -> Result<Option<u64>> {
+    let Some(held) = held_term(latest) else { return Ok(None) };
+    if farder_server::copy_check::is_host(latest) { return Ok(Some(held.term)); }
+    let host_term = match s.ask(ServerRequest::GetHostTerm).await? { ServerResponse::HostTerm { term } => term, _ => None };
+    let ServerResponse::PromotionInfo { host_key, .. } = s.ask(ServerRequest::GetPromotionInfo).await? else { return Ok(Some(held.term)) };
+    let key: Option<[u8; 32]> = hex::decode(host_key).ok().and_then(|b| b.try_into().ok());
+    let ok = key.is_some_and(|k| farder_crypto::host_term::HostTerm::copy_may_follow(Some(&held), host_term.as_ref(), &k));
+    Ok((!ok).then_some(held.term))
+}
+
 /// Pull one snapshot, verify it, and install it as `<out>/latest.db` (moving the old one to `previous.db`).
 pub async fn pull_once(s: &mut Session, out: &Path) -> std::result::Result<CopyInfo, PullError> {
     std::fs::create_dir_all(out).map_err(|e| PullError::Other(e.into()))?;
     // A promoted copy is a host now: pulling (for example from an old host that came back) would
     // overwrite everything written since the promotion. Checked before anything is downloaded.
-    if let Some(term) = held_term(&out.join("latest.db")) {
-        return Err(PullError::Promoted(term));
-    }
+    if let Some(term) = not_to_overwrite(s, &out.join("latest.db")).await? { return Err(PullError::Promoted(term)); }
     let (id, size, sha) = match s.ask(ServerRequest::SnapshotBegin).await? {
         ServerResponse::SnapshotInfo { id, size, sha256 } => (id, size, sha256),
         ServerResponse::Error { reason } if reason.contains("only the owner") => return Err(PullError::NotAllowed(reason)),
@@ -207,7 +216,7 @@ pub async fn pull_once(s: &mut Session, out: &Path) -> std::result::Result<CopyI
         Ok(info) => {
             let latest = out.join("latest.db");
             // Checked again at install time: the folder may have been promoted while we downloaded.
-            if let Some(term) = held_term(&latest) {
+            if let Some(term) = not_to_overwrite(s, &latest).await? {
                 let _ = std::fs::remove_file(&partial);
                 return Err(PullError::Promoted(term));
             }

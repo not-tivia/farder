@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 const { describeCopy } = await import(process.env.SERVERCOPY_JS);
-const v = (o) => ({ on: true, hosted_here: false, supported: true, allowed: true, asked: false, copy: null, progress: null, error: null, ...o });
+const v = (o) => ({ on: true, hosted_here: false, supported: true, allowed: true, asked: false, holders: [], copy: null, progress: null, error: null, ...o });
 const copy = { name: "x", taken_at: 1000, size: 2_400_000, events: 5, files: 3, files_here: 2 };
 
 test("waiting, refused, saving and saved are told apart", () => {

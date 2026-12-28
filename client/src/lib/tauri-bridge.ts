@@ -46,6 +46,8 @@ export interface ServerCopy {
   supported: boolean;
   allowed: boolean;
   asked: boolean;
+  /** Who the owner lets keep a copy (`vk_...`). */
+  holders: string[];
   copy: { name: string; taken_at: number; size: number; events: number; files: number; files_here: number } | null;
   progress: number | null;
   error: string | null;
@@ -66,6 +68,16 @@ export async function saveServerCopyNow(serverId: string): Promise<void> {
 
 export async function deleteServerCopy(serverId: string): Promise<void> {
   return invoke<void>("delete_server_copy", { serverId });
+}
+
+/** Every copy of a server on this computer, also of servers no longer in the list. */
+export interface SavedCopy { id: string; in_list: boolean; copy: NonNullable<ServerCopy["copy"]> }
+export async function listSavedCopies(): Promise<SavedCopy[]> {
+  return invoke<SavedCopy[]>("list_saved_copies");
+}
+
+export async function deleteSavedCopy(id: string): Promise<void> {
+  return invoke<void>("delete_saved_copy", { id });
 }
 
 /** Backup addresses (host:port) tried in order when the host does not answer: a replica serving a

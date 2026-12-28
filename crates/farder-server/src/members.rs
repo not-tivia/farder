@@ -245,6 +245,7 @@ pub fn list_members_visible(conn: &Connection) -> Result<Vec<MemberRecord>> {
 }
 
 pub fn ban_member(conn: &Connection, pk: &PublicKey, reason: Option<&str>) -> Result<()> {
+    set_replica(conn, pk, false)?;
     crate::groups::leave_all(conn, pk)?;
     crate::account_backup::forget(conn, pk)?;
     conn.execute(

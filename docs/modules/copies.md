@@ -14,11 +14,13 @@ person can still read everything on their own computer.
 3. The owner can take the permission away again. **A copy once made cannot be taken back.** Leaving or being taken out of
    the server ends the permission too.
 
+Every member sees in the same place who may keep a copy: the copies hold their messages too.
+
 The owner never has to ask. A server that runs on this computer has nothing to copy.
 
 ## What a copy holds
 
-The whole database and every attachment: all channels, also the ones this person cannot open, invite codes, webhook
+The whole database and every attachment: all channels, also the ones this person cannot open, private messages between others that are not locked, invite codes, webhook
 addresses. Encrypted channels and locked private messages are in it as the server has them: unreadable. Account backups are
 left out (`snapshot.rs`). The keys of the server's own bots are in it, so the server refuses anybody who signs in with one.
 The copy is a plain file: whoever can use this computer can read it. The switch says so.
@@ -35,7 +37,8 @@ connected: a copy at once if there is none, then one every 30 minutes, and again
 4. The attachments the copy lists, each checked against its SHA-256; files it no longer lists are deleted.
 
 Folder: `<app data>/copies/<hash of the address>/` with `latest.db`, `previous.db`, `latest.json`, `files/` (as `farder-replica`).
-A copy that was made the host (it holds a hosting term) is never overwritten.
+A copy that became the host itself is never overwritten (`HostTerm::copy_may_follow`). A copy of a server that left the list stays,
+and is listed (and deleted) in Settings > Privacy & Data.
 
 ## Reading it
 

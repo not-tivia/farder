@@ -40,8 +40,8 @@ export default function CopyRequestBanner() {
     <div className="session-banner" role="status">
       <span>
         <b>{who ? memberDisplayName(who.display_name) : "A member"}</b> asks to keep a copy of this server on their
-        computer. They could then read <b>everything</b> on it, also channels they cannot open and invite codes. Only
-        encrypted channels and locked private messages stay unreadable. A copy once made cannot be taken back.
+        computer. They could then read <b>everything</b> on it, also channels they cannot open, private
+        messages between others and invite codes. Only encrypted channels and locked private messages stay unreadable. A copy once made cannot be taken back.
       </span>
       <button className="xp-button" type="button" disabled={busy} onClick={() => answer(true)}>Allow the copy</button>
       <button className="xp-button" type="button" disabled={busy} onClick={() => answer(false)}>No</button>

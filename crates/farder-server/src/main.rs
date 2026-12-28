@@ -320,7 +320,12 @@ async fn main() -> Result<()> {
         state.db.lock().unwrap().pragma_update(None, "query_only", true)?;
         info!("READ-ONLY copy: history and members can be read; nothing can be sent or changed.");
         // If the owner promotes this copy (`PromoteToHost`), it starts the jobs a writable host runs.
-        *state.on_promoted.lock().unwrap() = Some(farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan, farder_server::sessions::SweepClock::default()));
+        let start_jobs = farder_server::promotion::promoted_hook(&state, args.retention_interval, backup_plan, farder_server::sessions::SweepClock::default());
+        let db = std::path::PathBuf::from(&args.db);
+        *state.on_promoted.lock().unwrap() = Some(Box::new(move || {
+            if let Err(e) = farder_server::copy_check::mark_as_host(&db) { tracing::error!("could not mark this copy as the host: {e}"); }
+            start_jobs();
+        }));
         // The replica installs each pull by renaming a new file over this path: follow it without a restart.
         farder_server::copy_reload::spawn_copy_watcher(Arc::clone(&state), args.db.clone());
     } else {

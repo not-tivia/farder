@@ -243,7 +243,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `OpenDm` | `target_key: PublicKey` | Open (or retrieve) the DM channel with another member. |
 | `ListDms` | — | Fetch all of the caller's DM channels with their participants and last message. |
 | `CreateGroup` / `ChangeGroup` / `ListGroups` | `name`, `members` / `channel_id`, `change: GroupChange` (`Name`, `Add`, `Remove`) / — | Group chats (`group-chats.md`); protocol version 4. |
-| `AskForCopy` / `GetCopyStatus` | `wanted: bool` / — | A member asks the owner for leave to keep a copy of the server (`copies.md`); answered with `CopyStatus { allowed, asked }`. Protocol version 5. |
+| `AskForCopy` / `GetCopyStatus` | `wanted: bool` / — | A member asks the owner for leave to keep a copy of the server (`copies.md`); answered with `CopyStatus { allowed, asked, holders }` (`holders`: everybody who may keep one). Protocol version 5. |
 
 ### File transfer
 

@@ -1189,6 +1189,9 @@ pub struct ServerEntry {
     /// "Keep a copy of this server on my computer" (`copies.rs`).
     #[serde(default)]
     pub keep_copy: bool,
+    /// It was switched off without a connection: the server is told at the next one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy_leave_to_return: bool,
 }
 
 pub(crate) fn server_entry(address: &str) -> Option<ServerEntry> {
@@ -1254,7 +1257,7 @@ fn save_server_entry(address: &str, name: &str) {
 fn save_server_entry_with_config(address: &str, name: &str, local: Option<LocalServerConfig>) {
     let mut entries = load_server_entries();
     if !entries.iter().any(|e| e.id == address) {
-        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None, keep_copy: false });
+        entries.push(ServerEntry { id: address.to_string(), name: name.to_string(), local, fallbacks: Vec::new(), host_term: None, keep_copy: false, copy_leave_to_return: false });
         let _ = std::fs::write(servers_list_path(), serde_json::to_string(&entries).unwrap());
     }
 }
@@ -1507,6 +1510,8 @@ pub async fn connect_server(
                     Keypair::from_signing_key_bytes(keypair.signing_key_bytes()),
                     TermWatch { state: Arc::clone(state.inner()), address: address.clone(), owner: owner_public_key.clone(), log_server_id: server_id.clone(), known: best_n },
                 );
+            } else if server_entry(&address).is_some_and(|e| e.copy_leave_to_return) {
+                crate::copies::return_leave(&state, &address).await;
             } else if server_entry(&address).is_some_and(|e| e.keep_copy && e.local.is_none()) {
                 crate::copies::start_keeping(app, Arc::clone(state.inner()), address.clone(), Arc::clone(&server_conn));
             }
@@ -1774,6 +1779,7 @@ pub fn list_servers(state: State<'_, Arc<AppState>>) -> Vec<ServerEntry> {
         fallbacks: Vec::new(),
         host_term: None,
         keep_copy: false,
+        copy_leave_to_return: false,
     }).collect()
 }
 
@@ -5685,6 +5691,7 @@ pub fn restart_local_servers(
                         fallbacks: entry.fallbacks.clone(),
                         host_term: entry.host_term.clone(),
                         keep_copy: entry.keep_copy,
+                        copy_leave_to_return: entry.copy_leave_to_return,
                     });
                 }
                 Err(e) => {

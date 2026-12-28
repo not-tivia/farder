@@ -53,7 +53,7 @@ fn replicas(conn: &Connection) -> Result<ServerResponse> {
 }
 
 fn copy_status(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<ServerResponse> {
-    Ok(ServerResponse::CopyStatus { allowed: is_owner || members::is_replica(conn, member), asked: members::asked_for_copy(conn, member)? })
+    Ok(ServerResponse::CopyStatus { allowed: is_owner || members::is_replica(conn, member), asked: members::asked_for_copy(conn, member)?, holders: members::list_replicas(conn)? })
 }
 
 fn current_unix_ms() -> u64 {
@@ -3460,6 +3460,8 @@ fn handle_request_inner(
                 // Leaving or being banned through the signed history ends the member's account backup here too.
                 if let EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } = &event.core.payload {
                     crate::account_backup::forget(&tx, member)?;
+                    // And their leave to keep a copy.
+                    members::set_replica(&tx, member, false)?;
                 }
                 let id = crate::event_ingest::derive_message_row(&tx, &event)
                     .map_err(|e| anyhow::anyhow!("failed to derive message: {}", e))?;
@@ -13016,6 +13018,7 @@ mod tests {
             conn.execute("INSERT INTO account_backups (member, recovery_id, secret, blob, last_step, created_at) VALUES (?1,?2,x'00',x'00',1,1)",
                 rusqlite::params![k.public_key().as_bytes().as_slice(), k.public_key().to_string()]).unwrap();
         }
+        members::set_replica(&conn, &bob.public_key(), true).unwrap();
         let mut prev: Option<Event> = None;
         for (n, p) in [EP::DeviceAuthorized { cert: DeviceCert::create(&owner, &dev.public_key(), 1) }, EP::MemberBanned { member: bob.public_key() }].into_iter().enumerate() {
             let ev = Event::next(&dev, owner.public_key(), g.server_id(), prev.as_ref(), n as u64 + 1, 10 + n as u64, p);
@@ -13024,6 +13027,7 @@ mod tests {
             prev = Some(ev);
         }
         assert!(crate::account_backup::status(&conn, &bob.public_key()).unwrap().is_none());
+        assert!(!members::is_replica(&conn, &bob.public_key()), "nor may he keep a copy any more");
         assert!(crate::account_backup::status(&conn, &owner.public_key()).unwrap().is_some());
     }
 
@@ -13178,7 +13182,7 @@ mod tests {
         *st.owner.try_write().unwrap() = Some(owner.clone());
         let friend = add_member(&conn, "Friend");
         let run = |who: &PublicKey, is_owner: bool, r: ServerRequest| handle_request(&conn, who, is_owner, r, "", &st).unwrap();
-        let status = |r: &ServerResponse| match r { ServerResponse::CopyStatus { allowed, asked } => (*allowed, *asked), o => panic!("{o:?}") };
+        let status = |r: &ServerResponse| match r { ServerResponse::CopyStatus { allowed, asked, .. } => (*allowed, *asked), o => panic!("{o:?}") };
         let asked_owner = |r: &HandleResult| r.events.iter().any(|e| matches!(e, BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::CopyAsked { member } } if *m == vec![owner.clone()] && *member == friend));
         assert_eq!(status(&run(&friend, false, ServerRequest::GetCopyStatus).response), (false, false));
         assert_eq!(status(&run(&owner, true, ServerRequest::AskForCopy { wanted: true }).response), (true, false), "the owner never has to ask");

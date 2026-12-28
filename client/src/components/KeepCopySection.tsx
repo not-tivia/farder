@@ -2,9 +2,12 @@ import { useCallback, useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri-bridge";
 import { describeCopy } from "../lib/serverCopy";
+import { useActiveServer } from "../context/ServerContext";
+import { publicKeyToString, memberDisplayName } from "../lib/types";
 
 /** The switch "Keep a copy of this server on my computer", and how the copy is doing. */
 export default function KeepCopySection({ serverId, isOwner }: { serverId: string; isOwner: boolean }) {
+  const server = useActiveServer();
   const [view, setView] = useState<api.ServerCopy | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -23,9 +26,15 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
     finally { setBusy(false); look(); }
   }
 
+  const names = (view?.holders ?? []).map((pk) => {
+    const m = (server?.members ?? []).find((x) => publicKeyToString(x.public_key) === pk);
+    return m ? memberDisplayName(m.display_name) : "somebody";
+  });
+  const kept = names.length > 0 && <div>The owner lets these people keep a copy: <b>{names.join(", ")}</b>.</div>;
+
   if (!view) return error ? <div className="error-text">{error}</div> : null;
   if (view.hosted_here) {
-    return <div className="connect-section">This server runs on this computer, so everything is here already.</div>;
+    return <div className="connect-section"><div>This server runs on this computer, so everything is here already.</div>{kept}</div>;
   }
   const { text, problem } = describeCopy(view, Date.now() / 1000);
   return (
@@ -41,14 +50,15 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
       </div>
       <div className="connect-hint">
         {!isOwner && <>The owner is asked first, and nothing is copied before they say yes. </>}
-        The copy holds <b>everything</b> on the server, also channels {isOwner ? "others" : "you"} cannot open. Only
-        encrypted channels and locked private messages stay unreadable. It is not locked: whoever can use this computer can
-        read it.
+        The copy holds <b>everything</b> on the server, also channels {isOwner ? "others" : "you"} cannot open and private
+        messages between others. Only encrypted channels and locked private messages stay unreadable. It is not locked:
+        whoever can use this computer can read it.
       </div>
       {text && <div role="status">{text}</div>}
+      {kept}
       {(error ?? problem) && <div className="error-text">{error ?? problem}</div>}
       <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
-        {view.on && view.allowed && view.progress === null && (
+        {view.on && view.allowed && view.supported && view.progress === null && (
           <button type="button" className="xp-button" disabled={busy} onClick={() => run(() => api.saveServerCopyNow(serverId))}>Save a copy now</button>
         )}
         {!view.on && view.copy && (

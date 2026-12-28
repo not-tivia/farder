@@ -3776,6 +3776,20 @@ async function keepcopy() {
       await shot(B.page, "B-reads-its-own-copy");
       return `${r.texts.length} messages; sending: ${r.send.slice(0, 60)}; picture of ${png.length} bytes shown`;
     });
+    await check("the settings still open there: they say when the copy is from, and offer no fresh one", async () => {
+      await openTab();
+      await says("refreshed when the host is back");
+      if (await B.page.getByRole("button", { name: "Save a copy now" }).count()) throw new Error("offers a fresh copy with the host off");
+      if (await B.page.locator(".connect-section .error-text").count()) throw new Error(await B.page.locator(".connect-section .error-text").first().innerText());
+      await shot(B.page, "B-copy-settings-while-off");
+      await B.page.locator(".modal-close").first().click();
+    });
+  } else if (phase === "restarted") {
+    await check("B starts Farder while the host is off, and its own copy opens", async () => {
+      await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ timeout: 120000 });
+      await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+      await seesText(B, "hello from A to ubuntu " + stamp, 30000);
+    });
   } else {
     await check("with the host back, B leaves its copy by itself and can send again", async () => {
       await B.page.locator(".recovery-banner", { hasText: "kept on this computer" }).waitFor({ state: "detached", timeout: 90000 });

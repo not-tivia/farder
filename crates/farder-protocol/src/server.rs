@@ -1006,6 +1006,7 @@ impl ServerRequest {
                 | ServerRequest::PromoteToHost { .. }
                 | ServerRequest::GetPromotionInfo
                 | ServerRequest::NotifyHostTerm { .. }
+                | ServerRequest::GetCopyStatus
         )
     }
 }
@@ -1193,7 +1194,8 @@ pub enum ServerResponse {
     AccountBackupStatus { info: Option<AccountBackupInfo> },
     Groups { groups: Vec<GroupEntry> },
     /// Answer to `AskForCopy` and `GetCopyStatus`. The owner is always allowed.
-    CopyStatus { allowed: bool, asked: bool },
+    /// `holders` = everybody the owner allows: members may know who holds their messages.
+    CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.

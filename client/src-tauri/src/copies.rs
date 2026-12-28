@@ -50,6 +50,8 @@ pub struct CopyView {
     pub supported: bool,
     pub allowed: bool,
     pub asked: bool,
+    /// Who may keep a copy, as `vk_...` keys. Every member may know: the copies hold their messages too.
+    pub holders: Vec<String>,
     pub copy: Option<Meta>,
     /// Being fetched right now: how far, 0 to 1.
     pub progress: Option<f32>,
@@ -72,9 +74,11 @@ fn changed(app: &AppHandle, address: &str) {
     let _ = app.emit("copy:changed", serde_json::json!({ "server_id": address }));
 }
 
+fn root() -> PathBuf { crate::commands::farder_data_dir().join("copies") }
+
 /// The folder of a server's copy. Named by a hash: an address is long and holds characters a folder may not.
 pub(crate) fn folder(address: &str) -> PathBuf {
-    crate::commands::farder_data_dir().join("copies").join(&hex::encode(Sha256::digest(address.as_bytes()))[..32])
+    root().join(&hex::encode(Sha256::digest(address.as_bytes()))[..32])
 }
 
 pub(crate) fn exists(address: &str) -> bool { folder(address).join("latest.db").exists() }
@@ -102,19 +106,23 @@ fn every() -> Duration {
 pub async fn get_server_copy(state: State<'_, Arc<AppState>>, server_id: String) -> Result<CopyView, String> {
     let entry = crate::commands::server_entry(&server_id);
     let conn = state.get_server(&server_id).ok().filter(|c| c.connection.close_reason().is_none());
-    let supported = conn.as_ref().is_some_and(|c| c.server_version.load(Ordering::Relaxed) >= MIN_VERSION_FOR_COPIES);
-    let (allowed, asked) = if supported { status(&state, &server_id, ServerRequest::GetCopyStatus).await? } else { (false, false) };
+    // Not while a copy is being read, or a host that was replaced: neither can change anything.
+    let supported = conn.as_ref().is_some_and(|c| c.server_version.load(Ordering::Relaxed) >= MIN_VERSION_FOR_COPIES && c.on_fallback.lock().unwrap().is_none() && c.moved_to.lock().unwrap().is_none());
+    let Status { allowed, asked, holders } = if supported { status(&state, &server_id, ServerRequest::GetCopyStatus).await? } else { Status::default() };
     let (progress, error) = live(&server_id, |l| (l.progress, l.error.clone()));
     Ok(CopyView {
         on: entry.as_ref().is_some_and(|e| e.keep_copy),
         hosted_here: entry.as_ref().is_some_and(|e| e.local.is_some()),
-        supported, allowed, asked, copy: meta(&folder(&server_id)), progress, error,
+        supported, allowed, asked, holders: holders.iter().map(|m| m.to_string()).collect(), copy: meta(&folder(&server_id)), progress, error,
     })
 }
 
-async fn status(state: &AppState, server_id: &str, ask: ServerRequest) -> Result<(bool, bool), String> {
+#[derive(Default)]
+struct Status { allowed: bool, asked: bool, holders: Vec<farder_crypto::identity::PublicKey> }
+
+async fn status(state: &AppState, server_id: &str, ask: ServerRequest) -> Result<Status, String> {
     match bridge::send_request(state, server_id, ask).await.map_err(|e| e.to_string())? {
-        ServerResponse::CopyStatus { allowed, asked } => Ok((allowed, asked)),
+        ServerResponse::CopyStatus { allowed, asked, holders } => Ok(Status { allowed, asked, holders }),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {other:?}")),
     }
@@ -124,20 +132,57 @@ async fn status(state: &AppState, server_id: &str, ask: ServerRequest) -> Result
 /// Off: nothing more is copied, and the permission is given back; the copy itself stays until `delete_server_copy`.
 #[tauri::command]
 pub async fn set_keep_copy(app: AppHandle, state: State<'_, Arc<AppState>>, server_id: String, on: bool) -> Result<(), String> {
+    if !on {
+        // Works with the host off too (it may never come back). Then the permission is given back at the next connection.
+        let told = status(&state, &server_id, ServerRequest::AskForCopy { wanted: false }).await.is_ok();
+        crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = false; e.copy_leave_to_return = !told; })?;
+        live(&server_id, |l| { l.now = false; l.error = None; });
+        WAKE.notify_waiters();
+        changed(&app, &server_id);
+        return Ok(());
+    }
     let conn = state.get_server(&server_id)?;
     if conn.server_version.load(Ordering::Relaxed) < MIN_VERSION_FOR_COPIES {
         return Err("This server is older than the app: it has to be updated before it can be copied.".into());
     }
-    if on && crate::commands::server_entry(&server_id).is_some_and(|e| e.local.is_some()) {
+    if crate::commands::server_entry(&server_id).is_some_and(|e| e.local.is_some()) {
         return Err("This server runs on this computer already.".into());
     }
-    status(&state, &server_id, ServerRequest::AskForCopy { wanted: on }).await?;
-    crate::commands::change_server_entry(&server_id, |e| e.keep_copy = on)?;
-    live(&server_id, |l| { l.now = on; l.error = None; });
-    if on { start_keeping(app.clone(), Arc::clone(state.inner()), server_id.clone(), conn); }
+    status(&state, &server_id, ServerRequest::AskForCopy { wanted: true }).await?;
+    crate::commands::change_server_entry(&server_id, |e| { e.keep_copy = true; e.copy_leave_to_return = false; })?;
+    live(&server_id, |l| { l.now = true; l.error = None; });
+    start_keeping(app.clone(), Arc::clone(state.inner()), server_id.clone(), conn);
     WAKE.notify_waiters();
     changed(&app, &server_id);
     Ok(())
+}
+
+#[derive(serde::Serialize)]
+pub struct SavedCopy {
+    /// Its folder's name, for `delete_saved_copy`.
+    pub id: String,
+    /// The server is in the list, so its own settings have the switch.
+    pub in_list: bool,
+    pub copy: Meta,
+}
+
+/// Every copy of a server on this computer, also of servers that are not in the list any more.
+#[tauri::command]
+pub fn list_saved_copies() -> Vec<SavedCopy> {
+    let known: HashSet<PathBuf> = crate::commands::get_saved_servers().iter().map(|e| folder(&e.id)).collect();
+    let mut all: Vec<SavedCopy> = std::fs::read_dir(root()).into_iter().flatten().flatten().filter_map(|e| {
+        Some(SavedCopy { id: e.file_name().into_string().ok()?, in_list: known.contains(&e.path()), copy: meta(&e.path())? })
+    }).collect();
+    all.sort_by(|a, b| a.copy.name.cmp(&b.copy.name));
+    all
+}
+
+/// Delete the copy of a server that is not in the list any more.
+#[tauri::command]
+pub fn delete_saved_copy(id: String) -> Result<(), String> {
+    let Some(c) = list_saved_copies().into_iter().find(|c| c.id == id) else { return Err("there is no such copy".into()) };
+    if c.in_list { return Err("this server is still in your list: switch its copy off in its settings".into()); }
+    std::fs::remove_dir_all(root().join(id)).map_err(|e| format!("could not delete the copy: {e}"))
 }
 
 /// Fetch a fresh copy now instead of waiting for the next one.
@@ -157,6 +202,13 @@ pub fn delete_server_copy(app: AppHandle, server_id: String) -> Result<(), Strin
     if dir.exists() { std::fs::remove_dir_all(&dir).map_err(|e| format!("could not delete the copy: {e}"))?; }
     changed(&app, &server_id);
     Ok(())
+}
+
+/// At a connection: the switch was put off while the host was away, so the server still thinks this person keeps a copy.
+pub(crate) async fn return_leave(state: &AppState, address: &str) {
+    if status(state, address, ServerRequest::AskForCopy { wanted: false }).await.is_ok() {
+        let _ = crate::commands::change_server_entry(address, |e| e.copy_leave_to_return = false);
+    }
 }
 
 // --- keeping ------------------------------------------------------------------------------------
@@ -185,7 +237,7 @@ pub(crate) fn start_keeping(app: AppHandle, state: Arc<AppState>, address: Strin
             let age = meta(&dir).map(|m| Duration::from_secs(now_secs().saturating_sub(m.taken_at)));
             if asked_now || (wait.is_zero() && age.is_none_or(|a| a >= every())) {
                 wait = match status(&state, &address, ServerRequest::GetCopyStatus).await {
-                    Ok((true, _)) => {
+                    Ok(s) if s.allowed => {
                         live(&address, |l| { l.progress = Some(0.0); l.error = None; });
                         changed(&app, &address);
                         let done = fetch(&app, &state, &address, &conn, &dir).await;
@@ -221,8 +273,7 @@ async fn fetch(app: &AppHandle, state: &AppState, address: &str, conn: &Arc<Serv
     close_saved(address);
     std::fs::create_dir_all(dir).map_err(|e| format!("could not make the folder for the copy: {e}"))?;
     let latest = dir.join("latest.db");
-    // A copy that became the host holds things nobody else has.
-    if latest.exists() && check(&latest).await.is_ok_and(|r| r.term.is_some()) { return Err("this copy is the host now, so it is not overwritten".into()); }
+    if latest.exists() && !may_replace(state, address, &latest).await? { return Err("this copy (or another machine) is the host now, so it is not overwritten".into()); }
     let server = match bridge::send_request(state, address, ServerRequest::GetServerInfo).await.map_err(|e| e.to_string())? {
         ServerResponse::ServerInfo { name, server_id: Some(id), .. } => (name, id),
         _ => return Err("this server has no signed history yet, so a copy of it cannot be checked".into()),
@@ -243,6 +294,18 @@ async fn fetch(app: &AppHandle, state: &AppState, address: &str, conn: &Arc<Serv
     save_meta(dir, &m)?;
     m.files_here = attachments(app, address, conn, dir, &report.files).await?;
     save_meta(dir, &m)
+}
+
+/// `HostTerm::copy_may_follow`: a copy that became the host holds things nobody else has. A copy that cannot be read holds nothing.
+async fn may_replace(state: &AppState, address: &str, latest: &Path) -> Result<bool, String> {
+    use farder_crypto::host_term::HostTerm;
+    if latest.with_extension("host").exists() { return Ok(false); } // `farder_server::copy_check::mark_as_host`
+    let Some(held) = check(latest).await.ok().and_then(|r| r.term).and_then(|h| HostTerm::from_bytes(&hex::decode(h).ok()?).ok()) else { return Ok(true) };
+    let ask = |r| async move { bridge::send_request(state, address, r).await.map_err(|e| e.to_string()) };
+    let host_term = match ask(ServerRequest::GetHostTerm).await? { ServerResponse::HostTerm { term } => term, _ => None };
+    let ServerResponse::PromotionInfo { host_key, .. } = ask(ServerRequest::GetPromotionInfo).await? else { return Ok(false) };
+    let key: Option<[u8; 32]> = hex::decode(host_key).ok().and_then(|b| b.try_into().ok());
+    Ok(key.is_some_and(|k| HostTerm::copy_may_follow(Some(&held), host_term.as_ref(), &k)))
 }
 
 async fn check(path: &Path) -> Result<sm::CopyReport, String> {

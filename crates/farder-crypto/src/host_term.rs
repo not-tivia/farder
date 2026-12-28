@@ -77,6 +77,17 @@ impl HostTerm {
         owner.verify(&self.signed_bytes(), &self.signature).context("host term is not signed by the owner")
     }
 
+    /// May a copy that holds the term `held` be replaced by what this host sends? Yes if the host is the machine its own
+    /// newest term names, and that term is no older. Otherwise the copy may itself have become the host, and holds things
+    /// nobody else has. `host_key` = who the host says it is (`GetPromotionInfo`).
+    pub fn copy_may_follow(held: Option<&HostTerm>, host_term: Option<&HostTerm>, host_key: &[u8; 32]) -> bool {
+        match (held, host_term) {
+            (None, _) => true,
+            (Some(h), Some(t)) => t.term >= h.term && &t.host_key == host_key,
+            (Some(_), None) => false,
+        }
+    }
+
     /// Storage form (positional msgpack of the whole record, signature included).
     pub fn to_bytes(&self) -> Vec<u8> {
         rmp_serde::to_vec(self).expect("host term serialization cannot fail")
@@ -99,6 +110,19 @@ mod tests {
     fn a_valid_term_verifies() {
         let owner = Keypair::generate();
         sample(&owner).verify(&owner.public_key()).unwrap();
+    }
+
+    #[test]
+    fn a_copy_follows_the_machine_the_newest_term_names_and_nobody_else() {
+        let owner = Keypair::generate();
+        let term = |n, key| HostTerm::sign(&owner, "srv".into(), n, key, vec![], "".into(), 0);
+        let (one, two) = (term(1, [1; 32]), term(2, [2; 32]));
+        assert!(HostTerm::copy_may_follow(None, None, &[9; 32]), "the first host, before any promotion");
+        assert!(HostTerm::copy_may_follow(Some(&one), Some(&one), &[1; 32]), "every snapshot of a promoted host carries its term");
+        assert!(HostTerm::copy_may_follow(Some(&one), Some(&two), &[2; 32]), "the next host");
+        assert!(!HostTerm::copy_may_follow(Some(&one), None, &[9; 32]), "this copy was promoted; the first host does not know");
+        assert!(!HostTerm::copy_may_follow(Some(&one), Some(&one), &[9; 32]), "the first host, which has been told");
+        assert!(!HostTerm::copy_may_follow(Some(&two), Some(&one), &[1; 32]), "a host that was replaced");
     }
 
     #[test]

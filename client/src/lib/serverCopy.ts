@@ -9,6 +9,9 @@ function ago(secs: number): string {
   return `${Math.round(secs / 86_400)} days ago`;
 }
 
+/** "2.4 MB, saved 10 minutes ago" for a list. `now` in seconds. */
+export const describeSaved = (c: NonNullable<ServerCopy["copy"]>, now: number) => `${size(c.size)}, saved ${ago(now - c.taken_at)}`;
+
 /** What the switch "Keep a copy of this server" says about the copy, in one line. `now` in seconds. */
 export function describeCopy(v: ServerCopy, now: number): { text: string; problem: string | null } {
   const files = v.copy && v.copy.files > 0 ? ` and ${v.copy.files_here} of ${v.copy.files} files` : "";

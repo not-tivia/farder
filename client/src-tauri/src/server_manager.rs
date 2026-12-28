@@ -246,8 +246,8 @@ fn server_command(bin: &std::path::Path) -> Command {
 pub struct CopyReport {
     pub history_id: String,
     pub events: u64,
-    /// Set: this copy was made the host.
-    pub term: Option<u64>,
+    /// The hosting term in it (`HostTerm::to_bytes`, hex).
+    pub term: Option<String>,
     pub files: Vec<(u64, String)>,
 }
 

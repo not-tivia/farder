@@ -409,7 +409,7 @@ async fn the_owner_promotes_a_read_only_copy_to_the_writable_host_and_it_stays_p
     assert!(matches!(sent, ServerResponse::MessageSent { .. }), "still writable after restart: {sent:?}");
     // The replica must NEVER pull over a promoted copy (#28): the pull is refused before anything is
     // downloaded, and what the promoted host wrote is still there.
-    assert_eq!(farder_replica::held_term(&db), Some(1));
+    assert_eq!(farder_replica::held_term(&db).map(|t| t.term), Some(1));
     let mut r2 = Session::connect(addr, None, &rkey, None, None).await.unwrap();
     match pull_once(&mut r2, &out).await {
         Err(farder_replica::PullError::Promoted(1)) => {}
@@ -827,6 +827,9 @@ async fn a_replaced_old_host_follows_the_new_host_and_can_be_made_the_host_again
     assert!(matches!(n.ask(ServerRequest::SetReplica { member: fkey.public_key(), enabled: true }).await.unwrap(), ServerResponse::Replicas { .. }));
     let (c2, out2) = run_replica(copy_addr.parse().unwrap(), &follow, &invite, None);
     assert_eq!(c2, 0, "the follow pull: {out2}");
+    // The copy holds the new host's own term now. That must not be taken for "this copy is the host".
+    let (c3, out3) = run_replica(copy_addr.parse().unwrap(), &follow, &invite, None);
+    assert_eq!(c3, 0, "the next pull from the same promoted host: {out3}");
 
     // The old machine serves the FOLLOWED copy, read-only, with its own identity (its --data-dir).
     let old_port = free_port();

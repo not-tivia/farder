@@ -280,6 +280,8 @@ pub fn run() {
             copies::set_keep_copy,
             copies::save_server_copy_now,
             copies::delete_server_copy,
+            copies::list_saved_copies,
+            copies::delete_saved_copy,
             commands::list_replicas,
             commands::get_fallback_addresses,
             commands::set_fallback_addresses,

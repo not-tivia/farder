@@ -227,6 +227,9 @@ suite_keepcopy() {  # "Keep a copy of this server on my computer"; keepcopy [rel
   COPY_PHASE=ask winrun keepcopy
   echo "== the HOST IS STOPPED (kill -9: a PC that is switched off says no goodbye)"; pkill -9 -x farder-server; sleep 1
   COPY_PHASE=down winrun keepcopy
+  echo "== both apps are closed and started again, the host still off"
+  monitor_check; $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null; $PS "$WIN_PATH\\scripts\\selftest\\start-pair.ps1" >/dev/null 2>&1
+  COPY_PHASE=restarted winrun keepcopy
   echo "== the HOST IS STARTED again"; start_copyhost "${1:-}"
   COPY_PHASE=back winrun keepcopy
   pkill -x farder-server
