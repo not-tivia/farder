@@ -21,7 +21,7 @@ export default function GroupHost({ go }: { go: (s: MessengerScreen) => void }) 
     const sid = typeof asked.server_id === "string" ? asked.server_id : state.activeServerId;
     if (!sid || !state.servers[sid]) return;
     setAt({ serverId: sid, channelId: typeof asked.channel_id === "number" ? asked.channel_id : null, n: Date.now() });
-    go("group");
+    go("dialog");
   }, [asked]); // eslint-disable-line react-hooks/exhaustive-deps
   return at && <GroupDialog key={at.n} serverId={at.serverId} channelId={at.channelId} own={own} onClose={() => { setAt(null); go("nothing"); }} />;
 }

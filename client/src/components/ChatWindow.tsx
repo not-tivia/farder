@@ -1,4 +1,6 @@
 import { showGroup } from "./GroupHost";
+import { showForward } from "./ForwardDialog";
+import { unmark } from "../lib/forward";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -99,7 +101,9 @@ export default function ChatWindow() {
           return (
             <div key={l.id} className={`mini-chat-line${l.mine ? " mine" : ""}${first ? " first" : ""}`}>
               {first && !l.mine && l.author !== chat.title && <span className="mini-chat-author" style={{ "--hue": hueOf(l.author) } as CSSProperties}>{l.author}</span>}
-              <span className="mini-chat-text">{l.text}</span>
+              {unmark(l.text) !== null && <span className="forwarded"><Icon name="right" />Forwarded</span>}
+              <span className="mini-chat-text">{unmark(l.text) ?? l.text}</span>
+              {l.go && <button className="mini-chat-go" title="Forward" aria-label="Forward" onClick={() => showForward({ server_id: chat.server_id, channel_id: chat.channel_id, message_id: l.id })}><Icon name="right" /></button>}
               <span className="mini-chat-time">{shortClock(l.time)}</span>
             </div>
           );

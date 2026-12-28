@@ -871,6 +871,57 @@ async function groups() {
   for (const c of [A, B]) await c.browser.close().catch(() => {});
 }
 
+// Forwarding (run after `core` and `direct`): B forwards A's words with a picture to the other server and to A in private; A
+// forwards the private copy into a channel, after the warning.
+async function forward() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36), words = `pass this on ${run}`;
+  const first = `.server-icon[title="SelfTest ${stamp}"]`, second = `.server-icon[title="Direct ${stamp}"]`;
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const general = async (c, server) => { await c.page.locator(server).click(); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); };
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await general(c, first);
+  }
+  const dialog = (c) => c.page.locator(".modal-dialog:visible", { has: c.page.locator(".forward-what") });
+  const open = async (c, text) => {
+    await c.page.locator(".message", { hasText: text }).last().locator(".message-content").first().click({ button: "right", position: { x: 5, y: 5 } });
+    await c.page.locator(".context-menu-item", { hasText: "Forward" }).click(); await dialog(c).waitFor();
+  };
+  const choose = async (c, name, server) => {
+    await dialog(c).getByLabel("Find a person or channel").fill(name);
+    await dialog(c).locator(".group-person", { hasText: server ?? name }).filter({ hasText: name }).first().locator("input").check();
+  };
+  const send = async (c) => { await dialog(c).getByRole("button", { name: "Forward", exact: true }).click(); await dialog(c).waitFor({ state: "detached", timeout: 30000 }); };
+  const arrived = async (c, text) => {
+    const m = c.page.locator(".message", { hasText: text }).last();
+    await m.locator(".forwarded").waitFor({ timeout: 20000 });
+    if (/\u21aa/.test(await m.innerText())) throw new Error("the mark shows as words");
+  };
+  const { path, fileName } = await orangePng(`fwd${run}`);
+  await check("B forwards A's words and picture to a channel of another server and to A in private, with a line of their own", async () => {
+    await dropAndSend(A, path, fileName, words); await seesText(B, words, 30000);
+    await open(B, words);
+    await choose(B, "general", `Direct ${stamp}`); await choose(B, "Alice", `SelfTest ${stamp}`);
+    await dialog(B).getByLabel("Add a line of your own").fill(`look at this ${run}`);
+    await shot(B.page, "B-forward"); await send(B);
+    await general(A, second); await arrived(A, words); await pictureLoads(A, words); await seesText(A, `look at this ${run}`);
+    await shot(A.page, "A-forwarded");
+    await A.page.locator(first).click(); await A.page.locator(".dm-item:visible", { hasText: "Bob" }).first().click();
+    await arrived(A, words); await pictureLoads(A, words);
+  });
+  await check("A forwards it on from the private conversation: a warning for a channel, and B sees it there with the picture", async () => {
+    await open(A, words); await choose(A, "general", `SelfTest ${stamp}`);
+    await dialog(A).getByText("This is from a private conversation").waitFor(); await send(A);
+    await general(B, first); await arrived(B, words); await pictureLoads(B, words);
+  });
+  await check("The same picture sent by B as well arrives with the picture", async () => {
+    await general(A, first);
+    await dropAndSend(B, path, fileName, `mine too ${run}`); await seesText(A, `mine too ${run}`, 30000); await pictureLoads(A, `mine too ${run}`);
+  });
+  for (const c of [A, B]) await c.browser.close().catch(() => {});
+}
+
 // Reporting a message (run after `core`): B reports A's message, the moderator is told, reads it and closes it.
 async function report() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
@@ -5074,6 +5125,7 @@ try {
   else if (scenario === "account-restore") await accountRestore();
   else if (scenario === "report") await report();
   else if (scenario === "groups") await groups();
+  else if (scenario === "forward") await forward();
   else if (scenario === "web-link") await webLink();
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();

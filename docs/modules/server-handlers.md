@@ -732,8 +732,8 @@ Validates each `AttachmentCap` on a `MessagePosted` **or `MessagePostedE2ee`**
 event against the stored blob and materializes a `message_attachments` row for
 each valid cap. A cap is valid iff:
 - A blob with its `content_hash` exists in the `files` table.
-- The blob's `size`, `mime_type`, and `uploaded_by` match the cap's `size`,
-  `declared_type`, and `uploader` fields exactly.
+- The blob's `size` and `mime_type` match the cap's `size` and `declared_type`, and the cap's `uploader` handed over
+  these bytes (`attachments::is_uploader`: the first uploader or a later one, table `file_uploaders`).
 - The event author equals the cap's uploader OR equals the server owner (mirrors
   the legacy `SendMessage` ownership rule).
 
@@ -1236,7 +1236,7 @@ SQLite (via the module helpers). The only in-memory state it touches is:
   must not confuse these two paths.
 
 - **Attachment ownership is enforced here, not in the attachment module.**
-  `SendMessage` checks `file.uploaded_by == *member` before creating the
+  `SendMessage` checks `attachments::is_uploader` before creating the
   attachment record. There is no separate attachment-permission layer; if you
   route file access through a different code path, add the check there too.
 

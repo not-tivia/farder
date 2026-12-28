@@ -7,6 +7,8 @@ import type { MessageInfo, AttachmentInfo, SealedDecryptEntry, SealedAttachmentR
 import { publicKeyToString, isDeletedUser, memberDisplayName, isSealedBeforeJoined } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
+import { forwardOf, unmark } from "../lib/forward";
+import { showForward } from "./ForwardDialog";
 import * as bookApi from "../lib/book/client";
 import type { BookItem } from "../lib/book/types";
 import { useApp, useActiveServer } from "../context/ServerContext";
@@ -393,12 +395,15 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const canHaveThread = !message.is_e2ee && message.channel_id !== activeServer?.threadChannelId
     && !activeServer?.dms.some((d) => d.channel.id === message.channel_id);
 
+  const forward = forwardOf(serverId, message, isOwnMessage, sealedDecrypt, !!activeServer?.dms.some((d) => d.channel.id === message.channel_id));
+
   // Build the list of message actions mirroring the context menu (same conditions),
   // so AttachmentDisplay can append them to the merged image right-click menu.
   // NOTE: these are intentionally plain onClick callbacks, not async -- the async
   // bodies are handled inside the callbacks via void/catch patterns matching above.
   const messageActions: { label: string; onClick: () => void }[] = [
     ...(onReply ? [{ label: "Reply", onClick: () => { if (onReply) onReply(message); } }] : []),
+    ...(forward ? [{ label: "Forward", onClick: () => showForward({ forward }) }] : []),
     ...(isOwnMessage ? [{ label: "Edit Message", onClick: () => { setEditing(true); setEditContent(message.content); } }] : []),
     { label: "Copy Text", onClick: () => { navigator.clipboard.writeText(message.content); } },
     ...(translationSettings?.enabled ? [{
@@ -580,6 +585,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const shownContent = garbleMark && !isOwnMessage
     ? displayGarble(displayContent, garbleMark, message.event_hash ?? `m${message.id}`)
     : displayContent;
+  const forwardedWords = unmark(shownContent);
 
   async function handleReactionClick(emoji: string, alreadyMe: boolean, fileId?: number) {
     if (reacting) return;
@@ -766,8 +772,10 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
               </div>
             </div>
           ) : (
+            <>
+            {forwardedWords !== null && <div className="forwarded"><Icon name="right" />Forwarded</div>}
             <RenderedMessageContent
-              text={shownContent}
+              text={forwardedWords ?? shownContent}
               // A sealed row's blobs are ciphertext under a neutral name: the
               // plaintext renderer would show "attachment.bin" and try to
               // download bytes it cannot read. They render below instead.
@@ -800,6 +808,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
                 ) : null
               }
             />
+            </>
           )}
 
           {garbleMark && !editing && (

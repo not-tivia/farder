@@ -536,6 +536,15 @@ Welcome also advances + persists the device chain (`device_state.json`).
 
 ---
 
+### `forward_file(state, from_server, file_id, key, to_server, to_channel, seal) -> Result<ForwardedFile, String>`
+
+**What it does:** fetches an attachment and uploads it for another conversation, also on another server (`forwarding.md`). `key`
+(`keyHex`, `fileName`, `mimeType`): it comes out of an encrypted channel and passes the same checks as when it is opened. `seal`: it
+goes into one. It stays in memory; nothing is saved on this computer.
+**invoke name:** `"forward_file"` → `forwardFile()`.
+
+---
+
 ### `send_sealed_message(state, server_id, log_server_id, channel_id, content, reply_to, attachments) -> Result<SendSealedMessageResult, String>`
 
 **What it does:** seals + submits one E2EE channel message (T10). Runs under

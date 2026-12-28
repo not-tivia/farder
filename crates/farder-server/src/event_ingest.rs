@@ -603,7 +603,7 @@ pub fn derive_attachments(
         };
         let valid = file.size == cap.size
             && file.mime_type == cap.declared_type
-            && file.uploaded_by == cap.uploader
+            && crate::attachments::is_uploader(conn, &file, &cap.uploader)?
             && (author == &cap.uploader || author == owner);
         if !valid {
             tracing::warn!(hash = %cap.content_hash, "attachment cap mismatch vs stored blob; quarantined");

@@ -9641,23 +9641,27 @@ pub async fn upload_sealed_file(
     channel_id: u64,
     file_path: String,
 ) -> Result<SealedUploadOutcome, String> {
-    use farder_crypto::file_policy;
-
     let data = std::fs::read(&file_path).map_err(|e| e.to_string())?;
     let raw_name = std::path::Path::new(&file_path)
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "file".to_string());
+    seal_and_upload(&state, &server_id, channel_id, data, &raw_name).await
+}
+
+/// The part of `upload_sealed_file` after reading the file.
+async fn seal_and_upload(state: &AppState, server_id: &str, channel_id: u64, data: Vec<u8>, raw_name: &str) -> Result<SealedUploadOutcome, String> {
+    use farder_crypto::file_policy;
 
     // Refuse here, where the user can still pick a different file.
-    let file_name = file_policy::safe_filename(&raw_name).map_err(|e| e.to_string())?;
+    let file_name = file_policy::safe_filename(raw_name).map_err(|e| e.to_string())?;
     let mime_type = mime_for_extension(&file_name);
     file_policy::check_contents(&data, &mime_type).map_err(|e| e.to_string())?;
 
     let (key, ciphertext) = file_policy::seal_file(&data).map_err(|e| e.to_string())?;
     let outcome = upload_bytes_with_channel(
-        &state,
-        &server_id,
+        state,
+        server_id,
         channel_id,
         ciphertext,
         // A uniform, uninformative blob name. The real one is sealed.
@@ -9674,6 +9678,58 @@ pub async fn upload_sealed_file(
         file_name,
         mime_type,
     })
+}
+
+/// Where a locked attachment's key and real name come from (inside the message).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileKey {
+    key_hex: String,
+    file_name: String,
+    mime_type: String,
+}
+
+/// A file taken along with a forwarded message.
+#[derive(serde::Serialize)]
+pub struct ForwardedFile {
+    file_id: u64,
+    content_hash: String,
+    size: u64,
+    key_hex: Option<String>,
+    file_name: String,
+    mime_type: String,
+}
+
+/// Fetches an attachment and uploads it for another conversation. `key`: it comes out of a locked channel; it passes the same checks
+/// as when it is opened. `seal`: it goes into one. It stays in memory: nothing is written to this computer.
+#[tauri::command]
+pub async fn forward_file(
+    state: State<'_, Arc<AppState>>,
+    from_server: String,
+    file_id: u64,
+    key: Option<FileKey>,
+    to_server: String,
+    to_channel: u64,
+    seal: bool,
+) -> Result<ForwardedFile, String> {
+    use farder_crypto::file_policy;
+    let (data, name, mime) = download_file_raw(&state, &from_server, file_id).await?;
+    let (data, name, mime) = match key {
+        None => (data, name, mime),
+        Some(k) => {
+            let key: [u8; 32] = hex::decode(&k.key_hex).ok().and_then(|b| b.try_into().ok()).ok_or("malformed attachment key")?;
+            let data = file_policy::open_file(&key, &data).map_err(|_| "This file could not be unscrambled.".to_string())?;
+            let name = file_policy::safe_filename(&k.file_name).map_err(|e| e.to_string())?;
+            let mime = file_policy::check_contents(&data, &k.mime_type).map_err(|e| e.to_string())?.mime.to_string();
+            (data, name, mime)
+        }
+    };
+    if seal {
+        let o = seal_and_upload(&state, &to_server, to_channel, data, &name).await?;
+        return Ok(ForwardedFile { file_id: o.file_id, content_hash: o.content_hash, size: o.size, key_hex: Some(o.key_hex), file_name: o.file_name, mime_type: o.mime_type });
+    }
+    let o = upload_bytes_with_channel(&state, &to_server, to_channel, data, name.clone(), mime).await?;
+    Ok(ForwardedFile { file_id: o.file_id, content_hash: o.content_hash, size: o.size, key_hex: None, file_name: name, mime_type: o.declared_type })
 }
 
 /// The extension→MIME table, shared by the plaintext and sealed upload paths so

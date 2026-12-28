@@ -133,6 +133,13 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             duration_secs REAL
         );
 
+        -- Who else handed over the same bytes (the first one is files.uploaded_by). They may attach the file too.
+        CREATE TABLE IF NOT EXISTS file_uploaders (
+            file_id INTEGER NOT NULL REFERENCES files(id) ON DELETE CASCADE,
+            member  BLOB    NOT NULL,
+            PRIMARY KEY (file_id, member)
+        );
+
         CREATE TABLE IF NOT EXISTS message_attachments (
             id            INTEGER PRIMARY KEY AUTOINCREMENT,
             message_id    INTEGER NOT NULL,

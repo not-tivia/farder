@@ -115,7 +115,15 @@ async fn handle_upload_stream(
     // 3. Check dedup — drop the guard before any await.
     let existing_id: Option<u64> = {
         let db = state.db.lock().unwrap();
-        attachments::get_file_by_hash(&db, &req.hash)?.map(|r| r.id)
+        // Only for somebody who has the file already. To anybody else a fingerprint alone gives nothing: they send the bytes.
+        match attachments::get_file_by_hash(&db, &req.hash)? {
+            Some(f) if attachments::is_uploader(&db, &f, member_key)? => Some(f.id),
+            Some(f) if attachments::can_open(&db, member_key, f.id)? => {
+                attachments::add_uploader(&db, f.id, member_key)?;
+                Some(f.id)
+            }
+            _ => None,
+        }
     };
     if let Some(file_id) = existing_id {
         let resp = codec::encode(&UploadResponse::Complete { file_id })?;
@@ -265,29 +273,7 @@ async fn handle_download_stream(
         if is_owner || crate::members::is_replica(&db, member_key) {
             true
         } else {
-            let channel_ids: Vec<u64> = {
-                let mut stmt = db.prepare(
-                    "SELECT DISTINCT m.channel_id \
-                     FROM message_attachments ma \
-                     JOIN messages m ON m.id = ma.message_id \
-                     WHERE ma.file_id = ?1",
-                )?;
-                let rows = stmt.query_map(rusqlite::params![req.file_id as i64], |row| {
-                    Ok(row.get::<_, i64>(0)? as u64)
-                })?;
-                let ids: Vec<u64> = rows.filter_map(|r| r.ok()).collect();
-                ids
-            };
-            channel_ids.iter().any(|ch_id| {
-                crate::handlers::resolve_member_perms_pub(&db, member_key, *ch_id, false)
-                    .map(|p| {
-                        crate::permissions::has(
-                            p,
-                            crate::permissions::VIEW_CHANNEL | crate::permissions::READ_MESSAGES,
-                        )
-                    })
-                    .unwrap_or(false)
-            })
+            attachments::can_open(&db, member_key, req.file_id)?
         }
     };
 

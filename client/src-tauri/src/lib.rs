@@ -309,6 +309,7 @@ pub fn run() {
             commands::recovery_rotate,
             commands::recovery_finalize,
             commands::upload_sealed_file,
+            commands::forward_file,
             commands::download_sealed_file,
             commands::decrypt_sealed_message,
             commands::create_category,
