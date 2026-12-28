@@ -24,6 +24,7 @@ import SettingsSection from "./settings/SettingsSection";
 import RadioOption from "./settings/RadioOption";
 import SoundCleaningSettings from "./settings/SoundCleaningSettings";
 import VoiceKeySettings from "./settings/VoiceKeySettings";
+import TalkOverlaySettings from "./settings/TalkOverlaySettings";
 import ScreensharePreview from "./ScreensharePreview";
 
 // Keep in sync with sensitivity_to_threshold() in the Rust voice module.
@@ -227,6 +228,9 @@ export default function VoiceSettings() {
           </p>
         </SoundCleaningSettings>
       )}
+
+      <div className="settings-divider" />
+      <TalkOverlaySettings />
 
       <div className="settings-divider" />
       <SettingsSection label="Mic Test">

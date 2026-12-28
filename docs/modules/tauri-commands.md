@@ -2051,6 +2051,16 @@ pop-up window: `begin` when the sample is up, then once more when done, with `sa
 
 ---
 
+### `get_talk_overlay() -> View`, `set_talk_overlay(when?, spot?)`, `talk_layout(count, height)`, `talk_place_start()`, `talk_place(begin, keep)`
+
+**What they do:** the window that says who is talking on top of a game (`talk-overlay.md`). `View` is `{ when: "off" | "game" | "always", spot,
+side: "left" | "middle" | "right", choosing }`; what `set_talk_overlay` leaves out stays as it is, and `talk:changed` tells every window.
+`talk_place_start` shows the sample to drag. Only the window itself calls `talk_layout` (how much it has to show; 0 hides it) and `talk_place`
+(`begin` when the sample is up, then once more when done, with `keep` to stay where it is now).
+**invoke names:** `getTalkOverlay()`, `setTalkOverlay(change)`, `talkLayout(count, height)`, `startTalkPlace()`, `talkPlace(begin, keep)`.
+
+---
+
 ### `notify_focus(focusable) -> Result<(), String>`
 
 **What it does:** makes the pop-up window focusable (and focuses it) or not. It is

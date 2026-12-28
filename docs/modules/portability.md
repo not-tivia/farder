@@ -17,7 +17,7 @@ knows where the work is, and the rules to follow so new code does not make it wo
 
 | Area | Files | Why it does not carry over |
 |---|---|---|
-| Several windows (buddy list, chat windows, notification pop-up, edge strip, screenshare pop-out) | `buddy.rs`, `notify_popup.rs`, `edge_strip.rs`, `window_behavior.rs` | Phones show one app screen at a time. A phone port keeps the one-window layout; the small-window layout (Part 10 of the checklist) is the nearest thing. |
+| Several windows (buddy list, chat windows, notification pop-up, who is talking, edge strip, screenshare pop-out) | `buddy.rs`, `notify_popup.rs`, `talk_overlay.rs`, `edge_strip.rs`, `window_behavior.rs` | Phones show one app screen at a time. A phone port keeps the one-window layout; the small-window layout (Part 10 of the checklist) is the nearest thing. |
 | Tray, start with the OS, single instance | `tray.rs`, `autostart.rs`, `tauri-plugin-single-instance` | No tray on phones. Phones use push notifications and background services instead. |
 | Starting and stopping a local server process | `server_manager.rs` (spawn, find a free port, reap orphans with PowerShell on Windows) | A phone app cannot run a long-lived child server. On mobile a person joins servers hosted elsewhere (a friend's PC or a relay), and does not host. |
 | Screen capture and sharing | `display.rs`, `display_wgc.rs`, `screenshare.rs`, `video_encoder.rs` (Windows Graphics Capture, openh264) | Mobile has its own capture APIs (MediaProjection, ReplayKit). |

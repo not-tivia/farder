@@ -374,3 +374,17 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .share-popover-group, .share-popover-audio > span { display: flex; align-items: center; gap: 6px; }
 .share-popover-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vcb-live { flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; font-size: 11px; font-weight: 700; line-height: 1; }
+
+/* Who is talking, on top of a game. */
+.talk-stack { box-sizing: border-box; width: 100%; padding: 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.talk-stack.at-middle { align-items: center; }
+.talk-stack.at-right { align-items: flex-end; }
+.talk-stack > .notify-popup-sample { width: 100%; }
+.talk-stack > .talk-row { flex: none; flex-direction: row; align-items: center; gap: 8px; margin: 0; padding: 3px 11px 3px 4px; cursor: default; box-shadow: none; animation: none; }
+.talk-face { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; overflow: hidden; font-size: 11px; font-weight: 700; }
+.talk-face .avatar-img { width: 100%; height: 100%; object-fit: cover; }
+.talk-row.on > .talk-face { box-shadow: 0 0 0 2px #2fae5c; }
+.talk-row:not(.on) { opacity: 0.6; }
+.talk-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; font-weight: 600; }
+.talk-where { display: flex; gap: 8px; align-items: center; margin-top: 8px; }
+.talk-where > select { flex: 1; min-width: 0; }

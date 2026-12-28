@@ -60,6 +60,7 @@ mod web_chats;
 mod signal;
 mod notify_popup;
 mod popup_place;
+mod talk_overlay;
 mod screenshare;
 mod video_encoder;
 mod voice;
@@ -150,6 +151,8 @@ pub fn run() {
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));
             tauri::async_runtime::spawn(voice::keys::run(voice_controller.clone()));
+            #[cfg(not(any(target_os = "android", target_os = "ios")))]
+            tauri::async_runtime::spawn(talk_overlay::run(app.handle().clone(), voice_controller.clone()));
             app.manage(voice_controller);
 
             if let Some(url) = deep_link_url {
@@ -424,6 +427,11 @@ pub fn run() {
             popup_place::set_popup_place,
             popup_place::notify_place_start,
             popup_place::notify_place,
+            talk_overlay::get_talk_overlay,
+            talk_overlay::set_talk_overlay,
+            talk_overlay::talk_layout,
+            talk_overlay::talk_place_start,
+            talk_overlay::talk_place,
             notify_popup::notify_activate,
             notify_popup::notify_focus,
             commands::get_notification_prefs,
