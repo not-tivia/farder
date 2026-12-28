@@ -38,6 +38,12 @@ relay_link() { # relay_link <server_id file> <code>
   local id; id=$(xxd -p -c 64 "$1")
   if [ -n "${NEW_RELAY:-}" ]; then echo "farder://relay/$RELAY/$id/$(relay_fp)/$2"; else echo "farder://relayd/$id/$2"; fi
 }
+start_relay_n() { # start_relay_n <1|2>: one of the two relays of `tworelays`; its folder stays, so it comes back as itself
+  mkdir -p "$TMP/relay-$1"
+  RUST_LOG=info setsid nohup "$ROOT/target/debug/farder-relay" --bind "0.0.0.0:$((RELAY_PORT + $1))" --webhook-bind 127.0.0.1:0 --data-dir "$TMP/relay-$1" >> "$TMP/relay-$1.log" 2>&1 &
+  RELAY_PID=$!
+  for _ in $(seq 1 30); do [ -f "$TMP/relay-$1/relay_cert.der" ] && break; sleep 0.3; done
+}
 PS="powershell.exe -NoProfile -ExecutionPolicy Bypass -File"
 
 winrun() { # winrun <scenario>   (UBU_* come from the environment)
@@ -275,6 +281,24 @@ PY
   pkill -x farder-server; pkill -x farder-relay
 }
 
+suite_tworelays() {  # a server and two apps go on over the second relay when the first goes down, and the other way round
+  local D="$TMP/tworelays" ONE TWO P1 P2; rm -rf "$D" "$TMP"/relay-[12]*; mkdir -p "$D"; pkill -x farder-server; pkill -x farder-relay
+  start_relay_n 1; P1=$RELAY_PID; start_relay_n 2; P2=$RELAY_PID
+  ONE="$WSLIP:$((RELAY_PORT + 1))" TWO="$WSLIP:$((RELAY_PORT + 2))"
+  export FARDER_RELAYS="$ONE/$(sha256sum "$TMP/relay-1/relay_cert.der" | cut -c1-64),$TWO/$(sha256sum "$TMP/relay-2/relay_cert.der" | cut -c1-64)"
+  export WSLENV="${WSLENV:-}:FARDER_RELAYS"   # the Windows apps get the same list
+  fresh_pair
+  setsid nohup "$BIN" --relay farder --name "Ubuntu Server" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
+  wait_for "$D/server.log" "registered with relay $ONE" && wait_for "$D/server.log" "registered with relay $TWO" && echo "PASS the server is at both relays" || echo "FAIL the server is not at both relays"
+  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Server" UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
+  echo "== claim, invite, chat"; winrun ubuntu
+  echo "== the FIRST relay is stopped"; kill -9 $P1; sleep 1; COPY_PHASE=second winrun tworelays
+  echo "== the first relay is back, the SECOND is stopped"
+  start_relay_n 1; for _ in $(seq 1 60); do [ "$(grep -c "registered with relay $ONE" "$D/server.log")" -gt 1 ] && break; sleep 1; done
+  kill -9 $P2; sleep 1; COPY_PHASE=first winrun tworelays
+  pkill -x farder-server; pkill -x farder-relay
+}
+
 suite_newchannel() {  # a channel the owner makes in the app carries posts and deletes on a log server, across a restart
   local D="$TMP/newchannel" PORT=4583; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   fresh_pair
@@ -430,6 +454,7 @@ case "${1:-all}" in
   failover) suite_failover ;;
   keepcopy) suite_keepcopy "${2:-}" ;;
   takeover) suite_takeover ;;
+  tworelays) suite_tworelays ;;
   e2ee) suite_e2ee ;;
   promote) suite_promote ;;
   ui) suite_ui ;;
@@ -444,7 +469,7 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|tworelays|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1

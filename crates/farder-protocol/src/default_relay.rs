@@ -10,7 +10,7 @@ pub const RELAYS: &[(&str, &str)] = &[
     ("45.61.136.29:4433", "cbe837a3b1858c7f2246d290761101aa3e53157ca52c3cfb6128a010bd1d9bf0"),
 ];
 
-/// For the self-tests: `FARDER_RELAYS=ip:port/fingerprint,...` takes their place in this program.
+/// For the self-tests, in debug builds only: `FARDER_RELAYS=ip:port/fingerprint,...` takes their place in this program.
 const OTHERS: &str = "FARDER_RELAYS";
 
 fn parse(addr: &str, fp: &str) -> Option<(SocketAddr, Vec<u8>)> {
@@ -19,7 +19,7 @@ fn parse(addr: &str, fp: &str) -> Option<(SocketAddr, Vec<u8>)> {
 }
 
 pub fn relays() -> Vec<(SocketAddr, Vec<u8>)> {
-    if let Ok(list) = std::env::var(OTHERS) {
+    if let (true, Ok(list)) = (cfg!(debug_assertions), std::env::var(OTHERS)) {
         return list.split(',').filter_map(|r| r.trim().split_once('/')).filter_map(|(a, f)| parse(a, f)).collect();
     }
     RELAYS.iter().filter_map(|(a, f)| parse(a, f)).collect()

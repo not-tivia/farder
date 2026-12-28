@@ -3777,6 +3777,28 @@ async function takeover() {
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
+// Two relays (ubuntu-suite.sh `tworelays`). Run after `ubuntu`, each time one of them was stopped.
+async function tworelays() {
+  const name = process.env.UBU_NAME, phase = process.env.COPY_PHASE;
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  await check(`with only the ${phase} relay left, both apps come back by themselves and can write`, async () => {
+    for (const c of [A, B]) await c.page.locator(`.server-icon[title="${name}"]`).click();
+    for (const [from, to, who] of [[A, B, "A"], [B, A, "B"]]) {
+      const text = `over the ${phase} relay from ${who} ${stamp}`, box = from.page.getByPlaceholder(/Type a message/);
+      // The app notices a dead relay only after a while; until then what is sent waits or fails, so send again.
+      let there = false;
+      for (let i = 0; i < 24 && !there; i++) {
+        if (await box.isEnabled().catch(() => false)) await sendText(from, `${text} ${i}`).catch(() => {});
+        there = await seesText(to, text, 5000).then(() => true, () => false);
+      }
+      if (!there) throw new Error(`${who}'s message did not arrive`);
+    }
+  });
+  await check("and somebody new can be invited", async () => (await makeInvite(A)).slice(0, 60));
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 // "Keep a copy of this server on my computer" (copies.rs). Run after `ubuntu`, in phases driven by ubuntu-suite.sh
 // `keepcopy` (COPY_PHASE): ask (B asks, A says no, then yes, B's copy is saved), down (host off: B reads its own copy),
 // back (host on again; switched off, the copy can be deleted).
@@ -5486,6 +5508,7 @@ try {
   else if (scenario === "voice") await voice();
   else if (scenario === "popup-size") await popupSize();
   else if (scenario === "phone") await phone();
+  else if (scenario === "tworelays") await tworelays();
   else if (scenario === "admin-garble") await adminGarble();
   else if (scenario === "strip") await strip();
   else if (scenario === "direct-relaunch") await directRelaunch();

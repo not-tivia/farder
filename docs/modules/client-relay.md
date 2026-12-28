@@ -116,7 +116,7 @@ exactly 64 lowercase hex characters (32 bytes). It returns `None` for the
 direct path and `Some(RelayTarget)` for the two relay paths.
 
 The relays Farder comes with are listed once, in `farder_protocol::default_relay::RELAYS` (`FARDER_RELAYS=ip:port/fingerprint,...`
-replaces them in a self-test). `default_relay()` in the client's `default_relay.rs` is the first of them.
+replaces them in a self-test; only debug builds look at it). `default_relay()` in the client's `default_relay.rs` is the first of them.
 
 `with_spares(addr, fp)` gives that relay and, if it is one of the list, the others: servers register at all of them, so a server
 in a link can be asked for at each. `RelayTarget::everywhere()` is the same for a target; `connect_via_any_relay` tries them in
