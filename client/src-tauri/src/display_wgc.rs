@@ -176,6 +176,14 @@ impl Default for WgcDisplayBackend {
     }
 }
 
+/// Why recording did not start, for the person who chose it.
+fn cannot_capture<E: std::fmt::Debug>(e: windows_capture::capture::GraphicsCaptureApiError<E>) -> String {
+    match e {
+        windows_capture::capture::GraphicsCaptureApiError::ItemConvertFailed => "Windows does not let this window be shared. Choose another one, or the whole screen.".into(),
+        e => format!("start capture: {e:?}"),
+    }
+}
+
 /// The window behind an id of `enumerate_sources`, if it is still there.
 fn window_of(source_id: &str) -> Option<Window> {
     let raw: usize = source_id.strip_prefix("window:")?.parse().ok()?;
@@ -286,7 +294,7 @@ impl DisplayBackend for WgcDisplayBackend {
                 SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default,
                 DirtyRegionSettings::Default, ColorFormat::Rgba8, flags,
             );
-            FrameHandler::start_free_threaded(settings).map_err(|e| format!("start capture: {e:?}"))?
+            FrameHandler::start_free_threaded(settings).map_err(cannot_capture)?
         } else if source_id.starts_with("window:") {
             let window = window_of(source_id).ok_or("That window is not open any more. Choose again.")?;
             let settings = Settings::new(
@@ -295,7 +303,7 @@ impl DisplayBackend for WgcDisplayBackend {
                 SecondaryWindowSettings::Default, MinimumUpdateIntervalSettings::Default,
                 DirtyRegionSettings::Default, ColorFormat::Rgba8, flags,
             );
-            FrameHandler::start_free_threaded(settings).map_err(|e| format!("start capture: {e:?}"))?
+            FrameHandler::start_free_threaded(settings).map_err(cannot_capture)?
         } else {
             return Err(format!("bad source_id: {source_id}"));
         };
