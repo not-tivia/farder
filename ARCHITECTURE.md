@@ -36,6 +36,8 @@ Data crosses several hard boundaries; each is a place bugs hide.
   APIs are the contracts between them.
 - **Network boundary** — server ↔ relay; the relay forwards traffic so the
   server learns the relay's address, not the client's.
+  The one exception is a call between two people who both switched on direct calls (off by default): their computers
+  then talk to each other without a server in between and see each other's address (`docs/modules/direct-calls.md`).
 
 ## Directory map
 

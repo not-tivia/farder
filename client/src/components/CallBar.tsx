@@ -25,6 +25,7 @@ export default function CallBar({ call }: { call: CallView }) {
         {call.phase === "on" && <><b>{call.name}</b>{call.group && (call.people ?? 0) > 1 ? ` (${call.people})` : ""} {clock(Date.now() - (call.since ?? Date.now()))}</>}
         {call.phase === "over" && call.words}
       </span>
+      {call.phase === "on" && call.direct && <span className="call-direct" title={`Sound and pictures go straight to ${call.name}, not through the server. You can see each other's internet address.`}>Direct</span>}
       {call.phase === "on" && call.talking !== undefined && <HoldToTalk on={call.talking} muted={!!call.muted} blocked={call.blocked} short />}
       {call.phase === "in" && <button className="call-btn yes" onClick={() => ask("answer")}>Answer</button>}
       {call.phase === "in" && <button className="call-btn no" onClick={() => ask("hangup")}>Decline</button>}

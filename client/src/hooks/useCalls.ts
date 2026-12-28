@@ -77,7 +77,9 @@ export function useCalls(voice: UseVoice): void {
       try { await api.voiceJoin(c.server_id, c.channel_id); } catch (e) {
         console.warn("[call] no sound:", e);
         if (sameCall(getCall(), c.server_id, c.channel_id)) await leave(`The call did not work: ${e}`);
+        return;
       }
+      if (!c.group && c.peer) await api.startDirectCall(c.server_id, c.channel_id, c.peer).catch((e) => console.warn("[call] not direct:", e));
     };
     /** Out of any voice channel first: one microphone, one conversation. */
     const leaveChannels = async () => {
@@ -91,7 +93,7 @@ export function useCalls(voice: UseVoice): void {
       const c = getCall();
       if (r.action === "call") {
         if (isBusy(c)) return;
-        let id = r.channel_id, name = r.name, group = false;
+        let id = r.channel_id, name = r.name, group = false, peer: string | undefined;
         const view = stateRef.current.servers[r.server_id];
         if (!view) return;
         try {
@@ -102,8 +104,9 @@ export function useCalls(voice: UseVoice): void {
           }
           const dm = view.dms.find((d) => d.channel.id === id);
           group = !!dm?.group;
+          peer = group ? undefined : dm?.participant ? publicKeyToString(dm.participant.public_key) : r.key;
           name = dm?.group ? chatName(dm) : memberDisplayName(dm?.participant?.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
-          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out", group });
+          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out", group, peer });
           await leaveChannels();
           await api.joinVoice(r.server_id, id);
           // Others are in it already: this was not a call but coming in.
@@ -156,6 +159,10 @@ export function useCalls(voice: UseVoice): void {
       if (c?.phase !== "on" || !s.channel_id || (c.muted === s.muted && c.talking === talking && (c.blocked ?? null) === s.keys_blocked)) return;
       setCall({ ...c, muted: s.muted, talking, blocked: s.keys_blocked });
     }));
+    keep(listen<{ server_id: string; channel_id: number; on: boolean }>("voice://direct", ({ payload: d }) => {
+      const c = getCall();
+      if (c?.phase === "on" && sameCall(c, d.server_id, d.channel_id)) setCall({ ...c, direct: d.on });
+    }));
     // The mute and deafen keys are heard, not seen: down for off, up for on.
     keep(listen<{ what: string; on: boolean }>("voice://key", (e) => {
       const [a, b] = e.payload.what === "mute" ? [440, 587] : [330, 494];
@@ -165,7 +172,7 @@ export function useCalls(voice: UseVoice): void {
       const p = e.payload as { server_id: string; channel_id: number; caller: string; caller_name: string };
       if (isBusy(getCall())) { if (!sameCall(getCall(), p.server_id, p.channel_id)) void api.leaveVoice(p.server_id, p.channel_id).catch(() => {}); return; }
       const from = memberDisplayName(p.caller_name), dm = stateRef.current.servers[p.server_id]?.dms.find((d) => d.channel.id === p.channel_id), group = dm?.group ? chatName(dm) : undefined;
-      setCall({ server_id: p.server_id, channel_id: p.channel_id, name: group ?? from, phase: "in", ...(group ? { group: true, from } : {}) });
+      setCall({ server_id: p.server_id, channel_id: p.channel_id, name: group ?? from, phase: "in", ...(group ? { group: true, from } : { peer: p.caller }) });
       quiet();
       if (announceCall(p.server_id, p.channel_id, p.caller, from, group)) ringing(2600, 0.09);
       giveUp = window.setTimeout(() => { const l = getCall(); if (l) over(overWords(l)); }, RING_MS + 5000);

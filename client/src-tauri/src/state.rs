@@ -47,6 +47,8 @@ pub struct AppState {
     /// across the three commands that write the per-(server,device) state file.
     /// Must be tokio::sync::Mutex so it can be held across `.await` points.
     pub device_chain_lock: tokio::sync::Mutex<()>,
+    /// The call that is on, for sending straight to the other person (`direct_call.rs`).
+    pub direct_line: Mutex<Option<Arc<crate::direct_call::Line>>>,
 }
 
 impl AppState {
@@ -55,6 +57,7 @@ impl AppState {
             signing_key_bytes: Mutex::new(None),
             servers: Mutex::new(HashMap::new()),
             device_chain_lock: tokio::sync::Mutex::new(()),
+            direct_line: Mutex::new(None),
         }
     }
 

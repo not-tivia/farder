@@ -3777,6 +3777,59 @@ async function takeover() {
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
+// Direct calls (ubuntu-suite.sh `directcall`): one = only B willing, both = both, back = B switches it off during the call.
+// Each phase leaves the call on, so that the script can count what still reaches the server.
+async function directcall() {
+  const name = process.env.UBU_NAME, phase = process.env.COPY_PHASE, A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const ask = (c, cmd, a = {}) => c.page.evaluate(([n, x]) => window.__TAURI_INTERNALS__.invoke(n, x), [cmd, a]);
+  const bar = (c) => c.page.locator(".call-bar.on"), label = (c) => c.page.locator(".call-bar .call-direct");
+  const heard = async (c) => (await ask(c, "voice_get_state")).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+  const hears = async (c) => { const n = await heard(c); for (let i = 0; i < 80; i++) { if (await heard(c) > n + 50) return; await c.page.waitForTimeout(250); } throw new Error(`${c.who} hears nothing: ${JSON.stringify([await ask(A, "voice_get_state"), await ask(B, "voice_get_state"), await A.page.locator(".call-bar").allInnerTexts(), await B.page.locator(".call-bar").allInnerTexts()])}`); };
+  const turn = async (c, on) => {
+    await c.page.getByTitle(/^Your settings/).first().click();
+    await c.page.getByText("Privacy & Data", { exact: true }).first().click();
+    const box = c.page.getByLabel("In a call between two, connect the computers directly");
+    for (let i = 0; i < 40 && await box.isDisabled(); i++) await c.page.waitForTimeout(100);
+    if (await box.isChecked() !== on) await box.click();
+    for (let i = 0; i < 40 && await ask(c, "get_direct_calls") !== on; i++) await c.page.waitForTimeout(100);
+    if (await ask(c, "get_direct_calls") !== on) throw new Error(`${c.who}'s switch did not become ${on}`);
+    await shot(c.page, `${c.who}-direct-${on ? "on" : "off"}`);
+    await c.page.locator(".modal-close").first().click();
+  };
+  const talk = async () => {
+    const s = (await ask(A, "get_saved_servers")).find((x) => x.name === name), key = await ask(B, "get_public_key");
+    await A.page.evaluate((r) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "call:do", payload: r }), { action: "call", server_id: s.id, channel_id: 0, key, name: "Bob" });
+    await B.page.locator(".call-bar.in").getByRole("button", { name: "Answer" }).click({ timeout: 20000 });
+    for (const c of [A, B]) await bar(c).waitFor({ timeout: 15000 });
+  };
+  for (const c of [A, B]) await c.page.locator(`.server-icon[title="${name}"]`).click();
+  if (phase === "one") await check("only B is willing: the call goes through the server, and nothing says Direct", async () => {
+    if (await ask(A, "get_direct_calls") || await ask(B, "get_direct_calls")) throw new Error("it is on without anybody asking for it");
+    await turn(B, true); await talk(); await hears(A); await hears(B);
+    await A.page.waitForTimeout(6000);
+    if (await label(A).count() || await label(B).count()) throw new Error("it says Direct");
+  });
+  if (phase === "both") await check("both are willing: both show Direct, and hear each other", async () => {
+    await bar(A).getByRole("button", { name: "Hang up" }).click(); await bar(B).waitFor({ state: "detached", timeout: 10000 });
+    await turn(A, true); await A.page.waitForTimeout(6500); await talk();
+    for (const c of [A, B]) await label(c).waitFor({ timeout: 25000 });
+    await hears(A); await hears(B); await shot(A.page, "A-direct-call"); await shot(B.page, "B-direct-call");
+    for (let n = 2; n <= 6; n++) {
+      await bar(n % 2 ? A : B).getByRole("button", { name: "Hang up" }).click();
+      for (const c of [A, B]) await bar(c).waitFor({ state: "detached", timeout: 10000 });
+      await A.page.waitForTimeout(6500); await talk();
+      for (const c of [A, B]) await label(c).waitFor({ timeout: 25000 });
+      await hears(A).catch((e) => { throw new Error(`call ${n}: ${e.message}`); }); await hears(B).catch((e) => { throw new Error(`call ${n}: ${e.message}`); });
+    }
+  });
+  if (phase === "back") await check("B switches it off during the call: Direct goes, and the call goes on", async () => {
+    await turn(B, false);
+    for (const c of [A, B]) await label(c).waitFor({ state: "detached", timeout: 10000 });
+    await hears(A); await hears(B);
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 // Two relays (ubuntu-suite.sh `tworelays`). Run after `ubuntu`, each time one of them was stopped.
 async function tworelays() {
   const name = process.env.UBU_NAME, phase = process.env.COPY_PHASE;
@@ -5509,6 +5562,7 @@ try {
   else if (scenario === "popup-size") await popupSize();
   else if (scenario === "phone") await phone();
   else if (scenario === "tworelays") await tworelays();
+  else if (scenario === "directcall") await directcall();
   else if (scenario === "admin-garble") await adminGarble();
   else if (scenario === "strip") await strip();
   else if (scenario === "direct-relaunch") await directRelaunch();

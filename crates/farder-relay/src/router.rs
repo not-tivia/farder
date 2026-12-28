@@ -149,6 +149,12 @@ pub async fn handle_connection(conn: Connection, state: SharedState, preview: Ar
         Message::ProxyMedia { url } => {
             handle_media(url, conn, send, embed).await
         }
+        Message::RelayWhereAmI => {
+            let mut send = send;
+            write_message(&mut send, &codec::encode(&Message::RelayYouAreAt { address: remote.to_string() })?).await?;
+            let _ = tokio::time::timeout(PROOF_TIMEOUT, conn.closed()).await;
+            Ok(())
+        }
         _ => {
             warn!("unexpected first message from {}", remote);
             Ok(())
@@ -621,6 +627,17 @@ mod tests {
         s.finish().unwrap();
         assert_eq!(r.read_to_end(64).await.unwrap(), b"still you?");
         drop(real);
+    }
+
+    #[tokio::test]
+    async fn it_tells_anybody_who_asks_which_address_they_have() {
+        let (relay, _) = start_relay().await;
+        let ep = test_client_endpoint();
+        let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_message(&mut send, &codec::encode(&Message::RelayWhereAmI).unwrap()).await.unwrap();
+        let Message::RelayYouAreAt { address } = codec::decode(&read_message(&mut recv).await.unwrap()).unwrap() else { panic!() };
+        assert_eq!(address, format!("127.0.0.1:{}", ep.local_addr().unwrap().port()));
     }
 
     /// Ask for `address` with a claim, answered with `key`.

@@ -3833,6 +3833,20 @@ re-checks the connected machine's own term, so an app on a copy that is promoted
 **invoke name:** `"promote_copy"` → `promoteCopy(...)`. Used by `BackupCopyTab` ("Make a copy the host", owner only).
 Design: `docs/specs/2026-11-27-promotion-design.md`.
 
+### `get_direct_calls() -> bool` / `set_direct_calls(on) -> Result<(), String>`
+
+May a call between two go straight to the other computer (`direct-calls.md`)? Off by default. Switching it off also ends the direct
+line of a call that is on; the call goes on through the server.
+
+**invoke names:** `"get_direct_calls"` / `"set_direct_calls"` -> `getDirectCalls()` / `setDirectCalls()`. Used by `PrivacyDataSettings`.
+
+### `start_direct_call(server_id, channel_id, peer) -> Result<(), String>`
+
+After `voice_join` in a call between two: tries to reach `peer` (`vk_...`) directly, in the background. Does nothing when it is
+switched off here or the server is too old. Emits `voice://direct`.
+
+**invoke name:** `"start_direct_call"` -> `startDirectCall()`. Used by `useCalls`.
+
 ### `run_server_here(state, procs, server_id) -> Result<(), String>`
 
 **What it does:** owner only, for a server on a relay, while the host is off and this computer's own copy is open: copies it into a new

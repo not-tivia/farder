@@ -36,6 +36,8 @@ audiopus = "0.3.0-rc.0"
 nnnoiseless = { version = "0.5.2", default-features = false }
 sonora = "0.3.0"
 quinn = "0.11"
+# The certificate of a direct call (direct_call.rs), new for each one.
+rcgen = "0.13"
 bytes = "1"
 rustls = { version = "0.23", features = ["ring"] }
 hex = "0.4"

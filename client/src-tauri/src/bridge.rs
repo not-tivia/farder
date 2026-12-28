@@ -203,6 +203,11 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             crate::copies::answered(app, sid, allowed);
             app.emit("server:copy_answered", serde_json::json!({ "server_id": sid, "allowed": allowed }))
         }
+        ServerEvent::CallLetter { channel_id, from, sealed } => {
+            use tauri::Manager;
+            crate::direct_call::on_letter(&app.state::<Arc<crate::state::AppState>>(), sid, channel_id, from, sealed);
+            Ok(())
+        }
         // The app asks for the list again: it then also knows what this event does not carry.
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } =>
             app.emit("server:groups_changed", serde_json::json!({ "server_id": sid })),

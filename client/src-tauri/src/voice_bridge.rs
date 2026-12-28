@@ -22,12 +22,18 @@ pub struct QuinnServerSession {
     state: Arc<AppState>,
     conn: Arc<ServerConnection>,
     keypair: Arc<Keypair>,
+    /// Straight to the other person, once there is a line (`direct_call.rs`).
+    line: Arc<crate::direct_call::Line>,
+}
+
+impl Drop for QuinnServerSession {
+    fn drop(&mut self) { self.line.close(); }
 }
 
 impl QuinnServerSession {
     /// Build a session backed by the named `ServerConnection`. Fails if the
     /// connection has been dropped or the identity key is unset.
-    pub fn new(state: Arc<AppState>, server_id: String) -> Result<Self, String> {
+    pub fn new(state: Arc<AppState>, server_id: String, channel_id: u64) -> Result<Self, String> {
         let conn = state.get_server(&server_id)?;
         let keypair = {
             let lock = state.signing_key_bytes.lock().map_err(|e| e.to_string())?;
@@ -40,7 +46,9 @@ impl QuinnServerSession {
                 }
             }
         };
-        Ok(Self { server_id, state, conn, keypair })
+        let line = crate::direct_call::Line::new(server_id.clone(), channel_id);
+        if let Some(before) = state.direct_line.lock().unwrap().replace(Arc::clone(&line)) { before.close(); }
+        Ok(Self { server_id, state, conn, keypair, line })
     }
 }
 
@@ -147,6 +155,7 @@ impl ServerSession for QuinnServerSession {
     }
 
     fn send_datagram(&self, bytes: Bytes) -> Result<(), String> {
+        if self.line.send(&bytes) { return Ok(()); }
         self.conn.connection.send_datagram(bytes).map_err(|e| e.to_string())
     }
 

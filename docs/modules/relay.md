@@ -22,6 +22,7 @@ See the umbrella design `docs/superpowers/specs/2026-06-06-relay-ip-masking-desi
   machine than the first can do too once the owner made it the host. The newest claim gets the address and the host before it is
   disconnected; an older one gets `RelayNewerHost { claim }`, also while the newest host is away. The newest claim of each address is
   kept in `<data dir>/claims/` (`claims.rs`; public data).
+- `RelayWhereAmI` as the first message is answered with `RelayYouAreAt { address }`: the `ip:port` the relay sees (`direct-calls.md`).
 
 ## State (`router::RelayState`, `SharedState = Arc<RelayState>`)
 
