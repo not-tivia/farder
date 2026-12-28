@@ -151,6 +151,14 @@ impl VideoEncoder {
     }
 
     fn on_processor(&mut self, frame: &VideoFrame, key: bool) -> Result<Vec<EncodedFrame>, String> {
+        // openh264 takes no more than this, either way up.
+        let (mw, mh) = if frame.width >= frame.height { (3840, 2160) } else { (2160, 3840) };
+        let small;
+        let frame = if frame.width > mw || frame.height > mh {
+            let (w, h) = crate::display::fit_dims(frame.width, frame.height, mw, mh);
+            small = crate::display::downscale_nearest(frame, w & !1, h & !1);
+            &small
+        } else { frame };
         // The capture may have found out that the card cannot do it, before any picture came.
         let fresh = self.cpu.is_none();
         if fresh {
@@ -234,6 +242,15 @@ mod tests {
         let out = e.encode(&gradient_frame(320, 240, 0), true).unwrap();
         assert_eq!(nal_kinds(&out[0].data)[..2], [7, 8]);
         assert_eq!(running().unwrap().by, Choice::Cpu);
+    }
+
+    #[test]
+    fn a_very_wide_screen_is_shrunk_to_what_the_encoder_takes() {
+        let mut e = VideoEncoder::new(30, 8_000_000);
+        for (w, h) in [(5120, 1440), (1440, 5120)] {
+            let out = e.encode(&gradient_frame(w, h, 0), true).unwrap();
+            assert!(out[0].is_keyframe, "{w}x{h}");
+        }
     }
 
     #[test]
