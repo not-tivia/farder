@@ -7,8 +7,11 @@ type Row = { id: number };
 /** What was on screen came from a copy, or this page does: ids of one place mean nothing in another, so the page replaces it all. */
 export const fromAnotherPlace = (existing: Row[], page: Row[]) => existing.some((m) => m.id >= HELD_IDS) || page.some((m) => m.id >= HELD_IDS);
 
-/** Read up to here. A mark left at a held message would hide every real one from now on: it moves to the newest real one. */
-export function realReadMark(mark: number | undefined, page: Row[]): number | undefined {
-  if (mark === undefined || mark < HELD_IDS || page.some((m) => m.id >= HELD_IDS)) return mark;
-  return page.reduce((n, m) => Math.max(n, m.id), 0);
+/** Connected again, maybe somewhere else: the held rows go (the page that is loaded next has them, under their number there), and a read
+ *  mark at one of them goes to the newest real one. Left alone it would hide every real message from now on. */
+export function withoutHeld<M extends Row>(messages: Record<number, M[]>, readState: Record<number, number>): { messages: Record<number, M[]>; readState: Record<number, number> } {
+  const kept: Record<number, M[]> = {}, marks = { ...readState };
+  for (const [id, rows] of Object.entries(messages)) kept[Number(id)] = rows.some((m) => m.id >= HELD_IDS) ? rows.filter((m) => m.id < HELD_IDS) : rows;
+  for (const [id, mark] of Object.entries(readState)) if (mark >= HELD_IDS) marks[Number(id)] = (kept[Number(id)] ?? []).reduce((n, m) => Math.max(n, m.id), 0);
+  return { messages: kept, readState: marks };
 }

@@ -67,7 +67,8 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
         <div className="connect-hint">
           When the host does not answer and Farder is open here, everybody on the server can read it through your computer, and
           write in ordinary channels. What they write is kept here and given to the host when it is back. They do not get to see
-          your internet address. Somebody who was taken out of the server after your last copy can still get in.
+          your internet address. Somebody who was taken out of the server after your last copy can still
+          get in there and write; the host does not take what they wrote.
         </div>
       </>}
       {kept}

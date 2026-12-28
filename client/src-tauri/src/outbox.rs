@@ -121,6 +121,7 @@ async fn sign_again(state: &AppState, conn: &ServerConnection, server_id: &str, 
         ServerResponse::OwnChainHead { event: Some(e) } => e,
         _ => return Err("the host does not know this device".into()),
     };
+    if let Some(left) = after(&events, &head) { return Ok(left); }
     let mut chain = farder_e2ee_client::ChainState { next_seq: 0, last_event_hash: None, lamport: 0 };
     if !farder_e2ee_client::adopt_own_chain_head(&farder_e2ee_client::Actor { device: &device, identity: &identity, log_server_id: log }, &mut chain, &head) {
         return Err("the host answered with an event that is not this device's".into());
@@ -132,6 +133,13 @@ async fn sign_again(state: &AppState, conn: &ServerConnection, server_id: &str, 
         ds.save(log)?;
     }
     Ok(again)
+}
+
+/// What comes after `head`, when that is one of these: the host had them up to there already, and says so with a "chain refused" when it
+/// is older than protocol version 7. Signing those again would give it every one of them twice.
+fn after(events: &[Event], head: &Event) -> Option<Vec<Event>> {
+    let hash = head.hash();
+    events.iter().rposition(|e| e.hash() == hash).map(|i| events[i + 1..].to_vec())
 }
 
 fn chain_again(events: Vec<Event>, chain: &mut farder_e2ee_client::ChainState, device: &Keypair) -> Vec<Event> {
@@ -179,6 +187,10 @@ mod tests {
         let gone = say(Some(&head), 2, "refused", None);
         let one = say(Some(&gone), 3, "one", None);
         let two = say(Some(&one), 4, "two", Some(one.hash()));
+        // The host had "one" from whoever kept it: only "two" is left to say, and it stays as it was signed.
+        assert_eq!(after(&[one.clone(), two.clone()], &one).unwrap().iter().map(|e| e.hash()).collect::<Vec<_>>(), [two.hash()]);
+        assert!(after(&[one.clone(), two.clone()], &two).unwrap().is_empty());
+        assert!(after(&[one.clone(), two.clone()], &head).is_none());
         let mut chain = farder_e2ee_client::ChainState { next_seq: head.core.seq + 1, last_event_hash: Some(head.hash()), lamport: head.core.lamport };
         let new = chain_again(vec![one, two], &mut chain, &dev);
         assert_eq!((new[0].core.seq, new[0].core.prev.as_deref(), new[0].core.timestamp), (head.core.seq + 1, Some(head.hash().as_str()), 3));

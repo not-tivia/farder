@@ -26,8 +26,8 @@ or depends on the state of an encrypted group. It waits, and the app says so.
   start the ones the copy does not hold yet are taken in again.
 - **The copy may be half an hour behind**, so it cannot ask for each device's next number. The first event of a device may leave a gap;
   after that there is none. The rest is checked as the copy knows it.
-- Held messages have ids from `HELD_IDS` (2^52) up. The host gives them their real ids; the page drops the held rows when it comes from another
-  place (`fromAnotherPlace`), and read marks come down with them (`realReadMark`).
+- Held messages have ids from `HELD_IDS` (2^52) up. The host gives them their real ids; the page drops the held rows at every reconnect,
+  read marks come down with them (`withoutHeld`), and a page from another place replaces what is shown (`fromAnotherPlace`).
 - Limits: 1000 waiting messages of one person, 20,000 together. An author can only hand in their own.
 - It cannot become the host (`PromoteToHost` is refused). Taking the server over starts from the copy (`run_server_here`), and the new host is handed the file like
   the old one would be.
@@ -45,7 +45,8 @@ Everything the app signs goes through `bridge::send_request` -> `outbox::submit`
 - **At a copy:** the event goes into `servers/<history id>/outbox.held`, then to the copy. Refused: out again. No answer: it stays, because the
   copy may have it.
 - **At the host:** first the whole outbox, in order, then the new event. Signing on without that would give two events the same number.
-  An event the host has already is answered with yes (`event_ingest::is_stored`).
+  An event the host has already is answered with yes (`event_ingest::is_stored`); a host before version 7 says that the chain is broken, and the
+  app then goes on after the host's last one (`outbox::after`).
 - **The host refuses one** (somebody lost their leave to write meanwhile): it goes to `refused.json`, `held:refused` is sent and
   `RefusedMessagesBanner` shows the words until they are dismissed. What came after is signed again behind the host's end of the chain, with the
   same words and times (`sign_again`).
@@ -61,4 +62,4 @@ at the first one, until the host is back); several hosts at the same time while 
 ## Tests
 
 `handlers::tests::a_stand_in_takes_messages_and_the_host_ends_up_with_each_of_them_once`; `held.rs`, `outbox.rs`, `heldmessages.test.mjs`; with two real
-apps: `bash scripts/selftest/ubuntu-suite.sh door`.
+apps: `bash scripts/selftest/ubuntu-suite.sh door` (two people, a refused message), `keepcopy` (alone, with a restart) and `takeover`.
