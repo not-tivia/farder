@@ -444,7 +444,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::AssignRole { .. } | R::RemoveRole { .. } | R::KickMember { .. } | R::BanMember { .. }
         | R::UnbanMember { .. } | R::TimeoutMember { .. } | R::RemoveTimeout { .. } | R::ListAuditEvents { .. }
         | R::ListBanned | R::CreateInvite { .. } | R::UpdatePresence { .. }
-        | R::SetChannelOverride { .. } | R::SetCategoryOverride { .. } | R::CreateThread { .. }
+        | R::SetChannelOverride { .. } | R::GetChannelOverrides { .. } | R::SetCategoryOverride { .. } | R::CreateThread { .. }
         | R::RequestDeletion | R::CancelDeletion | R::GetDeletionStatus | R::FetchUrl { .. } | R::OpenDm { .. }
         | R::CreateGroup { .. } | R::ChangeGroup { .. } | R::ListGroups
         | R::ListDms | R::BlockUser { .. } | R::UnblockUser { .. } | R::GetPendingMembers | R::AddBot { .. }

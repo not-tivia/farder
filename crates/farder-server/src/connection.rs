@@ -1720,12 +1720,15 @@ async fn request_loop(
                                             _ => {}
                                         }
 
-                                        // Whoever just lost the right to talk or share is cut off now, not at their next call.
+                                        // Whoever just lost the right to be there, talk or share is cut off now, not at their next call.
                                         if result.events.iter().any(|b| handlers::changes_voice_powers(&b.event)) {
                                             let owner = state.current_owner().await;
                                             let closed = {
                                                 let conn = state.db.lock().unwrap();
-                                                handlers::close_refused_tracks(&conn, &state, owner.as_ref())
+                                                handlers::put_out_refused(&conn, &state, owner.as_ref()).and_then(|mut out| {
+                                                    out.extend(handlers::close_refused_tracks(&conn, &state, owner.as_ref())?);
+                                                    Ok(out)
+                                                })
                                             };
                                             match closed {
                                                 Ok(events) => result.events.extend(events),

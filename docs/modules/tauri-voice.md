@@ -505,3 +505,5 @@ decoded: the observation that sound really arrives. Verified: A and B hear each 
 both directions), in a normal voice channel and in a temporary session's channel with a temporary member. Unit test:
 `on_peer_stream_joined_reoffers_the_audio_key_to_a_late_joiner` (fails without the re-offer). The selftest pair runs
 with `FARDER_AUDIO_BACKEND=mock` (a tone, no speakers), never the real microphone.
+
+`voice://put-out` `{ channel_id }`: the server took this person out of the voice channel; the call is over already. `useServerEvents.ts` shows it.

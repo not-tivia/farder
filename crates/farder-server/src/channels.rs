@@ -730,6 +730,13 @@ pub fn leave_all_voice(conn: &Connection, user_key: &farder_crypto::identity::Pu
     Ok(ids)
 }
 
+/// Everybody in every voice channel and call: `(channel, key)`.
+pub fn everybody_in_voice(conn: &Connection) -> Result<Vec<(u64, [u8; 32])>> {
+    let mut stmt = conn.prepare("SELECT channel_id, user_key FROM voice_state")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, i64>(0)? as u64, r.get::<_, [u8; 32]>(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 pub fn get_voice_participants(conn: &Connection, channel_id: u64) -> Result<Vec<(farder_crypto::identity::PublicKey, u64)>> {
     let mut stmt = conn.prepare(
         "SELECT user_key, joined_at FROM voice_state WHERE channel_id = ?1 ORDER BY joined_at ASC"

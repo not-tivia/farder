@@ -1030,6 +1030,15 @@ export function useServerEvents(): void {
       window.dispatchEvent(new CustomEvent("farder:voice-activity"));
     }).then(safePush);
 
+    // The server took this person out of the voice channel: they may not be in it any more.
+    listen<{ channel_id: number }>("voice://put-out", (e) => {
+      for (const [sid, v] of Object.entries(stateRef.current.servers)) if (v.currentVoiceChannelId === e.payload.channel_id) {
+        const name = v.channels.find((c) => c.id === e.payload.channel_id)?.name;
+        dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: sid });
+        toast.info(name ? `You were taken out of ${name}: you may not join it any more.` : "You were taken out of the voice channel: you may not join it any more.");
+      }
+    }).then(safePush);
+
     listen("server:voice_left", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;

@@ -2982,6 +2982,36 @@ async function voice() {
         await A.page.keyboard.press("Escape"); await A.page.locator(".modal-close:visible").first().click({ timeout: 1000 }).catch(() => {});
       }
     });
+    await check("A forbids Join for everyone in this channel's settings: B is out at once and cannot come back; as on the server again, B joins and both hear", async () => {
+      const id = (await call(B.page, "voice_get_state", {})).channel_id, item = (c) => c.page.locator(".channel-item", { hasText: vname }).first();
+      const sent = async () => (await call(B.page, "voice_get_state", {})).channel_id;
+      await item(A).click({ button: "right" });
+      await A.page.getByText("Edit Channel", { exact: true }).click();
+      await A.page.locator(".settings-tab", { hasText: "Permissions" }).click();
+      const join = A.page.getByLabel("Everyone: Join");
+      try {
+        if (await join.inputValue() !== "inherit") throw new Error("something is set already");
+        await join.selectOption("deny");
+        for (let i = 0; i < 40 && await sent() != null; i++) await wait(250);
+        if (await sent() != null) throw new Error("B is still in the call");
+        await B.page.getByText("You were taken out of").first().waitFor({ timeout: 5000 });
+        await B.page.locator(".voice-control-bar").waitFor({ state: "detached", timeout: 5000 });
+        await shot(A.page, "A-channel-permissions"); await shot(B.page, "B-taken-out");
+        await wait(500); const silent = await during(3000); if (silent) throw new Error(`A still hears B: ${silent}`);
+        const why = await call(B.page, "join_voice", { serverId: bSid, channelId: id }).then(() => "B got in again", String);
+        if (!/may not join/.test(why)) throw new Error(why);
+        // Kept: the dialog, opened again, shows what is stored.
+        await A.page.locator(".settings-tab", { hasText: "General" }).click(); await A.page.locator(".settings-tab", { hasText: "Permissions" }).click();
+        await A.page.waitForFunction(() => document.querySelector('[aria-label="Everyone: Join"]')?.value === "deny");
+      } finally {
+        await join.selectOption("inherit").catch(() => {}); await wait(500);
+        await A.page.locator(".modal-close:visible").first().click({ timeout: 1000 }).catch(() => {});
+      }
+      await item(B).click();
+      for (let i = 0; i < 60 && await sent() == null; i++) await wait(250);
+      await wait(1500); const again = await during(3000); if (again < 50) throw new Error(`after coming back A hears ${again}`);
+      return `A hears ${again} frames in 3 seconds after B came back`;
+    });
     await check("push-to-talk, switched on during the call: A hears B only while the key is held", async () => {
       await press("");
       await call(B.page, "set_voice_key", { which: "talk", key: "F8" }); await call(B.page, "set_voice_mode", { mode: "PushToTalk" });

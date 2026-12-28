@@ -474,3 +474,10 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 
 /* Settings > About Farder */
 .about-text { max-height: 320px; margin: 10px 0 0; padding: 10px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 11px; line-height: 1.45; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); }
+
+/* Channel settings: what each role may do. Name above, choices below in as many columns as fit. */
+.channel-rule { flex-direction: column; align-items: stretch; gap: 6px; }
+.channel-rule .permission-checks { flex-wrap: wrap; gap: 8px 12px; }
+.channel-rule .permission-check { align-items: flex-start; font-size: 12px; }
+.channel-rule .permission-check select { font-size: 12px; padding: 3px 4px; }
+.channel-rule .permission-role-name { font-size: 13px; }

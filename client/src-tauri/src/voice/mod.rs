@@ -1604,6 +1604,13 @@ impl VoiceController {
     /// Peer left the stream entirely (different event from TrackDisabled but
     /// same controller-side cleanup).
     pub async fn on_peer_stream_left(&self, session_id: SessionId) {
+        // Our own: the server took us out (we may not be in this channel any more). After our own leave nothing is active.
+        let mine = self.inner.lock().await.active.as_ref().filter(|c| c.my_session_id == session_id).map(|c| c.channel_id);
+        if let Some(channel_id) = mine {
+            let _ = self.leave().await;
+            self.emitter.emit("voice://put-out", serde_json::json!({ "channel_id": channel_id }));
+            return;
+        }
         // A peer leaving the call emits only StreamLeft (no per-track TrackDisabled),
         // so we must tear down every track kind for this session here — otherwise a
         // sharing peer's video/screen-audio recv task + ring leak (the screen-audio
@@ -2374,6 +2381,17 @@ mod controller_tests {
         assert!(st.channel_id.is_some() && st.muted && st.may_not_speak);
         ctrl.leave().await.unwrap();
         assert!(!ctrl.state().await.may_not_speak);
+    }
+
+    #[tokio::test]
+    async fn taken_out_by_the_server_the_call_ends_here_too() {
+        let (ctrl, emitter) = make_controller();
+        ctrl.join(7, FakeServerSession::new()).await.unwrap();
+        ctrl.on_peer_stream_left([8u8; 16]).await;
+        assert!(ctrl.state().await.channel_id.is_some(), "somebody else left");
+        ctrl.on_peer_stream_left([9u8; 16]).await;
+        assert!(ctrl.state().await.channel_id.is_none());
+        assert_eq!(emitter.events().iter().filter(|(e, _)| e == "voice://put-out").count(), 1);
     }
 
     #[tokio::test]
