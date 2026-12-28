@@ -189,7 +189,8 @@ pub async fn run(app: tauri::AppHandle, state: Arc<AppState>) {
             let _ = tauri::Emitter::emit(&app, "my-status", now);
         }
         let sent = push_presence_everywhere(&state, mgr.compute(), availability::on_the_wire(now));
-        if sent { tokio::time::sleep(std::time::Duration::from_millis(600)).await; }
+        // More than a second: the server drops the third within one, and nobody would ever say it again.
+        if sent { tokio::time::sleep(std::time::Duration::from_millis(1100)).await; }
         if polling_wanted() || availability::read_auto_away() {
             let _ = tokio::time::timeout(std::time::Duration::from_secs(5), PRESENCE_WAKE.notified()).await;
         } else {
