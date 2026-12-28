@@ -203,6 +203,7 @@ function Buttons({ entry, busy, onMessage, onBlock }: { entry: BuddyEntry; busy:
     <div className="buddy-actions">
       <button className="call-btn" onClick={onMessage}><Icon name="message" />Message</button>
       {entry.who && <button className="call-btn" disabled={busy || entry.online === false} title={entry.online === false ? "They are not online" : undefined} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: entry.server_id, channel_id: entry.channel_id, key: entry.who!.key, name: entry.label })}><Icon name="phone" slot="call" />Call</button>}
+      {entry.group && <button className="call-btn" disabled={busy} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: entry.server_id, channel_id: entry.channel_id, name: entry.label })}><Icon name="phone" slot="call" />Call</button>}
       {entry.who && <button className="call-btn" aria-label="Block" title="Block" onClick={() => setSure(true)}><Icon name="block" /></button>}
     </div>
   );

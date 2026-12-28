@@ -859,6 +859,32 @@ async function groups() {
     if (await B.page.getByText(`without Bob ${run}`).count()) throw new Error("B reads what was written without them");
     await shot(B.page, "B-group-again");
   });
+  await check("A calls the group: it rings at B by the group's name; B declines and it goes on for A; B joins later, each hears the other; B is taken out during the call, and it is over for both", async () => {
+    const bar = (c, phase, hasText) => c.page.locator(`.call-bar.${phase}`, hasText ? { hasText } : undefined);
+    const phone = (c, label) => c.page.locator(`.search-toggle[aria-label="${label}"]`);
+    const heard = async (c) => (await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("voice_get_state", {}))).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+    const hears = async (c) => { for (let i = 0; i < 60; i++) { if (await heard(c) > 50) return; await new Promise((r) => setTimeout(r, 250)); } throw new Error(`${c.who} hears nothing`); };
+    try {
+      await phone(A, "Call").click(); await bar(A, "out", later).waitFor();
+      await bar(B, "in", `Alice is calling ${later}`).waitFor({ timeout: 10000 }); await shot(B.page, "B-group-rings");
+      await bar(B, "in").getByRole("button", { name: "Decline" }).click();
+      await phone(B, "Join the call").waitFor(); await shot(B.page, "B-group-join");
+      await new Promise((r) => setTimeout(r, 1500));
+      if (!await bar(A, "out").count()) throw new Error("it ended for A when B declined");
+      await phone(B, "Join the call").click();
+      await bar(B, "on", "(2)").waitFor({ timeout: 15000 }); await bar(A, "on", "(2)").waitFor({ timeout: 15000 });
+      await hears(A); await hears(B); await shot(A.page, "A-group-call");
+      await A.page.getByTitle("Who is in this group").click(); await dialog(A).getByRole("button", { name: "Take out" }).click();
+      await bar(B, "over", "not in this group any more").waitFor({ timeout: 10000 });
+      await bar(A, "over", "Everybody else has left").waitFor({ timeout: 10000 });
+      await dialog(A).locator(".group-person", { hasText: "Bob" }).locator("input").check();
+      await dialog(A).getByRole("button", { name: "Add", exact: true }).click();
+      await item(B, later).click({ timeout: 15000 }); await shut(A);
+      if (await phone(A, "Join the call").count() || await phone(B, "Join the call").count()) throw new Error("a call that is over can be joined");
+    } finally {
+      for (const c of [A, B]) await c.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click({ timeout: 500 }).catch(() => {});
+    }
+  });
   await check("B leaves; A is alone in it, and leaving too ends it", async () => {
     for (const c of [B, A]) {
       if (c === A) await A.page.getByTitle("Who is in this group").filter({ hasText: /^1$/ }).waitFor({ timeout: 15000 });

@@ -440,41 +440,83 @@ fn voice_audience(conn: &Connection, channel_id: u64) -> Result<EventTarget> {
     Ok(if people.is_empty() { EventTarget::All } else { EventTarget::Members(people) })
 }
 
-/// The other person of a direct message, when `member` may call them.
-fn call_partner(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<std::result::Result<PublicKey, &'static str>> {
-    let people = channels::dm_people(conn, channel_id)?;
-    if !people.contains(member) {
+/// Whom a call of `member` rings in a direct message or a group, when they may call there. In a group nobody rings for somebody
+/// they blocked, or who blocked them; both can still be in its call, as both can write in it.
+fn call_partners(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<std::result::Result<Vec<PublicKey>, &'static str>> {
+    let mut others = channels::dm_people(conn, channel_id)?;
+    if !others.contains(member) {
         return Ok(Err("not a participant in this DM"));
     }
-    if crate::groups::is_group(conn, channel_id)? {
-        return Ok(Err("Calls in a group chat are not possible yet."));
-    }
-    let Some(other) = people.into_iter().find(|p| p != member) else {
+    others.retain(|p| p != member);
+    if others.is_empty() {
         return Ok(Err("nobody to call here"));
-    };
-    if members::is_blocked(conn, member, &other)? {
+    }
+    let mut ring = Vec::new();
+    for other in others {
+        if !members::is_blocked(conn, member, &other)? { ring.push(other); }
+    }
+    if ring.is_empty() && !crate::groups::is_group(conn, channel_id)? {
         return Ok(Err("this user is blocked"));
     }
-    Ok(Ok(other))
+    Ok(Ok(ring))
 }
 
-/// Tells the other person of a direct message that the call is over. Nothing for any other channel.
-pub(crate) fn call_over(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<Vec<BroadcastEvent>> {
+/// `member` left the call of a direct message or a group, or (`was_in` false) declined it: tells the others when it is over with
+/// that. Between two it always is; in a group when nobody or only one is left in it. Nothing for any other channel.
+pub(crate) fn call_over(conn: &Connection, member: &PublicKey, channel_id: u64, was_in: bool) -> Result<Vec<BroadcastEvent>> {
     let people = channels::dm_people(conn, channel_id)?;
-    if !people.contains(member) || crate::groups::is_group(conn, channel_id)? {
-        return Ok(Vec::new());
-    }
+    let goes_on = crate::groups::is_group(conn, channel_id)? && (!was_in || channels::get_voice_participants(conn, channel_id)?.len() > 1);
+    if goes_on { return Ok(Vec::new()); }
     Ok(people.into_iter().filter(|p| p != member).map(|other| BroadcastEvent {
         target: EventTarget::Members(vec![other]),
         event: ServerEvent::StreamCallEnded { channel_id },
     }).collect())
 }
 
+/// `member` was put out of these conversations (a group they left; all of them after a kick or ban), and was in the call of `was_in`:
+/// closes their sound and pictures there and tells those who are left.
+fn out_of_calls(conn: &Connection, state: &ServerState, member: &PublicKey, only: Option<u64>, was_in: &[u64]) -> Result<Vec<BroadcastEvent>> {
+    let mut left: std::collections::BTreeMap<u64, Vec<_>> = was_in.iter().map(|id| (*id, Vec::new())).collect();
+    for (id, stream) in state.media.channels.write().unwrap().iter_mut().filter(|(id, _)| only.is_none_or(|o| o == **id)) {
+        let theirs: Vec<_> = stream.sessions.iter().filter(|(_, s)| &s.public_key == member).map(|(sid, _)| *sid).collect();
+        for sid in theirs {
+            stream.sessions.remove(&sid);
+            stream.deafened.remove(&sid);
+            stream.muted.remove(&sid);
+            left.entry(*id).or_default().push(sid);
+        }
+    }
+    let mut events = Vec::new();
+    for (channel_id, sessions) in left {
+        // A group nobody is left in is gone: nobody to tell.
+        if channels::get_channel(conn, channel_id)?.is_none() { continue; }
+        let mut tell = |event| -> Result<()> { events.push(BroadcastEvent { target: voice_audience(conn, channel_id)?, event }); Ok(()) };
+        for session_id in sessions { tell(ServerEvent::StreamLeft { channel_id, session_id })?; }
+        if was_in.contains(&channel_id) {
+            tell(ServerEvent::MediaLeft { channel_id, public_key: member.clone() })?;
+            events.extend(call_over(conn, member, channel_id, true)?);
+        }
+    }
+    Ok(events)
+}
+
+/// Removes somebody from the server with `remove`: out of every voice channel, call and group at once, and everybody there hears of it.
+fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
+    let groups = crate::groups::of(conn, member)?;
+    let was_in = channels::leave_all_voice(conn, member)?;
+    remove()?;
+    let mut events = out_of_calls(conn, state, member, None, &was_in)?;
+    for id in groups {
+        if !channels::dm_people(conn, id)?.is_empty() { events.extend(crate::groups::announce(conn, state, id)?); }
+    }
+    Ok(events)
+}
+
 /// Why somebody may not take part in (or look at) the voice of a channel, or None.
 fn voice_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owner: bool, needed: u64) -> Result<Option<&'static str>> {
     let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(None) };
     if channel.channel_type == ChannelType::Dm {
-        return Ok(call_partner(conn, member, channel_id)?.err());
+        return Ok(call_partners(conn, member, channel_id)?.err());
     }
     let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
     Ok((!permissions::has(perms, needed)).then_some("you may not use the voice of this channel"))
@@ -1594,7 +1636,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            members::remove_member(conn, &member_key)?;
+            let gone = out_of_the_server(conn, state, &member_key, || members::remove_member(conn, &member_key))?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Members(vec![member_key.clone()]),
                 event: ServerEvent::YouWereKicked,
@@ -1608,6 +1650,7 @@ fn handle_request_inner(
             if let Some(audit_evt) = audit_emit(conn, member, Some(&member_key), "kick", json!({})) {
                 events.push(audit_evt);
             }
+            events.extend(gone);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1622,7 +1665,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            members::ban_member(conn, &member_key, reason.as_deref())?;
+            let gone = out_of_the_server(conn, state, &member_key, || members::ban_member(conn, &member_key, reason.as_deref()))?;
             let reason_for_audit = reason.clone();
             let reason_for_target_event = reason.clone();
             let target_for_audit = member_key.clone();
@@ -1649,6 +1692,7 @@ fn handle_request_inner(
             ) {
                 events.push(audit_evt);
             }
+            events.extend(gone);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -2280,11 +2324,13 @@ fn handle_request_inner(
                 }
             }
             let gone = match &change { farder_protocol::server::GroupChange::Remove(pk) => Some(pk.clone()), _ => None };
+            let was_in = match &gone { Some(pk) => channels::get_voice_participants(conn, channel_id)?.iter().any(|(p, _)| p == pk), None => false }.then_some(channel_id);
             if let Err(reason) = crate::groups::change(conn, member, channel_id, change)? {
                 return err(&reason);
             }
             let mut events = crate::groups::announce(conn, state, channel_id)?;
             if let Some(pk) = gone {
+                events.extend(out_of_calls(conn, state, &pk, Some(channel_id), was_in.as_slice())?);
                 events.push(BroadcastEvent { target: EventTarget::Members(vec![pk]), event: ServerEvent::GroupGone { channel_id } });
             }
             ok_with(ServerResponse::Ok, events)
@@ -2529,16 +2575,16 @@ fn handle_request_inner(
             }
             let channel = channels::get_channel(conn, channel_id)?
                 .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
-            // A direct message is also a call between its two people.
-            let callee = if channel.channel_type == ChannelType::Dm {
-                match call_partner(conn, member, channel_id)? {
-                    Ok(other) => Some(other),
+            // A direct message is also a call between its two people, a group one between all of them.
+            let callees = if channel.channel_type == ChannelType::Dm {
+                match call_partners(conn, member, channel_id)? {
+                    Ok(others) => Some(others),
                     Err(reason) => return err(reason),
                 }
             } else {
                 None
             };
-            if callee.is_none() {
+            if callees.is_none() {
                 if channel.channel_type != ChannelType::Voice {
                     return err("not a voice channel");
                 }
@@ -2548,7 +2594,7 @@ fn handle_request_inner(
                 }
             }
             // Whoever comes second answers: only the first one makes it ring.
-            let rings = callee.is_some() && channels::get_voice_participants(conn, channel_id)?.iter().all(|(pk, _)| pk == member);
+            let rings = callees.is_some() && channels::get_voice_participants(conn, channel_id)?.iter().all(|(pk, _)| pk == member);
             let left_channels = channels::leave_all_voice(conn, member)?;
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for left_ch in left_channels {
@@ -2557,7 +2603,7 @@ fn handle_request_inner(
                     event: ServerEvent::MediaLeft { channel_id: left_ch, public_key: member.clone() },
                 });
                 if left_ch != channel_id {
-                    events.extend(call_over(conn, member, left_ch)?);
+                    events.extend(call_over(conn, member, left_ch, true)?);
                 }
                 // Joining one voice channel leaves the other. Without this the
                 // activity log shows a member joining three channels and never
@@ -2593,9 +2639,14 @@ fn handle_request_inner(
                 target: voice_audience(conn, channel_id)?,
                 event: ServerEvent::MediaJoined { channel_id, public_key: member.clone(), display_name: display_name.clone() },
             });
-            if let (true, Some(other)) = (rings, callee) {
+            if let (true, Some(mut others)) = (rings, callees) {
+                // An app from before groups has nothing to show for it.
+                if crate::groups::is_group(conn, channel_id)? {
+                    let versions = state.client_protocol.read().unwrap();
+                    others.retain(|p| versions.get(p.as_bytes()).is_some_and(|v| *v >= farder_protocol::server::MIN_VERSION_FOR_GROUPS));
+                }
                 events.push(BroadcastEvent {
-                    target: EventTarget::Members(vec![other]),
+                    target: EventTarget::Members(others),
                     event: ServerEvent::StreamCallIncoming { channel_id, caller: member.clone(), caller_name: display_name },
                 });
             }
@@ -2622,7 +2673,7 @@ fn handle_request_inner(
                 event: ServerEvent::MediaLeft { channel_id, public_key: member.clone() },
             }];
             // Hanging up, giving up before an answer, and declining (leaving a call one was never in) are the same to the other one.
-            events.extend(call_over(conn, member, channel_id)?);
+            events.extend(call_over(conn, member, channel_id, was_in)?);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -5309,7 +5360,6 @@ mod tests {
             assert!(groups_of(&conn, who).is_empty());
         }
         assert!(channels::list_channels(&conn).unwrap().iter().all(|ch| ch.id != group));
-        assert!(refused(ask(&conn, &a, false, ServerRequest::JoinChannelMedia { channel_id: group })).contains("group"));
     }
 
     #[test]
@@ -6641,6 +6691,71 @@ mod tests {
         ask(&alice, ServerRequest::BlockUser { target_key: owner.clone() });
         assert!(refused(&ask(&owner, ServerRequest::JoinChannelMedia { channel_id })));
         assert!(refused(&ask(&alice, ServerRequest::JoinChannelMedia { channel_id })));
+    }
+
+    #[test]
+    fn a_group_call_rings_everybody_goes_on_without_one_and_ends_with_the_last_but_one() {
+        let (conn, _) = setup();
+        let state = fake_state();
+        let p: Vec<PublicKey> = ["Ann", "Ben", "Cid", "Dee", "Old"].iter().map(|n| add_member(&conn, n)).collect();
+        let mallory = add_member(&conn, "Mallory");
+        for who in &p[..4] { state.client_protocol.write().unwrap().insert(*who.as_bytes(), farder_protocol::server::SERVER_PROTOCOL_VERSION); }
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, false, req, "", &state).unwrap();
+        let ServerResponse::Groups { groups } = ask(&p[0], ServerRequest::CreateGroup { name: "Film".into(), members: p[1..].to_vec() }).response else { panic!() };
+        let channel_id = groups[0].channel.id;
+        let refused = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        let rung = |r: &HandleResult| r.events.iter().find_map(|e| match (&e.event, &e.target) { (ServerEvent::StreamCallIncoming { .. }, EventTarget::Members(m)) => Some(m.iter().map(|k| p.iter().position(|x| x == k).unwrap()).collect::<std::collections::BTreeSet<_>>()), _ => None });
+        let ended = |r: &HandleResult| r.events.iter().filter(|e| matches!(e.event, ServerEvent::StreamCallEnded { .. })).count();
+        let (join, leave) = (|who: &PublicKey| ask(who, ServerRequest::JoinChannelMedia { channel_id }), |who: &PublicKey| ask(who, ServerRequest::LeaveChannelMedia { channel_id }));
+
+        for req in [ServerRequest::JoinChannelMedia { channel_id }, ServerRequest::JoinStream { channel_id }, ServerRequest::GetMediaState { channel_id }, ServerRequest::LeaveChannelMedia { channel_id }] {
+            assert!(refused(&ask(&mallory, req)));
+        }
+        // Dee blocked Ann: Ann's call does not ring there. The app from before groups is not rung either. Dee can still join.
+        ask(&p[3], ServerRequest::BlockUser { target_key: p[0].clone() });
+        let call = join(&p[0]);
+        assert_eq!(rung(&call).unwrap(), [1, 2].into());
+        // One declines: nobody hears of it, it goes on ringing for the others.
+        assert_eq!(ended(&leave(&p[1])), 0);
+        for who in [&p[2], &p[3], &p[1]] {
+            let r = join(who);
+            assert!(!refused(&r) && rung(&r).is_none());
+            for e in &r.events { assert!(matches!(&e.target, EventTarget::Members(m) if !m.contains(&mallory)), "{:?}", e); }
+        }
+        for who in &p[..4] { assert!(matches!(ask(who, ServerRequest::JoinStream { channel_id }).response, ServerResponse::StreamSessionStarted { .. })); }
+        // Hanging up: the others go on.
+        assert_eq!(ended(&leave(&p[3])), 0);
+        // Taken out of the group: out of the call too, sound and all.
+        let out = ask(&p[0], ServerRequest::ChangeGroup { channel_id, change: farder_protocol::server::GroupChange::Remove(p[2].clone()) });
+        assert!(out.events.iter().any(|e| matches!(&e.event, ServerEvent::MediaLeft { public_key, .. } if public_key == &p[2])));
+        assert!(!state.media.channels.read().unwrap()[&channel_id].sessions.values().any(|s| s.public_key == p[2]));
+        assert_eq!(ended(&out), 0, "Ann and Ben are still talking");
+        assert!(refused(&join(&p[2])));
+        // The last but one: over for everybody, and the next call rings again.
+        assert_eq!(ended(&leave(&p[1])), 3);
+        leave(&p[0]);
+        assert_eq!(rung(&join(&p[1])).unwrap(), [0, 3].into());
+        // The one who calls gives up before anybody came: it stops ringing.
+        assert_eq!(ended(&leave(&p[1])), 3);
+        // Leaving the group during the call ends it for the one who is left alone in it; so does a kick or a ban.
+        let mut rest: Vec<_> = vec![p[0].clone(), p[1].clone(), p[3].clone(), p[4].clone()];
+        for how in 0..3 {
+            for who in &rest[..2] {
+                join(who);
+                assert!(matches!(ask(who, ServerRequest::JoinStream { channel_id }).response, ServerResponse::StreamSessionStarted { .. }));
+            }
+            let who = rest.remove(0);
+            let r = match how {
+                0 => ask(&who, ServerRequest::ChangeGroup { channel_id, change: farder_protocol::server::GroupChange::Remove(who.clone()) }),
+                1 => handle_request(&conn, &mallory, true, ServerRequest::KickMember { member_key: who.clone() }, "", &state).unwrap(),
+                _ => handle_request(&conn, &mallory, true, ServerRequest::BanMember { member_key: who.clone(), reason: None }, "", &state).unwrap(),
+            };
+            assert!(!refused(&r), "{:?}", r.response);
+            assert_eq!(ended(&r), rest.len(), "{how}");
+            assert!(r.events.iter().any(|e| matches!((&e.event, &e.target), (ServerEvent::MediaLeft { public_key, .. }, EventTarget::Members(m)) if *public_key == who && m.len() == rest.len())), "{how}");
+            assert!(!state.media.channels.read().unwrap()[&channel_id].sessions.values().any(|s| s.public_key == who), "{how}");
+            leave(&rest[0]);
+        }
     }
 
     #[test]

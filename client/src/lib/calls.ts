@@ -1,6 +1,8 @@
 // Private calls: what is going on, and the rules for it. No Tauri and no DOM in here, so it can be tested.
 // `hooks/useCalls.ts` does the work in the main window; every window draws `CallView` and asks with `CALL_DO_EVENT`.
 
+import { publicKeyToString, type DmEntry } from "./types";
+
 export const CALL_DO_EVENT = "call:do";
 /** Nobody picks up: give up after this. The one who is called stops a little later, in case the caller vanished. */
 export const RING_MS = 45_000;
@@ -12,6 +14,11 @@ export interface CallView {
   channel_id: number;
   name: string;
   phase: CallPhase;
+  /** The call of a group chat, whose name `name` is. */
+  group?: boolean;
+  /** Group, `in`: who calls. `on`: how many are in it, you too. */
+  from?: string;
+  people?: number;
   /** Milliseconds, when they picked up. */
   since?: number;
   muted?: boolean;
@@ -48,11 +55,18 @@ export const sameCall = (c: CallView | null | undefined, server_id: string, chan
 /** Ringing or talking: nobody else gets through, and no second call is started. */
 export const isBusy = (c: CallView | null | undefined): boolean => !!c && c.phase !== "over";
 
+/** How many of a group's people are in its call right now, but you: 0 means there is none to join. `voice`: who the server says is in it. */
+export function inGroupCall(dm: DmEntry | undefined, voice: { publicKey: string }[] | undefined): number {
+  if (!dm?.group || !voice) return 0;
+  const { me } = dm.group, people = dm.group.members.map((m) => publicKeyToString(m.public_key));
+  return voice.filter((v) => v.publicKey !== me && people.includes(v.publicKey)).length;
+}
+
 /** Why it ended, in the words of the one who is still there. */
 export function overWords(c: CallView): string {
-  if (c.phase === "out") return `${c.name} did not pick up.`;
-  if (c.phase === "in") return `You missed a call from ${c.name}.`;
-  return "The call has ended.";
+  if (c.phase === "out") return c.group ? "Nobody picked up." : `${c.name} did not pick up.`;
+  if (c.phase === "in") return `You missed a call from ${c.from ? `${c.from} in ${c.name}` : c.name}.`;
+  return c.group ? "Everybody else has left the call." : "The call has ended.";
 }
 
 export function clock(ms: number): string {

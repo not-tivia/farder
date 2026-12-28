@@ -1,7 +1,8 @@
 import { NOT_FOR_YOU, chatName, peerOf, readPage } from "../lib/privateChat";
 import { showGroup } from "./GroupHost";
 import ServerText from "./ServerText";
-import { CALL_DO_EVENT } from "../lib/calls";
+import { CALL_DO_EVENT, inGroupCall, sameCall } from "../lib/calls";
+import { useCall } from "./CallBar";
 import { emit } from "@tauri-apps/api/event";
 import Icon from "./Icon";
 import ChatNotices from "./ChatNotices";
@@ -39,6 +40,9 @@ export default function ChatPanel() {
   const messages = activeServer?.messages ?? {};
   const dms = activeServer?.dms ?? [];
   const openDm = dms.find((d) => d.channel.id === activeServer?.currentChannelId);
+  const call = useCall();
+  // Others are talking in this group, and you are not with them.
+  const calling = serverId && openDm && !sameCall(call, serverId, openDm.channel.id) ? inGroupCall(openDm, activeServer?.voiceStates[openDm.channel.id]) : 0;
   const currentChannelId = activeServer?.currentChannelId ?? null;
   const threadChannelId = activeServer?.threadChannelId ?? null;
 
@@ -229,8 +233,8 @@ export default function ChatPanel() {
           <ServerText className="channel-header-topic" serverId={serverId} text={currentChannel.topic} />
         )}
         {openDm?.group && <button className="search-toggle group-count" title="Who is in this group" onClick={() => showGroup(serverId, openDm.channel.id)}><Icon name="people" />{openDm.group.members.length}</button>}
-        {currentChannel?.channel_type === "Dm" && !openDm?.group && (
-          <button className="search-toggle" title="Call" aria-label="Call" onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" /></button>
+        {currentChannel?.channel_type === "Dm" && (
+          <button className={`search-toggle${calling ? " calling" : ""}`} title={calling ? `${calling} in the call now` : openDm?.group ? "Call everybody in this group" : "Call"} aria-label={calling ? "Join the call" : "Call"} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" />{calling ? "Join" : null}</button>
         )}
         {currentChannel?.channel_type === "Dm" && (
           <button className="xp-button" style={{ fontSize: 10, marginLeft: 8, padding: "2px 8px" }}

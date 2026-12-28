@@ -112,6 +112,7 @@ pub fn change(conn: &Connection, by: &PublicKey, channel_id: u64, change: GroupC
 }
 
 fn take_out(conn: &Connection, channel_id: u64, pk: &PublicKey) -> Result<()> {
+    channels::leave_voice(conn, channel_id, pk)?;
     conn.execute("DELETE FROM dm_participants WHERE channel_id = ?1 AND user_key = ?2", params![channel_id as i64, pk.as_bytes().as_slice()])?;
     match people(conn, channel_id)?.first() {
         Some(next) if owner_of(conn, channel_id)?.as_ref() == Some(pk) => {

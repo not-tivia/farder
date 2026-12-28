@@ -2,7 +2,8 @@ import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
-import { CALL_DO_EVENT, RING_MS, getCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
+import { CALL_DO_EVENT, RING_MS, getCall, inGroupCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
+import { chatName } from "../lib/privateChat";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
 import { CAMERAS_APART } from "../components/CameraStage";
 import { WATCH_APART } from "../components/ScreenShareStage";
@@ -29,7 +30,7 @@ function twoNotes(ctx: AudioContext, loud: number, notes: number[], apart: numbe
 const ringOnce = (ctx: AudioContext, loud: number) => twoNotes(ctx, loud, [523, 659], 0.22);
 
 /**
- * Private calls (docs/modules/calls.md): a direct message is also a call between its two people. Lives in the main window, once.
+ * Private calls (docs/modules/calls.md): a direct message is also a call between its two people, a group chat one between all of them. Lives in the main window, once.
  * The microphone is opened when BOTH are there, never while it rings.
  */
 export function useCalls(voice: UseVoice): void {
@@ -38,7 +39,7 @@ export function useCalls(voice: UseVoice): void {
   const { state, dispatch } = useApp();
   const stateRef = useRef(state);
   stateRef.current = state;
-  const lostRef = useRef(() => {});
+  const lostRef = useRef((_words: string) => {});
 
   // The server is gone, and the call with it.
   const call = getCall();
@@ -60,7 +61,7 @@ export function useCalls(voice: UseVoice): void {
       window.clearTimeout(fade);
       fade = window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000);
     };
-    lostRef.current = () => { if (isBusy(getCall())) over("The connection was lost."); };
+    lostRef.current = (words) => { if (isBusy(getCall())) over(words); };
     const leave = async (words?: string) => {
       const c = getCall();
       if (!c || !isBusy(c)) return;
@@ -90,7 +91,7 @@ export function useCalls(voice: UseVoice): void {
       const c = getCall();
       if (r.action === "call") {
         if (isBusy(c)) return;
-        let id = r.channel_id, name = r.name;
+        let id = r.channel_id, name = r.name, group = false;
         const view = stateRef.current.servers[r.server_id];
         if (!view) return;
         try {
@@ -100,19 +101,22 @@ export function useCalls(voice: UseVoice): void {
             id = channel.id;
           }
           const dm = view.dms.find((d) => d.channel.id === id);
-          name = memberDisplayName(dm?.participant?.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
-          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out" });
+          group = !!dm?.group;
+          name = dm?.group ? chatName(dm) : memberDisplayName(dm?.participant?.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
+          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out", group });
           await leaveChannels();
           await api.joinVoice(r.server_id, id);
+          // Others are in it already: this was not a call but coming in.
+          if (group && inGroupCall(dm, (await api.getVoiceState(r.server_id, id)).map((v) => ({ publicKey: publicKeyToString(v.public_key) }))) > 0) { await talk(); return; }
         } catch (e) {
-          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out" });
+          setCall({ server_id: r.server_id, channel_id: id, name, phase: "out", group });
           // An older server only knows voice channels.
-          over(/not a voice channel/i.test(String(e)) ? "This server is too old for calls. It needs an update." : `Could not call ${name}: ${e}`);
+          over(/not a voice channel|not possible yet/i.test(String(e)) ? "This server is too old for calls. It needs an update." : `Could not call ${name}: ${e}`);
           return;
         }
         if (!sameCall(getCall(), r.server_id, id) || getCall()?.phase !== "out") return; // hung up, or picked up, meanwhile
         ringing(3600, 0.04);
-        giveUp = window.setTimeout(() => void leave(`${name} did not pick up.`), RING_MS);
+        giveUp = window.setTimeout(() => { const l = getCall(); if (l) void leave(overWords(l)); }, RING_MS);
         return;
       }
       if (!c || !sameCall(c, r.server_id, r.channel_id)) return;
@@ -160,11 +164,11 @@ export function useCalls(voice: UseVoice): void {
     keep(listen("server:call_incoming", (e) => {
       const p = e.payload as { server_id: string; channel_id: number; caller: string; caller_name: string };
       if (isBusy(getCall())) { if (!sameCall(getCall(), p.server_id, p.channel_id)) void api.leaveVoice(p.server_id, p.channel_id).catch(() => {}); return; }
-      const name = memberDisplayName(p.caller_name);
-      setCall({ server_id: p.server_id, channel_id: p.channel_id, name, phase: "in" });
+      const from = memberDisplayName(p.caller_name), dm = stateRef.current.servers[p.server_id]?.dms.find((d) => d.channel.id === p.channel_id), group = dm?.group ? chatName(dm) : undefined;
+      setCall({ server_id: p.server_id, channel_id: p.channel_id, name: group ?? from, phase: "in", ...(group ? { group: true, from } : {}) });
       quiet();
-      if (announceCall(p.server_id, p.channel_id, p.caller, name)) ringing(2600, 0.09);
-      giveUp = window.setTimeout(() => over(`You missed a call from ${name}.`), RING_MS + 5000);
+      if (announceCall(p.server_id, p.channel_id, p.caller, from, group)) ringing(2600, 0.09);
+      giveUp = window.setTimeout(() => { const l = getCall(); if (l) over(overWords(l)); }, RING_MS + 5000);
     }));
     keep(listen("server:call_ended", (e) => {
       const p = e.payload as { server_id: string; channel_id: number }, c = getCall();
@@ -195,5 +199,28 @@ export function useCalls(voice: UseVoice): void {
     if (c?.phase === "on" && (!!c.sharing !== sharing || !!c.shared !== shared || !!c.watching !== watching)) setCall({ ...c, sharing, shared, watching });
   }, [sharing, shared, watching, call?.phase]);
 
-  useEffect(() => { if (lost) lostRef.current(); }, [lost]);
+  useEffect(() => { if (lost) lostRef.current("The connection was lost."); }, [lost]);
+  // Left the group, or taken out of it: out of its call too.
+  const out = !lost && !!call?.group && isBusy(call) && !state.servers[call.server_id].dms.some((d) => d.channel.id === call.channel_id);
+  useEffect(() => { if (out) lostRef.current("You are not in this group any more."); }, [out]);
+
+  // How many are in the call of a group.
+  const people = voice.peers.length + 1;
+  useEffect(() => {
+    const c = getCall();
+    if (c?.phase === "on" && c.group && c.people !== people) setCall({ ...c, people });
+  }, [people, call?.phase]);
+
+  // A call that began before this Farder was there, or before you were in the group. After that the server tells of every change.
+  const asked = useRef(new Set<string>());
+  const groups = Object.entries(state.servers).flatMap(([sid, s]) => s.connected && !s.connectionLost ? s.dms.filter((d) => d.group).map((d) => `${d.channel.id}@${sid}`) : []).join(" ");
+  useEffect(() => {
+    const now = new Set(groups.split(" ").filter(Boolean));
+    for (const g of now) if (!asked.current.has(g)) {
+      const at = g.indexOf("@"), channelId = Number(g.slice(0, at)), serverId = g.slice(at + 1);
+      api.getVoiceState(serverId, channelId).then((v) => dispatch({ type: "SET_VOICE_STATE", serverId, payload: { channelId, participants: v.map((x) => ({ publicKey: publicKeyToString(x.public_key), displayName: x.display_name })) } }))
+        .catch(() => { /* an older server has no calls in groups */ });
+    }
+    asked.current = now;
+  }, [groups, dispatch]);
 }
