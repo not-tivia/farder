@@ -20,9 +20,10 @@ export class GuestKey {
     [Symbol.dispose](): void;
     /**
      * Answer the server's Challenge frame: returns the Authenticate frame to send. The guest's own
-     * key signs it. `invite` is the guest link code (empty for a returning guest).
+     * key signs it, for the server the page is talking to: `relayed` with the id in the link, or the certificate the gateway
+     * named (`server`, 64 hex characters either way). `invite` is the guest link code (empty for a returning guest).
      */
-    answer_challenge(challenge_frame: Uint8Array, invite: string): Uint8Array;
+    answer_challenge(challenge_frame: Uint8Array, relayed: boolean, server: string, invite: string): Uint8Array;
     /**
      * Join step 1 on a server with a signed history: the request frame that authorizes this guest's
      * device (a key made from the guest's own, so only one secret is kept). `now` is seconds since 1970.
@@ -132,7 +133,7 @@ export interface InitOutput {
     readonly __wbg_guestkey_free: (a: number, b: number) => void;
     readonly decode_server_frame: (a: number, b: number) => [number, number, number, number];
     readonly encode_request: (a: number, b: number, c: number) => [number, number, number, number];
-    readonly guestkey_answer_challenge: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
+    readonly guestkey_answer_challenge: (a: number, b: number, c: number, d: number, e: number, f: number, g: number, h: number) => [number, number, number, number];
     readonly guestkey_begin_join: (a: number, b: number, c: number, d: number, e: number) => [number, number, number, number];
     readonly guestkey_finish_join: (a: number, b: number, c: number, d: number, e: number, f: number, g: number) => [number, number, number, number];
     readonly guestkey_from_secret: (a: number, b: number) => [number, number, number];

@@ -21,7 +21,7 @@ if (!SESSION_CODE) { console.log("no fixture output"); process.exit(2); }
 const SITE = process.env.GUEST_SITE || "";
 const GATEWAY = { host: "127.0.0.1", port: 8480 };
 const NAME = (log.match(/ server=([A-Za-z0-9_-]+)/) || [])[1];      // "friends", or the server's 64-hex id behind a relay
-const HEX64 = NAME.length === 64 ? NAME : "ab".repeat(32);
+const HEX64 = NAME.length === 64 ? NAME : null;
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), "farder-voice-"));
 
 // ---- a stand-in for Caddy: serves website/, rewrites /<name>/t to the page, proxies /ws/<name> to the gateway ----
@@ -267,7 +267,8 @@ try {
     if (await po.page.locator("#call").isVisible()) throw new Error("the call section is shown");
     await po.ctx.close();
   });
-  await check("the path may be a server's 64-hex id: /<64 hex>/t#<code> reaches the chat", async () => {
+  // A 64-hex name means "behind the relay", and the login names it: only with GUEST_RELAY is there such a server.
+  if (HEX64 === NAME) await check("the path may be a server's 64-hex id: /<64 hex>/t#<code> reaches the chat", async () => {
     const ph = await openPage(B, base, "Hexa", { path: `/${HEX64}/t` });
     await enterChat(ph);
     await ph.page.locator("#call-join").waitFor({ state: "visible", timeout: 10000 });

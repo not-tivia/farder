@@ -1,0 +1,16 @@
+[package]
+name = "farder-tls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "How every Farder program checks the certificate at the other end of a connection"
+
+[dependencies]
+quinn = "0.11"
+rustls = { version = "0.23", features = ["ring"] }
+sha2 = "0.10"
+anyhow = { workspace = true }
+
+[dev-dependencies]
+rcgen = "0.13"
+tokio = { workspace = true }

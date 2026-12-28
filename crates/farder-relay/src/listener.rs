@@ -42,8 +42,10 @@ fn load_or_generate_cert(
     Ok((CertificateDer::from(cert_der), key))
 }
 
-pub fn create_endpoint(bind_addr: SocketAddr, data_dir: &Path) -> Result<Endpoint> {
+/// The relay's listener, and the fingerprint of its certificate.
+pub fn create_endpoint(bind_addr: SocketAddr, data_dir: &Path) -> Result<(Endpoint, farder_tls::Fingerprint)> {
     let (cert_der, key_der) = load_or_generate_cert(data_dir)?;
+    let cert_fp = farder_tls::fingerprint(&cert_der);
     let server_crypto = rustls::ServerConfig::builder()
         .with_no_client_auth()
         .with_single_cert(vec![cert_der], key_der)?;
@@ -61,7 +63,7 @@ pub fn create_endpoint(bind_addr: SocketAddr, data_dir: &Path) -> Result<Endpoin
     server_config.transport_config(Arc::new(transport));
     let endpoint = Endpoint::server(server_config, bind_addr)?;
     info!("Relay listening on {}", bind_addr);
-    Ok(endpoint)
+    Ok((endpoint, cert_fp))
 }
 
 #[cfg(test)]

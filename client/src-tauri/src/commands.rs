@@ -5263,14 +5263,11 @@ pub async fn create_local_server(
         }
     };
 
-    // Generate a stable server_id (used only in relay mode).
-    let server_id: [u8; 32] = rand::random();
-
     let (info, child) = crate::server_manager::spawn_server(
         &name,
         &template,
         &privacy,
-        relay.as_ref().map(|(a, _)| (*a, server_id)),
+        relay.as_ref().map(|(a, _)| *a),
     )?;
     let port = info.port;
     let relayed = info.relayed;
@@ -5282,7 +5279,7 @@ pub async fn create_local_server(
     let (conn, send, recv, session_token, address, endpoint) = if let Some((relay_addr, cert_fp)) = relay {
         let target = crate::connection::RelayTarget {
             relay_addr,
-            server_id: server_id.to_vec(),
+            server_id: crate::server_manager::server_id(&local_data_dir)?.to_vec(),
             cert_fp: cert_fp.clone(),
             invite_token: String::new(), // owner: no invite
         };
@@ -5571,6 +5568,17 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
     let _ = data_dir;
 }
 
+/// The list entry of a server hosted here. A relayed server from before servers had keys gets its key now, and with it a new
+/// id: its link changes this once, and what is filed under the old link moves along.
+fn hosted_link(entry_id: &str, target: Option<&crate::connection::RelayTarget>, data_dir: &str) -> Result<String, String> {
+    let Some(t) = target else { return Ok(entry_id.to_string()) };
+    let id = crate::server_manager::server_id(data_dir)?;
+    if t.server_id == id { return Ok(entry_id.to_string()); }
+    let (old, new) = (hex::encode(&t.server_id), hex::encode(id));
+    crate::accounts::server_id_changed(&shared_data_dir(), &old, &new);
+    Ok(entry_id.replacen(&old, &new, 1))
+}
+
 /// Restart any locally-managed servers from the saved server list.
 /// Called on app startup before connecting.
 #[tauri::command]
@@ -5587,7 +5595,16 @@ pub fn restart_local_servers(
             // A relayed server's id is its relay link (stable across restarts);
             // respawn it in relay mode and keep the same id. A direct server gets
             // a fresh local port (and id) each launch.
-            let relay_addr = crate::connection::parse_relay_target(&entry.id).map(|t| t.relay_addr);
+            let target = crate::connection::parse_relay_target(&entry.id);
+            let relay_addr = target.as_ref().map(|t| t.relay_addr);
+            let link = match hosted_link(&entry.id, target.as_ref(), &local.data_dir) {
+                Ok(link) => link,
+                Err(e) => {
+                    eprintln!("Failed to restart local server '{}': {}", entry.name, e);
+                    restarted.push(entry.clone());
+                    continue;
+                }
+            };
             match crate::server_manager::spawn_server_with_data_dir(
                 &entry.name,
                 &local.template,
@@ -5598,7 +5615,7 @@ pub fn restart_local_servers(
             ) {
                 Ok((info, child)) => {
                     let new_id = if relay_addr.is_some() {
-                        entry.id.clone() // relay link is stable
+                        link
                     } else {
                         format!("127.0.0.1:{}", info.port)
                     };
@@ -8587,6 +8604,34 @@ mod voice_settings_tests {
             set_data_saver_embeds(false).unwrap();
             assert!(!read_data_saver_embeds());
         });
+    }
+}
+
+#[cfg(test)]
+mod hosted_link_tests {
+    #[test]
+    fn a_relayed_server_from_before_keys_gets_its_new_link_once() {
+        let _guard = crate::test_env::lock();
+        let dir = std::env::temp_dir().join(format!("farder-hosted-link-{}", std::process::id()));
+        let prev = std::env::var("FARDER_DATA").ok();
+        std::env::set_var("FARDER_DATA", dir.join("data"));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("server_id"), [9u8; 32]).unwrap();
+        let folder = dir.to_string_lossy().to_string();
+        for old in [
+            format!("farder://relayd/{}/", hex::encode([9u8; 32])),
+            format!("farder://relay/203.0.113.4:4433/{}/{}/", hex::encode([9u8; 32]), hex::encode([1u8; 32])),
+        ] {
+            let read = |l: &str| crate::connection::parse_relay_target(l).unwrap();
+            let new = super::hosted_link(&old, Some(&read(&old)), &folder).unwrap();
+            assert_eq!(read(&new).server_id, crate::server_manager::server_id(&folder).unwrap());
+            assert_eq!((read(&new).relay_addr, read(&new).cert_fp), (read(&old).relay_addr, read(&old).cert_fp));
+            assert_eq!(super::hosted_link(&new, Some(&read(&new)), &folder).unwrap(), new, "and stays");
+        }
+        assert_eq!(super::hosted_link("127.0.0.1:4435", None, &folder).unwrap(), "127.0.0.1:4435");
+        match prev { Some(p) => std::env::set_var("FARDER_DATA", p), None => std::env::remove_var("FARDER_DATA") }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
 

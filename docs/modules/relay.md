@@ -8,12 +8,16 @@ See the umbrella design `docs/superpowers/specs/2026-06-06-relay-ip-masking-desi
 
 ## Connection lifecycle
 
-- `listener::create_endpoint(bind, data_dir)` -- QUIC server endpoint with a
+- `listener::create_endpoint(bind, data_dir) -> (Endpoint, Fingerprint)` -- QUIC server endpoint with a
   persistent self-signed cert (`relay_cert.der`/`relay_key.der`, key 0600), a 60s
   idle timeout, and **datagrams enabled** (1 MiB send/recv buffers).
 - `router::serve(endpoint, state, limiter)` -- accept loop, gated by the abuse
   limiter (global cap + per-IP rate). Each connection's first bi-stream carries a
   `RelayRegister { server_id }` (server) or `RelayConnect { destination_id }` (client).
+- **Registering:** the id is the server's public key. The relay answers `RelayChallenge { nonce }` and the server
+  `RelayProof { signature }` within 10 s (`farder_crypto::login::sign_registration`: id, this relay's certificate, nonce).
+  Without a valid proof the answer is `RelayError` and an earlier registration of that id stays as it is; with one it is
+  `RelayRegistered`, and an earlier registration (the same server coming back) is replaced.
 
 ## State (`router::RelayState`, `SharedState = Arc<RelayState>`)
 
@@ -22,6 +26,7 @@ See the umbrella design `docs/superpowers/specs/2026-06-06-relay-ip-masking-desi
   stream (`Arc<Mutex<SendStream>>`).
 - `clients: RwLock<HashMap<u32, Connection>>` -- live relayed clients by routing handle.
 - `next_handle: AtomicU32` -- monotonic handle allocator (starts at 1; 0 is reserved).
+- `cert_fp` -- the SHA-256 of this relay's own certificate (`new_state(cert_fp)`).
 
 ## Datagram routing (Phase 5b)
 
@@ -105,7 +110,7 @@ The relay exposes a second network listener — **an HTTP server** — on the `w
 
 ## Protocol messages (`farder-protocol`)
 
-`RelayRegister`/`RelayRegistered`, `RelayConnect`/`RelayConnected`/`RelayError`.
+`RelayRegister`/`RelayChallenge`/`RelayProof`/`RelayRegistered`, `RelayConnect`/`RelayConnected`/`RelayError`.
 The Phase-5a `RelayClientConnected`/`RelayClientDisconnected` control-stream
 announce messages were REMOVED in Phase 5b; the handle stamp on the bridged
 stream replaces them.

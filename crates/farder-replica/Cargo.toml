@@ -8,6 +8,7 @@ description = "Keeps a verified copy of a Farder server on another machine (docs
 [dependencies]
 farder-crypto = { workspace = true }
 farder-protocol = { workspace = true }
+farder-tls = { workspace = true }
 farder-server = { workspace = true }
 farder-web = { path = "../farder-web" }
 quinn = "0.11"

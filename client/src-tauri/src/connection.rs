@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{
     codec,
     messages::Message,
@@ -124,7 +124,7 @@ pub async fn recv_server_frame(recv: &mut RecvStream) -> Result<ServerFrame> {
 ///   1. Client connects via QUIC.
 ///   2. Server opens the main bi-stream; client accepts it.
 ///   3. Server sends `Challenge { nonce }`.
-///   4. Client signs the nonce and sends `Authenticate { ... }`.
+///   4. Client signs the nonce together with the certificate it sees (`LoginTo`) and sends `Authenticate { ... }`.
 ///   5. Server responds with `Authenticated { session_token }` or `AuthError`.
 pub async fn connect_and_authenticate(
     endpoint: Endpoint,
@@ -147,16 +147,19 @@ pub async fn connect_and_authenticate(
         .context("failed to accept bi-stream from server")?;
 
     // Steps 3-5: run the shared challenge-response handshake.
+    let to = LoginTo::Direct(farder_tls::peer_fingerprint(&conn)?);
     let session_token =
-        run_client_handshake(&mut send, &mut recv, keypair, invite_code, setup_token).await?;
+        run_client_handshake(&mut send, &mut recv, to, keypair, invite_code, setup_token).await?;
     Ok((conn, send, recv, session_token))
 }
 
 /// Run the challenge-response auth handshake over an established stream pair.
-/// Shared by the direct and relay connect paths. Returns the session token.
+/// Shared by the direct and relay connect paths. `to` is the server as WE reached it, never
+/// what it says about itself: the signature is worth nothing at another server. Returns the session token.
 pub async fn run_client_handshake(
     send: &mut SendStream,
     recv: &mut RecvStream,
+    to: LoginTo,
     keypair: &Keypair,
     invite_code: Option<String>,
     setup_token: Option<String>,
@@ -165,7 +168,7 @@ pub async fn run_client_handshake(
         ServerFrame::Challenge { nonce } => nonce,
         other => bail!("expected Challenge, got {:?}", other),
     };
-    let signed_challenge = keypair.sign(&nonce);
+    let signed_challenge = to.sign(keypair, &nonce);
     let public_key = keypair.public_key();
     let auth_frame = ClientFrame::Authenticate {
         public_key,
@@ -196,6 +199,7 @@ pub async fn connect_via_relay(
     keypair: &Keypair,
     setup_token: Option<String>,
 ) -> Result<(Connection, SendStream, RecvStream, Vec<u8>)> {
+    let to = LoginTo::relayed(&target.server_id)?;
     let (conn, mut send, mut recv) = open_via_relay(endpoint, target).await?;
     // An empty token means "no invite" -- the owner auto-claims a fresh server.
     let invite = if target.invite_token.is_empty() {
@@ -203,7 +207,7 @@ pub async fn connect_via_relay(
     } else {
         Some(target.invite_token.clone())
     };
-    let session_token = run_client_handshake(&mut send, &mut recv, keypair, invite, setup_token).await?;
+    let session_token = run_client_handshake(&mut send, &mut recv, to, keypair, invite, setup_token).await?;
     Ok((conn, send, recv, session_token))
 }
 
@@ -683,6 +687,8 @@ mod relay_it {
         /// The `remote_address()` the server saw on a Primary handshake stream's
         /// connection. Per Gap #3 this MUST be the relay's upstream address.
         remote_addr: Option<SocketAddr>,
+        /// Who logged in and what they signed (the challenge is always `[7; 32]`).
+        login: Option<(farder_crypto::identity::PublicKey, Vec<u8>)>,
         /// Token + first frame received on a `Session` stream (file-framing test).
         session_token: Option<Vec<u8>>,
         session_first_frame: Option<Vec<u8>>,
@@ -773,16 +779,14 @@ mod relay_it {
                     .unwrap(),
                 )
                 .await;
-                // Client -> Authenticate (we accept without verifying the sig).
+                // Client -> Authenticate (accepted without looking; the tests check the signature).
                 let frame: ClientFrame =
                     match codec::decode(&read_framed(&mut recv).await) {
                         Ok(f) => f,
                         Err(_) => return,
                     };
-                assert!(
-                    matches!(frame, ClientFrame::Authenticate { .. }),
-                    "expected Authenticate, got {frame:?}"
-                );
+                let ClientFrame::Authenticate { public_key, signed_challenge, .. } = frame else { panic!("expected Authenticate, got {frame:?}") };
+                observed.lock().unwrap().login = Some((public_key, signed_challenge));
                 // Server -> Authenticated { session_token }
                 write_framed(
                     &mut send,
@@ -814,7 +818,7 @@ mod relay_it {
     /// `RelayTarget` aimed at it. `cert_fp` in the target is left empty: the
     /// pinning happens in the endpoint, not in `connect_via_relay`.
     fn pinned_client(relay_cert_der: &[u8], relay_addr: SocketAddr, server_id: Vec<u8>) -> (Endpoint, RelayTarget) {
-        let fp = crate::tls::cert_fingerprint(relay_cert_der);
+        let fp = farder_tls::fingerprint(relay_cert_der).to_vec();
         let endpoint = crate::tls::make_pinned_relay_endpoint(fp).unwrap();
         let target = RelayTarget {
             relay_addr,
@@ -832,7 +836,7 @@ mod relay_it {
     #[tokio::test]
     async fn client_connects_via_relay_and_server_sees_relay_addr() {
         ensure_provider();
-        let server_id = vec![1u8; 16];
+        let server_id = vec![1u8; 32];
 
         let (relay_addr, relay_cert_der) = start_relay().await;
         let (relay_upstream_addr, observed) =
@@ -850,6 +854,13 @@ mod relay_it {
             vec![9u8; 32],
             "got the session token from the (mock) server"
         );
+        // The login names the server we asked the relay for, whatever the server itself says.
+        let (who, signature) = observed.lock().unwrap().login.clone().unwrap();
+        assert_eq!(who, kp.public_key());
+        let id: [u8; 32] = server_id.clone().try_into().unwrap();
+        assert!(LoginTo::Relayed(id).verify(&who, &[7; 32], &signature).is_ok());
+        assert!(LoginTo::Relayed([8; 32]).verify(&who, &[7; 32], &signature).is_err());
+        assert!(who.verify(&[7; 32], &signature).is_err(), "never the bare challenge");
 
         // Gap #3: the address the mock server observed is the RELAY's upstream
         // socket, NOT the real client's endpoint. The client never dials the
@@ -865,12 +876,35 @@ mod relay_it {
         );
     }
 
+    /// A direct server's login names the certificate on THIS connection.
+    #[tokio::test]
+    async fn a_direct_login_names_the_certificate_we_see() {
+        ensure_provider();
+        let (ep, cert_der) = relay_server_endpoint();
+        let addr = ep.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let conn = ep.accept().await.unwrap().await.unwrap();
+            let (mut send, mut recv) = conn.open_bi().await.unwrap();
+            write_framed(&mut send, &codec::encode(&ServerFrame::Challenge { nonce: [7; 32] }).unwrap()).await;
+            let frame: ClientFrame = codec::decode(&read_framed(&mut recv).await).unwrap();
+            write_framed(&mut send, &codec::encode(&ServerFrame::Authenticated { session_token: vec![9; 32] }).unwrap()).await;
+            conn.closed().await;
+            frame
+        });
+        let kp = Keypair::generate();
+        let r = connect_and_authenticate(crate::tls::make_client_endpoint().unwrap(), addr, &kp, None, None).await.unwrap();
+        r.0.close(0u32.into(), b"");
+        let ClientFrame::Authenticate { public_key, signed_challenge, .. } = server.await.unwrap() else { panic!("no login") };
+        assert!(LoginTo::Direct(farder_tls::fingerprint(&cert_der)).verify(&public_key, &[7; 32], &signed_challenge).is_ok());
+        assert!(public_key.verify(&[7; 32], &signed_challenge).is_err(), "never the bare challenge");
+    }
+
     /// Cert pinning: a wrong pinned fingerprint must make the relay QUIC
     /// handshake fail, so `connect_via_relay` errors out.
     #[tokio::test]
     async fn wrong_fingerprint_is_rejected() {
         ensure_provider();
-        let server_id = vec![2u8; 16];
+        let server_id = vec![2u8; 32];
 
         let (relay_addr, _relay_cert_der) = start_relay().await;
         let (_relay_upstream_addr, _observed) =
@@ -899,7 +933,7 @@ mod relay_it {
     #[tokio::test]
     async fn relay_file_stream_sends_session_marker() {
         ensure_provider();
-        let server_id = vec![3u8; 16];
+        let server_id = vec![3u8; 32];
 
         let (relay_addr, relay_cert_der) = start_relay().await;
         let (_relay_upstream_addr, observed) =

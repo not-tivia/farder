@@ -383,6 +383,10 @@ mod wire {
     impl Client {
         /// Connect and sign in; `Err(reason)` is the server's AuthError.
         pub async fn connect(addr: SocketAddr, key: &Keypair, invite: Option<&str>) -> Result<Client, String> {
+            Self::connect_naming(addr, key, invite, None).await
+        }
+        /// The same, but the login names another server's certificate.
+        pub async fn connect_naming(addr: SocketAddr, key: &Keypair, invite: Option<&str>, other: Option<farder_tls::Fingerprint>) -> Result<Client, String> {
             let _ = rustls::crypto::ring::default_provider().install_default();
             let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(Arc::new(SkipVerify)).with_no_client_auth();
             let cfg = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto).unwrap()));
@@ -391,7 +395,7 @@ mod wire {
             let conn = ep.connect(addr, "farder-server").unwrap().await.unwrap();
             let (mut send, mut recv) = conn.accept_bi().await.unwrap();
             let ServerFrame::Challenge { nonce } = codec::decode(&read_frame(&mut recv).await.unwrap()).unwrap() else { panic!("no challenge") };
-            let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: key.sign(&nonce), invite_code: invite.map(String::from), setup_token: None };
+            let auth = ClientFrame::Authenticate { public_key: key.public_key(), signed_challenge: farder_crypto::login::LoginTo::Direct(other.unwrap_or(farder_tls::peer_fingerprint(&conn).unwrap())).sign(key, &nonce), invite_code: invite.map(String::from), setup_token: None };
             write_frame(&mut send, &codec::encode(&auth).unwrap()).await;
             match codec::decode(&read_frame(&mut recv).await.ok_or("closed before a verdict")?).unwrap() {
                 ServerFrame::Authenticated { .. } => {}
@@ -448,6 +452,7 @@ mod wire {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let certified = rcgen::generate_simple_self_signed(vec!["farder-server".to_string()]).unwrap();
         let cert = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+        let cert_fp = farder_tls::fingerprint(&cert);
         let key = rustls::pki_types::PrivateKeyDer::try_from(certified.key_pair.serialize_der()).unwrap();
         let crypto = rustls::ServerConfig::builder().with_no_client_auth().with_single_cert(vec![cert], key).unwrap();
         let mut cfg = quinn::ServerConfig::with_crypto(Arc::new(quinn::crypto::rustls::QuicServerConfig::try_from(crypto).unwrap()));
@@ -460,7 +465,7 @@ mod wire {
             while let Some(incoming) = ep.accept().await {
                 let st = Arc::clone(&state);
                 tokio::spawn(async move {
-                    if let Ok(conn) = incoming.await { let _ = farder_server::connection::handle_connection(st, conn).await; }
+                    if let Ok(conn) = incoming.await { let _ = farder_server::connection::handle_connection(st, conn, cert_fp).await; }
                 });
             }
         });
@@ -493,6 +498,8 @@ async fn over_real_connections_ending_a_session_tells_removes_and_closes_its_mem
     }).await else { panic!("create") };
 
     // A friend signs in with the code, works inside the session, and is held out of everything else.
+    // A login that names another server's certificate (somebody passing the owner's answer on) gets in nowhere.
+    assert!(wire::Client::connect_naming(addr, &owner_key, None, Some([8; 32])).await.err().unwrap().contains("signature"));
     let mut friend = wire::Client::connect(addr, &friend_key, Some(&code)).await.expect("friend joins with the code");
     assert!(matches!(friend.ask(ServerRequest::NegotiateProtocol { client_version: 2 }).await, ServerResponse::ProtocolVersion { .. }));
     let sub = friend.ask(ServerRequest::Subscribe { channel_ids: vec![general, session.channel_id] }).await;

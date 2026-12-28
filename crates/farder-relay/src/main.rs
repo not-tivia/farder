@@ -23,13 +23,13 @@ async fn main() -> Result<()> {
         .init();
     let config = Config::parse();
     info!("Starting Farder Relay v{}", env!("CARGO_PKG_VERSION"));
-    let endpoint = listener::create_endpoint(config.bind, &config.data_dir)?;
+    let (endpoint, cert_fp) = listener::create_endpoint(config.bind, &config.data_dir)?;
     let limiter = std::sync::Arc::new(limits::ConnectionLimiter::new(
         config.max_connections as usize,
         300,                                 // max new connections per IP per window. One IP legitimately carries a lot: a home/office NAT shares its IP across many users, and a host runs both its client AND its local server from the same IP. 30 was far too strict.
         std::time::Duration::from_secs(60),  // the rate window
     ));
-    let connections = router::new_state();
+    let connections = router::new_state(cert_fp);
     let preview = router::new_preview_context()?;
     let embed = router::new_embed_context()?;
     let webhook_state = connections.clone();

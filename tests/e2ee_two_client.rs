@@ -124,10 +124,11 @@ fn make_client_endpoint() -> Endpoint {
     endpoint
 }
 
-fn make_server_endpoint(bind_addr: SocketAddr) -> Endpoint {
+fn make_server_endpoint(bind_addr: SocketAddr) -> (Endpoint, farder_tls::Fingerprint) {
     let certified =
         rcgen::generate_simple_self_signed(vec!["farder-server".to_string()]).unwrap();
     let cert_der = rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+    let cert_fp = farder_tls::fingerprint(&cert_der);
     let key_der = rustls::pki_types::PrivateKeyDer::try_from(certified.key_pair.serialize_der())
         .expect("key error");
     let server_crypto = rustls::ServerConfig::builder()
@@ -137,7 +138,7 @@ fn make_server_endpoint(bind_addr: SocketAddr) -> Endpoint {
     let server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto).unwrap(),
     ));
-    Endpoint::server(server_config, bind_addr).unwrap()
+    (Endpoint::server(server_config, bind_addr).unwrap(), cert_fp)
 }
 
 // ---------------------------------------------------------------------------
@@ -391,7 +392,7 @@ async fn connect_identity(
     };
 
     // Authenticate.
-    let signature = keypair.sign(&nonce);
+    let signature = farder_crypto::login::LoginTo::Direct(farder_tls::peer_fingerprint(&conn).unwrap()).sign(keypair, &nonce);
     let auth = ClientFrame::Authenticate {
         public_key: keypair.public_key(),
         signed_challenge: signature,
@@ -450,7 +451,7 @@ async fn spawn_server() -> (SocketAddr, Arc<farder_server::state::ServerState>, 
     rustls::crypto::ring::default_provider().install_default().ok();
 
     let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let server_endpoint = make_server_endpoint(bind_addr);
+    let (server_endpoint, cert_fp) = make_server_endpoint(bind_addr);
     let actual_addr = server_endpoint.local_addr().unwrap();
 
     let conn = farder_server::db::open_in_memory().unwrap();
@@ -490,7 +491,7 @@ async fn spawn_server() -> (SocketAddr, Arc<farder_server::state::ServerState>, 
             let state = Arc::clone(&server_state);
             tokio::spawn(async move {
                 let conn = incoming.await.unwrap();
-                let _ = farder_server::connection::handle_connection(state, conn).await;
+                let _ = farder_server::connection::handle_connection(state, conn, cert_fp).await;
             });
         }
     });

@@ -43,6 +43,13 @@ other subprotocols are ignored (none is echoed).
 and a browser that stops reading costs at most the 50 queued datagrams (plus the frames it is owed). The
 gateway's QUIC endpoint has datagram buffers (1 MB each way) and a 15 s keep-alive, as the app's.
 
+## Which server a login names
+
+A login signature names the server (`farder_crypto::login::LoginTo`). For a relayed server the page takes the id from its own
+link. The page cannot see a direct server's certificate, so for a `--route` the gateway sends ONE text message first,
+`{"cert":"<sha256 hex>"}`; all other messages are binary. A guest's key belongs to one link, so a gateway that lied would gain nothing
+beyond the guest it already carries.
+
 ## Servers behind a relay (`--relay`)
 
 ```

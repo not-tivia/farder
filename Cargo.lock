@@ -898,6 +898,7 @@ dependencies = [
  "farder-node",
  "farder-protocol",
  "farder-server",
+ "farder-tls",
  "hex",
  "quinn",
  "rand 0.8.5",
@@ -971,6 +972,7 @@ dependencies = [
  "clap",
  "farder-crypto",
  "farder-protocol",
+ "farder-tls",
  "farder-web",
  "futures-util",
  "hex",
@@ -1073,10 +1075,13 @@ dependencies = [
  "axum",
  "bytes",
  "clap",
+ "farder-crypto",
  "farder-protocol",
+ "farder-tls",
  "futures-util",
  "hex",
  "quinn",
+ "rand 0.8.5",
  "rcgen",
  "reqwest",
  "rustls",
@@ -1099,6 +1104,7 @@ dependencies = [
  "farder-crypto",
  "farder-protocol",
  "farder-server",
+ "farder-tls",
  "farder-web",
  "hex",
  "quinn",
@@ -1121,6 +1127,7 @@ dependencies = [
  "clap",
  "farder-crypto",
  "farder-protocol",
+ "farder-tls",
  "hex",
  "image",
  "percent-encoding",
@@ -1142,12 +1149,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "farder-tls"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "quinn",
+ "rcgen",
+ "rustls",
+ "sha2 0.10.9",
+ "tokio",
+]
+
+[[package]]
 name = "farder-web"
 version = "0.1.0"
 dependencies = [
  "farder-crypto",
  "farder-protocol",
  "getrandom 0.2.17",
+ "hex",
  "serde_json",
  "sha2 0.10.9",
  "wasm-bindgen",

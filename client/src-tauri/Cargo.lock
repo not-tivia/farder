@@ -1729,6 +1729,7 @@ dependencies = [
  "farder-mls",
  "farder-node",
  "farder-protocol",
+ "farder-tls",
  "flate2",
  "hex",
  "hound",
@@ -1858,6 +1859,16 @@ dependencies = [
  "rmp-serde",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "farder-tls"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "quinn",
+ "rustls",
+ "sha2 0.10.9",
 ]
 
 [[package]]

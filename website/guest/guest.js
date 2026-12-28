@@ -245,8 +245,12 @@ function openSocket(withVoice) {
       if (stage !== "open") reject(new Error("The server closed the connection."));
       else { $("status").textContent = "disconnected"; $("text").disabled = true; voiceOk = false; showCall(); }
     };
+    // The login names the server: a relayed one by the id in the link, a direct one by the certificate the gateway saw.
+    const relayed = /^[0-9a-f]{64}$/i.test(routeName);
+    let server = relayed ? routeName : "";
     ws.onmessage = (e) => {
       if (ws !== sock) return;
+      if (typeof e.data === "string") { if (!relayed && stage === "challenge") try { server = String(JSON.parse(e.data).cert); } catch { /* not for us */ } return; }
       let bytes = new Uint8Array(e.data);
       if (voiceWire) {                       // every message starts with a tag: 0 = a frame, 1 = a voice datagram
         const m = untag(bytes);
@@ -256,7 +260,7 @@ function openSocket(withVoice) {
       }
       if (stage === "challenge") {
         stage = "auth";
-        try { send(key.answer_challenge(bytes, inviteCode)); } catch (err) { reject(err); }
+        try { send(key.answer_challenge(bytes, relayed, server, inviteCode)); } catch (err) { reject(err); }
         return;
       }
       onFrame(bytes, (err) => { if (err) reject(err); else { stage = "open"; resolve(); } });

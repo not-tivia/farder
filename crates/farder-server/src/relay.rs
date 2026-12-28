@@ -1,5 +1,5 @@
 //! Relay-mode server transport. Instead of binding a public listener, the
-//! server dials a relay, registers under its stable `server_id`, and serves
+//! server dials a relay, registers under its id (its public key, which it proves to hold), and serves
 //! each relay-bridged stream as a client session -- reusing the same auth /
 //! main_loop / file-transfer code as direct mode. The server never learns a
 //! client's real address (only its relay connection). Voice/datagrams ARE
@@ -10,32 +10,13 @@ use crate::connection::{authenticate, cleanup_session, handle_auxiliary_stream, 
 use crate::state::ServerState;
 use crate::webhooks::WebhookAck;
 use anyhow::{Context, Result};
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{codec, messages::Message, server::RelayStreamRole};
 use quinn::{Endpoint, RecvStream, SendStream};
 use std::net::SocketAddr;
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tracing::{info, warn};
-
-const SERVER_ID_FILE: &str = "server_id";
-
-/// Load the server's stable 32-byte relay id from `<data_dir>/server_id`,
-/// generating and persisting one on first run.
-pub fn load_or_generate_server_id(data_dir: &Path) -> Result<[u8; 32]> {
-    std::fs::create_dir_all(data_dir)?;
-    let path = data_dir.join(SERVER_ID_FILE);
-    if let Ok(bytes) = std::fs::read(&path) {
-        if bytes.len() == 32 {
-            let mut id = [0u8; 32];
-            id.copy_from_slice(&bytes);
-            return Ok(id);
-        }
-    }
-    let id: [u8; 32] = rand::random();
-    std::fs::write(&path, id)?;
-    Ok(id)
-}
 
 // 4-byte big-endian length-prefixed framing. MUST match connection.rs read_frame/write_frame
 // AND the relay's read_message/write_message. (Confirm against connection.rs.)
@@ -54,21 +35,10 @@ async fn read_framed(recv: &mut RecvStream) -> Result<Vec<u8>> {
     Ok(buf)
 }
 
-/// QUIC client endpoint that accepts the relay's cert (pinning is Phase 3).
+/// QUIC client endpoint for the relay. `--relay` names no fingerprint, so any certificate is accepted; the registration proof
+/// names the one that was shown, so a stranger in between has nothing to use at the real relay.
 fn relay_client_endpoint() -> Result<Endpoint> {
-    #[derive(Debug)]
-    struct SkipVerify;
-    impl rustls::client::danger::ServerCertVerifier for SkipVerify {
-        fn verify_server_cert(&self, _e: &rustls::pki_types::CertificateDer<'_>, _i: &[rustls::pki_types::CertificateDer<'_>], _n: &rustls::pki_types::ServerName<'_>, _o: &[u8], _t: rustls::pki_types::UnixTime) -> std::result::Result<rustls::client::danger::ServerCertVerified, rustls::Error> { Ok(rustls::client::danger::ServerCertVerified::assertion()) }
-        fn verify_tls12_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-        fn verify_tls13_signature(&self, _m: &[u8], _c: &rustls::pki_types::CertificateDer<'_>, _d: &rustls::DigitallySignedStruct) -> std::result::Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-        fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes() }
-    }
-    let crypto = rustls::ClientConfig::builder()
-        .dangerous()
-        .with_custom_certificate_verifier(Arc::new(SkipVerify))
-        .with_no_client_auth();
-    let mut cfg = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    let mut cfg = farder_tls::client_config(None)?;
     let mut transport = quinn::TransportConfig::default();
     transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
     transport.datagram_receive_buffer_size(Some(1 << 20));
@@ -79,17 +49,17 @@ fn relay_client_endpoint() -> Result<Endpoint> {
     Ok(ep)
 }
 
-/// Connect to the relay, register under `server_id`, and serve bridged streams.
+/// Connect to the relay, register under `server_key`, and serve bridged streams.
 /// Reconnects with capped backoff if the relay connection drops.
-pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()> {
-    serve_via_relay_until(state, relay_addr, server_id, std::future::pending()).await
+pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()> {
+    serve_via_relay_until(state, relay_addr, server_key, std::future::pending()).await
 }
 
 /// The same until `stop` resolves; then the relay is told, which ends every client's stream at once.
-pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32], stop: impl std::future::Future<Output = ()>) -> Result<()> {
+pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>, stop: impl std::future::Future<Output = ()>) -> Result<()> {
     let endpoint = relay_client_endpoint()?;
     tokio::select! {
-        r = keep_serving(&endpoint, state, relay_addr, server_id) => r,
+        r = keep_serving(&endpoint, state, relay_addr, server_key) => r,
         _ = stop => {
             info!("stopping");
             crate::shutdown::goodbye(&endpoint).await;
@@ -98,11 +68,11 @@ pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAd
     }
 }
 
-async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_id: [u8; 32]) -> Result<()> {
+async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()> {
     let mut backoff = Duration::from_millis(500);
     loop {
         let since = std::time::Instant::now();
-        if let Err(e) = connect_and_serve(endpoint, relay_addr, server_id, &state).await {
+        if let Err(e) = connect_and_serve(endpoint, relay_addr, &server_key, &state).await {
             warn!("relay session ended: {}; reconnecting", e);
         }
         // A session that lasted was a good one: come back at once. (It only ever ends with an error, so waiting
@@ -115,12 +85,23 @@ async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: 
     }
 }
 
-async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_id: [u8; 32], state: &Arc<ServerState>) -> Result<()> {
+async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_key: &Keypair, state: &Arc<ServerState>) -> Result<()> {
     let conn = endpoint.connect(relay_addr, "farder-relay").context("connect relay")?.await.context("relay handshake")?;
     let (mut send, mut recv) = conn.open_bi().await?;
+    let server_id = *server_key.public_key().as_bytes();
+    let relay = farder_tls::peer_fingerprint(&conn)?;
     write_framed(&mut send, &codec::encode(&Message::RelayRegister { server_id: server_id.to_vec() })?).await?;
-    let ack: Message = codec::decode(&read_framed(&mut recv).await?)?;
-    anyhow::ensure!(matches!(ack, Message::RelayRegistered), "relay did not confirm registration");
+    loop {
+        match codec::decode(&read_framed(&mut recv).await?)? {
+            Message::RelayChallenge { nonce } => {
+                let signature = farder_crypto::login::sign_registration(server_key, &relay, &nonce);
+                write_framed(&mut send, &codec::encode(&Message::RelayProof { signature })?).await?;
+            }
+            Message::RelayRegistered => break, // at once from a relay that is older than proofs
+            Message::RelayError { reason } => anyhow::bail!("the relay refused: {reason}"),
+            other => anyhow::bail!("unexpected answer to the registration: {other:?}"),
+        }
+    }
     info!("registered with relay {}", relay_addr);
 
     {
@@ -150,14 +131,14 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_i
         let state = Arc::clone(state);
         let relay_conn = conn.clone();
         tokio::spawn(async move {
-            if let Err(e) = serve_relay_stream(state, relay_conn, s, r).await {
+            if let Err(e) = serve_relay_stream(state, server_id, relay_conn, s, r).await {
                 tracing::debug!("relay stream ended: {}", e);
             }
         });
     }
 }
 
-async fn serve_relay_stream(state: Arc<ServerState>, relay_conn: quinn::Connection, send: SendStream, mut recv: RecvStream) -> Result<()> {
+async fn serve_relay_stream(state: Arc<ServerState>, server_id: [u8; 32], relay_conn: quinn::Connection, send: SendStream, mut recv: RecvStream) -> Result<()> {
     // Phase 5b: every bridged stream is prefixed with the relay-assigned 4-byte
     // routing handle (authoritative). Read it before the RelayStreamRole.
     let mut hb = [0u8; 4];
@@ -170,7 +151,7 @@ async fn serve_relay_stream(state: Arc<ServerState>, relay_conn: quinn::Connecti
         // authoritatively; clients cannot forge the prefix). Preview streams
         // never authenticate, so 0 is rejected at the auth/voice-binding point
         // in run_relay_primary instead of here.
-        RelayStreamRole::Primary => run_relay_primary(state, relay_conn, handle, send, recv).await,
+        RelayStreamRole::Primary => run_relay_primary(state, server_id, relay_conn, handle, send, recv).await,
         RelayStreamRole::Session { token } => {
             anyhow::ensure!(handle != 0, "relay sent reserved routing handle 0");
             // The routing handle is consumed above but unused for Session streams:
@@ -183,8 +164,8 @@ async fn serve_relay_stream(state: Arc<ServerState>, relay_conn: quinn::Connecti
     }
 }
 
-async fn run_relay_primary(state: Arc<ServerState>, relay_conn: quinn::Connection, handle: u32, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
-    let outcome = authenticate(&state, &mut send, &mut recv).await?;
+async fn run_relay_primary(state: Arc<ServerState>, server_id: [u8; 32], relay_conn: quinn::Connection, handle: u32, mut send: SendStream, mut recv: RecvStream) -> Result<()> {
+    let outcome = authenticate(&state, LoginTo::Relayed(server_id), &mut send, &mut recv).await?;
     // A relay-originated (handle 0) stream must never carry an authenticated
     // session: previews bail inside authenticate(). If a (malicious) relay
     // stamps 0 on a real client's stream, undo everything authenticate
@@ -233,20 +214,4 @@ async fn run_relay_webhook(
     let _ = write_framed(&mut send, &code.to_be_bytes()).await;
     let _ = send.finish();
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn server_id_persists_and_differs_per_dir() {
-        let d1 = tempfile::tempdir().unwrap();
-        let a = load_or_generate_server_id(d1.path()).unwrap();
-        let b = load_or_generate_server_id(d1.path()).unwrap();
-        assert_eq!(a, b, "server_id must persist across calls in the same dir");
-        let d2 = tempfile::tempdir().unwrap();
-        let c = load_or_generate_server_id(d2.path()).unwrap();
-        assert_ne!(a, c, "fresh dir gets its own id");
-    }
 }

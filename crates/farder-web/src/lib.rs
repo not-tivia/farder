@@ -7,6 +7,7 @@
 //!
 //! The logic is plain Rust functions (tested natively); the `#[wasm_bindgen]` layer is a thin wrapper.
 
+use farder_crypto::login::LoginTo;
 use farder_crypto::event_log::{DeviceCert, Event, EventPayload};
 use farder_crypto::identity::Keypair;
 use farder_protocol::{
@@ -71,9 +72,12 @@ impl GuestKey {
     }
 
     /// Answer the server's Challenge frame: returns the Authenticate frame to send. The guest's own
-    /// key signs it. `invite` is the guest link code (empty for a returning guest).
-    pub fn answer_challenge(&self, challenge_frame: &[u8], invite: &str) -> Result<Vec<u8>, JsError> {
-        answer_challenge(&self.kp, challenge_frame, invite).map_err(|e| JsError::new(&e))
+    /// key signs it, for the server the page is talking to: `relayed` with the id in the link, or the certificate the gateway
+    /// named (`server`, 64 hex characters either way). `invite` is the guest link code (empty for a returning guest).
+    pub fn answer_challenge(&self, challenge_frame: &[u8], relayed: bool, server: &str, invite: &str) -> Result<Vec<u8>, JsError> {
+        let name: [u8; 32] = hex::decode(server).ok().and_then(|b| b.try_into().ok()).ok_or_else(|| JsError::new("the gateway did not say which server this is"))?;
+        let to = if relayed { LoginTo::Relayed(name) } else { LoginTo::Direct(name) };
+        answer_challenge(&self.kp, challenge_frame, to, invite).map_err(|e| JsError::new(&e))
     }
 }
 
@@ -130,12 +134,12 @@ pub fn finish_join(kp: &Keypair, id: u32, log_server_id: &str, invite_event: &st
     codec::encode(&ClientFrame::Request { id, body: ServerRequest::SubmitEvent { event: ev } }).map_err(|e| e.to_string())
 }
 
-pub fn answer_challenge(kp: &Keypair, challenge_frame: &[u8], invite: &str) -> Result<Vec<u8>, String> {
+pub fn answer_challenge(kp: &Keypair, challenge_frame: &[u8], to: LoginTo, invite: &str) -> Result<Vec<u8>, String> {
     let frame: ServerFrame = codec::decode(challenge_frame).map_err(|e| format!("not a server frame: {e}"))?;
     let ServerFrame::Challenge { nonce } = frame else { return Err("that frame is not a Challenge".into()) };
     let auth = ClientFrame::Authenticate {
         public_key: kp.public_key(),
-        signed_challenge: kp.sign(&nonce),
+        signed_challenge: to.sign(kp, &nonce),
         invite_code: if invite.is_empty() { None } else { Some(invite.to_string()) },
         setup_token: None,
     };
@@ -161,14 +165,14 @@ mod tests {
         let kp = Keypair::generate();
         let nonce = [9u8; 32];
         let challenge = codec::encode(&ServerFrame::Challenge { nonce }).unwrap();
-        let bytes = answer_challenge(&kp, &challenge, "ABCD1234").unwrap();
+        let bytes = answer_challenge(&kp, &challenge, LoginTo::Relayed([4; 32]), "ABCD1234").unwrap();
         let ClientFrame::Authenticate { public_key, signed_challenge, invite_code, setup_token } = codec::decode(&bytes).unwrap() else { panic!("not Authenticate") };
         assert_eq!(public_key, kp.public_key());
-        public_key.verify(&nonce, &signed_challenge).expect("signature is valid");
+        LoginTo::Relayed([4; 32]).verify(&public_key, &nonce, &signed_challenge).expect("signature is valid");
         assert_eq!(invite_code.as_deref(), Some("ABCD1234"));
         assert!(setup_token.is_none());
         // A returning guest sends no invite.
-        let b2 = answer_challenge(&kp, &challenge, "").unwrap();
+        let b2 = answer_challenge(&kp, &challenge, LoginTo::Direct([4; 32]), "").unwrap();
         assert!(matches!(codec::decode::<ClientFrame>(&b2).unwrap(), ClientFrame::Authenticate { invite_code: None, .. }));
     }
 
@@ -203,8 +207,8 @@ mod tests {
     fn anything_but_a_challenge_is_refused() {
         let kp = Keypair::generate();
         let not = codec::encode(&ServerFrame::AuthError { reason: "x".into() }).unwrap();
-        assert!(answer_challenge(&kp, &not, "").is_err());
-        assert!(answer_challenge(&kp, &[1, 2, 3], "").is_err());
+        assert!(answer_challenge(&kp, &not, LoginTo::Direct([4; 32]), "").is_err());
+        assert!(answer_challenge(&kp, &[1, 2, 3], LoginTo::Direct([4; 32]), "").is_err());
     }
 
     #[test]

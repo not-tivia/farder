@@ -8,7 +8,7 @@
 //! the gateway reaches it there under its 64-hex id, which is then the printed `server=`.
 //! `GUEST_RELAY_AT=<ip:port>,fp=<hex>`: the same at a relay that already runs, such as the public one (`guest-live.sh`).
 use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload};
-use farder_crypto::identity::Keypair;
+use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_gateway::{serve, GatewayConfig, Route};
 use farder_protocol::{codec, server::*};
 use futures_util::{SinkExt, StreamExt};
@@ -80,8 +80,15 @@ async fn main() {
     let owner = Keypair::generate();
     let dev = Keypair::generate();
     let (mut w, _) = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:8480/ws/{name}")).await.unwrap();
+    let to = match hex::decode(&name).ok().and_then(|id| LoginTo::relayed(&id).ok()) {
+        Some(to) => to,
+        None => {
+            let Some(Ok(Ws::Text(t))) = w.next().await else { panic!("the gateway did not say which server this is") };
+            LoginTo::Direct(hex::decode(&t[9..73]).unwrap().try_into().unwrap())
+        }
+    };
     let ServerFrame::Challenge { nonce } = recv(&mut w).await else { panic!() };
-    w.send(Ws::Binary(codec::encode(&ClientFrame::Authenticate { public_key: owner.public_key(), signed_challenge: owner.sign(&nonce), invite_code: None, setup_token: Some(token) }).unwrap())).await.unwrap();
+    w.send(Ws::Binary(codec::encode(&ClientFrame::Authenticate { public_key: owner.public_key(), signed_challenge: to.sign(&owner, &nonce), invite_code: None, setup_token: Some(token) }).unwrap())).await.unwrap();
     assert!(matches!(recv(&mut w).await, ServerFrame::Authenticated { .. }));
     let ServerResponse::ServerInfo { server_id: Some(sid), channels, .. } = ask(&mut w, 1, ServerRequest::GetServerInfo).await else { panic!("info") };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();

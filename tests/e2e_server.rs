@@ -67,11 +67,12 @@ fn make_client_endpoint() -> Endpoint {
     endpoint
 }
 
-fn make_server_endpoint(bind_addr: SocketAddr) -> Endpoint {
+fn make_server_endpoint(bind_addr: SocketAddr) -> (Endpoint, farder_tls::Fingerprint) {
     let certified =
         rcgen::generate_simple_self_signed(vec!["farder-server".to_string()]).unwrap();
     let cert_der =
         rustls::pki_types::CertificateDer::from(certified.cert.der().to_vec());
+    let cert_fp = farder_tls::fingerprint(&cert_der);
     let key_der =
         rustls::pki_types::PrivateKeyDer::try_from(certified.key_pair.serialize_der())
             .expect("key error");
@@ -82,7 +83,7 @@ fn make_server_endpoint(bind_addr: SocketAddr) -> Endpoint {
     let server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto).unwrap(),
     ));
-    Endpoint::server(server_config, bind_addr).unwrap()
+    (Endpoint::server(server_config, bind_addr).unwrap(), cert_fp)
 }
 
 // ---------------------------------------------------------------------------
@@ -142,7 +143,7 @@ async fn connect_and_auth(
     };
 
     // Sign and send Authenticate
-    let signature = keypair.sign(&nonce);
+    let signature = farder_crypto::login::LoginTo::Direct(farder_tls::peer_fingerprint(&conn).unwrap()).sign(keypair, &nonce);
     let auth_frame = ClientFrame::Authenticate {
         public_key: keypair.public_key(),
         signed_challenge: signature,
@@ -196,7 +197,7 @@ async fn test_e2e_server_bootstrap_and_chat() {
 
     // 1. Set up server in-process with in-memory DB
     let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let server_endpoint = make_server_endpoint(bind_addr);
+    let (server_endpoint, cert_fp) = make_server_endpoint(bind_addr);
     let actual_addr = server_endpoint.local_addr().unwrap();
 
     // Create ServerState with in-memory DB, @everyone role, blank template
@@ -242,7 +243,7 @@ async fn test_e2e_server_bootstrap_and_chat() {
             tokio::spawn(async move {
                 let conn = incoming.await.unwrap();
                 // handle_connection opens the bi-stream and runs the full auth + main loop.
-                let _ = farder_server::connection::handle_connection(state, conn).await;
+                let _ = farder_server::connection::handle_connection(state, conn, cert_fp).await;
             });
         }
     });
@@ -811,7 +812,7 @@ async fn try_connect_and_auth(
     };
 
     // Sign and send Authenticate
-    let signature = keypair.sign(&nonce);
+    let signature = farder_crypto::login::LoginTo::Direct(farder_tls::peer_fingerprint(&conn).unwrap()).sign(keypair, &nonce);
     let auth_frame = ClientFrame::Authenticate {
         public_key: keypair.public_key(),
         signed_challenge: signature,
@@ -837,7 +838,7 @@ async fn test_auto_claim_first_connection() {
 
     // 1. Set up server in-process with in-memory DB and NO setup token
     let bind_addr: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let server_endpoint = make_server_endpoint(bind_addr);
+    let (server_endpoint, cert_fp) = make_server_endpoint(bind_addr);
     let actual_addr = server_endpoint.local_addr().unwrap();
 
     let conn = farder_server::db::open_in_memory().unwrap();
@@ -879,7 +880,7 @@ async fn test_auto_claim_first_connection() {
             let state = Arc::clone(&server_state);
             tokio::spawn(async move {
                 let conn = incoming.await.unwrap();
-                let _ = farder_server::connection::handle_connection(state, conn).await;
+                let _ = farder_server::connection::handle_connection(state, conn, cert_fp).await;
             });
         }
     });

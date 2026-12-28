@@ -27,6 +27,14 @@ pub fn log_head(conn: &Connection) -> anyhow::Result<String> {
         .unwrap_or_default())
 }
 
+/// This machine's name in hosting terms: its id (`farder_crypto::server_key`). A server that is older than its key goes on under
+/// the id it had then, if the stored term names that one as the host: it was not replaced.
+pub fn own_identity(conn: &Connection, data_dir: &std::path::Path) -> anyhow::Result<[u8; 32]> {
+    let id = *farder_crypto::server_key::load_or_create(data_dir)?.public_key().as_bytes();
+    let before = farder_crypto::server_key::old_id(data_dir);
+    Ok(match stored_term(conn)? { Some(t) if Some(t.host_key) == before => t.host_key, _ => id })
+}
+
 /// Start-up rule: a server whose stored term names another machine as host must not accept writes.
 /// (Asking peers for a higher term is a later step.)
 pub fn must_start_read_only(conn: &Connection, own_identity: &[u8; 32]) -> anyhow::Result<bool> {
@@ -196,25 +204,12 @@ async fn read_frame(r: &mut quinn::RecvStream) -> anyhow::Result<Vec<u8>> {
     Ok(b)
 }
 
-/// Accepts any certificate: the answer is an owner-signed term, which the caller verifies itself, so
-/// the connection needs no identity (a wrong peer can only say nothing).
-#[derive(Debug)]
-struct AnyCert;
-impl rustls::client::danger::ServerCertVerifier for AnyCert {
-    fn verify_server_cert(&self, _: &rustls::pki_types::CertificateDer<'_>, _: &[rustls::pki_types::CertificateDer<'_>], _: &rustls::pki_types::ServerName<'_>, _: &[u8], _: rustls::pki_types::UnixTime) -> Result<rustls::client::danger::ServerCertVerified, rustls::Error> {
-        Ok(rustls::client::danger::ServerCertVerified::assertion())
-    }
-    fn verify_tls12_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-    fn verify_tls13_signature(&self, _: &[u8], _: &rustls::pki_types::CertificateDer<'_>, _: &rustls::DigitallySignedStruct) -> Result<rustls::client::danger::HandshakeSignatureValid, rustls::Error> { Ok(rustls::client::danger::HandshakeSignatureValid::assertion()) }
-    fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> { rustls::crypto::ring::default_provider().signature_verification_algorithms.supported_schemes() }
-}
-
 /// Ask one copy for the newest term it holds, without logging in (pre-auth `ClientFrame::GetHostTerm`).
 async fn fetch_term(address: &str) -> anyhow::Result<Option<HostTerm>> {
     use farder_protocol::{codec, server::{ClientFrame, ServerFrame}};
     let addr = tokio::net::lookup_host(address).await?.next().ok_or_else(|| anyhow::anyhow!("no address"))?;
-    let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(std::sync::Arc::new(AnyCert)).with_no_client_auth();
-    let cfg = quinn::ClientConfig::new(std::sync::Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    // Any certificate will do: the answer is an owner-signed term, which the caller verifies itself.
+    let cfg = farder_tls::client_config(None)?;
     let bind = if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
     let mut ep = quinn::Endpoint::client(bind.parse().unwrap())?;
     ep.set_default_client_config(cfg);
