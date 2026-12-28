@@ -49,7 +49,7 @@ async function attach1(port, who) {
   // The main window is the page that is not one of the small windows (?buddy, ?chat, ?notify, ?strip).
   let page;
   for (let i = 0; i < 60 && !page; i++) {
-    page = ctx.pages().find((p) => !/[?&](buddy|chat|notify|strip)=/.test(p.url()) && /index\.html|localhost|tauri/.test(p.url() + "tauri"));
+    page = ctx.pages().find((p) => !/[?&](buddy|chat|notify|strip|talk)=/.test(p.url()) && /index\.html|localhost|tauri/.test(p.url() + "tauri"));
     if (!page) await new Promise((r) => setTimeout(r, 500));
   }
   if (!page) throw new Error(`no main window found for ${who}`);
@@ -2421,6 +2421,53 @@ async function voice() {
       if (!(st.peers || []).some((p) => (p.frames_heard || 0) > 50)) throw new Error(`${name} heard nothing: ${JSON.stringify(st.peers).slice(0, 200)}`);
     }
     return `frames heard: A ${heard.A}, B ${heard.B}`;
+  });
+  // Nothing fills the screen here as a game does, so B asks for it during every call.
+  await check("who is talking: B's small window names A while they talk, lets clicks through, goes where it is dragged, and is gone when switched off", async () => {
+    const { execFileSync } = await import("node:child_process"), pathMod = await import("node:path");
+    const win = (...more) => JSON.parse(execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", pathMod.join(import.meta.dirname, "move-popup.ps1"),
+      "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", "Farder who is talking", ...more], { encoding: "utf8" }));
+    const pages = () => B.ctx.pages().filter((p) => /[?&]talk=1/.test(p.url()));
+    const gone = async () => { for (let i = 0; pages().length; i++) { if (i > 40) throw new Error("its window is still there"); await new Promise((r) => setTimeout(r, 250)); } };
+    const nameA = "Alice";
+    const set = (change) => call(B.page, "set_talk_overlay", change);
+    try {
+      await set({ when: "always" });
+      const talk = await pageMatching(B, /[?&]talk=1/);
+      const row = talk.locator(".talk-row.on", { hasText: nameA });
+      await row.first().waitFor({ timeout: 20000 }).catch(async () => {
+        const seen = new Set(); for (let i = 0; i < 40; i++) { seen.add(await talk.locator(".talk-stack").innerHTML()); await new Promise((r) => setTimeout(r, 100)); }
+        throw new Error(`it shows ${[...seen].map((h) => h.replace(/<img[^>]*>/g, "").slice(0, 200)).join(" / ")}; peers ${JSON.stringify((await call(B.page, "voice_get_state", {})).peers.map((p) => p.speaking))}`);
+      });
+      await shot(talk, "B-who-is-talking");
+      // Between two words there may be nobody for a moment.
+      let look; for (let i = 0; i < 8 && !(look = win("-Look")).shown; i++);
+      if (!look.shown || !look.through || !look.quiet) throw new Error("the window: " + JSON.stringify(look));
+      // Muted: A's name goes. It comes back with their words.
+      await call(A.page, "voice_set_mute", { muted: true });
+      await talk.locator(".talk-row", { hasText: nameA }).first().waitFor({ state: "detached", timeout: 8000 });
+      if ((await call(B.page, "voice_get_state", {})).peers.some((p) => p.speaking)) throw new Error("A is muted and still talks");
+      await call(A.page, "voice_set_mute", { muted: false });
+      await row.first().waitFor({ timeout: 20000 });
+      await call(B.page, "talk_place_start");
+      await talk.locator(".notify-popup-sample").waitFor({ timeout: 10000 });
+      await new Promise((r) => setTimeout(r, 1000));
+      await shot(talk, "B-who-is-talking-sample");
+      const at = () => talk.evaluate(() => [window.screenX, window.screenY]), before = await at();
+      win(); await new Promise((r) => setTimeout(r, 1500));
+      const moved = await at(); if (moved[0] === before[0] && moved[1] === before[1]) throw new Error("the sample did not move");
+      await talk.getByRole("button", { name: "Put it here" }).click();
+      await row.first().waitFor({ timeout: 20000 }); await new Promise((r) => setTimeout(r, 1000));
+      const s = await call(B.page, "get_talk_overlay"), kept = await at();
+      if (s.spot !== "dragged" || s.side !== "left" || s.choosing) throw new Error("kept as " + JSON.stringify(s));
+      if (Math.abs(kept[0] - moved[0]) > 2 || Math.abs(kept[1] - moved[1]) > 2) throw new Error(`put at ${moved}, came back at ${kept}`);
+      await set({ when: "off" }); await gone();
+      // During every call, but not without one.
+      await set({ when: "always" }); await pageMatching(B, /[?&]talk=1/);
+      await call(B.page, "voice_leave", {}); await gone();
+      await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await pageMatching(B, /[?&]talk=1/);
+      return `"${nameA}" at ${before}, dragged to ${moved}`;
+    } finally { await call(A.page, "voice_set_mute", { muted: false }).catch(() => {}); await set({ when: "game", spot: "top-left" }); }
   });
   // What is shared is B's own test window, never the screen of the person whose computer this is.
   await check("A shares a window: the one that was chosen, B gets its picture; a window that is gone says so", async () => {

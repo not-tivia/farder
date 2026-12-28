@@ -5,6 +5,7 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import ScreenSharePopout from "./components/ScreenSharePopout";
 import NotifyPopup from "./components/NotifyPopup";
+import TalkOverlay from "./components/TalkOverlay";
 import EdgeStrip from "./components/EdgeStrip";
 import BuddyList from "./components/BuddyList";
 import ChatWindow from "./components/ChatWindow";
@@ -61,7 +62,7 @@ async function bootstrap() {
     console.error("[bootstrap] failed to load theme:", e);
   }
 
-  if (["notify", "strip", "buddy", "chat"].some((w) => new URLSearchParams(window.location.search).get(w) === "1")) followTheme();
+  if (["notify", "talk", "strip", "buddy", "chat"].some((w) => new URLSearchParams(window.location.search).get(w) === "1")) followTheme();
 
   // Search-highlight flash animation. Lives outside theme CSS because it's
   // theme-independent — themes may override `.search-highlight` to change the
@@ -81,7 +82,10 @@ async function bootstrap() {
 
   // The skinned notification window: JUST the pop-up view, on a transparent
   // page so only the cards are visible. It takes the active theme injected above.
-  if (new URLSearchParams(window.location.search).get("notify") === "1") {
+  // So is the one that says who is talking.
+  const overlay = new URLSearchParams(window.location.search).get("talk") === "1" ? <TalkOverlay />
+    : new URLSearchParams(window.location.search).get("notify") === "1" ? <NotifyPopup /> : null;
+  if (overlay) {
     document.documentElement.style.setProperty("background", "transparent", "important");
     document.body.style.setProperty("background", "transparent", "important");
     // This window is exactly as tall as its cards. The themes give html/body/#root
@@ -98,7 +102,7 @@ async function bootstrap() {
     for (const [prop, value] of [["border", "0"], ["box-shadow", "none"], ["border-radius", "0"], ["overflow", "visible"], ["background", "transparent"]] as const) {
       notifyRoot.style.setProperty(prop, value, "important");
     }
-    ReactDOM.createRoot(notifyRoot).render(<NotifyPopup />);
+    ReactDOM.createRoot(notifyRoot).render(overlay);
     return;
   }
 

@@ -187,7 +187,7 @@ The server keeps one `StreamState` per active voice/media channel in `state.medi
 
 ### `compute_activity_transitions(state, prev_active, now_ms)`
 
-Called by a 5 Hz tick loop (outside this file). Compares each session's last-frame timestamp against `ACTIVITY_TIMEOUT_MS` (300 ms) and returns the list of `(session_id, kind, active)` transitions since the previous tick. The caller emits `TrackActivityChanged` server events on transitions (speaking indicator).
+NOT CALLED by anything but its tests: the loop that was planned for it was never built, so no server sends `TrackActivityChanged`, and Farder sees who talks from the sound that arrives (`tauri-voice.md`). Compares each session's last-frame timestamp against `ACTIVITY_TIMEOUT_MS` (300 ms) and returns the list of `(session_id, kind, active)` transitions since the previous tick.
 
 ---
 

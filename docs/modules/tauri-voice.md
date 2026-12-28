@@ -27,6 +27,10 @@ tells the UI everything it needs to render the voice HUD: which channel the
 local user is in, local mute/deafen/transmit flags, and the list of peers with
 their per-peer mute/deafen/speaking flags.
 
+`speaking` of the others comes from their sound: `recv.rs` notes when a decoded frame of somebody's microphone was louder than about -46 dB,
+and `watch_talking` looks ten times a second and emits `voice://peer-speaking` on a change (300 ms of quiet end it). It needs nothing from the
+server. While you are deafened no sound is decoded, so nobody shows as talking.
+
 | Field | Type | Meaning |
 |---|---|---|
 | `channel_id` | `Option<[u8; 16]>` | `None` when not in a call; the 16-byte channel ID otherwise |

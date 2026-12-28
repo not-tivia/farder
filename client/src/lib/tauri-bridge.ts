@@ -1126,6 +1126,16 @@ export const startPopupPlace = () => invoke<void>("notify_place_start");
 /** Only for the pop-up window: the sample is up (`begin`), or done with, keeping its place (`save`) or not. */
 export const notifyPlace = (begin: boolean, save: boolean) => invoke<void>("notify_place", { begin, save });
 
+/** Who is talking, on top of a game. `spot`: like the pop-ups' place; `side`: where the names keep to; `choosing`: the sample is up. */
+export interface TalkOverlaySettings { when: "off" | "game" | "always"; spot: string; side: "left" | "middle" | "right"; choosing: boolean }
+export const getTalkOverlay = () => invoke<TalkOverlaySettings>("get_talk_overlay");
+/** `talk:changed` tells every window. */
+export const setTalkOverlay = (change: { when?: TalkOverlaySettings["when"]; spot?: string }) => invoke<void>("set_talk_overlay", change);
+export const startTalkPlace = () => invoke<void>("talk_place_start");
+/** Only for the window itself: how much it shows, and the sample being up (`begin`) or done with. */
+export const talkLayout = (count: number, height: number) => invoke<void>("talk_layout", { count, height });
+export const talkPlace = (begin: boolean, keep: boolean) => invoke<void>("talk_place", { begin, keep });
+
 export async function getNotificationPrefs(): Promise<NotificationPrefs> {
   return invoke<NotificationPrefs>("get_notification_prefs");
 }

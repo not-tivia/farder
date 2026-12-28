@@ -18,10 +18,11 @@ npx esbuild src/lib/layout.ts --bundle --platform=node --format=esm --outfile="$
 npx esbuild src/lib/recovery.ts --bundle --platform=node --format=esm --outfile="$out/recovery.mjs" --log-level=error
 npx esbuild src/lib/invite.ts --bundle --platform=node --format=esm --outfile="$out/invite.mjs" --log-level=error
 npx esbuild src/lib/buddy.ts --bundle --platform=node --format=esm --outfile="$out/buddy.mjs" --log-level=error
+npx esbuild src/lib/talk.ts --bundle --platform=node --format=esm --outfile="$out/talk.mjs" --log-level=error
 npx esbuild src/lib/calls.ts --bundle --platform=node --format=esm --outfile="$out/calls.mjs" --log-level=error
 npx esbuild src/lib/popupStack.ts --bundle --platform=node --format=esm --outfile="$out/popupstack.mjs" --log-level=error
 npx esbuild src/lib/freshInfo.ts --bundle --platform=node --format=esm --outfile="$out/freshinfo.mjs" --log-level=error
 npx esbuild src/lib/voiceKeys.ts --bundle --platform=node --format=esm --outfile="$out/voicekeys.mjs" --log-level=error
 npx esbuild src/lib/replyTarget.ts --bundle --platform=node --format=esm --outfile="$out/replytarget.mjs" --log-level=error
 npx esbuild src/lib/translation/names.ts --bundle --platform=node --format=esm --outfile="$out/names.mjs" --log-level=error
-NAMES_JS="$out/names.mjs" CALLS_JS="$out/calls.mjs" FRESHINFO_JS="$out/freshinfo.mjs" VOICEKEYS_JS="$out/voicekeys.mjs" POPUPSTACK_JS="$out/popupstack.mjs" REPLYTARGET_JS="$out/replytarget.mjs" RECOVERY_JS="$out/recovery.mjs" INVITE_JS="$out/invite.mjs" BUDDY_JS="$out/buddy.mjs" LAYOUT_JS="$out/layout.mjs" EDGESTRIP_JS="$out/edgestrip.mjs" DENSITY_JS="$out/density.mjs" QUICKREPLY_JS="$out/quickreply.mjs" LIMITER_JS="$out/limiter.mjs" NOTIFTEXT_JS="$out/notiftext.mjs" GARBLE_JS="$out/garble.mjs" VISIBLE_JS="$out/visible.mjs" AUTOPLAY_JS="$out/autoplay.mjs" PLAYERS_JS="$out/players.mjs" node --test tests/*.test.mjs
+TALK_JS="$out/talk.mjs" NAMES_JS="$out/names.mjs" CALLS_JS="$out/calls.mjs" FRESHINFO_JS="$out/freshinfo.mjs" VOICEKEYS_JS="$out/voicekeys.mjs" POPUPSTACK_JS="$out/popupstack.mjs" REPLYTARGET_JS="$out/replytarget.mjs" RECOVERY_JS="$out/recovery.mjs" INVITE_JS="$out/invite.mjs" BUDDY_JS="$out/buddy.mjs" LAYOUT_JS="$out/layout.mjs" EDGESTRIP_JS="$out/edgestrip.mjs" DENSITY_JS="$out/density.mjs" QUICKREPLY_JS="$out/quickreply.mjs" LIMITER_JS="$out/limiter.mjs" NOTIFTEXT_JS="$out/notiftext.mjs" GARBLE_JS="$out/garble.mjs" VISIBLE_JS="$out/visible.mjs" AUTOPLAY_JS="$out/autoplay.mjs" PLAYERS_JS="$out/players.mjs" node --test tests/*.test.mjs

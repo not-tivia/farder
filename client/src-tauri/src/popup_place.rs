@@ -124,6 +124,22 @@ pub mod desktop {
             !titled && covers(Rect { x: r.left, y: r.top, w: r.right - r.left, h: r.bottom - r.top }, mon)
         }
     }
+    /// The monitor that a game fills right now, whichever it is.
+    pub fn filled(app: &AppHandle) -> Option<tauri::Monitor> {
+        app.available_monitors().ok()?.into_iter().find(|m| something_fills(rect(m)))
+    }
+
+    /// Where somebody left a sample they dragged.
+    pub fn dropped(app: &AppHandle, win: &tauri::WebviewWindow) -> Result<Place, String> {
+        let (p, s) = (win.outer_position().map_err(|e| e.to_string())?, win.outer_size().map_err(|e| e.to_string())?);
+        let at = Rect { x: p.x, y: p.y, w: s.width as i32, h: s.height as i32 };
+        let (cx, cy) = (at.x + at.w / 2, at.y + at.h / 2);
+        let all = app.available_monitors().map_err(|e| e.to_string())?;
+        let mon = all.iter().map(rect).find(|m| cx >= m.x && cx < m.x + m.w && cy >= m.y && cy < m.y + m.h)
+            .ok_or("it is not on a screen")?;
+        Ok(Place::from_drop(at, mon))
+    }
+
     #[cfg(not(windows))]
     fn something_fills(_mon: Rect) -> bool { false }
 }
@@ -184,13 +200,8 @@ pub fn notify_place(app: tauri::AppHandle, begin: bool, save: bool) -> Result<()
         if !CHOOSING.swap(false, Relaxed) { return Ok(()); }
         let _ = win.set_focusable(false);
         if save {
-            let (p, s) = (win.outer_position().map_err(|e| e.to_string())?, win.outer_size().map_err(|e| e.to_string())?);
-            let at = Rect { x: p.x, y: p.y, w: s.width as i32, h: s.height as i32 };
-            let (cx, cy) = (at.x + at.w / 2, at.y + at.h / 2);
-            let all = app.available_monitors().map_err(|e| e.to_string())?;
-            let mon = all.iter().map(desktop::rect).find(|m| cx >= m.x && cx < m.x + m.w && cy >= m.y && cy < m.y + m.h)
-                .ok_or("the card is not on a screen")?;
-            crate::commands::settings_set(KEY, serde_json::to_value(Place::from_drop(at, mon)).map_err(|e| e.to_string())?)?;
+            let place = desktop::dropped(&app, &win)?;
+            crate::commands::settings_set(KEY, serde_json::to_value(place).map_err(|e| e.to_string())?)?;
         }
         use tauri::Emitter;
         let _ = app.emit("popup-place-changed", ());

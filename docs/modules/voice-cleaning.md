@@ -43,7 +43,8 @@ So do the threads the sound card calls (`audio_cpal.rs` `Urgent`): measured on W
 - Talking while a friend talks (made speech): with headphones 85 to 99% gets through the gate and it is about 1 to 2 dB softer, with speakers about 94%, with loud speakers and a quiet voice about half.
   The `Hmm` headphone mode of `sonora` is used: about the same as `Legacy` with Windows' voices, clearly better in the unit test below (80 of 80 frames, not 53).
 - Music is noise to RNNoise: it has to be switched off for that, and the gate set to "Always".
-- Over a very loud fan the automatic gate let through 93% of the speech; with a normal fan, typing or a quiet microphone, more than 99%. (Before the rule for steady sound of `Floor`, which takes 0.3% of made speech without noise, 2% over hiss and 6% over loud hiss.)
+- Over a very loud fan the automatic gate let through 93% of the speech; with a normal fan, typing or a quiet microphone, more than 99%. (Before the rule for steady sound of `Floor`, which takes 1% of made speech without noise, 2 to 3% over hiss and 7% over loud hiss.)
+- `Floor` is asked twice, before and after echo removal, and both must have gone up: echo removal turns a hiss down while the other one talks and lets it back afterwards, which opened the gate in about half of the cases.
 
 ## Tests
 

@@ -14,6 +14,7 @@ import { useLayout } from "../hooks/useLayout";
 import KickedBannedDialog from "./KickedBannedDialog";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { useVoice } from "../hooks/useVoice";
+import { useTalkNames } from "../hooks/useTalkNames";
 import { useCalls } from "../hooks/useCalls";
 import CallBar, { useCall } from "./CallBar";
 import * as api from "../lib/tauri-bridge";
@@ -36,6 +37,7 @@ export default function AppShell() {
   // between the sidebar's Join button and the main-area screen-share stage, and
   // avoids duplicate voice event listeners (which would double-decode video).
   const voice = useVoice();
+  useTalkNames(voice);
   const layout = useLayout();
 
   const [searchOpen, setSearchOpen] = useState(false);

@@ -466,7 +466,7 @@ These events fall into two categories in `bridge.rs`: some are re-emitted to the
 | `StreamLeft` | `channel_id: u64`, `session_id: [u8; 16]` | A peer's stream session ended. Routed to `VoiceController::on_peer_stream_left`. |
 | `TrackEnabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer activated a track (Audio or Video). Routed to `VoiceController::on_peer_track_enabled`. |
 | `TrackDisabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer deactivated a track. Routed to `VoiceController::on_peer_track_disabled`. |
-| `TrackActivityChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind`, `active: bool` | Voice activity detection fired for a peer's track (speaking indicator). Routed to `VoiceController::on_peer_activity`. |
+| `TrackActivityChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind`, `active: bool` | Reserved: no server sends it and the app ignores it (who talks is heard, `tauri-voice.md`). |
 | `StreamStateChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `muted: bool`, `deafened: bool` | A peer changed their mute/deafen state. Routed to `VoiceController::on_peer_stream_state`. |
 | `StreamCallIncoming` | `channel_id: u64`, `caller: PublicKey`, `caller_name: String` | A DM voice call is incoming, sent to the one who is called. `server:call_incoming`; see `calls.md`. |
 | `StreamCallEnded` | `channel_id: u64` | The other one of a DM call left, gave up or declined. `server:call_ended`; see `calls.md`. |
