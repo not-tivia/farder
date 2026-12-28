@@ -182,8 +182,11 @@ async fn start_relay() -> (SocketAddr, ConnectionMap) {
 async fn relay_register(server_id: Vec<u8>, cert_fp: farder_tls::Fingerprint, conn: Connection, mut send: SendStream, mut recv: RecvStream, conns: ConnectionMap) {
     let nonce: [u8; 32] = rand::random();
     write_framed(&mut send, &codec::encode(&Message::RelayChallenge { nonce }).unwrap()).await;
-    let Message::RelayProof { signature } = codec::decode(&read_framed(&mut recv).await).unwrap() else { panic!("expected a proof") };
-    login::verify_registration(&server_id, &cert_fp, &nonce, &signature).expect("the server proves its id to this relay");
+    match codec::decode(&read_framed(&mut recv).await).unwrap() {
+        Message::RelayProof { signature } => login::verify_registration(&server_id, &cert_fp, &nonce, &signature).expect("the server proves its id to this relay"),
+        Message::RelayClaim { claim, signature } => { farder_crypto::address_claim::verify_proof(&server_id, &claim, &cert_fp, &nonce, &signature).expect("its claim is good"); }
+        _ => panic!("expected a proof"),
+    }
     conns.write().await.insert(server_id.clone(), conn.clone());
     write_framed(&mut send, &codec::encode(&Message::RelayRegistered).unwrap()).await;
     // Hold the control channel open; clean up on close.
