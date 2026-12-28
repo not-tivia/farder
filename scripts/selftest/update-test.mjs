@@ -69,7 +69,7 @@ function install(v) {
   expect(installed().startsWith(v), `installed ${installed()}, wanted ${v}`);
 }
 let browser;
-async function start(mode) {
+async function start(mode, args = []) {
   expect(screenFree(), "no screen is free for tests any more");
   if (mode) {
     fs.mkdirSync(DATA, { recursive: true });
@@ -77,7 +77,7 @@ async function start(mode) {
     const s = fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, "utf8")) : {};
     fs.writeFileSync(f, JSON.stringify({ ...s, update_mode: mode, close_to_tray: false, notification_popup_style: "off" }));
   }
-  spawn(EXE, [], { detached: true, stdio: "ignore", env: { ...process.env, FARDER_AUDIO_BACKEND: "mock", WEBVIEW2_USER_DATA_FOLDER: path.join(ROOT, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` } }).unref();
+  spawn(EXE, args, { detached: true, stdio: "ignore", env: { ...process.env, FARDER_ONE_COPY: "1", FARDER_AUDIO_BACKEND: "mock", WEBVIEW2_USER_DATA_FOLDER: path.join(ROOT, "webview"), WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${CDP}` } }).unref();
   let page;
   await until("the app's window", 40000, async () => {
     browser = await chromium.connectOverCDP(`http://127.0.0.1:${CDP}`).catch(() => null);
@@ -165,6 +165,10 @@ await check("the Updates page and the notice, on screen", async () => {
   await page.getByRole("button", { name: "Check now" }).click();
   await page.getByText(`Farder ${NEW} (optional)`).waitFor();
   await page.screenshot({ path: path.join(ROOT, "settings.png") });
+  await page.getByRole("button", { name: "About Farder", exact: true }).click(); await page.getByText(`Farder ${OLD}`, { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Everybody else's work in it" }).click(); await page.locator(".about-text", { hasText: "openh264" }).waitFor();
+  await page.screenshot({ path: path.join(ROOT, "about.png") });
+  await page.getByRole("button", { name: "Updates", exact: true }).click();
   await page.getByRole("button", { name: /^Automatic/ }).click();
   await until("the setting", 5000, async () => (await call(page, "get_update_status")).mode === "auto");
 });
@@ -203,6 +207,18 @@ await check("Windows opens links of this app with it, and it has its own icon, n
   const [maker, version] = ps(`$u = Get-ItemProperty HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\* | ? DisplayName -eq '${NAME}'; $u.Publisher; $u.DisplayVersion`).split(/\r?\n/);
   expect(maker === "Farder" && version === NEW, `${maker} ${version}`);
   return o;
+});
+await check("an invite link given to the app asks before joining: when it was closed, and when it runs already", async () => {
+  const link = (n) => `farder://127.0.0.1:9/testlink${n}`, asks = () => page.getByRole("button", { name: "Join", exact: true });
+  page = await start(undefined, [link(1)]);
+  await page.locator('input[aria-label="PIN entry"]').first().fill("1234");
+  await asks().waitFor({ timeout: 60000 }); await page.screenshot({ path: path.join(ROOT, "link.png") });
+  await page.getByRole("button", { name: "Cancel", exact: true }).click(); await asks().waitFor({ state: "detached" });
+  const before = running().filter((p) => /farder-client/.test(p)).join();
+  spawn(EXE, [link(2)], { detached: true, stdio: "ignore", env: { ...process.env, FARDER_ONE_COPY: "1" } }).unref();
+  await asks().waitFor({ timeout: 20000 }); await sleep(2000);
+  expect(running().filter((p) => /farder-client/.test(p)).join() === before, "a second copy stayed open");
+  await page.getByRole("button", { name: "Cancel", exact: true }).click(); await quit(page);
 });
 await check("the licences are in the installed app", async () => {
   page = await start(); const sizes = await page.evaluate(() => Promise.all(["farder.txt", "third-party.txt"].map(async (f) => { const t = await (await fetch("/licenses/" + f)).text(); return [t.length, /AFFERO|Made from:/.test(t)]; })));
