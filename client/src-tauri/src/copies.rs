@@ -56,7 +56,7 @@ pub struct CopyView {
     /// Being fetched right now: how far, 0 to 1.
     pub progress: Option<f32>,
     pub error: Option<String>,
-    /// "Let the others read it while the host is off": the switch, and whether the server knows about it.
+    /// "Let the others use it while the host is off": the switch, and whether the server knows about it.
     pub open: bool,
     pub can_open: bool,
     /// Whose copies the members can read then, as `vk_...` keys, in the order the apps try them.
@@ -75,7 +75,7 @@ pub struct Friends {
     pub owner: String,
     /// The id of the signed history.
     pub history: String,
-    /// Holder (`vk_...`) and relay id (hex). Never this person's own.
+    /// Holder (`vk_...`) and relay id (hex), in the order everybody tries them. This person's own is in it too.
     pub doors: Vec<(String, String)>,
 }
 
@@ -205,7 +205,7 @@ pub async fn set_keep_copy(app: AppHandle, state: State<'_, Arc<AppState>>, serv
     Ok(())
 }
 
-/// "Let the others read it while the host is off." On needs the host: it tells the others where. Off counts at once.
+/// "Let the others use it while the host is off." On needs the host: it tells the others where. Off counts at once.
 #[tauri::command]
 pub async fn set_copy_open(app: AppHandle, state: State<'_, Arc<AppState>>, server_id: String, on: bool) -> Result<(), String> {
     if on {
@@ -241,7 +241,7 @@ async fn settle_door(state: &AppState, address: &str) -> Result<(), String> {
     if s.doors.iter().find(|d| d.holder == me).map(|d| d.id) != door {
         s = status(state, address, ServerRequest::OfferCopy { door }).await?;
     }
-    remember_doors(address, &s.doors, &me);
+    remember_doors(address, &s.doors);
     Ok(())
 }
 
@@ -250,8 +250,8 @@ pub(crate) fn settle_door_soon(state: Arc<AppState>, address: String) {
     tokio::spawn(async move { if let Err(e) = settle_door(&state, &address).await { eprintln!("[copies] {address}: {e}"); } });
 }
 
-fn remember_doors(address: &str, doors: &[CopyDoor], me: &farder_crypto::identity::PublicKey) {
-    let doors: Vec<_> = doors.iter().filter(|d| d.holder != *me).map(|d| (d.holder.to_string(), hex::encode(d.id))).collect();
+fn remember_doors(address: &str, doors: &[CopyDoor]) {
+    let doors: Vec<_> = doors.iter().map(|d| (d.holder.to_string(), hex::encode(d.id))).collect();
     if crate::commands::server_entry(address).is_some_and(|e| e.friends.doors != doors) {
         let _ = crate::commands::change_server_entry(address, |e| e.friends.doors = doors);
     }
@@ -269,8 +269,7 @@ pub(crate) fn remember(address: &str, owner: Option<&farder_crypto::identity::Pu
 pub(crate) fn doors_changed(app: &AppHandle, state: &AppState, address: &str, doors: &[CopyDoor]) {
     let Ok(conn) = state.get_server(address) else { return };
     if conn.on_fallback.lock().unwrap().is_some() || conn.only_reads().is_some() { return; }
-    let Some(me) = *state.signing_key_bytes.lock().unwrap() else { return };
-    remember_doors(address, doors, &farder_crypto::identity::Keypair::from_signing_key_bytes(&me).public_key());
+    remember_doors(address, doors);
     changed(app, address);
 }
 
@@ -543,10 +542,29 @@ pub(crate) fn open_saved(address: &str) -> Result<String, String> {
     let open = open.get_or_insert_with(HashMap::new);
     if let Some(s) = open.get_mut(&dir) { if s.running() { return Ok(s.address()); } }
     let door = if crate::commands::server_entry(address).is_some_and(|e| e.keep_copy && e.copy_open) { door_relay(address).map(|t| t.relay_addrs()).unwrap_or_default() } else { vec![] };
-    let s = sm::serve_copy(&dir, &door)?;
+    let s = sm::serve_copy(&dir, &door, &kept(address))?;
     let at = s.address();
     open.insert(dir, s);
     Ok(at)
+}
+
+/// The messages people wrote on this copy, for the host. Next to the folder: they outlive the copy they were written on.
+fn kept(address: &str) -> PathBuf { folder(address).with_extension("held") }
+
+/// Give the host what people wrote on this computer's copy while it was off. It says yes or no to each; an author whose message
+/// it does not take hears that from their own app (`outbox.rs`).
+pub(crate) async fn hand_over(conn: &ServerConnection, address: &str) {
+    let path = kept(address);
+    let events = farder_crypto::held::read(&path).unwrap_or_default();
+    for event in &events {
+        match bridge::send_on(conn, address, ServerRequest::SubmitEvent { event: event.clone() }).await {
+            Ok(ServerResponse::EventAccepted { .. }) => {}
+            Ok(ServerResponse::Error { reason }) => eprintln!("[copies] {address}: the host does not take a message that was kept for it: {reason}"),
+            other => { eprintln!("[copies] {address}: the kept messages wait: {other:?}"); return; }
+        }
+    }
+    if !events.is_empty() { eprintln!("[copies] {address}: {} kept messages handed to the host", events.len()); }
+    let _ = std::fs::remove_file(path);
 }
 
 /// The host answers again (or the copy is about to change).

@@ -32,7 +32,7 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
   }).join(", ");
   const kept = view && <>
     {view.holders.length > 0 && <div>The owner lets these people keep a copy: <b>{names(view.holders)}</b>.</div>}
-    {view.doors.length > 0 && <div>While the host is off, everybody can read here through: <b>{names(view.doors)}</b>.</div>}
+    {view.doors.length > 0 && <div>While the host is off, everybody can go on here through: <b>{names(view.doors)}</b>.</div>}
   </>;
 
   if (!view) return error ? <div className="error-text">{error}</div> : null;
@@ -62,12 +62,12 @@ export default function KeepCopySection({ serverId, isOwner }: { serverId: strin
         <label>
           <input type="checkbox" checked={view.open} disabled={busy || (!view.open && !view.can_open)}
             onChange={(e) => { const on = e.target.checked; void run(() => api.setCopyOpen(serverId, on)); }} />
-          <span>Let the others read it while the host is off</span>
+          <span>Let the others use it while the host is off</span>
         </label>
         <div className="connect-hint">
-          When the host does not answer and Farder is open here, everybody on the server can read it through your computer: the
-          same channels as always, and nobody can change anything. They do not get to see your internet address. Somebody who was
-          taken out of the server after your last copy can still get in.
+          When the host does not answer and Farder is open here, everybody on the server can read it through your computer, and
+          write in ordinary channels. What they write is kept here and given to the host when it is back. They do not get to see
+          your internet address. Somebody who was taken out of the server after your last copy can still get in.
         </div>
       </>}
       {kept}

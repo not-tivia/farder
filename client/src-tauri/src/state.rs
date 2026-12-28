@@ -33,6 +33,8 @@ pub struct ServerConnection {
     pub moved_to: Mutex<Option<String>>,
     /// The protocol version the server says it speaks (`NegotiateProtocol`); 1 until it has said so.
     pub server_version: AtomicU32,
+    /// How many events of the outbox this copy has had over this connection (`outbox.rs`).
+    pub outbox_sent: std::sync::atomic::AtomicUsize,
 }
 
 impl ServerConnection {
@@ -43,7 +45,7 @@ impl ServerConnection {
             return Some(format!("this server moved to a new host ({to}). This machine is the old host, so you can only read here; the app keeps trying the new host."));
         }
         let friend = self.on_fallback.lock().unwrap().as_ref().is_some_and(|f| f.starts_with(crate::copies::FRIEND));
-        friend.then(|| "the host is offline, so you can only read for now; the app keeps trying the host.".to_string())
+        friend.then(|| "the host is off: only messages in ordinary channels can be sent, the rest waits until it is back.".to_string())
     }
 
     pub fn next_id(&self) -> u32 {

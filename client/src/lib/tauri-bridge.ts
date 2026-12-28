@@ -51,16 +51,25 @@ export interface ServerCopy {
   copy: { name: string; taken_at: number; size: number; events: number; files: number; files_here: number } | null;
   progress: number | null;
   error: string | null;
-  /** "Let the others read it while the host is off", and whether the server can pass that on. */
+  /** "Let the others use it while the host is off", and whether the server can pass that on. */
   open: boolean;
   can_open: boolean;
-  /** Whose copies the members can read then (`vk_...`). */
+  /** Whose copies the members can use then (`vk_...`). */
   doors: string[];
 }
 
-/** "Let the others read it while the host is off". On needs the host, which tells the others. */
+/** "Let the others use it while the host is off". On needs the host, which tells the others. */
 export async function setCopyOpen(serverId: string, on: boolean): Promise<void> {
   return invoke<void>("set_copy_open", { serverId, on });
+}
+
+/** Messages written while the host was off that it did not take, until they are dismissed. */
+export interface RefusedMessage { channel_id: number; content: string; reason: string }
+export async function getRefusedMessages(logServerId: string): Promise<RefusedMessage[]> {
+  return invoke<RefusedMessage[]>("get_refused_messages", { logServerId });
+}
+export async function forgetRefusedMessages(logServerId: string): Promise<void> {
+  return invoke<void>("forget_refused_messages", { logServerId });
 }
 
 export async function getServerCopy(serverId: string): Promise<ServerCopy> {

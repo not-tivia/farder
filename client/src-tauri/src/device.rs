@@ -146,7 +146,7 @@ impl DeviceState {
     /// `server_id` is a hex SHA-256 from the server; reject anything else so a
     /// malicious server can't smuggle path separators / `..` into the directory
     /// name (path traversal). Length-bounded too.
-    fn validate_server_id(server_id: &str) -> Result<(), String> {
+    pub(crate) fn validate_server_id(server_id: &str) -> Result<(), String> {
         if server_id.len() <= 128 && !server_id.is_empty() && server_id.chars().all(|c| c.is_ascii_hexdigit()) {
             Ok(())
         } else {

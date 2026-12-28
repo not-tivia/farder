@@ -3,6 +3,7 @@ import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, Conn
 import { publicKeyToString, flattenChannelInfoV2 } from "../lib/types";
 import type { NoticeRow } from "../lib/tauri-bridge";
 import { markChannelSeen } from "../lib/buddy";
+import { fromAnotherPlace, realReadMark } from "../lib/heldMessages";
 
 export interface PerServerState {
   serverName: string;
@@ -281,6 +282,11 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     case "CATCH_UP_MESSAGES": {
       const { channelId, messages } = action.payload;
       const existing = state.messages[channelId] ?? [];
+      if (fromAnotherPlace(existing, messages)) {
+        const mark = realReadMark(state.readState[channelId], messages);
+        const readState = mark === undefined ? state.readState : { ...state.readState, [channelId]: mark };
+        return { ...state, readState, messages: { ...state.messages, [channelId]: messages } };
+      }
       const newest = existing.reduce((n, m) => Math.max(n, m.id), 0);
       const missed = messages.filter((m) => m.id > newest || !existing.some((x) => x.id === m.id) && m.id > (existing[0]?.id ?? 0));
       if (missed.length === 0) return state;

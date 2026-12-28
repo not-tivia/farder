@@ -83,6 +83,7 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | `MediaLeft` | `server:voice_left` | `channel_id, public_key` | `VOICE_LEFT` (roster) |
 | `StreamCallIncoming` | `server:call_incoming` | `{ server_id, channel_id, caller, caller_name }` | a private call rings (`calls.md`) |
 | `CopyAsked` | `server:copy_asked` | `{ server_id, member }` | to the owner: a member asks to keep a copy; `useServerEvents.ts`, `CopyRequestBanner` (`copies.md`) |
+| (from `outbox.rs`) | `held:refused` | `{ server_id }` | the host did not take a message written while it was off; `RefusedMessagesBanner` (`stand-in.md`) |
 | `CopyDoors` | `copy:changed` | `{ server_id }` | whose copies can be read while the host is off; the Rust side remembers them (`copies::doors_changed`) |
 | `CopyAnswered` | `server:copy_answered` | `{ server_id, allowed }` | the owner answered; `useServerEvents.ts`, `KeepCopySection`. The Rust side starts or stops copying by itself |
 | `CallLetter` | none | | Goes to `direct_call::on_letter`. When the line comes or goes: `voice://direct` `{ server_id, channel_id, on }` to `useCalls.ts` |

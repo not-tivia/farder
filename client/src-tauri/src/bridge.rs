@@ -14,8 +14,16 @@ pub async fn send_request(state: &AppState, server_id: &str, request: ServerRequ
     let conn = state.get_server(server_id).map_err(|e| anyhow::anyhow!("{}", e))?;
     // Fencing (promotion): never write to a host that has been replaced, or the history would fork.
     if !request.is_read_only() {
-        if let Some(why) = conn.only_reads() { anyhow::bail!(why); }
+        let message = matches!(&request, ServerRequest::SubmitEvent { .. }) && conn.moved_to.lock().unwrap().is_none();
+        if let Some(why) = conn.only_reads().filter(|_| !message) { anyhow::bail!(why); }
     }
+    // What was written while the host was off goes first (`outbox.rs`).
+    if let ServerRequest::SubmitEvent { event } = request { return Box::pin(crate::outbox::submit(state, &conn, server_id, event)).await; }
+    send_on(&conn, server_id, request).await
+}
+
+/// One request over this connection, as it is: no check whether this machine should get it. For `outbox.rs` and `copies.rs`.
+pub(crate) async fn send_on(conn: &ServerConnection, server_id: &str, request: ServerRequest) -> Result<ServerResponse> {
     let id = conn.next_id();
     let (tx, rx) = tokio::sync::oneshot::channel();
     conn.pending_requests.lock().unwrap().insert(id, tx);

@@ -1169,7 +1169,7 @@ pub struct ServerEntry {
     /// It was switched off without a connection: the server is told at the next one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_leave_to_return: bool,
-    /// "Let the others read it while the host is off" (`copies.rs`).
+    /// "Let the others use it while the host is off" (`copies.rs`).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub copy_open: bool,
     /// What the host said last: whose copies can be read while it is off, and who the owner is (`copies::remember`).
@@ -1332,12 +1332,12 @@ pub async fn connect_server(
     // this person is.
     let relay_only = crate::connection::parse_relay_target(&address).is_some();
     let term_hosts: Vec<String> = known_term.as_ref().filter(|_| !relay_only).map(|t| t.addresses.iter().filter(|a| **a != address).cloned().collect()).unwrap_or_default();
-    // This computer's own copy comes last: a backup machine may hold a newer one.
     let own_copy = crate::copies::exists(&address) && invite_code.is_none() && setup_token.is_none();
     // Then the copies of other members (`copies.rs`).
     let friends = if invite_code.is_none() && setup_token.is_none() { server_entry(&address).map(|e| e.friends).unwrap_or_default() } else { Default::default() };
     let patience = if fallbacks.is_empty() && term_hosts.is_empty() && !own_copy && friends.doors.is_empty() { None } else { Some(std::time::Duration::from_secs(5)) };
     let mut on_fallback: Option<String> = None;
+    let mut better = Vec::new(); // copies everybody prefers to the one we end up at, off for now
     let mut reached: Option<_> = None;
     for th in &term_hosts {
         if let Ok(t) = connect_one(th, &keypair, None, None, patience).await {
@@ -1358,18 +1358,22 @@ pub async fn connect_server(
                         break;
                     }
                 }
-                if found.is_none() && own_copy {
-                    match connect_saved_copy(&address, &keypair).await {
-                        Ok(t) => { on_fallback = Some(OWN_COPY.to_string()); found = Some(t); }
-                        Err(e) => eprintln!("[copies] {address}: {e}"),
-                    }
-                }
-                if found.is_none() {
-                    for (holder, at) in friends.addresses(&address) {
+                // The same order for everybody, so that people meet in one place. This person's own copy has its place in it if
+                // the others may use it; else it comes last.
+                let me = keypair.public_key().to_string();
+                let mut places = friends.addresses(&address);
+                if own_copy && !places.iter().any(|p| p.0 == me) { places.push((me.clone(), String::new())); }
+                for (holder, at) in places {
+                    if found.is_some() { break; }
+                    if holder != me {
                         if let Ok(t) = connect_one(&at, &keypair, None, None, patience).await {
                             on_fallback = Some(format!("{}{holder}", crate::copies::FRIEND));
                             found = Some(t);
-                            break;
+                        } else { better.push(at); }
+                    } else if own_copy {
+                        match connect_saved_copy(&address, &keypair).await {
+                            Ok(t) => { on_fallback = Some(OWN_COPY.to_string()); found = Some(t); }
+                            Err(e) => eprintln!("[copies] {address}: {e}"),
                         }
                     }
                 }
@@ -1416,6 +1420,7 @@ pub async fn connect_server(
         on_fallback: Mutex::new(on_fallback.clone()),
         moved_to: Mutex::new(None),
         server_version: AtomicU32::new(1),
+        outbox_sent: Default::default(),
     });
 
     let handle = bridge::spawn_event_reader(app.clone(), address.clone(), Arc::clone(&server_conn), recv);
@@ -1531,6 +1536,7 @@ pub async fn connect_server(
                 };
                 spawn_host_probe(
                     prefer,
+                    better,
                     Arc::clone(&server_conn),
                     Keypair::from_signing_key_bytes(keypair.signing_key_bytes()),
                     TermWatch { state: Arc::clone(state.inner()), address: address.clone(), owner: owner_public_key.clone(), log_server_id: server_id.clone(), known: best_n },
@@ -1544,6 +1550,7 @@ pub async fn connect_server(
                 crate::copies::remember(&address, owner_public_key.as_ref(), server_id.as_deref());
                 crate::copies::settle_door_soon(Arc::clone(state.inner()), address.clone());
             }
+            if let Some(log) = server_id.clone() { crate::outbox::after_connect(app.clone(), Arc::clone(state.inner()), address.clone(), log); }
             // Settings that were already open show what this connection can do.
             crate::copies::changed(&app, &address);
 
@@ -1625,7 +1632,8 @@ async fn ask_once(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, id
 /// While connected to a backup copy (or to a replaced host), keep asking the preferred machine (every
 /// 20 s): the original host, or the host of the newest hosting term. When one answers, close this
 /// connection: the app's normal reconnect then tries the preferred machines first.
-fn spawn_host_probe(prefer: Vec<String>, conn: Arc<ServerConnection>, keypair: Keypair, watch: TermWatch) {
+/// `better`: copies that come before this one for everybody; when one is there, that is where the others are.
+fn spawn_host_probe(prefer: Vec<String>, better: Vec<String>, conn: Arc<ServerConnection>, keypair: Keypair, watch: TermWatch) {
     tokio::spawn(async move {
         loop {
             tokio::time::sleep(std::time::Duration::from_secs(20)).await;
@@ -1648,6 +1656,13 @@ fn spawn_host_probe(prefer: Vec<String>, conn: Arc<ServerConnection>, keypair: K
                     probe.close(0u32.into(), b"probe");
                     if matches!(who, Ok(ServerResponse::PromotionInfo { read_only: true, .. })) { continue; }
                     conn.connection.close(0u32.into(), b"the host is back");
+                    return;
+                }
+            }
+            for address in &better {
+                if let Ok((_e, probe, ..)) = connect_one(address, &keypair, None, None, Some(std::time::Duration::from_secs(5))).await {
+                    probe.close(0u32.into(), b"probe");
+                    conn.connection.close(0u32.into(), b"the others are at another copy");
                     return;
                 }
             }
@@ -1825,7 +1840,7 @@ pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, c
         std::fs::copy(from.join("latest.db"), to.join("server.db")).map_err(|e| format!("could not copy the server (is the disk full?): {e}"))?;
         let own = sm::server_id(&data_dir)?;
         let link = crate::connection::build_relay_link(&crate::connection::RelayTarget { server_id: own.to_vec(), ..target.clone() }, "");
-        let here = sm::serve_read_only(&to.join("server.db"), &to.join("files"), &to, &[])?;
+        let here = sm::serve_read_only(&to.join("server.db"), &to.join("files"), &to, &[], None)?;
         // It needs a moment to start.
         let mut tries = 0;
         loop {
@@ -5589,6 +5604,7 @@ pub async fn create_local_server(
         on_fallback: Mutex::new(None),
         moved_to: Mutex::new(None),
         server_version: AtomicU32::new(1),
+        outbox_sent: Default::default(),
     });
 
     let handle = bridge::spawn_event_reader(app.clone(), address.clone(), Arc::clone(&server_conn), recv);

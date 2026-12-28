@@ -7,8 +7,8 @@ import { publicKeyToString, memberDisplayName } from "../lib/types";
 
 /**
  * Shown while this server is reached through a backup address instead of the host: the host is offline and
- * you are reading a saved copy. Sending waits until the host is back; the app keeps asking the host and
- * switches back by itself.
+ * you are at a saved copy. The app keeps asking the host and switches back by itself. A copy an app keeps also takes
+ * messages for the host (docs/modules/stand-in.md); one at a backup address is only read.
  */
 export default function SavedCopyBanner() {
   const server = useActiveServer();
@@ -60,8 +60,8 @@ export default function SavedCopyBanner() {
     return (
       <>
         <div className="recovery-banner" role="status">
-          The host is offline. You are reading the copy kept on <b>this computer</b>: you can read the history, but
-          sending waits until the host is back (the app keeps checking and switches back by itself).
+          The host is offline. This is the copy kept on <b>this computer</b>. Messages you write in ordinary channels wait here and
+          go to the host when it is back; everything else has to wait. The app switches back by itself.
           {owner && serverId?.startsWith("farder://") && (
             <div style={{ marginTop: 6 }}>
               <button type="button" className="xp-button" onClick={() => void ask()}>Run the server from this computer</button>
@@ -91,9 +91,9 @@ export default function SavedCopyBanner() {
     const m = (server?.members ?? []).find((x) => publicKeyToString(x.public_key) === route.slice(5));
     return (
       <div className="recovery-banner" role="status">
-        The host is offline. You are reading the copy that <b>{m ? memberDisplayName(m.display_name) : "another member"}</b> keeps,
-        through their computer. The newest messages may be missing, and sending waits until the host is back (the app keeps
-        checking and switches back by itself).
+        The host is offline. You are at the copy <b>{m ? memberDisplayName(m.display_name) : "another member"}</b> keeps, through their
+        computer: the newest messages may be missing. Messages in ordinary channels go to the host when it is back; everything
+        else has to wait. The app switches back by itself.
       </div>
     );
   }

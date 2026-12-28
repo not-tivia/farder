@@ -269,6 +269,13 @@ suite_door() {  # B lets the others read the copy it keeps: A reads there while 
   COPY_PHASE=doordown winrun keepcopy
   echo "== the HOST IS STARTED again"; door_host
   COPY_PHASE=doorback winrun keepcopy
+  python3 - "$D/u.db" <<'PY'
+import sqlite3, sys
+c = sqlite3.connect(sys.argv[1])
+rows = [r[0].split(" 1")[0] for r in c.execute("select content from messages where content like 'held %' order by id")]
+gaps = c.execute("select count(*) from (select author, device, count(*) n, max(seq) + 1 m from events group by author, device) where n <> m").fetchone()[0]
+print("PASS" if len(rows) == 4 and [r.split(",")[0] for r in rows] == ["held one", "held two", "held three", "held four"] and gaps == 0 else "FAIL", "the host's own database has all four, once, in order, in chains without a hole", rows, gaps)
+PY
   pkill -x farder-server; pkill -x farder-relay
 }
 

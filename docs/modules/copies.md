@@ -43,7 +43,7 @@ and is listed (and deleted) in Settings > Privacy & Data.
 ## Reading it
 
 `connect_server` tries the host, then the backup addresses, then this copy: `serve_copy` starts the bundled server with
-`--read-only` on a loopback port. `get_connection_route` then says `this computer` and `SavedCopyBanner` tells the person. The app
+`--read-only --keep-messages` on a loopback port: messages in ordinary channels can be written there too (`stand-in.md`). `get_connection_route` then says `this computer` and `SavedCopyBanner` tells the person. The app
 keeps asking the host every 20 seconds and goes back by itself; the read-only server ends then, and with the app.
 
 ## Running the server from it
@@ -54,20 +54,20 @@ under the server's old address: nobody needs a new link (`crypto.md`, `address_c
 not in it. When the old computer comes back, the relay shows its server the newer claim and it stops accepting anything; the app on
 it takes the server out of its own hosted ones and leaves the folder alone.
 
-## Letting the others read it
+## Letting the others use it
 
-A second switch, off at first: **Let the others read it while the host is off** (`set_copy_open`).
+A second switch, off at first: **Let the others use it while the host is off** (`set_copy_open`). They read, and write in ordinary channels (`stand-in.md`).
 
 1. The app tells the host the id its copy has at the relay (`OfferCopy`; the key in `reader/`, always the same one). The host keeps it
    (`copy_doors`), and tells every member: `CopyDoors`, and `CopyStatus.doors` at each connection. Each app saves the list
    (`Friends` in `servers.json`), because it is needed when the host is not there to ask.
 2. The host is off: the holder's app opens its copy as always, now also at the relay (`--read-only --also-here --relay`). The relay stands in
    between, so nobody sees the holder's internet address. A copy of a server that is not on a relay uses Farder's own.
-3. An app without a copy of its own tries the doors, in the host's order, at most five. The banner says whose copy it is.
+3. The apps try the doors in the host's order, at most five; a holder's own copy has its place in that order too. The banner says whose copy it is.
 4. The host answers again: everybody goes back by themselves, and the copy closes.
 
 **What the others' app does not take from a holder's word:** the owner and the history id must be the ones the host gave
-(`Friends::same_server`), so a holder cannot name a new host; nothing but reading is ever sent there (`ServerConnection::only_reads`);
+(`Friends::same_server`), so a holder cannot name a new host; nothing is ever sent there but reading and ordinary messages, which the holder can read in their copy anyway (`ServerConnection::only_reads`);
 the list of doors only comes from the host, and holds ids, not addresses. **What it cannot check:** that the messages shown are all of
 them, or as they were written. The copy lets in who was a member when it was made.
 
