@@ -25,6 +25,19 @@ TMP="${SELFTEST_TMP:-/tmp/farder-selftest-ubuntu}"
 BIN="$ROOT/target/debug/farder-server"
 RELAY="${RELAY_ADDR:-45.61.136.29:4433}"
 WSLIP=$(hostname -I | awk '{print $1}')
+# NEW_RELAY=1: a relay built from this copy of the code, started here, takes the place of the public one.
+RELAY_PORT=4549
+start_new_relay() {
+  local R="$TMP/newrelay"; mkdir -p "$TMP"; pkill -x farder-relay; rm -rf "$R"; RELAY="$WSLIP:$RELAY_PORT"
+  RUST_LOG=info setsid nohup "$ROOT/target/debug/farder-relay" --bind "0.0.0.0:$RELAY_PORT" --webhook-bind 127.0.0.1:4548 --data-dir "$R" > "$TMP/relay.log" 2>&1 &
+  for _ in $(seq 1 30); do [ -f "$R/relay_cert.der" ] && break; sleep 0.3; done
+  echo "a new relay of our own at $RELAY, certificate $(relay_fp | cut -c1-12)..."
+}
+relay_fp() { sha256sum "$TMP/newrelay/relay_cert.der" | cut -c1-64; }
+relay_link() { # relay_link <server_id file> <code>
+  local id; id=$(xxd -p -c 64 "$1")
+  if [ -n "${NEW_RELAY:-}" ]; then echo "farder://relay/$RELAY/$id/$(relay_fp)/$2"; else echo "farder://relayd/$id/$2"; fi
+}
 PS="powershell.exe -NoProfile -ExecutionPolicy Bypass -File"
 
 winrun() { # winrun <scenario>   (UBU_* come from the environment)
@@ -77,8 +90,7 @@ suite_relay() {
   fresh_pair
   setsid nohup "$BIN" --relay "$RELAY" --name "Ubuntu Relay" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
   wait_for "$D/server.log" "registered with relay"; sleep 1
-  local SID; SID=$(xxd -p -c 64 "$D/sd/server_id")
-  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Relay" UBU_LINK="farder://relayd/$SID/setup:$(token_of "$D/server.log")"
+  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Relay" UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
   echo "== claim through the relay, invite, chat"; winrun ubuntu
   pkill -x farder-server
 }
@@ -222,7 +234,7 @@ suite_keepcopy() {  # "Keep a copy of this server on my computer"; keepcopy [rel
   }
   start_copyhost "${1:-}"
   export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
-  [ "${1:-}" = relay ] && export UBU_ADDR= UBU_TOKEN= UBU_LINK="farder://relayd/$(xxd -p -c 64 "$D/sd/server_id")/setup:$(token_of "$D/server.log")"
+  [ "${1:-}" = relay ] && export UBU_ADDR= UBU_TOKEN= UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
   echo "== claim, invite, chat"; winrun ubuntu
   COPY_PHASE=ask winrun keepcopy
   echo "== the HOST IS STOPPED (kill -9: a PC that is switched off says no goodbye)"; pkill -9 -x farder-server; sleep 1
@@ -233,6 +245,34 @@ suite_keepcopy() {  # "Keep a copy of this server on my computer"; keepcopy [rel
   echo "== the HOST IS STARTED again"; start_copyhost "${1:-}"
   COPY_PHASE=back winrun keepcopy
   pkill -x farder-server
+}
+
+suite_takeover() {  # the owner's app takes the server over from its own copy; links go on working; the old host comes back and steps aside
+  local D="$TMP/takeover"; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
+  NEW_RELAY=1; start_new_relay
+  fresh_pair
+  start_host() {
+    setsid nohup "$BIN" --relay "$RELAY" --name "Ubuntu Server" --db "$D/u.db" --storage-dir "$D/files" --data-dir "$D/sd" > "$D/server.log" 2>&1 &
+    wait_for "$D/server.log" "registered with relay\|REPLACED"; sleep 1
+  }
+  start_host
+  export UBU_ADDR= UBU_TOKEN= UBU_NAME="Ubuntu Server" UBU_LINK="$(relay_link "$D/sd/server_id" "setup:$(token_of "$D/server.log")")"
+  echo "== claim, invite, chat"; winrun ubuntu
+  COPY_PHASE=own winrun takeover
+  echo "== the HOST IS STOPPED"; pkill -9 -x farder-server; sleep 1
+  COPY_PHASE=take winrun takeover
+  echo "== the OLD HOST IS STARTED again"; start_host
+  if wait_for "$D/server.log" "REPLACED"; then echo "PASS the old host learned from the relay that it was replaced, and only reads"; else echo "FAIL the old host does not know it was replaced"; tail -5 "$D/server.log"; fi
+  COPY_PHASE=after winrun takeover
+  echo "== both apps are closed and started again"
+  monitor_check; $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null; $PS "$WIN_PATH\\scripts\\selftest\\start-pair.ps1" >/dev/null 2>&1
+  COPY_PHASE=restarted winrun takeover
+  python3 - "$D/u.db" <<'PY'
+import sqlite3, sys
+n = sqlite3.connect(sys.argv[1]).execute("select count(*) from messages where content like '%after the takeover%'").fetchone()[0]
+print("PASS" if n == 0 else "FAIL", "nothing written after the takeover reached the old host")
+PY
+  pkill -x farder-server; pkill -x farder-relay
 }
 
 suite_newchannel() {  # a channel the owner makes in the app carries posts and deletes on a log server, across a restart
@@ -384,10 +424,12 @@ for t in ('messages','events'):
     except Exception as e: pass"
 }
 
+[ -n "${NEW_RELAY:-}" ] && [ "${1:-}" != takeover ] && start_new_relay
 case "${1:-all}" in
   brake) suite_brake ;;
   failover) suite_failover ;;
   keepcopy) suite_keepcopy "${2:-}" ;;
+  takeover) suite_takeover ;;
   e2ee) suite_e2ee ;;
   promote) suite_promote ;;
   ui) suite_ui ;;
@@ -402,9 +444,10 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1
 [ -n "${PAIR_STARTED:-}" ] && monitor_check
+[ -n "${NEW_RELAY:-}" ] && pkill -x farder-relay
 echo FINISHED

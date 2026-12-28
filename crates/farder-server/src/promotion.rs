@@ -126,6 +126,7 @@ pub fn promote(conn: &Connection, state: &ServerState, term: HostTerm) -> Result
         let _ = conn.pragma_update(None, "query_only", true);
         return Err(format!("could not save the term: {e}"));
     }
+    if let Err(e) = crate::address::take_over(conn, &term) { tracing::warn!("the old invite links do not lead here: {e:#}"); }
     // Start-up does this for a host; a copy becomes one here.
     if let Err(e) = crate::permissions::allow_voice_once(conn) { tracing::error!("could not bring the voice permissions up to date: {e}"); }
     state.read_only.store(false, Ordering::SeqCst);

@@ -80,6 +80,11 @@ export async function deleteSavedCopy(id: string): Promise<void> {
   return invoke<void>("delete_saved_copy", { id });
 }
 
+/** Owner, while the host is off and the copy on this computer is open: this computer becomes the host. */
+export async function runServerHere(serverId: string): Promise<void> {
+  return invoke<void>("run_server_here", { serverId });
+}
+
 /** Backup addresses (host:port) tried in order when the host does not answer: a replica serving a
  *  read-only saved copy. Kept on this device only. */
 export async function getFallbackAddresses(address: string): Promise<string[]> {

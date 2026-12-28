@@ -58,8 +58,11 @@ pub async fn serve_via_relay(state: Arc<ServerState>, relay_addr: SocketAddr, se
 /// The same until `stop` resolves; then the relay is told, which ends every client's stream at once.
 pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>, stop: impl std::future::Future<Output = ()>) -> Result<()> {
     let endpoint = relay_client_endpoint()?;
+    let _ = state.server_key.set(Arc::clone(&server_key));
+    let own = *server_key.public_key().as_bytes();
     tokio::select! {
-        r = keep_serving(&endpoint, state, relay_addr, server_key) => r,
+        r = keep_serving(&endpoint, Arc::clone(&state), relay_addr, &server_key, own) => r,
+        r = serve_taken_over(&endpoint, state, relay_addr, &server_key) => r,
         _ = stop => {
             info!("stopping");
             crate::shutdown::goodbye(&endpoint).await;
@@ -68,11 +71,29 @@ pub async fn serve_via_relay_until(state: Arc<ServerState>, relay_addr: SocketAd
     }
 }
 
-async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_key: Arc<Keypair>) -> Result<()> {
+/// Once this machine is the host in the place of the first one: answer under that one's address too, so every invite link goes
+/// on working. Its own address stays, for whoever came in by it.
+async fn serve_taken_over(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_key: &Keypair) -> Result<()> {
+    let address = loop {
+        let found = crate::address::taken_over(&state.db.lock().unwrap(), &state);
+        match found {
+            Ok(Some(a)) => break a,
+            Ok(None) => {}
+            Err(e) => warn!("the claim to the old address is not usable: {e:#}"),
+        }
+        tokio::time::sleep(Duration::from_secs(2)).await;
+    };
+    *state.relay_server_id.lock().unwrap() = Some(hex::encode(address)); // new webhook addresses are made with it
+    info!("this machine took over: answering under the server's old address too");
+    keep_serving(endpoint, state, relay_addr, server_key, address).await
+}
+
+/// `address` = the relay id to answer under.
+async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: SocketAddr, server_key: &Keypair, address: [u8; 32]) -> Result<()> {
     let mut backoff = Duration::from_millis(500);
     loop {
         let since = std::time::Instant::now();
-        if let Err(e) = connect_and_serve(endpoint, relay_addr, &server_key, &state).await {
+        if let Err(e) = connect_and_serve(endpoint, relay_addr, server_key, address, &state).await {
             warn!("relay session ended: {}; reconnecting", e);
         }
         // A session that lasted was a good one: come back at once. (It only ever ends with an error, so waiting
@@ -85,17 +106,27 @@ async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: 
     }
 }
 
-async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_key: &Keypair, state: &Arc<ServerState>) -> Result<()> {
+async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_key: &Keypair, server_id: [u8; 32], state: &Arc<ServerState>) -> Result<()> {
     let conn = endpoint.connect(relay_addr, "farder-relay").context("connect relay")?.await.context("relay handshake")?;
     let (mut send, mut recv) = conn.open_bi().await?;
-    let server_id = *server_key.public_key().as_bytes();
+    let claim = crate::address::claim_for(&state.db.lock().unwrap(), state, server_key, &server_id)?;
     let relay = farder_tls::peer_fingerprint(&conn)?;
     write_framed(&mut send, &codec::encode(&Message::RelayRegister { server_id: server_id.to_vec() })?).await?;
     loop {
         match codec::decode(&read_framed(&mut recv).await?)? {
             Message::RelayChallenge { nonce } => {
-                let signature = farder_crypto::login::sign_registration(server_key, &relay, &nonce);
-                write_framed(&mut send, &codec::encode(&Message::RelayProof { signature })?).await?;
+                let proof = match claim.as_ref().map(|c| c.to_bytes()) {
+                    Some(claim) => Message::RelayClaim { signature: farder_crypto::address_claim::sign_proof(server_key, &claim, &relay, &nonce), claim },
+                    None => Message::RelayProof { signature: farder_crypto::login::sign_registration(server_key, &relay, &nonce) },
+                };
+                write_framed(&mut send, &codec::encode(&proof)?).await?;
+            }
+            Message::RelayNewerHost { claim } => {
+                let told = crate::address::newer_host(&state.db.lock().unwrap(), state, &server_id, &claim);
+                match told {
+                    Ok(()) => anyhow::bail!("another machine is the host of this server now"),
+                    Err(e) => anyhow::bail!("another machine has this server's address, and this one does not accept it: {e}"),
+                }
             }
             Message::RelayRegistered => break, // at once from a relay that is older than proofs
             Message::RelayError { reason } => anyhow::bail!("the relay refused: {reason}"),
@@ -126,8 +157,19 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_k
         });
     }
 
+    let mut look = tokio::time::interval(Duration::from_secs(30));
     loop {
-        let (s, r) = conn.accept_bi().await?;
+        let (s, r) = tokio::select! {
+            stream = conn.accept_bi() => stream?,
+            _ = look.tick() => {
+                // The owner changed: the relay has to hear it, or the old owner's word would still count there.
+                let now = crate::address::claim_for(&state.db.lock().unwrap(), state, server_key, &server_id)?;
+                // A server that had none (nobody owned it yet) shows it the next time it registers.
+                if claim.is_none() || now == claim { continue; }
+                conn.close(0u32.into(), b"new claim");
+                anyhow::bail!("the owner changed, so registering again");
+            }
+        };
         let state = Arc::clone(state);
         let relay_conn = conn.clone();
         tokio::spawn(async move {

@@ -147,6 +147,8 @@ pub struct ServerState {
     /// identity a server has; its TLS certificate is regenerated on every start). A `HostTerm` is
     /// accepted only if its `host_key` equals this. `None` in unit tests that never set it.
     pub host_identity: std::sync::Mutex<Option<[u8; 32]>>,
+    /// This machine's own key, in relay mode (`address`).
+    pub server_key: std::sync::OnceLock<std::sync::Arc<farder_crypto::identity::Keypair>>,
 
     /// Set when this server learned (`NotifyHostTerm`) that a newer term moved the host elsewhere:
     /// the new host's addresses, joined for the refusal message. `None` otherwise.
@@ -207,6 +209,7 @@ impl ServerState {
             read_only: std::sync::atomic::AtomicBool::new(false),
             moved_to: std::sync::Mutex::new(None),
             host_identity: std::sync::Mutex::new(None),
+            server_key: std::sync::OnceLock::new(),
             on_promoted: std::sync::Mutex::new(None),
             session_scope: StdRwLock::new(HashMap::new()),
             closers: Mutex::new(HashMap::new()),

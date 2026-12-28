@@ -1338,7 +1338,10 @@ pub async fn connect_server(
     let fallbacks: Vec<String> = load_server_entries().into_iter().find(|e| e.id == address).map(|e| e.fallbacks).unwrap_or_default();
     // Promotion: if the owner moved this server to another machine, that machine is tried FIRST.
     let known_term = entry_host_term(&address);
-    let term_hosts: Vec<String> = known_term.as_ref().map(|t| t.addresses.iter().filter(|a| **a != address).cloned().collect()).unwrap_or_default();
+    // Except for a server on a relay: its own link already leads to the newest host, and that host never gets to see where
+    // this person is.
+    let relay_only = crate::connection::parse_relay_target(&address).is_some();
+    let term_hosts: Vec<String> = known_term.as_ref().filter(|_| !relay_only).map(|t| t.addresses.iter().filter(|a| **a != address).cloned().collect()).unwrap_or_default();
     // This computer's own copy comes last: a backup machine may hold a newer one.
     let own_copy = crate::copies::exists(&address) && invite_code.is_none() && setup_token.is_none();
     let patience = if fallbacks.is_empty() && term_hosts.is_empty() && !own_copy { None } else { Some(std::time::Duration::from_secs(5)) };
@@ -1496,12 +1499,25 @@ pub async fn connect_server(
                 }
             }
 
+            // This computer was the host and another one took over: the server here has nothing to do any more. Its folder stays.
+            if let (Some(t), true, Some(local)) = (&best, best_n > 0 && is_term_host && relay_only, server_entry(&address).and_then(|e| e.local)) {
+                let folder = std::path::PathBuf::from(&local.data_dir);
+                let own = [crate::server_manager::server_id(&local.data_dir).ok(), farder_crypto::server_key::old_id(&folder)];
+                // The machine that answered only gives the hint. The server here has to have accepted it itself.
+                let accepted = !own.contains(&Some(t.host_key)) && tokio::task::spawn_blocking(move || crate::server_manager::check_copy(&folder.join("server.db"))).await
+                    .ok().and_then(|r| r.ok()).and_then(|r| replaced_by(&r, &own)).is_some();
+                if accepted {
+                    eprintln!("[promotion] another computer is the host of {address} now; the server in {} stops", local.data_dir);
+                    let _ = crate::server_manager::stop_server_in(&tauri::Manager::state::<crate::server_manager::ServerProcesses>(&app), &local.data_dir);
+                    let _ = change_server_entry(&address, |e| e.local = None);
+                }
+            }
             let stale = server_conn.moved_to.lock().unwrap().is_some();
             if on_fallback.is_some() || stale {
                 // Probe the PREFERRED machine: the current term's host if there is one, else the
                 // original address. Never the replaced host, so the app is not pulled back to it.
                 let prefer: Vec<String> = match &best {
-                    Some(t) if t.term > 0 => t.addresses.clone(),
+                    Some(t) if t.term > 0 && !relay_only => t.addresses.clone(),
                     _ => vec![address.clone()],
                 };
                 spawn_host_probe(
@@ -1523,6 +1539,12 @@ pub async fn connect_server(
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
+}
+
+/// The host a server's own database names, when that is not the machine it runs on.
+fn replaced_by(report: &crate::server_manager::CopyReport, own: &[Option<[u8; 32]>]) -> Option<[u8; 32]> {
+    let term = farder_crypto::host_term::HostTerm::from_bytes(&hex::decode(report.term.as_ref()?).ok()?).ok()?;
+    (!own.contains(&Some(term.host_key))).then_some(term.host_key)
 }
 
 /// The route shown while this computer's own copy is open (`get_connection_route`).
@@ -1573,6 +1595,20 @@ async fn connect_one(
     }
 }
 
+/// A request over a connection of its own, not the app's live one.
+async fn ask_once(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, id: u32, body: ServerRequest) -> Result<ServerResponse, String> {
+    let data = farder_protocol::codec::encode(&farder_protocol::server::ClientFrame::Request { id, body }).map_err(|e| e.to_string())?;
+    crate::connection::write_frame(send, &data).await.map_err(|e| e.to_string())?;
+    loop {
+        let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), crate::connection::read_frame(recv))
+            .await.map_err(|_| "the copy did not answer".to_string())?.map_err(|e| e.to_string())?;
+        match farder_protocol::codec::decode::<farder_protocol::server::ServerFrame>(&bytes).map_err(|e| e.to_string())? {
+            farder_protocol::server::ServerFrame::Response { request_id, body } if request_id == id => return Ok(body),
+            _ => continue, // events and other frames
+        }
+    }
+}
+
 /// While connected to a backup copy (or to a replaced host), keep asking the preferred machine (every
 /// 20 s): the original host, or the host of the newest hosting term. When one answers, close this
 /// connection: the app's normal reconnect then tries the preferred machines first.
@@ -1593,8 +1629,11 @@ fn spawn_host_probe(prefer: Vec<String>, conn: Arc<ServerConnection>, keypair: K
                 }
             }
             for address in &prefer {
-                if let Ok((_e, probe, _s, _r, _t, _rel)) = connect_one(address, &keypair, None, None, Some(std::time::Duration::from_secs(5))).await {
+                if let Ok((_e, probe, mut s, mut r, _t, _rel)) = connect_one(address, &keypair, None, None, Some(std::time::Duration::from_secs(5))).await {
+                    // Who answered? A host that was replaced only reads: nothing to go back to. (An older server cannot say.)
+                    let who = ask_once(&mut s, &mut r, 1, ServerRequest::GetPromotionInfo).await;
                     probe.close(0u32.into(), b"probe");
+                    if matches!(who, Ok(ServerResponse::PromotionInfo { read_only: true, .. })) { continue; }
                     conn.connection.close(0u32.into(), b"the host is back");
                     return;
                 }
@@ -1648,7 +1687,9 @@ pub fn set_fallback_addresses(address: String, addresses: Vec<String>) -> Result
     for a in addresses {
         let a = a.trim().to_string();
         if a.is_empty() { continue; }
-        a.parse::<std::net::SocketAddr>().map_err(|_| format!("\"{a}\" is not an address like 192.168.1.20:4435"))?;
+        if crate::connection::parse_relay_target(&a).is_none() {
+            a.parse::<std::net::SocketAddr>().map_err(|_| format!("\"{a}\" is not an address like 192.168.1.20:4435, nor a farder:// link"))?;
+        }
         if a == address { continue; }
         if !clean.contains(&a) { clean.push(a); }
     }
@@ -1699,48 +1740,107 @@ pub async fn promote_copy(state: State<'_, Arc<AppState>>, server_id: String, co
         ServerResponse::ServerInfo { server_id: None, .. } => return Err("this server has no signed history, so it cannot be moved".to_string()),
         other => return Err(format!("unexpected response: {other:?}")),
     };
-    let (_endpoint, conn, mut send, mut recv, _token, _relayed) = connect_one(&copy_address, &keypair, None, None, Some(std::time::Duration::from_secs(8)))
+    let copy_link = crate::connection::parse_relay_target(&copy_address).is_some();
+    if crate::connection::parse_relay_target(&server_id).is_some() && !copy_link {
+        return Err("this server is reached through a relay, so the copy has to be too: start it with --relay".into());
+    }
+    let next = promote_at(&keypair, &server_id, &copy_address, log_server_id, vec![copy_address.clone()]).await?;
+    // Reconnect through the normal path: the new host is tried first and is writable.
+    if let Some(c) = state.servers.lock().unwrap().get(&server_id) {
+        c.connection.close(0u32.into(), b"the server moved to a new host");
+    }
+    Ok(format!("{copy_address} is now the host (term {next})"))
+}
+
+/// Make the read-only copy that answers at `copy_address` the host of `server_id`, with `keypair` (the owner's), and remember
+/// the term. `addresses` = where others find it. Returns the term's number.
+async fn promote_at(keypair: &Keypair, server_id: &str, copy_address: &str, log_server_id: String, addresses: Vec<String>) -> Result<u64, String> {
+    let (_endpoint, conn, mut send, mut recv, _token, _relayed) = connect_one(copy_address, keypair, None, None, Some(std::time::Duration::from_secs(8)))
         .await
         .map_err(|e| format!("could not reach the copy at {copy_address}: {e}"))?;
-    // The requests below go over this one-off connection to the copy, not the app's live one.
-    async fn one(send: &mut quinn::SendStream, recv: &mut quinn::RecvStream, id: u32, body: ServerRequest) -> Result<ServerResponse, String> {
-        let data = farder_protocol::codec::encode(&farder_protocol::server::ClientFrame::Request { id, body }).map_err(|e| e.to_string())?;
-        crate::connection::write_frame(send, &data).await.map_err(|e| e.to_string())?;
-        loop {
-            let bytes = tokio::time::timeout(std::time::Duration::from_secs(15), crate::connection::read_frame(recv))
-                .await.map_err(|_| "the copy did not answer".to_string())?.map_err(|e| e.to_string())?;
-            match farder_protocol::codec::decode::<farder_protocol::server::ServerFrame>(&bytes).map_err(|e| e.to_string())? {
-                farder_protocol::server::ServerFrame::Response { request_id, body } if request_id == id => return Ok(body),
-                _ => continue, // events and other frames
-            }
-        }
-    }
-    let info = one(&mut send, &mut recv, 1, ServerRequest::GetPromotionInfo).await?;
-    let ServerResponse::PromotionInfo { host_key, head_event, term: copy_term, read_only } = info else {
+    let info = ask_once(&mut send, &mut recv, 1, ServerRequest::GetPromotionInfo).await?;
+    let ServerResponse::PromotionInfo { host_key, head_event, term: copy_term, read_only, address } = info else {
         return Err(format!("that machine did not answer like a Farder copy: {info:?}"));
     };
     if !read_only {
         conn.close(0u32.into(), b"done");
         return Err("that machine is not a read-only copy (it is already a writable host)".to_string());
     }
+    if crate::connection::parse_relay_target(server_id).is_some_and(|t| hex::encode(t.server_id) != address) {
+        conn.close(0u32.into(), b"done");
+        return Err("this copy cannot take over the server's invite links: it was made before the server could pass them on. Nothing was changed.".into());
+    }
     let key: [u8; 32] = hex::decode(&host_key).ok().and_then(|b| b.try_into().ok())
         .ok_or_else(|| "the copy did not report a valid host key".to_string())?;
-    let next = entry_host_term(&server_id).map_or(0, |t| t.term).max(copy_term) + 1;
+    let next = entry_host_term(server_id).map_or(0, |t| t.term).max(copy_term) + 1;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let term = farder_crypto::host_term::HostTerm::sign(&keypair, log_server_id, next, key, vec![copy_address.clone()], head_event, now);
-    let answer = one(&mut send, &mut recv, 2, ServerRequest::PromoteToHost { term: term.clone() }).await?;
+    let term = farder_crypto::host_term::HostTerm::sign(keypair, log_server_id, next, key, addresses, head_event, now);
+    let answer = ask_once(&mut send, &mut recv, 2, ServerRequest::PromoteToHost { term: term.clone() }).await?;
     conn.close(0u32.into(), b"done");
     match answer {
         ServerResponse::Ok => {}
         ServerResponse::Error { reason } => return Err(reason),
         other => return Err(format!("unexpected response: {other:?}")),
     }
-    save_entry_host_term(&server_id, &term);
-    // Reconnect through the normal path: the new host is tried first and is writable.
-    if let Some(c) = state.servers.lock().unwrap().get(&server_id) {
-        c.connection.close(0u32.into(), b"the server moved to a new host");
+    save_entry_host_term(server_id, &term);
+    Ok(next)
+}
+
+/// Owner only, while the host of a relayed server is off and this computer's own copy is open: this computer becomes the
+/// host. Everybody's links go on working (`farder_crypto::address_claim`).
+#[tauri::command]
+pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, crate::server_manager::ServerProcesses>, server_id: String) -> Result<(), String> {
+    use crate::server_manager as sm;
+    let keypair = {
+        let lock = state.signing_key_bytes.lock().map_err(|e| e.to_string())?;
+        Keypair::from_signing_key_bytes(lock.as_ref().ok_or("unlock your identity first")?)
+    };
+    let target = crate::connection::parse_relay_target(&server_id).ok_or("only a server on a relay can move to another computer with its links")?;
+    if get_connection_route(state.clone(), server_id.clone()).as_deref() != Some(OWN_COPY) {
+        return Err("the host is reachable, or no copy on this computer is open".into());
     }
-    Ok(format!("{copy_address} is now the host (term {next})"))
+    let (name, history) = match bridge::send_request(&state, &server_id, ServerRequest::GetServerInfo).await.map_err(|e| e.to_string())? {
+        ServerResponse::ServerInfo { name, server_id: Some(history), owner_public_key, .. } if owner_public_key.as_ref() == Some(&keypair.public_key()) => (name, history),
+        ServerResponse::ServerInfo { .. } => return Err("only the owner can move the server".into()),
+        other => return Err(format!("unexpected response: {other:?}")),
+    };
+    let from = crate::copies::folder(&server_id);
+    let to = sm::server_data_dir(&name)?;
+    let data_dir = to.to_string_lossy().to_string();
+    let result = async {
+        std::fs::copy(from.join("latest.db"), to.join("server.db")).map_err(|e| format!("could not copy the server (is the disk full?): {e}"))?;
+        let own = sm::server_id(&data_dir)?;
+        let link = crate::connection::build_relay_link(&crate::connection::RelayTarget { server_id: own.to_vec(), ..target.clone() }, "");
+        let here = sm::serve_read_only(&to.join("server.db"), &to.join("files"), &to)?;
+        // It needs a moment to start.
+        let mut tries = 0;
+        loop {
+            match connect_one(&here.address(), &keypair, None, None, Some(std::time::Duration::from_secs(2))).await {
+                Ok(t) => { t.1.close(0u32.into(), b""); break; }
+                Err(e) if tries >= 10 => return Err(format!("the copy did not start: {e}")),
+                Err(_) => { tries += 1; tokio::time::sleep(std::time::Duration::from_millis(300)).await; }
+            }
+        }
+        promote_at(&keypair, &server_id, &here.address(), history, vec![link]).await
+    }.await; // the read-only server ends here: it was only needed for this
+    if let Err(e) = result {
+        // Nothing was promoted, so the folder made above holds nothing new.
+        let _ = std::fs::remove_dir_all(&to);
+        return Err(e);
+    }
+    crate::copies::close_saved(&server_id);
+    if let Err(e) = std::fs::rename(from.join("files"), to.join("files")) {
+        if from.join("files").exists() { eprintln!("[promotion] the attachments stay in {}: {e}", from.display()); }
+    }
+    let template = "blank".to_string();
+    change_server_entry(&server_id, |e| { e.keep_copy = false; e.local = Some(LocalServerConfig { data_dir: data_dir.clone(), template: template.clone() }); })?;
+    let (info, child) = sm::spawn_server_with_data_dir(&name, &template, &data_dir, Some(target.relay_addr), None)?;
+    procs.register(info, child);
+    if !from.join("files").exists() { let _ = std::fs::remove_dir_all(&from); }
+    if let Some(c) = state.servers.lock().unwrap().get(&server_id) {
+        c.connection.close(0u32.into(), b"this computer is the host now");
+    }
+    Ok(())
 }
 
 /// `Some(address)` when this server is currently reached through a backup address (a read-only saved
@@ -5636,7 +5736,8 @@ fn reap_orphan_servers_for_data_dir(data_dir: &str) {
 fn hosted_link(entry_id: &str, target: Option<&crate::connection::RelayTarget>, data_dir: &str) -> Result<String, String> {
     let Some(t) = target else { return Ok(entry_id.to_string()) };
     let id = crate::server_manager::server_id(data_dir)?;
-    if t.server_id == id { return Ok(entry_id.to_string()); }
+    // Any other id: this computer took the server over, and keeps the first host's address.
+    if farder_crypto::server_key::old_id(std::path::Path::new(data_dir)).is_none_or(|old| t.server_id != old) { return Ok(entry_id.to_string()); }
     let (old, new) = (hex::encode(&t.server_id), hex::encode(id));
     crate::accounts::server_id_changed(&shared_data_dir(), &old, &new);
     Ok(entry_id.replacen(&old, &new, 1))
@@ -10082,6 +10183,18 @@ mod host_term_fencing_tests {
         // Unknown owner: nothing can be trusted.
         assert_eq!(verified_term(Some(term(&owner, "sid", 1)), None, Some("sid")), None);
         assert_eq!(verified_term(None, Some(&owner.public_key()), Some("sid")), None);
+    }
+
+    #[test]
+    fn a_server_here_stops_only_when_its_own_history_names_another_host() {
+        let owner = Keypair::generate();
+        let report = |t: Option<HostTerm>| crate::server_manager::CopyReport {
+            history_id: "sid".into(), events: 3, term: t.map(|t| hex::encode(t.to_bytes())), files: vec![],
+        };
+        let (new_id, old_id) = (Some([1u8; 32]), Some([2u8; 32]));
+        assert_eq!(super::replaced_by(&report(None), &[new_id, old_id]), None, "whoever answered: this one was never replaced");
+        assert_eq!(super::replaced_by(&report(Some(term(&owner, "sid", 1))), &[new_id, old_id]), Some([7u8; 32]));
+        assert_eq!(super::replaced_by(&report(Some(term(&owner, "sid", 1))), &[Some([7u8; 32]), old_id]), None, "it is the host itself");
     }
 }
 

@@ -46,9 +46,17 @@ and is listed (and deleted) in Settings > Privacy & Data.
 `--read-only` on a loopback port. `get_connection_route` then says `this computer` and `SavedCopyBanner` tells the person. The app
 keeps asking the host every 20 seconds and goes back by itself; the read-only server ends then, and with the app.
 
+## Running the server from it
+
+The host will not come back, and the server is on a relay: while reading their copy the owner sees **Run the server from this computer**
+(`run_server_here`). The copy becomes a hosted server of this app with its own key, the owner signs the hosting term, and it answers
+under the server's old address: nobody needs a new link (`crypto.md`, `address_claim.rs`). What was written after the copy was made is
+not in it. When the old computer comes back, the relay shows its server the newer claim and it stops accepting anything; the app on
+it takes the server out of its own hosted ones and leaves the folder alone.
+
 ## Not yet
 
-Friends cannot read or promote a copy that only lives in somebody's app: it has no address of its own.
+Friends cannot read a copy that only lives in somebody else's app: it has no address of its own.
 
 ## Tests
 

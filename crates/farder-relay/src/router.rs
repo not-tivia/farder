@@ -3,6 +3,7 @@ use farder_protocol::{codec, messages::Message};
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU32;
+use crate::claims::Claims;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
@@ -12,10 +13,26 @@ pub struct RegisteredServer {
     pub conn: Connection,
 }
 
+/// What a server showed for its address. Without a claim (no signed history) the rank is the lowest.
+#[derive(Default)]
+struct Right {
+    rank: farder_crypto::address_claim::Rank,
+    host: Vec<u8>,
+    claim: Vec<u8>,
+}
+
+/// May `new` have an address of which `held` is the newest claim ever seen? The newer claim wins; the machine that holds the
+/// newest one always may.
+fn may_take(held: &Right, new: &Right) -> bool {
+    new.rank > held.rank || new.host == held.host
+}
+
 /// All relay routing state: registered servers, live relayed clients keyed by
 /// their routing handle, and the monotonic handle allocator.
 pub struct RelayState {
     pub servers: RwLock<HashMap<Vec<u8>, RegisteredServer>>,
+    /// The newest claim to each address, also of hosts that are away: an earlier host never gets it back.
+    claims: Claims,
     pub clients: RwLock<HashMap<u32, Connection>>,
     pub next_handle: AtomicU32,
     /// This relay's own certificate: a registration proof names it.
@@ -60,9 +77,10 @@ pub fn new_embed_context() -> Result<Arc<EmbedContext>> {
     }))
 }
 
-pub fn new_state(cert_fp: farder_tls::Fingerprint) -> SharedState {
+pub fn new_state(cert_fp: farder_tls::Fingerprint, claims: Claims) -> SharedState {
     Arc::new(RelayState {
         servers: RwLock::new(HashMap::new()),
+        claims,
         clients: RwLock::new(HashMap::new()),
         // Handle 0 is reserved (never assigned) so it can read as "no handle".
         next_handle: AtomicU32::new(1),
@@ -143,7 +161,8 @@ const PROOF_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 /// A server registers under `server_id`, its public key, and proves that it holds
 /// the private half. Then hold its connection open and remove it from the registry
-/// when it closes. A duplicate id replaces the previous registration (server reconnect).
+/// when it closes. A second registration of the same machine replaces the first (a reconnect). Another machine gets the
+/// address only with a newer claim to it (`farder_crypto::address_claim`); the one it had is then disconnected.
 async fn handle_register(
     server_id: Vec<u8>,
     conn: Connection,
@@ -154,24 +173,38 @@ async fn handle_register(
     let nonce: [u8; 32] = rand::random();
     write_message(&mut send, &codec::encode(&Message::RelayChallenge { nonce })?).await?;
     let answer = tokio::time::timeout(PROOF_TIMEOUT, read_message(&mut recv)).await??;
-    let Message::RelayProof { signature } = codec::decode(&answer)? else { anyhow::bail!("expected a registration proof") };
-    if farder_crypto::login::verify_registration(&server_id, &state.cert_fp, &nonce, &signature).is_err() {
-        let no = Message::RelayError { reason: "the proof for that server id is wrong".to_string() };
-        write_message(&mut send, &codec::encode(&no)?).await?;
-        let _ = send.finish();
-        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
+    let right = match codec::decode(&answer)? {
+        Message::RelayProof { signature } => farder_crypto::login::verify_registration(&server_id, &state.cert_fp, &nonce, &signature)
+            .map(|()| Right { host: server_id.clone(), ..Right::default() }),
+        Message::RelayClaim { claim, signature } => farder_crypto::address_claim::verify_proof(&server_id, &claim, &state.cert_fp, &nonce, &signature)
+            .map(|h| Right { rank: h.rank, host: h.host.to_vec(), claim }),
+        _ => anyhow::bail!("expected a registration proof"),
+    };
+    let Ok(right) = right else {
+        refuse(send, Message::RelayError { reason: "the proof for that server id is wrong".to_string() }).await?;
         anyhow::bail!("a registration without a valid proof was refused");
-    }
-    {
+    };
+    let newer = {
         let mut map = state.servers.write().await;
-        if map
-            .insert(server_id.clone(), RegisteredServer { conn: conn.clone() })
-            .is_some()
-        {
-            warn!("server id re-registered, replacing previous ({} bytes)", server_id.len());
-        } else {
-            info!("server registered ({} bytes id)", server_id.len());
+        let held = state.claims.newest(&server_id).map(|(claim, h)| Right { rank: h.rank, host: h.host.to_vec(), claim });
+        match &held {
+            Some(h) if !may_take(h, &right) => Some(h.claim.clone()),
+            _ => {
+                if right.rank > held.map(|h| h.rank).unwrap_or_default() { state.claims.remember(&server_id, &right.claim); }
+                if let Some(before) = map.insert(server_id.clone(), RegisteredServer { conn: conn.clone() }) {
+                    warn!("server id re-registered, replacing previous ({} bytes)", server_id.len());
+                    // Its people are sent to the new one: their apps come back by themselves.
+                    before.conn.close(0u32.into(), b"replaced");
+                } else {
+                    info!("server registered ({} bytes id)", server_id.len());
+                }
+                None
+            }
         }
+    };
+    if let Some(claim) = newer {
+        refuse(send, Message::RelayNewerHost { claim }).await?;
+        anyhow::bail!("a machine that is no longer the host asked for its address");
     }
     let ack = codec::encode(&Message::RelayRegistered)?;
     write_message(&mut send, &ack).await?;
@@ -193,6 +226,14 @@ async fn handle_register(
             info!("server unregistered ({} bytes id)", server_id.len());
         }
     }
+    Ok(())
+}
+
+/// Say no and wait a moment, so the answer arrives before the connection goes.
+async fn refuse(mut send: SendStream, why: Message) -> Result<()> {
+    write_message(&mut send, &codec::encode(&why)?).await?;
+    let _ = send.finish();
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), send.stopped()).await;
     Ok(())
 }
 
@@ -524,7 +565,7 @@ mod tests {
         let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path())
             .unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state(cert_fp);
+        let state = new_state(cert_fp, Claims::in_dir(dir.path()));
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             10_000, 10_000, std::time::Duration::from_secs(60),
         ));
@@ -575,6 +616,59 @@ mod tests {
         s.finish().unwrap();
         assert_eq!(r.read_to_end(64).await.unwrap(), b"still you?");
         drop(real);
+    }
+
+    /// Ask for `address` with a claim, answered with `key`.
+    async fn try_claim(relay: SocketAddr, address: &[u8], claim: &farder_crypto::address_claim::AddressClaim, key: &farder_crypto::identity::Keypair) -> (Connection, Message) {
+        let ep = test_client_endpoint();
+        let conn = ep.connect(relay, "farder-relay").unwrap().await.unwrap();
+        std::mem::forget(ep);
+        let (mut send, mut recv) = conn.open_bi().await.unwrap();
+        write_message(&mut send, &codec::encode(&Message::RelayRegister { server_id: address.to_vec() }).unwrap()).await.unwrap();
+        let Message::RelayChallenge { nonce } = codec::decode(&read_message(&mut recv).await.unwrap()).unwrap() else { panic!("no question") };
+        let claim = claim.to_bytes();
+        let signature = farder_crypto::address_claim::sign_proof(key, &claim, &farder_tls::peer_fingerprint(&conn).unwrap(), &nonce);
+        write_message(&mut send, &codec::encode(&Message::RelayClaim { claim, signature }).unwrap()).await.unwrap();
+        let answer = codec::decode(&read_message(&mut recv).await.unwrap()).unwrap();
+        (conn, answer)
+    }
+
+    #[tokio::test]
+    async fn an_address_goes_to_the_newest_host_and_the_old_one_is_told() {
+        use farder_crypto::{address_claim::AddressClaim, host_term::HostTerm};
+        let (relay, state) = start_relay().await;
+        let (k0, k1, owner, id) = (test_key(40), test_key(41), test_key(42), test_id(40));
+        let first = AddressClaim::first(&k0, "h".into(), owner.public_key(), 100);
+        let term = |owner: &farder_crypto::identity::Keypair, n, key: &[u8]| HostTerm::sign(owner, "h".into(), n, key.try_into().unwrap(), vec![], "".into(), 0);
+        let taken = first.with_term(term(&owner, 1, &test_id(41))).unwrap();
+
+        let (old, answer) = try_claim(relay, &id, &first, &k0).await;
+        assert!(matches!(answer, Message::RelayRegistered), "{answer:?}");
+        // The copy the owner made the host takes the address, and the old host's connection ends.
+        let (new, answer) = try_claim(relay, &id, &taken, &k1).await;
+        assert!(matches!(answer, Message::RelayRegistered), "{answer:?}");
+        tokio::time::timeout(std::time::Duration::from_secs(5), old.closed()).await.expect("the old host is let go");
+        // The old one comes back, with its claim or as it did before claims: refused, and shown the newer one.
+        for claim in [Some(&first), None] {
+            let answer = match claim {
+                Some(c) => try_claim(relay, &id, c, &k0).await.1,
+                None => try_register(&test_client_endpoint().connect(relay, "farder-relay").unwrap().await.unwrap(), &id, &k0).await,
+            };
+            let Message::RelayNewerHost { claim } = answer else { panic!("{answer:?}") };
+            assert_eq!(AddressClaim::from_bytes(&claim).unwrap(), taken);
+        }
+        // Somebody who only saw the claim has not got the host's key.
+        assert!(matches!(try_claim(relay, &id, &taken, &test_key(43)).await.1, Message::RelayError { .. }));
+        // The new host is away: its address waits for it, however long.
+        new.close(0u32.into(), b"");
+        for _ in 0..100 { if state.servers.read().await.is_empty() { break; } tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
+        assert!(matches!(try_claim(relay, &id, &first, &k0).await.1, Message::RelayNewerHost { .. }));
+        let (_away, answer) = try_claim(relay, &id, &taken, &k1).await;
+        assert!(matches!(answer, Message::RelayRegistered), "{answer:?}");
+        // The owner makes the old machine the host again: that is a newer claim.
+        let back = taken.with_term(term(&owner, 2, &id)).unwrap();
+        assert!(matches!(try_claim(relay, &id, &back, &k0).await.1, Message::RelayRegistered));
+        assert!(matches!(try_claim(relay, &id, &taken, &k1).await.1, Message::RelayNewerHost { .. }));
     }
 
     /// Connect to the relay and register as a server under `id`, spawning an
@@ -718,7 +812,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state(cert_fp);
+        let state = new_state(cert_fp, Claims::in_dir(dir.path()));
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             1, 10_000, std::time::Duration::from_secs(60),
         ));

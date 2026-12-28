@@ -18,6 +18,10 @@ See the umbrella design `docs/superpowers/specs/2026-06-06-relay-ip-masking-desi
   `RelayProof { signature }` within 10 s (`farder_crypto::login::sign_registration`: id, this relay's certificate, nonce).
   Without a valid proof the answer is `RelayError` and an earlier registration of that id stays as it is; with one it is
   `RelayRegistered`, and an earlier registration (the same server coming back) is replaced.
+  A server with a signed history answers `RelayClaim { claim, signature }` instead (`farder_crypto::address_claim`), which another
+  machine than the first can do too once the owner made it the host. The newest claim gets the address and the host before it is
+  disconnected; an older one gets `RelayNewerHost { claim }`, also while the newest host is away. The newest claim of each address is
+  kept in `<data dir>/claims/` (`claims.rs`; public data, at most 100,000, those not renewed for longest go first).
 
 ## State (`router::RelayState`, `SharedState = Arc<RelayState>`)
 
