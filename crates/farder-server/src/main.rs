@@ -116,8 +116,10 @@ async fn init_server(args: &Args) -> Result<(ServerState, bool)> {
     let conn = db::open_file(&args.db)?;
     let member_count: i64 = conn.query_row("SELECT count(*) FROM members", [], |row| row.get(0))?;
     let first_run = member_count == 0;
+    // Nobody owns it yet, but it may have been started before: its roles and channels are there already.
+    let empty: bool = conn.query_row("SELECT NOT EXISTS(SELECT 1 FROM roles)", [], |row| row.get(0))?;
 
-    if first_run {
+    if first_run && empty {
         members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false)?;
         let builtin = templates::list_builtin_templates();
         let template = builtin.iter()
@@ -365,4 +367,31 @@ async fn main() -> Result<()> {
         });
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn starting_again_before_anybody_owns_it_makes_no_second_everyone_role_or_channel() {
+        let dir = std::env::temp_dir().join(format!("farder-unclaimed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = |n: &str| dir.join(n).to_str().unwrap().to_string();
+        let args = Args::parse_from(["farder-server", "--db", &path("s.db"), "--data-dir", &path("id"), "--storage-dir", &path("files")]);
+        let count = |state: &ServerState| -> (i64, i64) {
+            let c = state.db.lock().unwrap();
+            let n = |t: &str| c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0)).unwrap();
+            (n("roles"), n("channels"))
+        };
+        let (state, first) = init_server(&args).await.unwrap();
+        let made = count(&state);
+        assert!(first && made.0 >= 1 && made.1 >= 1, "{made:?}");
+        drop(state);
+        let (state, first) = init_server(&args).await.unwrap();
+        assert!(first, "it is still nobody's");
+        assert_eq!(count(&state), made);
+        drop(state);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }
