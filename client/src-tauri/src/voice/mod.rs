@@ -1540,7 +1540,8 @@ impl VoiceController {
     /// Start sharing our screen into the active call: derive a video key, offer
     /// it to current members, enable the Video track, and drive the Phase B
     /// capture->encode loop into the C1 VideoSender over this call's connection.
-    pub async fn start_screen_share(&self, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, audio_device_id: Option<String>) -> Result<(), String> {
+    /// `sound`: see `screen_audio::choose`. Ok(Some(why)): it is shared, but without its sound.
+    pub async fn start_screen_share(&self, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, sound: Option<String>) -> Result<Option<String>, String> {
         // Fail-fast: validate the encoder can init (it's built inside the thread).
         drop(crate::video_encoder::H264Encoder::new(30, 3_000_000)?);
 
@@ -1571,6 +1572,7 @@ impl VoiceController {
                 sources.first().map(|s| s.id.clone()).ok_or("no capture source")?
             }
         };
+        let sound = crate::screen_audio::choose(sound.as_deref(), source_id.starts_with("window:"), backend.program_of(&source_id));
         let rx = backend.start_capture(&source_id, crate::display::DisplayFormat { fps, max_width, max_height })?;
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -1612,14 +1614,21 @@ impl VoiceController {
             return Err(e);
         }
 
-        // Best-effort screen/game audio: capture the selected output device and
-        // spin up the ScreenAudio send loop under its OWN stream key. If capture
-        // fails to start, log and share VIDEO ONLY (don't abort the whole share).
+        // Best-effort screen/game audio: capture the chosen sound and spin up the
+        // ScreenAudio send loop under its OWN stream key. If capture fails to
+        // start, share VIDEO ONLY and say so (don't abort the whole share).
+        let mut silent: Option<String> = None;
         let screen_audio_stop = Arc::new(AtomicBool::new(false));
         let mut screen_audio_key: Option<[u8; 32]> = None;
         let mut screen_audio_capture: Option<Box<dyn crate::screen_audio::ScreenAudioCapture>> = None;
-        match crate::screen_audio::start_capture(audio_device_id) {
-            Ok((cap, pcm_rx)) => {
+        // It waits for Windows: not on a thread that carries the call.
+        let begun = match sound {
+            crate::screen_audio::Sound::Nothing => None,
+            s => Some(tokio::task::spawn_blocking(move || crate::screen_audio::start_capture(s)).await.unwrap_or_else(|e| Err(e.to_string()))),
+        };
+        match begun {
+            None => {}
+            Some(Ok((cap, pcm_rx))) => {
                 let sa_key = farder_crypto::media::derive_stream_key();
                 if let Err(e) = offer_track_key(&server, channel_id, TrackKind::ScreenAudio, &sa_key).await {
                     eprintln!("[voice] offer screen-audio key failed: {e}");
@@ -1642,7 +1651,7 @@ impl VoiceController {
                 screen_audio_capture = Some(cap);
                 let _ = server.enable_track(TrackKind::ScreenAudio).await;
             }
-            Err(e) => eprintln!("[voice] screen-audio capture failed to start (sharing video only): {e}"),
+            Some(Err(e)) => { eprintln!("[voice] screen-audio capture failed to start (sharing video only): {e}"); silent = Some(e); }
         }
 
         // Record share state. Decide the outcome while borrowing `inner`; only
@@ -1709,7 +1718,7 @@ impl VoiceController {
             }
             return Err(msg.into());
         }
-        Ok(())
+        Ok(silent)
     }
 
     /// Stop sharing: tear down capture, stop the send loop, disable the track.

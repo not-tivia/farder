@@ -4992,9 +4992,9 @@ pub async fn voice_start_screen_share(
     max_width: u32,
     max_height: u32,
     source_id: Option<String>,
-    audio_device_id: Option<String>,
-) -> Result<(), String> {
-    voice.start_screen_share(fps, max_width, max_height, source_id, audio_device_id).await
+    sound: Option<String>,
+) -> Result<Option<String>, String> {
+    voice.start_screen_share(fps, max_width, max_height, source_id, sound).await
 }
 
 #[tauri::command]

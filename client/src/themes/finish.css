@@ -368,3 +368,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .settings-check { display: flex; align-items: flex-start; gap: 10px; padding: 6px 0; cursor: pointer; }
 .settings-check input { flex: none; margin: 2px 0 0; }
 .settings-option + .mic-meter { margin-top: 12px; }
+
+/* Sharing a screen: what the chosen sound means for the people who watch. */
+.share-popover-note { margin: 0; font-size: 12px; line-height: 1.4; color: var(--xp-text-normal); }
+.share-popover-group, .share-popover-audio > span { display: flex; align-items: center; gap: 6px; }
+.share-popover-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.vcb-live { flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; font-size: 11px; font-weight: 700; line-height: 1; }

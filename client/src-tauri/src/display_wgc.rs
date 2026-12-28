@@ -137,6 +137,30 @@ impl Default for WgcDisplayBackend {
     }
 }
 
+/// The window behind an id of `enumerate_sources`, if it is still there.
+fn window_of(source_id: &str) -> Option<Window> {
+    let raw: usize = source_id.strip_prefix("window:")?.parse().ok()?;
+    let w = Window::from_raw_hwnd(raw as *mut std::ffi::c_void);
+    w.is_valid().then_some(w)
+}
+
+/// A Store app stands in a frame that belongs to Windows; the sound comes from the program of the window inside.
+fn program_of(w: Window) -> Option<u32> {
+    use windows::Win32::{Foundation::{BOOL, HWND, LPARAM}, UI::WindowsAndMessaging::{EnumChildWindows, GetWindowThreadProcessId}};
+    let frame = w.process_id().ok()?;
+    if !w.process_name().is_ok_and(|n| n.eq_ignore_ascii_case("ApplicationFrameHost.exe")) { return Some(frame); }
+    unsafe extern "system" fn look(h: HWND, found: LPARAM) -> BOOL {
+        let found = &mut *(found.0 as *mut (u32, Option<u32>));
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        if pid != 0 && pid != found.0 { found.1 = Some(pid); }
+        BOOL::from(found.1.is_none())
+    }
+    let mut found = (frame, None::<u32>);
+    unsafe { let _ = EnumChildWindows(HWND(w.as_raw_hwnd()), Some(look), LPARAM(&mut found as *mut _ as isize)); }
+    found.1
+}
+
 impl DisplayBackend for WgcDisplayBackend {
     fn enumerate_sources(&self) -> Result<Vec<DisplaySource>, String> {
         let monitors = Monitor::enumerate().map_err(|e| format!("enumerate monitors: {e}"))?;
@@ -160,7 +184,7 @@ impl DisplayBackend for WgcDisplayBackend {
         // Windows (single-window capture). Skip empty-title + tiny/tray windows
         // (the probe showed explorer.exe "" and 160x28 entries — junk).
         if let Ok(windows) = Window::enumerate() {
-            for (i, w) in windows.into_iter().enumerate() {
+            for w in windows {
                 let title = match w.title() {
                     Ok(t) if !t.trim().is_empty() => t,
                     _ => continue,
@@ -171,9 +195,11 @@ impl DisplayBackend for WgcDisplayBackend {
                     continue; // tray/hidden window, not shareable
                 }
                 out.push(DisplaySource {
-                    id: format!("window:{}", i),
+                    // The window itself, not its place in the list: that changes with every window that comes to the front, and
+                    // then another window would be shared than the one chosen.
+                    id: format!("window:{}", w.as_raw_hwnd() as usize),
                     kind: DisplaySourceKind::Window,
-                    label: format!("\u{1FA9F} {}", title), // window icon prefix
+                    label: title,
                     width,
                     height,
                 });
@@ -222,11 +248,8 @@ impl DisplayBackend for WgcDisplayBackend {
                 DirtyRegionSettings::Default, ColorFormat::Rgba8, flags,
             );
             FrameHandler::start_free_threaded(settings).map_err(|e| format!("start capture: {e:?}"))?
-        } else if let Some(idx) = source_id.strip_prefix("window:") {
-            let idx: usize = idx.parse().map_err(|_| format!("bad source_id: {source_id}"))?;
-            let window = Window::enumerate().map_err(|e| format!("enumerate windows: {e}"))?
-                .into_iter().nth(idx)
-                .ok_or_else(|| "that window is no longer available \u{2014} refresh".to_string())?;
+        } else if source_id.starts_with("window:") {
+            let window = window_of(source_id).ok_or("That window is not open any more. Choose again.")?;
             let settings = Settings::new(
                 window,
                 CursorCaptureSettings::Default, DrawBorderSettings::Default,
@@ -243,6 +266,8 @@ impl DisplayBackend for WgcDisplayBackend {
         *self.started.lock().map_err(|e| e.to_string())? = Some(now);
         Ok(rx)
     }
+
+    fn program_of(&self, source_id: &str) -> Option<u32> { program_of(window_of(source_id)?) }
 
     fn stop_capture(&self) -> Result<(), String> {
         // Set the belt-and-braces flag first so any in-flight on_frame_arrived

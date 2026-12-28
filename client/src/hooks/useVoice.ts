@@ -30,8 +30,11 @@ export interface UseVoice {
   startShare: () => Promise<void>;
   stopShare: () => Promise<void>;
   audioDevices: api.AudioOutputDevice[];
-  audioDeviceId: string | null;
-  setAudioDeviceId: (id: string | null) => void;
+  /** null: the usual for what is shared. See voiceStartScreenShare. */
+  shareSound: string | null;
+  setShareSound: (sound: string | null) => void;
+  /** Something went wrong with sharing, in words for the person. */
+  shareNote: string | null;
   displaySources: api.DisplaySource[];
   sourceId: string | null;
   setSourceId: (id: string | null) => void;
@@ -79,13 +82,10 @@ export function useVoice(): UseVoice {
   const [sharingPeers, setSharingPeers] = useState<Set<string>>(new Set());
   const [watching, setWatching] = useState<Set<string>>(new Set());
   const [audioDevices, setAudioDevices] = useState<api.AudioOutputDevice[]>([]);
-  const [audioDeviceId, setAudioDeviceId] = useState<string | null>(null);
+  const [shareSound, setShareSound] = useState<string | null>(null);
+  const [shareNote, setShareNote] = useState<string | null>(null);
   useEffect(() => {
-    api.listAudioOutputDevices().then((d) => {
-      setAudioDevices(d);
-      const def = d.find((x) => x.is_default);
-      setAudioDeviceId((cur) => cur ?? def?.id ?? d[0]?.id ?? null);
-    }).catch(() => {});
+    api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
   }, []);
   const [displaySources, setDisplaySources] = useState<api.DisplaySource[]>([]);
   const [sourceId, setSourceId] = useState<string | null>(null);
@@ -110,6 +110,7 @@ export function useVoice(): UseVoice {
       setTransmitting(false);
       setConnectionQuality(null);
       setIsSharing(false);
+      setShareNote(null);
       setSharingPeers(new Set());
       setWatching(new Set());
     }
@@ -168,15 +169,20 @@ export function useVoice(): UseVoice {
   const [shareFps, setShareFps] = useState(30);
   const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
   const startShare = useCallback(async () => {
-    // No catch: a start failure leaves isSharing=false (correct); the rejection
-    // surfaces as an unhandledrejection, consistent with setMute.
+    setShareNote(null);
     const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
-    await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, audioDeviceId);
-    setIsSharing(true);
-  }, [shareFps, shareResId, sourceId, audioDeviceId]);
+    try {
+      const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSound);
+      setIsSharing(true);
+      if (silent) setShareNote(`You are sharing without sound: ${silent}.`);
+    } catch (e) {
+      setShareNote(`Sharing did not start. ${e}`);
+    }
+  }, [shareFps, shareResId, sourceId, shareSound]);
   const stopShare = useCallback(async () => {
     try { await api.voiceStopScreenShare(); } catch {}
     setIsSharing(false);
+    setShareNote(null);
   }, []);
 
   const join = useCallback((serverId: string, channelId: number) => api.voiceJoin(serverId, channelId), []);
@@ -210,5 +216,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, audioDeviceId, setAudioDeviceId, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
+  return { inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, connectionQuality, peerVolume, setPeerVolume, isSharing, startShare, stopShare, audioDevices, shareSound, setShareSound, shareNote, displaySources, sourceId, setSourceId, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId };
 }

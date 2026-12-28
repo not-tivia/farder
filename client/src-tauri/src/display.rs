@@ -50,6 +50,8 @@ pub trait DisplayBackend: Send + Sync {
         source_id: &str,
         format: DisplayFormat,
     ) -> Result<mpsc::Receiver<VideoFrame>, String>;
+    /// The program a shared window belongs to; None for a screen, or when it is not known.
+    fn program_of(&self, _source_id: &str) -> Option<u32> { None }
     fn stop_capture(&self) -> Result<(), String>;
     fn backend_name(&self) -> &'static str;
 }

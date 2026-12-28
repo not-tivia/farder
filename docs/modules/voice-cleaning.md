@@ -9,7 +9,7 @@ Settings > Voice: background noise, echo and volume of the own microphone, a noi
 
 1. **Echo** (`sonora`, WebRTC's AEC3 in Rust): takes away what the call plays on the speakers. It needs to know exactly that, in order and without holes: `Played` is written where the sound card asks for sound, silences included.
 2. **Noise** (`nnnoiseless`, RNNoise in Rust): keeps voices. It also says how sure it is that this is a voice, and runs for that even when noise removal is off.
-3. **The gate** (`Detector`) looks at the sound here, after noise removal and before automatic volume, so that the slider means the same for everyone. It stays open 300 ms after the last sound.
+3. **The gate** (`Detector`) looks at the sound here, after noise removal and before automatic volume, so that the slider means the same for everyone. It stays open 300 ms after the last sound. By itself ("Automatic") it opens for what noise removal takes for a voice **and** what rises 3 dB above the quietest moment of the last ten seconds (`Floor`): noise removal alone takes one loud, steady hiss in four for a voice. For the same reason one long, even note of more than ten seconds can close it.
 4. **Even volume** (`sonora`, AGC2, at most +30 dB). Before noise removal it would make the noise louder first.
 
 Both libraries work in 10 ms steps at 48 kHz. Together they take about 2% of one processor core and add about 17 ms.
@@ -43,7 +43,7 @@ So do the threads the sound card calls (`audio_cpal.rs` `Urgent`): measured on W
 - Talking while a friend talks (made speech): with headphones 85 to 99% gets through the gate and it is about 1 to 2 dB softer, with speakers about 94%, with loud speakers and a quiet voice about half.
   The `Hmm` headphone mode of `sonora` is used: about the same as `Legacy` with Windows' voices, clearly better in the unit test below (80 of 80 frames, not 53).
 - Music is noise to RNNoise: it has to be switched off for that, and the gate set to "Always".
-- Over a very loud fan the automatic gate let through 93% of the speech; with a normal fan, typing or a quiet microphone, more than 99%.
+- Over a very loud fan the automatic gate let through 93% of the speech; with a normal fan, typing or a quiet microphone, more than 99%. (Before the rule for steady sound of `Floor`, which takes 0.3% of made speech without noise, 2% over hiss and 6% over loud hiss.)
 
 ## Tests
 

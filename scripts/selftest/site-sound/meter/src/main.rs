@@ -2,7 +2,9 @@
 //!   list            every WebView2 and Farder sound session and its mixer volume
 //!   peak <pid>      how loud that program is over 4 seconds
 //!   outputs         a very quiet tone on every output: is the caught copy as loud as what was played?
-//!   play <device>   (used by `outputs`)
+//!   play <device>   (used by `outputs` and `again`)
+//!   again           plays that tone on every output, and listens to everything EXCEPT the program that plays it: heard all the
+//!                   same means that another program (a mixer such as SteelSeries Sonar) plays what it gets a second time
 use std::{collections::VecDeque, time::{Duration, Instant}};
 use wasapi::{AudioClient, DeviceEnumerator, Direction, SampleType, StreamMode, WaveFormat};
 use windows::{core::Interface, Win32::{Media::Audio::*, System::Com::*}};
@@ -25,6 +27,26 @@ fn peak(pid: u32, mix: &WaveFormat, secs: f32) -> R<(f32, f32)> {
         for s in b.chunks_exact(4 * ch) { let x = f32::from_le_bytes([s[0], s[1], s[2], s[3]]); p = p.max(x.abs()); sum += (x * x) as f64; n += 1; }
     }
     Ok((p, (sum / n.max(1) as f64).sqrt() as f32))
+}
+
+/// How loud 440 Hz is in what a program (`with`) or everything but that program plays, over some seconds.
+fn tone(pid: u32, with: bool, secs: f32) -> R<f32> {
+    let mut c = AudioClient::new_application_loopback_client(pid, with)?;
+    c.initialize_client(&WaveFormat::new(32, 32, &SampleType::Float, 48000, 2, None), &Direction::Capture, &StreamMode::EventsShared { autoconvert: true, buffer_duration_hns: 0 })?;
+    let ev = c.set_get_eventhandle()?;
+    let cap = c.get_audiocaptureclient()?;
+    c.start_stream()?;
+    let (t0, mut q, mut a, mut b, mut n) = (Instant::now(), VecDeque::new(), 0f64, 0f64, 0u64);
+    while t0.elapsed() < Duration::from_secs_f32(secs) {
+        let _ = ev.wait_for_event(100);
+        while cap.get_next_packet_size()?.unwrap_or(0) > 0 { cap.read_from_device_to_deque(&mut q)?; }
+        let bytes: Vec<u8> = q.drain(..).collect();
+        for s in bytes.chunks_exact(8) {
+            let (x, w) = (f32::from_le_bytes([s[0], s[1], s[2], s[3]]) as f64, n as f64 * 440.0 * std::f64::consts::TAU / 48000.0);
+            a += x * w.sin(); b += x * w.cos(); n += 1;
+        }
+    }
+    Ok((2.0 * (a * a + b * b).sqrt() / n.max(1) as f64) as f32)
 }
 
 fn play(device: &str) -> R<()> {
@@ -56,6 +78,17 @@ fn main() -> R<()> {
     match a.first().map(String::as_str) {
         Some("play") => play(&a[1])?,
         Some("peak") => { let (p, r) = peak(a[1].parse()?, &DeviceEnumerator::new()?.get_default_device(&Direction::Render)?.get_iaudioclient()?.get_mixformat()?, 4.0)?; println!("peak {p:.6} rms {r:.6}"); }
+        Some("again") => {
+            let all = DeviceEnumerator::new()?.get_device_collection(&Direction::Render)?;
+            for i in 0..all.get_nbr_devices()? {
+                let d = all.get_device_at_index(i)?;
+                let mut c = std::process::Command::new(std::env::current_exe()?).args(["play", &d.get_id()?]).spawn()?;
+                std::thread::sleep(Duration::from_millis(700));
+                let (own, rest) = (tone(c.id(), true, 1.0), tone(c.id(), false, 1.5));
+                let _ = c.kill(); let _ = c.wait();
+                println!("the program {:.6}, everything else {:.6}  {}", own?, rest?, d.get_friendlyname()?);
+            }
+        }
         Some("outputs") => {
             let all = DeviceEnumerator::new()?.get_device_collection(&Direction::Render)?;
             for i in 0..all.get_nbr_devices()? {

@@ -437,15 +437,29 @@ frame. One mono Opus frame fits in a single datagram in practice.
 
 ### Controller integration (`voice/mod.rs`)
 
-`start_screen_share(fps, max_width, max_height, audio_device_id)` (the same entry point as
-Phase C2, now with `audio_device_id`) drives screen audio as **best-effort** alongside video:
+**Which sound** (`screen_audio.rs`, `choose` and `Sound`; caught in `screen_audio_wasapi.rs`):
+
+| Chosen | Caught |
+|---|---|
+| the usual, with a window | the program of that window and what it started (for a Store app: the program inside the frame) |
+| the usual with a screen, "Everything except Farder" | all that plays except Farder and what it started: its calls, its pages, the chat windows of other services. Nobody in the call hears themselves |
+| "No sound" | nothing: no key, no track |
+| an output | all that plays there, **with the call**; the popover says so |
+
+The first two are Windows "process loopback" (Windows 10 from 2004; the output that plays does not matter). A second voice
+program beside Farder (say Discord's own app) is part of "everything except Farder". A window's sound is that of its program
+**and what it started**: sharing a File Explorer window can carry Farder's own sound, when Farder was started from it. Eight channels are caught and mixed to one
+by `to_mono`: asking Windows for two channels of a 7.1 output gives about a fifth of the loudness.
+`scripts/selftest/game-sound` runs this code against tones of three programs on every output of a computer.
+
+`start_screen_share(fps, max_width, max_height, source_id, sound)` drives screen audio as **best-effort** alongside video:
 
 - It derives a SEPARATE per-call `ScreenAudio` stream key (independent of the video key),
   offers it via `offer_track_key(TrackKind::ScreenAudio, …)`, spawns the
-  `send_screen_audio::run` loop fed by `screen_audio::start_capture(audio_device_id)`, and
+  `send_screen_audio::run` loop fed by `screen_audio::start_capture(sound)`, and
   calls `enable_track(TrackKind::ScreenAudio)`.
 - **Best-effort:** if capture fails to start, the share continues **video-only** — no
-  `ScreenAudio` key is offered, no track is enabled, and `start_screen_share` still succeeds.
+  `ScreenAudio` key is offered, no track is enabled, and `start_screen_share` gives back the reason for the person.
 - The state is stored on the `VideoShareState` as `screen_audio_key: Option<[u8;32]>`,
   `screen_audio_stop: Arc<AtomicBool>`, and `screen_audio_capture` (the live capture handle).
 - **Late joiner re-offer + re-enable** (`on_peer_stream_joined`): if a `screen_audio_key`
@@ -491,9 +505,10 @@ Phase D deferred). This completes the **5-phase arc (A-E)**.
 `[{ id, kind, label, width, height }]` (via `display::make_display_backend().enumerate_sources()`),
 backing a video-source `<select>` in the voice control bar. The chosen id is threaded
 through as a new `source_id: Option<String>` parameter on
-`start_screen_share(fps, max_width, max_height, source_id, audio_device_id)` (and the
-`voice_start_screen_share` command). `None` captures the first source. **Single-window
-capture is deferred** — sources are currently all `kind: "Screen"` (whole monitors).
+`start_screen_share(fps, max_width, max_height, source_id, sound)` (and the
+`voice_start_screen_share` command). `None` captures the first source. Sources are screens and
+windows; the id of a window is the window itself (`window:<handle>`), not its place in the list,
+which changes whenever another window comes to the front.
 
 ### `voice://peer-video-sharing` event
 

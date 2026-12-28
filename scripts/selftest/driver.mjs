@@ -2422,6 +2422,29 @@ async function voice() {
     }
     return `frames heard: A ${heard.A}, B ${heard.B}`;
   });
+  // What is shared is B's own test window, never the screen of the person whose computer this is.
+  await check("A shares a window: the one that was chosen, B gets its picture; a window that is gone says so", async () => {
+    const windows = async () => (await call(A.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder");
+    const start = (sourceId) => call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId, sound: null });
+    const [w] = await windows();
+    if (!w) throw new Error("B's window is not in the list");
+    await new Promise((r) => setTimeout(r, 500));
+    if ((await windows())[0]?.id !== w.id) throw new Error("the same window has another id now");
+    const gone = await start("window:1").then(() => "it started", String);
+    if (!/not open any more/.test(gone)) throw new Error("a window that is gone: " + gone);
+    await B.page.evaluate(async () => {
+      const t = window.__TAURI_INTERNALS__; window.__pictures = 0;
+      await t.invoke("plugin:event|listen", { event: "voice://peer-video-frame", target: { kind: "Any" }, handler: t.transformCallback(() => { window.__pictures++; }) });
+    });
+    const silent = await start(w.id);
+    try {
+      if (silent) throw new Error("no sound: " + silent);
+      let n = 0;
+      for (let i = 0; i < 40 && n < 2; i++) { await new Promise((r) => setTimeout(r, 250)); n = await B.page.evaluate(() => window.__pictures); }
+      if (n < 1) throw new Error("no picture reached B");
+      return `${n} pictures`;
+    } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); }
+  });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
     const hears = async () => {
@@ -2498,7 +2521,9 @@ async function voice() {
         await press(""); await wait(300);
       }
       await call(B.page, "set_voice_mode", { mode: "OpenMic" });
-      await wait(800); if (await during(1500) < 30) throw new Error("Open Mic is silent again");
+      // Long enough for the pauses in the sentence: in 1.5 seconds there can be hardly any words.
+      await wait(800); const n = await during(3000); if (n < 50) throw new Error(`Open Mic is silent again: ${n} frames in 3 seconds`);
+      return `Open Mic again: ${n} frames in 3 seconds`;
     });
   } finally {
     // Whatever happened: the scenarios after this one need a microphone that is simply on.
