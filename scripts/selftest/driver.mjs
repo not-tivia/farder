@@ -26,6 +26,9 @@ async function check(name, fn) {
   try { const d = await fn(); log("PASS", name, d ?? ""); return true; }
   catch (e) {
     log("FAIL", name, String(e.message || e).split("\n")[0]);
+    // Which step it was, and what both main windows showed.
+    for (const l of String(e.stack || "").split("\n").filter((l) => /driver\.mjs:\d/.test(l)).slice(0, 3)) console.log("      " + l.trim());
+    for (const c of watched) await Promise.race([shot(c.page, `${c.who}-FAILED`), new Promise((r) => setTimeout(r, 4000))]);
     for (const c of watched) for (const l of c.logs.slice(-12)) console.log(`      [${c.who} log] ${l}`);
     return false;
   }
@@ -1553,12 +1556,12 @@ async function messenger() {
       const bar = B.page.locator(".call-bar");
       await new Promise((r) => setTimeout(r, 1500));
       await bar.getByRole("button", { name: "Share your screen" }).click();
-      const choose = B.page.getByRole("dialog", { name: "Start sharing" });
+      const choose = B.page.getByRole("dialog", { name: "Start sharing" }), note = () => B.page.locator(".call-bar").allInnerTexts().catch(() => []);
       await choose.getByRole("button", { name: "Farder test game" }).click();
       await choose.locator("select").first().selectOption("none");
       await shot(B.page, "B-call-share");
       await choose.getByRole("button", { name: "Go Live" }).click();
-      await bar.getByRole("button", { name: "Stop sharing" }).waitFor();
+      await bar.getByRole("button", { name: "Stop sharing" }).waitFor().catch(async () => { throw new Error("sharing did not start; the bar says " + JSON.stringify(await note())); });
       await chat.locator(".call-bar").getByRole("button", { name: "Watch" }).waitFor();
       await list.locator(".call-bar").getByRole("button", { name: "Watch" }).click();
       const picture = await pageMatching(A, /popout=screenshare/);
