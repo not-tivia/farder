@@ -299,6 +299,24 @@ suite_tworelays() {  # a server and two apps go on over the second relay when th
   pkill -x farder-server; pkill -x farder-relay
 }
 
+# UDP packets that reached this Linux side in 8 seconds: what the server still gets of a call.
+packets_in() { local n; n=$(awk '/^Udp: [0-9]/{print $2}' /proc/net/snmp); sleep 8; echo $(( $(awk '/^Udp: [0-9]/{print $2}' /proc/net/snmp) - n )); }
+suite_directcall() {  # a call between two goes past the server when both switched that on, and back over it when one switches it off
+  local D="$TMP/directcall" PORT=4584 P1 OFF ON BACK; rm -rf "$D" "$TMP"/relay-1*; mkdir -p "$D"; pkill -x farder-server; pkill -x farder-relay
+  start_relay_n 1; P1="$WSLIP:$((RELAY_PORT + 1))"
+  export FARDER_RELAYS="$P1/$(sha256sum "$TMP/relay-1/relay_cert.der" | cut -c1-64)" WSLENV="${WSLENV:-}:FARDER_RELAYS"
+  fresh_pair
+  start_direct $PORT "$D"
+  export UBU_ADDR="$WSLIP:$PORT" UBU_TOKEN="$(token_of "$D/server.log")" UBU_LINK= UBU_NAME="Ubuntu Server"
+  echo "== claim, invite, chat"; winrun ubuntu
+  COPY_PHASE=one winrun directcall; OFF=$(packets_in)
+  COPY_PHASE=both winrun directcall; ON=$(packets_in)
+  COPY_PHASE=back winrun directcall; BACK=$(packets_in)
+  echo "packets to the server in 8 seconds of talking: $OFF with only one willing, $ON direct, $BACK after one switched it off"
+  [ "$OFF" -gt 200 ] && [ "$ON" -lt $((OFF / 5)) ] && [ "$BACK" -gt 200 ] && echo "PASS the sound of a direct call does not go through the server" || echo "FAIL the sound of a direct call does not go through the server"
+  pkill -x farder-server; pkill -x farder-relay
+}
+
 suite_newchannel() {  # a channel the owner makes in the app carries posts and deletes on a log server, across a restart
   local D="$TMP/newchannel" PORT=4583; rm -rf "$D"; mkdir -p "$D"; pkill -x farder-server
   fresh_pair
@@ -455,6 +473,7 @@ case "${1:-all}" in
   keepcopy) suite_keepcopy "${2:-}" ;;
   takeover) suite_takeover ;;
   tworelays) suite_tworelays ;;
+  directcall) suite_directcall ;;
   e2ee) suite_e2ee ;;
   promote) suite_promote ;;
   ui) suite_ui ;;
@@ -469,7 +488,7 @@ case "${1:-all}" in
   relay) suite_relay ;;
   recovery) suite_recovery ;;
   all) suite_restore; suite_relay; suite_recovery; suite_reset ;;
-  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|tworelays|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
+  *) echo "usage: $0 [restore|relay|recovery|reset|guestlink|brake|failover|keepcopy [relay]|takeover|tworelays|directcall|e2ee|promote|ui|chatother|newchannel|session|offline|only <scenario>|all]"; exit 2 ;;
 esac
 # Close the test windows: left open, they look like the real app and point at servers this script stopped.
 [ -z "${KEEP_PAIR:-}" ] && $PS "$WIN_PATH\\scripts\\selftest\\stop-pair.ps1" >/dev/null 2>&1

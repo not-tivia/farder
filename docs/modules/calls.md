@@ -14,6 +14,8 @@ messenger mode, in their chat window, and in the header of a direct message in t
 4. **Hang up, give up, decline:** all are `leave_voice`; the server sends `StreamCallEnded` to the other one, also when the one who leaves never joined.
    45 seconds without an answer give up by themselves; a lost connection ends the call (`cleanup_session`).
 
+Between two people who both allow it, the sound can go past the server: `direct-calls.md`.
+
 ## In a group chat
 
 The same call between all people of a group; `CallView.group` is set and `name` is the group's name.

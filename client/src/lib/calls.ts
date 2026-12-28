@@ -33,6 +33,9 @@ export interface CallView {
   camera?: boolean;
   cameras?: boolean;
   cameraNote?: string | null;
+  /** Between two: who the other one is (`vk_...`), and whether the sound goes straight to them. */
+  peer?: string;
+  direct?: boolean;
   /** With `over`: what happened. */
   words?: string;
 }

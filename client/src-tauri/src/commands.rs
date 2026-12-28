@@ -2917,7 +2917,7 @@ pub async fn send_typing(state: State<'_, Arc<AppState>>, server_id: String, cha
 // DM commands
 // ---------------------------------------------------------------------------
 
-fn parse_public_key(key_str: &str) -> Result<farder_crypto::identity::PublicKey, String> {
+pub(crate) fn parse_public_key(key_str: &str) -> Result<farder_crypto::identity::PublicKey, String> {
     let hex_str = key_str.strip_prefix("vk_").unwrap_or(key_str);
     let bytes = hex::decode(hex_str).map_err(|e| e.to_string())?;
     let arr: [u8; 32] = bytes.try_into().map_err(|_| "invalid key length".to_string())?;
@@ -5184,6 +5184,7 @@ pub async fn voice_join(
     let session = crate::voice_bridge::QuinnServerSession::new(
         Arc::clone(&state),
         server_id.clone(),
+        channel_id,
     )?;
     let config = crate::voice::JoinConfig {
         mode: if read_voice_mode() == "PushToTalk" {
@@ -5228,7 +5229,9 @@ pub async fn voice_set_screen_audio_gain(
 #[tauri::command]
 pub async fn voice_leave(
     voice: State<'_, Arc<crate::voice::VoiceController>>,
+    state: State<'_, Arc<AppState>>,
 ) -> Result<(), String> {
+    if let Some(l) = state.direct_line.lock().unwrap().take() { l.close(); }
     voice.leave().await
 }
 

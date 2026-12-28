@@ -1415,6 +1415,21 @@ export interface SoundCleaning {
   incoming: boolean;
 }
 
+/** Direct calls (off by default): both people then see each other's internet address. */
+export async function getDirectCalls(): Promise<boolean> {
+  return invoke<boolean>("get_direct_calls");
+}
+
+/** Off also ends the direct line of a call that is on; the call goes on through the server. */
+export async function setDirectCalls(on: boolean): Promise<void> {
+  return invoke<void>("set_direct_calls", { on });
+}
+
+/** A call between two is on: try to reach the other one (`vk_...`) directly. Nothing happens when it is switched off here. */
+export async function startDirectCall(serverId: string, channelId: number, peer: string): Promise<void> {
+  return invoke<void>("start_direct_call", { serverId, channelId, peer });
+}
+
 export async function getSoundCleaning(): Promise<SoundCleaning> {
   return invoke<SoundCleaning>("get_sound_cleaning");
 }

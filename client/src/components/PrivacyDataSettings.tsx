@@ -3,6 +3,8 @@ import { useEffect, useState } from "react";
 import {
   getPresenceEnabled,
   getAutoAway,
+  getDirectCalls,
+  setDirectCalls,
   setAutoAway,
   setPresenceEnabled,
   getPresenceMusic,
@@ -32,6 +34,7 @@ export default function PrivacyDataSettings() {
   const [presenceMusic, setPresenceMusicState] = useState<boolean>(false);
   const [presenceGame, setPresenceGameState] = useState<boolean>(false);
   const [autoAway, setAutoAwayState] = useState<boolean>(false);
+  const [directCalls, setDirectCallsState] = useState<boolean>(false);
   const { settings: ds, update: updateDs } = useDataSaver();
   // Blocking is per-server (the block lives in that server's database), so the
   // list is the active server's.
@@ -123,6 +126,7 @@ export default function PrivacyDataSettings() {
     void getPresenceMusic().then(setPresenceMusicState).catch(() => {});
     void getGames().then((g) => setPresenceGameState(g.on)).catch(() => {});
     void getAutoAway().then(setAutoAwayState).catch(() => {});
+    void getDirectCalls().then(setDirectCallsState).catch(() => {});
   }, []);
 
   useEffect(() => {
@@ -152,6 +156,9 @@ export default function PrivacyDataSettings() {
       void setPresenceGame(false).catch(() => {});
     }
   };
+  const chooseDirectCalls = (on: boolean) => {
+    void setDirectCalls(on).then(() => setDirectCallsState(on)).catch((e) => console.error("[privacy-settings] failed to save direct calls:", e));
+  };
   const choosePresenceGame = (enabled: boolean) => {
     void setPresenceGame(enabled).then(() => setPresenceGameState(enabled)).catch((e) => console.error("[privacy-settings] failed to save presence-game:", e));
   };
@@ -164,6 +171,22 @@ export default function PrivacyDataSettings() {
   return (
     <div className="settings-panel">
       <h2 className="settings-panel-title">Privacy &amp; Data</h2>
+
+      <SettingsSection label="Direct calls">
+        <label className="settings-row">
+          <input type="checkbox" checked={directCalls} onChange={(e) => chooseDirectCalls(e.target.checked)} />
+          In a call between two, connect the computers directly
+        </label>
+        <p className="settings-help">
+          <b>The other person can then see your internet address</b>, and you theirs. It tells roughly where you live and who
+          your internet provider is. Only used when both of you switched it on.
+        </p>
+        <More>
+          Sound and pictures go straight between you instead of through the server, which can make them arrive sooner. They are
+          encrypted either way. When a direct line cannot be made, or drops, the call goes on through the server. Calls in
+          groups and voice channels always go through the server.
+        </More>
+      </SettingsSection>
 
       <SettingsSection label="Data Saver">
         <label className="settings-row">

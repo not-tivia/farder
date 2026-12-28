@@ -121,6 +121,10 @@ pub enum Message {
     RelayClaim { claim: Vec<u8>, signature: Vec<u8> },
     /// The relay's refusal of a claim: this newer one holds the address (its host is here, or was until a moment ago).
     RelayNewerHost { claim: Vec<u8> },
+    /// Anybody -> relay, as the first message: which address does this socket have on the internet? For a direct call.
+    RelayWhereAmI,
+    /// `ip:port`, as the relay sees it.
+    RelayYouAreAt { address: String },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

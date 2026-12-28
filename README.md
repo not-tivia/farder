@@ -7,7 +7,7 @@ A privacy-centric, self-hosted communication platform.
 Farder combines the best of Discord (servers, channels, roles), TeamSpeak (self-hosted), Signal (E2EE), and IRC (lightweight, user-controlled) into a modern platform where:
 
 - **Your identity is a cryptographic keypair** -- no accounts, no emails, no phone numbers
-- **All traffic routes through relay nodes** -- your IP is never exposed to servers or other users
+- **All traffic routes through relay nodes** -- your IP is never exposed to servers or other users, unless you switch on direct calls (off by default) or connect to a server by its address
 - **DMs are end-to-end encrypted** -- the server/relay cannot read your messages
 - **Everything is self-hostable** -- no dependency on any central authority
 

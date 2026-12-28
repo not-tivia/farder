@@ -3207,6 +3207,20 @@ fn handle_request_inner(
             ok_with(copy_status(conn, member, is_owner)?, events)
         }
         ServerRequest::GetCopyStatus => ok(copy_status(conn, member, is_owner)?),
+        ServerRequest::CallLetter { channel_id, sealed } => {
+            if sealed.len() > farder_protocol::server::MAX_CALL_LETTER { return err("too long"); }
+            // Two people, both in the call, neither blocked: the same as for the call itself.
+            let others = match call_partners(conn, member, channel_id)? { Ok(o) => o, Err(why) => return err(why) };
+            if crate::groups::is_group(conn, channel_id)? { return err("only in a call between two people"); }
+            let there = channels::get_voice_participants(conn, channel_id)?;
+            let in_it = |who: &PublicKey| there.iter().any(|(p, _)| p == who);
+            let [other] = others.as_slice() else { return err("only in a call between two people") };
+            if !in_it(member) || !in_it(other) { return err("not in a call with them") }
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent {
+                target: EventTarget::Members(vec![other.clone()]),
+                event: ServerEvent::CallLetter { channel_id, from: member.clone(), sealed },
+            }])
+        }
         ServerRequest::SnapshotBegin => {
             if !is_owner && !members::is_replica(conn, member) {
                 return err("only the owner (or a replica the owner allowed) can take a snapshot");
@@ -6698,8 +6712,14 @@ mod tests {
         // The first one rings, the second one answers.
         let call = ask(&owner, ServerRequest::JoinChannelMedia { channel_id });
         assert!(rings(&call) && !refused(&call));
+        let letter = |size| ServerRequest::CallLetter { channel_id, sealed: vec![7; size] };
+        assert!(refused(&ask(&owner, letter(9))), "not while it rings");
         let answer = ask(&alice, ServerRequest::JoinChannelMedia { channel_id });
         assert!(!rings(&answer) && !refused(&answer));
+        // Sealed letters for a direct line go to the other one and nobody else.
+        let sent = ask(&owner, letter(9));
+        assert!(matches!(&sent.events[..], [BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::CallLetter { from, sealed, .. } }] if m == &vec![alice.clone()] && from == &owner && sealed.len() == 9));
+        assert!(refused(&ask(&mallory, letter(9))) && refused(&ask(&owner, letter(5000))));
         let stream = ask(&alice, ServerRequest::JoinStream { channel_id });
         let mute = ask(&alice, ServerRequest::SetMute { muted: true });
         // Nobody but the two is told anything.
@@ -6729,6 +6749,7 @@ mod tests {
         let ServerResponse::Groups { groups } = ask(&p[0], ServerRequest::CreateGroup { name: "Film".into(), members: p[1..].to_vec() }).response else { panic!() };
         let channel_id = groups[0].channel.id;
         let refused = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        assert!(refused(&ask(&p[0], ServerRequest::CallLetter { channel_id, sealed: vec![1] })), "never in a group");
         let rung = |r: &HandleResult| r.events.iter().find_map(|e| match (&e.event, &e.target) { (ServerEvent::StreamCallIncoming { .. }, EventTarget::Members(m)) => Some(m.iter().map(|k| p.iter().position(|x| x == k).unwrap()).collect::<std::collections::BTreeSet<_>>()), _ => None });
         let ended = |r: &HandleResult| r.events.iter().filter(|e| matches!(e.event, ServerEvent::StreamCallEnded { .. })).count();
         let (join, leave) = (|who: &PublicKey| ask(who, ServerRequest::JoinChannelMedia { channel_id }), |who: &PublicKey| ask(who, ServerRequest::LeaveChannelMedia { channel_id }));
@@ -11459,6 +11480,7 @@ mod tests {
                 | ServerRequest::AnnounceCopy { .. }
                 | ServerRequest::AskForCopy { .. }
                 | ServerRequest::GetCopyStatus
+                | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
                 | ServerRequest::ListSessions

@@ -264,7 +264,10 @@ pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen 
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 5;
+pub const SERVER_PROTOCOL_VERSION: u32 = 6;
+
+/// The lowest version that passes on the letters of a direct call (`CallLetter`).
+pub const MIN_VERSION_FOR_DIRECT_CALLS: u32 = 6;
 
 /// The lowest version where a member can ask to keep a copy of the server (`AskForCopy` and the events around it).
 pub const MIN_VERSION_FOR_COPIES: u32 = 5;
@@ -982,7 +985,14 @@ pub enum ServerRequest {
     AskForCopy { wanted: bool },
     /// Whether the caller may keep a copy. Answer: `CopyStatus`.
     GetCopyStatus,
+    // --- direct calls (MIN_VERSION_FOR_DIRECT_CALLS) ---
+    /// For the other person in the call of this direct message, while both are in it: sealed for them, so nothing in between can
+    /// read it (it holds an internet address). At most [`MAX_CALL_LETTER`] bytes. Answer: `Ok`.
+    CallLetter { channel_id: u64, sealed: Vec<u8> },
 }
+
+/// The largest [`ServerRequest::CallLetter`].
+pub const MAX_CALL_LETTER: usize = 4096;
 
 impl ServerRequest {
     /// Requests that change nothing: the only ones a read-only copy answers, and the only ones an app
@@ -1387,6 +1397,8 @@ pub enum ServerEvent {
     CopyAsked { member: PublicKey },
     /// To the member who asked: the owner's answer, or the permission was taken away.
     CopyAnswered { allowed: bool },
+    /// From the other person in a call between two (`ServerRequest::CallLetter`).
+    CallLetter { channel_id: u64, from: PublicKey, sealed: Vec<u8> },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1406,6 +1418,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         | ServerEvent::TrackActivityChanged { kind: TrackKind::Camera, .. } => MIN_VERSION_FOR_CAMERA,
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } => MIN_VERSION_FOR_GROUPS,
         ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
+        ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1429,7 +1442,8 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::SessionUpdated { .. }
         | ServerEvent::SessionEnded { .. }
         | ServerEvent::CopyAsked { .. }
-        | ServerEvent::CopyAnswered { .. } => true,
+        | ServerEvent::CopyAnswered { .. }
+        | ServerEvent::CallLetter { .. } => true,
 
         // Every shipped (v1) variant, listed rather than wildcarded. v1 clients
         // keep receiving exactly what they received before.
