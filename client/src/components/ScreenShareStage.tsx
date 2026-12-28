@@ -5,22 +5,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useApp } from "../context/ServerContext";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
 import { voiceRequestKeyframe } from "../lib/tauri-bridge";
+import { picturePlayer, type PictureFrame } from "../lib/picture";
 import type { UseVoice } from "../hooks/useVoice";
 
 /** Window event: show what is being watched in its own window, and stop watching when that is closed. */
 export const WATCH_APART = "farder:watch-apart";
-
-interface StageFrame { pubkey?: string; data: string; key: boolean; seq?: number; }
-
-// Constrained Baseline Level 5.1 — accepts 720p/1080p/1440p/4K30 streams.
-// (The old "avc1.42E01E" was Level 3.0, which rejects anything above ~720p and
-// silently blanked the canvas at higher share resolutions.)
-const H264_CODEC = "avc1.42E033";
-function b64ToBytes(b64: string): Uint8Array {
-  const bin = atob(b64); const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
 
 // A single-canvas H.264 player: listens to `eventName`, decodes payloads that
 // pass `match`, draws to the canvas. Key-gated; self-heals on decoder error.
@@ -28,40 +17,14 @@ function b64ToBytes(b64: string): Uint8Array {
 function useStreamPlayer(
   canvasRef: React.RefObject<HTMLCanvasElement>,
   eventName: string,
-  match: (p: StageFrame) => boolean,
+  match: (p: PictureFrame) => boolean,
   active: boolean,
 ) {
   useEffect(() => {
     if (!active) return;
-    let decoder: VideoDecoder | null = null;
-    let gotKey = false;
-    const ensure = () => {
-      const canvas = canvasRef.current;
-      if (!canvas || decoder) return;
-      const ctx = canvas.getContext("2d")!;
-      decoder = new VideoDecoder({
-        output: (frame) => {
-          canvas.width = frame.displayWidth; canvas.height = frame.displayHeight;
-          ctx.drawImage(frame, 0, 0, canvas.width, canvas.height); frame.close();
-        },
-        error: (err) => { console.warn("[screenshare] decoder error, resetting:", err); try { decoder?.close(); } catch { /* ignore */ } decoder = null; gotKey = false; },
-      });
-      decoder.configure({ codec: H264_CODEC, optimizeForLatency: true });
-    };
-    const un = listen<StageFrame>(eventName, (e) => {
-      const p = e.payload;
-      if (!match(p)) return;
-      ensure();
-      if (!decoder) return;
-      if (!gotKey && !p.key) return; // wait for a keyframe to start
-      if (p.key) gotKey = true;
-      try {
-        decoder.decode(new EncodedVideoChunk({
-          type: p.key ? "key" : "delta", timestamp: p.seq ?? 0, data: b64ToBytes(p.data),
-        }));
-      } catch { /* drop */ }
-    });
-    return () => { un.then((u) => u()); try { decoder?.close(); } catch { /* ignore */ } };
+    const player = picturePlayer(() => canvasRef.current);
+    const un = listen<PictureFrame>(eventName, (e) => { if (match(e.payload)) player.show(e.payload); });
+    return () => { un.then((u) => u()); player.close(); };
   }, [eventName, active]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 

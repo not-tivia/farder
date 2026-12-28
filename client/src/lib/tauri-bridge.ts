@@ -1216,6 +1216,7 @@ export interface VoiceState {
   /** A program that hides the voice keys from Farder ("" without a name). */
   keys_blocked: string | null;
   may_not_speak: boolean;
+  camera: boolean;
   /** You share your screen, from whichever window it was started. */
   sharing: boolean;
   peers: VoicePeer[];
@@ -1254,6 +1255,13 @@ export async function voiceStartScreenShare(fps: number, maxWidth: number, maxHe
 export async function voiceStopScreenShare(): Promise<void> {
   return invoke<void>("voice_stop_screen_share");
 }
+
+/** Lets this app's own page use the camera without a second question. */
+export const allowOwnCamera = (): Promise<void> => invoke("allow_own_camera");
+export const voiceStartCamera = (): Promise<void> => invoke("voice_start_camera");
+/** One compressed picture, base64. */
+export const voiceSendCamera = (data: string, key: boolean): Promise<void> => invoke("voice_send_camera", { data, key });
+export const voiceStopCamera = (): Promise<void> => invoke("voice_stop_camera");
 
 export async function voiceRequestKeyframe(): Promise<void> {
   return invoke<void>("voice_request_keyframe");

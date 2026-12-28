@@ -22,12 +22,16 @@ export interface CallView {
   sharing?: boolean;
   shared?: boolean;
   watching?: boolean;
+  /** Your camera is on; theirs is. */
+  camera?: boolean;
+  cameras?: boolean;
+  cameraNote?: string | null;
   /** With `over`: what happened. */
   words?: string;
 }
 
-export type CallAction = "call" | "answer" | "hangup" | "mute" | "watch";
-/** `apart`: asked in a small window, so the picture gets a window of its own. `channel_id` 0 with a `key`: somebody without a conversation yet. */
+export type CallAction = "call" | "answer" | "hangup" | "mute" | "watch" | "camera" | "cameras";
+/** `camera` turns yours on or off, `cameras` shows them. `apart`: asked in a small window, so the picture gets a window of its own. `channel_id` 0 with a `key`: somebody without a conversation yet. */
 export interface CallRequest { action: CallAction; server_id: string; channel_id: number; key?: string; name: string; apart?: boolean }
 
 /** Requests come from other windows: check them. */
@@ -35,7 +39,7 @@ export function parseCallRequest(v: unknown): CallRequest | null {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o.server_id !== "string" || !o.server_id || o.server_id.length > 1024) return null;
   if (typeof o.channel_id !== "number" || !Number.isInteger(o.channel_id) || o.channel_id < 0) return null;
-  const action = (["call", "answer", "hangup", "mute", "watch"] as const).find((a) => a === o.action);
+  const action = (["call", "answer", "hangup", "mute", "watch", "camera", "cameras"] as const).find((a) => a === o.action);
   if (!action || (o.channel_id === 0 && typeof o.key !== "string")) return null;
   return { action, server_id: o.server_id, channel_id: o.channel_id, name: typeof o.name === "string" ? o.name.slice(0, 80) : "", ...(typeof o.key === "string" ? { key: o.key } : {}), ...(o.apart === true ? { apart: true } : {}) };
 }

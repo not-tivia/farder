@@ -3,6 +3,7 @@ import { initDensity } from "./lib/density";
 import { initLayout } from "./lib/layoutWindow";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { CamerasWindow } from "./components/CameraStage";
 import ScreenSharePopout from "./components/ScreenSharePopout";
 import NotifyPopup from "./components/NotifyPopup";
 import TalkOverlay from "./components/TalkOverlay";
@@ -62,6 +63,11 @@ async function bootstrap() {
     console.error("[bootstrap] failed to load theme:", e);
   }
 
+  if (new URLSearchParams(window.location.search).get("popout") === "cameras") {
+    followTheme();
+    ReactDOM.createRoot(document.getElementById("root")!).render(<CamerasWindow />);
+    return;
+  }
   if (["notify", "talk", "strip", "buddy", "chat"].some((w) => new URLSearchParams(window.location.search).get(w) === "1")) followTheme();
 
   // Search-highlight flash animation. Lives outside theme CSS because it's

@@ -478,6 +478,7 @@ fn track_refused(conn: &Connection, member: &PublicKey, channel_id: u64, is_owne
     let (needed, reason) = match kind {
         TrackKind::Audio => (permissions::SPEAK, farder_protocol::server::MAY_NOT_SPEAK),
         TrackKind::Video | TrackKind::ScreenAudio => (permissions::STREAM, farder_protocol::server::MAY_NOT_SHARE),
+        TrackKind::Camera => (permissions::STREAM, farder_protocol::server::MAY_NOT_SHOW_CAMERA),
     };
     let refused = members::is_timed_out(conn, member, current_unix_ms())?.is_some()
         || voice_refused(conn, member, channel_id, is_owner, needed)?.is_some();
@@ -6477,16 +6478,17 @@ mod tests {
             assert!(r.events.iter().any(|e| changes_voice_powers(&e.event)));
             close_refused_tracks(&conn, &state, Some(&owner)).unwrap()
         };
-        const ALL: [TrackKind; 3] = [TrackKind::Audio, TrackKind::Video, TrackKind::ScreenAudio];
+        const ALL: [TrackKind; 4] = [TrackKind::Audio, TrackKind::Video, TrackKind::ScreenAudio, TrackKind::Camera];
 
         assert!(allow(permissions::DEFAULT_EVERYONE).is_empty());
         for who in [&owner, &alice, &boss] { for kind in ALL { assert_eq!(enable(who, kind), None); } }
 
-        // Sharing goes: her two share tracks close, her voice stays; the owner and an admin keep everything.
+        // Sharing goes: her camera and the two tracks of her screen close, her voice stays; the owner and an admin keep everything.
         let closed = allow(permissions::DEFAULT_EVERYONE & !permissions::STREAM);
-        assert_eq!(closed.len(), 2);
-        assert!(closed.iter().all(|e| matches!(e.event, ServerEvent::TrackDisabled { kind: TrackKind::Video | TrackKind::ScreenAudio, .. })));
-        assert_eq!((open(&owner), open(&alice), open(&boss)), (3, 1, 3));
+        assert_eq!(closed.len(), 3);
+        assert!(closed.iter().all(|e| matches!(e.event, ServerEvent::TrackDisabled { kind: TrackKind::Video | TrackKind::ScreenAudio | TrackKind::Camera, .. })));
+        assert_eq!((open(&owner), open(&alice), open(&boss)), (4, 1, 4));
+        assert_eq!(enable(&alice, TrackKind::Camera).as_deref(), Some(farder_protocol::server::MAY_NOT_SHOW_CAMERA));
         assert_eq!(enable(&alice, TrackKind::Video).as_deref(), Some(farder_protocol::server::MAY_NOT_SHARE));
 
         // Talking goes too, and comes back.

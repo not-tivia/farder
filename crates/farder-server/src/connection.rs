@@ -1811,17 +1811,12 @@ async fn request_loop(
 /// Fail closed: a connection with no recorded version is v1, and a v1 client
 /// gets exactly the events it got before this rung existed.
 pub(crate) fn may_receive(state: &ServerState, pk: &[u8; 32], event: &ServerEvent) -> bool {
-    if !farder_protocol::server::event_requires_v2(event) {
-        return true;
-    }
-    state
-        .client_protocol
-        .read()
-        .unwrap()
-        .get(pk)
-        .copied()
-        .unwrap_or(1)
-        >= farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE
+    let needed = farder_protocol::server::event_min_version(event);
+    needed <= 1 || version_of(state, pk) >= needed
+}
+
+fn version_of(state: &ServerState, pk: &[u8; 32]) -> u32 {
+    state.client_protocol.read().unwrap().get(pk).copied().unwrap_or(1)
 }
 
 /// A temporary member is handed an event meant for everyone only when it is about their own session.
@@ -1951,11 +1946,16 @@ pub(crate) async fn process_inbound_voice_frame(
     };
     match decision {
         crate::media_stream::IngressDecision::Forward { recipients } => {
+            let is_camera = matches!(farder_protocol::media_datagram::OuterHeader::parse(raw), Ok((h, _)) if h.track_kind == farder_protocol::server::TrackKind::Camera);
             let voice_conns = state.voice_connections.read().await;
             let channels = state.media.channels.read().unwrap();
             if let Some(stream_state) = channels.get(&channel_id) {
                 for sid in recipients {
                     if let Some(session) = stream_state.sessions.get(&sid) {
+                        // Pictures an older app cannot show only cost it bandwidth.
+                        if is_camera && version_of(state, &session.connection_pk) < farder_protocol::server::MIN_VERSION_FOR_CAMERA {
+                            continue;
+                        }
                         if let Some(sink) = voice_conns.get(&session.connection_pk) {
                             let _ = sink.send_datagram(bytes.clone());
                         }
@@ -2316,6 +2316,26 @@ mod protocol_version_tests {
         let other = *Keypair::generate().public_key().as_bytes();
         for ev in v2_events() {
             assert!(!may_receive(&state, &other, &ev), "version leaked across connections");
+        }
+    }
+
+    /// The same for a camera: an app of version 2 does not know that kind of track.
+    #[test]
+    fn a_version_2_connection_is_never_told_of_a_camera() {
+        use farder_protocol::server::{TrackKind, MIN_VERSION_FOR_CAMERA};
+        let state = ServerState::new_for_test().unwrap();
+        let sender = Keypair::generate().public_key();
+        let key = *Keypair::generate().public_key().as_bytes();
+        let about = |kind| vec![
+            ServerEvent::TrackEnabled { channel_id: 1, session_id: [1; 16], kind },
+            ServerEvent::TrackDisabled { channel_id: 1, session_id: [1; 16], kind },
+            ServerEvent::TrackActivityChanged { channel_id: 1, session_id: [1; 16], kind, active: true },
+            ServerEvent::StreamKeyOffer { channel_id: 1, sender: sender.clone(), session_id: [1; 16], kind, wrapped_key: vec![] },
+        ];
+        for (version, camera) in [(1, false), (2, false), (MIN_VERSION_FOR_CAMERA, true)] {
+            state.client_protocol.write().unwrap().insert(key, version);
+            for ev in about(TrackKind::Camera) { assert_eq!(may_receive(&state, &key, &ev), camera, "version {version}: {ev:?}"); }
+            for ev in about(TrackKind::Video) { assert!(may_receive(&state, &key, &ev)); }
         }
     }
 

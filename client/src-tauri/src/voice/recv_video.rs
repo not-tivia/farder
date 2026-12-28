@@ -62,7 +62,7 @@ mod tests {
         let session: SessionId = [0x66u8; 16];
         let speaker = [0x77u8; 32];
         let frame = EncodedFrame { data: vec![0, 0, 0, 1, 0x65, 1, 2], is_keyframe: true, timestamp_ms: 0 };
-        let dgrams = build_video_datagrams(&key, &session, &speaker, 0, 0, &frame).unwrap();
+        let dgrams = build_video_datagrams(farder_protocol::server::TrackKind::Video, &key, &session, &speaker, 0, 0, &frame).unwrap();
 
         let (tx, rx) = mpsc::unbounded_channel();
         for d in dgrams { tx.send(Bytes::from(d)).unwrap(); }
@@ -85,7 +85,7 @@ mod tests {
         let key = [1u8; 32];
         let session: SessionId = [2u8; 16];
         let frame = EncodedFrame { data: vec![9, 9, 9], is_keyframe: false, timestamp_ms: 0 };
-        let dgrams = build_video_datagrams(&key, &session, &[3u8; 32], 0, 0, &frame).unwrap();
+        let dgrams = build_video_datagrams(farder_protocol::server::TrackKind::Video, &key, &session, &[3u8; 32], 0, 0, &frame).unwrap();
         let (tx, rx) = mpsc::unbounded_channel();
         for d in dgrams { tx.send(Bytes::from(d)).unwrap(); }
         drop(tx);

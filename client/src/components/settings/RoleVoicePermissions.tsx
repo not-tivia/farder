@@ -3,7 +3,7 @@ import { hasPermission, PERMISSIONS } from "../../lib/permissions";
 
 const POWERS = [
   { bit: PERMISSIONS.SPEAK, label: "Talk" },
-  { bit: PERMISSIONS.STREAM, label: "Share their screen" },
+  { bit: PERMISSIONS.STREAM, label: "Show their screen or camera" },
 ];
 
 /** Who may talk and who may share in the voice channels, per role. Roles only add: what everyone may, each role may. */

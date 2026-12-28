@@ -8,7 +8,7 @@
 
 use crate::server::TrackKind;
 use farder_crypto::media::{
-    MEDIA_FRAME_TYPE_AUDIO, MEDIA_FRAME_TYPE_SCREEN_AUDIO, MEDIA_FRAME_TYPE_VIDEO, SessionId,
+    MEDIA_FRAME_TYPE_AUDIO, MEDIA_FRAME_TYPE_CAMERA, MEDIA_FRAME_TYPE_SCREEN_AUDIO, MEDIA_FRAME_TYPE_VIDEO, SessionId,
     SESSION_ID_LEN,
 };
 
@@ -46,6 +46,7 @@ fn track_kind_to_byte(k: TrackKind) -> u8 {
         TrackKind::Audio => MEDIA_FRAME_TYPE_AUDIO,
         TrackKind::Video => MEDIA_FRAME_TYPE_VIDEO,
         TrackKind::ScreenAudio => MEDIA_FRAME_TYPE_SCREEN_AUDIO,
+        TrackKind::Camera => MEDIA_FRAME_TYPE_CAMERA,
     }
 }
 
@@ -54,6 +55,7 @@ fn byte_to_track_kind(b: u8) -> Option<TrackKind> {
         MEDIA_FRAME_TYPE_AUDIO => Some(TrackKind::Audio),
         MEDIA_FRAME_TYPE_VIDEO => Some(TrackKind::Video),
         MEDIA_FRAME_TYPE_SCREEN_AUDIO => Some(TrackKind::ScreenAudio),
+        MEDIA_FRAME_TYPE_CAMERA => Some(TrackKind::Camera),
         _ => None,
     }
 }

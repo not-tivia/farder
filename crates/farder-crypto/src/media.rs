@@ -76,6 +76,8 @@ pub const MEDIA_FRAME_TYPE_VIDEO: u8 = 0x02;
 /// because it is encrypted/decrypted with seal_audio_packet_to_wire /
 /// open_audio_wire_frame — only the outer routing identity differs.
 pub const MEDIA_FRAME_TYPE_SCREEN_AUDIO: u8 = 0x03;
+/// Outer datagram byte for a person's camera; the sealed frame inside is a video frame.
+pub const MEDIA_FRAME_TYPE_CAMERA: u8 = 0x04;
 /// Total byte length of the fixed media-frame header that precedes the
 /// AEAD ciphertext: version(1) + type(1) + track_id(1) + codec_id(1) +
 /// seq(8) + session_id(16) = 28 bytes.

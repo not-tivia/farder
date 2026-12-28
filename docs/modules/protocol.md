@@ -339,7 +339,7 @@ A reminder is **created** by `RunCommand` on a command of kind `"reminder"` (`/<
 | `GetMediaState` | `channel_id: u64` | Fetch the current list of voice participants for a channel. |
 | `JoinStream` | `channel_id: u64` | Open a media stream session within an already-joined voice channel (triggers `StreamJoined`). |
 | `LeaveStream` | — | End the caller's stream session (triggers `StreamLeft`). |
-| `EnableTrack` | `kind: TrackKind` | Signal that a track (Audio or Video) is now active. |
+| `EnableTrack` | `kind: TrackKind` | Signal that a track (Audio, Video, ScreenAudio, Camera) is now active. `Camera` needs protocol version 3 on both sides: an older app is never sent an event with it (`event_min_version`), an older server is never asked. |
 | `DisableTrack` | `kind: TrackKind` | Signal that a track is now inactive. |
 | `SetMute` | `muted: bool` | Update the caller's muted state; broadcast as `StreamStateChanged`. |
 | `SetDeafen` | `deafened: bool` | Update the caller's deafened state; broadcast as `StreamStateChanged`. |

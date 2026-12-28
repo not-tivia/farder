@@ -17,6 +17,7 @@ use farder_protocol::server::TrackKind;
 /// (no I/O) so it's unit-testable; the caller sends each datagram.
 /// `seq` is monotonic per stream (AEAD nonce); `frame_id` groups fragments.
 pub fn build_video_datagrams(
+    kind: TrackKind,
     stream_key: &[u8; 32],
     session_id: &SessionId,
     speaker_pk: &[u8; 32],
@@ -30,12 +31,14 @@ pub fn build_video_datagrams(
     payload.extend_from_slice(&frame.data);
     let wire = seal_video_frame_to_wire(stream_key, seq, session_id, speaker_pk, &payload)
         .map_err(|e| format!("seal video: {e}"))?;
-    Ok(fragment(TrackKind::Video, session_id, frame_id, &wire, DEFAULT_MAX_DGRAM_PAYLOAD))
+    Ok(fragment(kind, session_id, frame_id, &wire, DEFAULT_MAX_DGRAM_PAYLOAD))
 }
 
 /// A reusable sender that seals+fragments each frame and pushes datagrams to a
 /// sink, advancing its own seq/frame_id counters.
 pub struct VideoSender {
+    /// `Video` (a shared screen) or `Camera`.
+    kind: TrackKind,
     stream_key: [u8; 32],
     session_id: SessionId,
     speaker_pk: [u8; 32],
@@ -44,13 +47,13 @@ pub struct VideoSender {
 }
 
 impl VideoSender {
-    pub fn new(stream_key: [u8; 32], session_id: SessionId, speaker_pk: [u8; 32]) -> Self {
-        Self { stream_key, session_id, speaker_pk, seq: 0, frame_id: 0 }
+    pub fn new(kind: TrackKind, stream_key: [u8; 32], session_id: SessionId, speaker_pk: [u8; 32]) -> Self {
+        Self { kind, stream_key, session_id, speaker_pk, seq: 0, frame_id: 0 }
     }
 
     /// Seal+fragment `frame` and push each datagram via `sink`.
     pub fn send(&mut self, frame: &EncodedFrame, mut sink: impl FnMut(Bytes)) {
-        match build_video_datagrams(&self.stream_key, &self.session_id, &self.speaker_pk, self.seq, self.frame_id, frame) {
+        match build_video_datagrams(self.kind, &self.stream_key, &self.session_id, &self.speaker_pk, self.seq, self.frame_id, frame) {
             Ok(dgrams) => {
                 for d in dgrams {
                     sink(Bytes::from(d));
@@ -79,12 +82,12 @@ mod tests {
         let session: SessionId = [0x33u8; 16];
         let speaker = [0x44u8; 32];
         let frame = enc_frame(true, &[0, 0, 0, 1, 0x67, 9, 8, 7]);
-        let dgrams = build_video_datagrams(&key, &session, &speaker, 3, 3, &frame).unwrap();
+        let dgrams = build_video_datagrams(TrackKind::Camera, &key, &session, &speaker, 3, 3, &frame).unwrap();
         assert_eq!(dgrams.len(), 1, "small frame is one datagram");
 
         let mut reasm = Reassembler::new();
         let (header, payload) = OuterHeader::parse(&dgrams[0]).unwrap();
-        assert_eq!(header.track_kind, TrackKind::Video);
+        assert_eq!(header.track_kind, TrackKind::Camera);
         let sealed = reasm.accept(&header, payload).unwrap();
         let (seq, got_speaker, plaintext) = open_video_wire_frame(&key, &sealed).unwrap();
         assert_eq!(seq, 3);
@@ -100,7 +103,7 @@ mod tests {
         let speaker = [3u8; 32];
         let big: Vec<u8> = (0..6000u32).map(|i| (i % 251) as u8).collect();
         let frame = enc_frame(false, &big);
-        let dgrams = build_video_datagrams(&key, &session, &speaker, 0, 0, &frame).unwrap();
+        let dgrams = build_video_datagrams(TrackKind::Video, &key, &session, &speaker, 0, 0, &frame).unwrap();
         assert!(dgrams.len() > 1, "a 6KB frame must span multiple datagrams");
 
         let mut reasm = Reassembler::new();
@@ -118,7 +121,7 @@ mod tests {
 
     #[test]
     fn sender_advances_seq_and_pushes() {
-        let mut s = VideoSender::new([7u8; 32], [8u8; 16], [9u8; 32]);
+        let mut s = VideoSender::new(TrackKind::Video, [7u8; 32], [8u8; 16], [9u8; 32]);
         let collected = std::cell::RefCell::new(Vec::new());
         s.send(&enc_frame(true, b"a"), |b| collected.borrow_mut().push(b));
         s.send(&enc_frame(false, b"b"), |b| collected.borrow_mut().push(b));

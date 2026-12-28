@@ -74,6 +74,7 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     if ($name -eq "a") { $say.Speak("my sister bought three green apples and a loaf of bread, but the shop on the corner had no milk left this morning") }
     else { $say.Speak("we are going around the left side of the building now and then we meet everybody at the big yellow door behind the river") }
     $say.Dispose()
+    # Nor the real camera: the web view's own pretend one (a green picture with a clock) takes its place, below.
     # "Discord" is a page of the driver on this computer (scenario web-chat), never the real site.
     $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:8391/"
     $env:FARDER_TEST_WEB_MESSENGER = "http://127.0.0.1:8392/"
@@ -82,7 +83,7 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $env:FARDER_TEST_WEB_SNAPCHAT = "http://127.0.0.1:8395/"
     $env:FARDER_TEST_SIGNAL = Join-Path $PSScriptRoot "signal-stand-in.mjs"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"
-    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"
+    $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --use-fake-device-for-media-stream"
     # -Logs keeps the app's own log (the [voice], [bridge] ... lines) next to its data, for diagnosing a failure.
     # Off by default: a redirected child keeps the launcher's handles, so a launcher started from WSL never
     # returns while the windows are open (it hung ubuntu-suite.sh for 48 minutes on 2026-11-29).

@@ -51,6 +51,9 @@ pub struct VoiceState {
     /// The server lets this person listen in this channel, not talk: they stay muted.
     #[serde(default)]
     pub may_not_speak: bool,
+    /// This person's camera is on.
+    #[serde(default)]
+    pub camera: bool,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -254,7 +257,7 @@ mod dispatcher_tests {
 
 use async_trait::async_trait;
 use farder_crypto::identity::Keypair;
-use farder_protocol::server::{TrackKind, VoiceMember, MAY_NOT_SHARE, MAY_NOT_SPEAK};
+use farder_protocol::server::{TrackKind, VoiceMember, MAY_NOT_SHARE, MAY_NOT_SHOW_CAMERA, MAY_NOT_SPEAK};
 
 #[async_trait]
 pub trait ServerSession: Send + Sync {
@@ -271,6 +274,8 @@ pub trait ServerSession: Send + Sync {
     ) -> Result<(), String>;
     async fn enable_track(&self, kind: TrackKind) -> Result<(), String>;
     async fn disable_track(&self, kind: TrackKind) -> Result<(), String>;
+    /// Whether the server knows cameras. An older one drops the connection that asks with an unknown kind of track.
+    fn knows_cameras(&self) -> bool;
     /// Tell the server we (un)muted, so it can relay the state to peers.
     async fn set_mute(&self, muted: bool) -> Result<(), String>;
     /// Tell the server we (un)deafened (relayed to peers + suppresses fanout to us).
@@ -510,6 +515,8 @@ struct ActiveCall {
     peer_pubkeys: HashMap<SessionId, PublicKey>,
     /// Per-session video recv tasks (independent of the audio `peers` map).
     video_peers: HashMap<SessionId, VideoPeerEntry>,
+    /// Per-session camera recv tasks.
+    camera_peers: HashMap<SessionId, VideoPeerEntry>,
     /// Per-session screen-audio recv tasks (independent of the `peers` map).
     screen_audio_peers: HashMap<SessionId, ScreenAudioPeerEntry>,
     /// session_id → (muted, deafened) learned from StreamJoined / StreamStateChanged.
@@ -529,6 +536,14 @@ struct ActiveCall {
     quality_poller: Option<JoinHandle<()>>,
     /// Active outbound screen share (None = not sharing). One per call.
     video_share: Option<VideoShareState>,
+    /// Our own camera (None = off). The page records and compresses it (`lib/camera.ts`); here it is locked and sent.
+    camera: Option<CameraState>,
+}
+
+struct CameraState {
+    /// For re-offering to somebody who comes later.
+    key: [u8; 32],
+    sender: crate::voice::send_video::VideoSender,
 }
 
 struct PeerEntry {
@@ -605,6 +620,7 @@ impl VoiceController {
                     keys_blocked: None,
                     sharing: false,
                     may_not_speak: false,
+                    camera: false,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
@@ -814,6 +830,7 @@ impl VoiceController {
                 peer_keys: HashMap::new(),
                 peer_pubkeys: HashMap::new(),
                 video_peers: HashMap::new(),
+                camera_peers: HashMap::new(),
                 screen_audio_peers: HashMap::new(),
                 peer_status: HashMap::new(),
                 peer_volumes: config.peer_volumes.clone(),
@@ -822,6 +839,7 @@ impl VoiceController {
                 audio_key: stream_key,
                 quality_poller,
                 video_share: None,
+                camera: None,
             });
             self.in_call.send_replace(true);
             inner.state.clone()
@@ -885,6 +903,13 @@ impl VoiceController {
                     d.unregister(&sid, TrackKind::Video).await;
                 });
             }
+            for (sid, entry) in call.camera_peers.drain() {
+                entry.recv_handle.abort();
+                let d = dispatcher.clone();
+                tokio::spawn(async move {
+                    d.unregister(&sid, TrackKind::Camera).await;
+                });
+            }
             for (sid, entry) in call.screen_audio_peers.drain() {
                 entry.recv_handle.abort();
                 let d = dispatcher.clone();
@@ -911,6 +936,7 @@ impl VoiceController {
                 keys_blocked: None,
                     sharing: false,
                     may_not_speak: false,
+                    camera: false,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);
@@ -972,8 +998,69 @@ impl VoiceController {
                     self.emitter.emit("voice://share-ended", serde_json::json!({ "reason": MAY_NOT_SHARE }));
                 }
             }
+            TrackKind::Camera => {
+                let server = self.inner.lock().await.active.as_ref().filter(|c| c.camera.is_some()).map(|c| c.server.clone());
+                let Some(server) = server else { return };
+                if server.enable_track(TrackKind::Camera).await.is_err_and(|e| e == MAY_NOT_SHOW_CAMERA) {
+                    let _ = self.stop_camera().await;
+                    self.emitter.emit("voice://camera-ended", serde_json::json!({ "reason": MAY_NOT_SHOW_CAMERA }));
+                }
+            }
             TrackKind::ScreenAudio => {}
         }
+    }
+
+    /// Turns the own camera on for the others. The pictures come with [`send_camera`](Self::send_camera).
+    pub async fn start_camera(&self) -> Result<(), String> {
+        let (server, channel_id, session) = {
+            let inner = self.inner.lock().await;
+            let call = inner.active.as_ref().ok_or("not in a call")?;
+            if call.camera.is_some() { return Ok(()); }
+            (call.server.clone(), call.channel_id, call.my_session_id)
+        };
+        if !server.knows_cameras() { return Err("This server is too old for cameras. It needs an update.".into()); }
+        let key = farder_crypto::media::derive_stream_key();
+        // The key goes first, so that the pictures can be opened as soon as the track is announced.
+        offer_track_key(&server, channel_id, TrackKind::Camera, &key).await?;
+        server.enable_track(TrackKind::Camera).await?;
+        let speaker = *server.my_keypair().public_key().as_bytes();
+        let kept = {
+            let mut inner = self.inner.lock().await;
+            match inner.active.as_mut() {
+                Some(call) if call.my_session_id == session && call.camera.is_none() => {
+                    call.camera = Some(CameraState { key, sender: crate::voice::send_video::VideoSender::new(TrackKind::Camera, key, session, speaker) });
+                    true
+                }
+                _ => false,
+            }
+        };
+        if !kept { return Err("the call ended".into()); }
+        self.say_sharing().await;
+        Ok(())
+    }
+
+    /// One compressed picture (H.264, Annex B) of the own camera. Ignored when it is off.
+    pub async fn send_camera(&self, data: Vec<u8>, is_keyframe: bool) {
+        let mut inner = self.inner.lock().await;
+        let Some(call) = inner.active.as_mut() else { return };
+        let (server, Some(camera)) = (call.server.clone(), call.camera.as_mut()) else { return };
+        camera.sender.send(&crate::video_encoder::EncodedFrame { data: data.clone(), is_keyframe, timestamp_ms: 0 }, |b| { let _ = server.send_datagram(b); });
+        drop(inner);
+        // Every window that shows cameras shows exactly what the others get.
+        use base64::Engine;
+        self.emitter.emit("voice://self-camera-frame", serde_json::json!({ "data": base64::engine::general_purpose::STANDARD.encode(&data), "key": is_keyframe }));
+    }
+
+    pub async fn stop_camera(&self) -> Result<(), String> {
+        let server = {
+            let mut inner = self.inner.lock().await;
+            inner.active.as_mut().and_then(|c| c.camera.take().map(|_| c.server.clone()))
+        };
+        if let Some(server) = server {
+            let _ = server.disable_track(TrackKind::Camera).await;
+            self.say_sharing().await;
+        }
+        Ok(())
     }
 
     pub async fn set_mute(&self, muted: bool) -> Result<(), String> {
@@ -1198,7 +1285,7 @@ impl VoiceController {
     ) {
         match kind {
             TrackKind::Audio => self.on_peer_audio_track_enabled(session_id, peer_pubkey).await,
-            TrackKind::Video => self.on_peer_video_track_enabled(session_id, peer_pubkey).await,
+            TrackKind::Video | TrackKind::Camera => self.on_peer_video_track_enabled(session_id, peer_pubkey, kind).await,
             TrackKind::ScreenAudio => self.on_peer_screen_audio_track_enabled(session_id, peer_pubkey).await,
         }
     }
@@ -1286,22 +1373,29 @@ impl VoiceController {
             .emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
     }
 
+    /// The two kinds of picture: the receivers kept for it, and the events that tell the page of a picture and of on/off.
+    fn pictures(call: &mut ActiveCall, kind: TrackKind) -> (&mut HashMap<SessionId, VideoPeerEntry>, &'static str, &'static str) {
+        if kind == TrackKind::Camera { (&mut call.camera_peers, "voice://peer-camera-frame", "voice://peer-camera") }
+        else { (&mut call.video_peers, "voice://peer-video-frame", "voice://peer-video-sharing") }
+    }
+
     /// Spawn a video recv task for the peer and register a dispatcher route
     /// so inbound video datagrams get to this peer's recv task.
-    async fn on_peer_video_track_enabled(&self, session_id: SessionId, peer_pubkey: PublicKey) {
+    async fn on_peer_video_track_enabled(&self, session_id: SessionId, peer_pubkey: PublicKey, kind: TrackKind) {
         let emitter = self.emitter.clone();
         let mut inner = self.inner.lock().await;
         let call = match inner.active.as_mut() {
             Some(c) => c,
             None => return,
         };
-        if call.video_peers.contains_key(&session_id) {
+        let (running, frame_event, on_event) = Self::pictures(call, kind);
+        if running.contains_key(&session_id) {
             return; // already running
         }
-        let stream_key = match call.peer_keys.get(&(session_id, TrackKind::Video)) {
+        let stream_key = match call.peer_keys.get(&(session_id, kind)) {
             Some(k) => *k,
             None => {
-                eprintln!("[voice] TrackEnabled(Video) for session with no video key; missing StreamKeyOffer(Video)?");
+                eprintln!("[voice] TrackEnabled({kind:?}) for a session without its key; missing StreamKeyOffer?");
                 return;
             }
         };
@@ -1309,7 +1403,7 @@ impl VoiceController {
         let dispatcher = call.server.dispatcher();
         let tx_for_register = tx.clone();
         tokio::spawn(async move {
-            dispatcher.register(session_id, TrackKind::Video, tx_for_register).await;
+            dispatcher.register(session_id, kind, tx_for_register).await;
         });
 
         let session_hex = hex::encode(session_id);
@@ -1322,7 +1416,7 @@ impl VoiceController {
                     use base64::Engine;
                     let b64 = base64::engine::general_purpose::STANDARD.encode(&v.data);
                     emitter.emit(
-                        "voice://peer-video-frame",
+                        frame_event,
                         serde_json::json!({ "session": session_hex, "pubkey": peer_hex, "data": b64, "key": v.is_keyframe, "seq": v.seq }),
                     );
                 },
@@ -1330,10 +1424,10 @@ impl VoiceController {
             .await;
         });
 
-        call.video_peers.insert(session_id, VideoPeerEntry { recv_handle, datagram_tx: tx });
+        Self::pictures(call, kind).0.insert(session_id, VideoPeerEntry { recv_handle, datagram_tx: tx });
         drop(inner);
         self.emitter.emit(
-            "voice://peer-video-sharing",
+            on_event,
             serde_json::json!({ "pubkey": peer_hex_for_emit, "sharing": true }),
         );
     }
@@ -1401,18 +1495,19 @@ impl VoiceController {
         if self.inner.lock().await.active.as_ref().is_some_and(|c| c.my_session_id == session_id) {
             return self.on_own_track_disabled(kind).await;
         }
-        if matches!(kind, TrackKind::Video) {
-            let shed_pubkey: Option<String> = {
+        if matches!(kind, TrackKind::Video | TrackKind::Camera) {
+            let shed: Option<(String, &'static str)> = {
                 let mut inner = self.inner.lock().await;
                 if let Some(call) = inner.active.as_mut() {
-                    if let Some(entry) = call.video_peers.remove(&session_id) {
+                    let (running, _, on_event) = Self::pictures(call, kind);
+                    if let Some(entry) = running.remove(&session_id) {
                         let pubkey_str = call.peer_pubkeys.get(&session_id).map(|p| p.to_string());
                         entry.recv_handle.abort();
                         let dispatcher = call.server.dispatcher();
                         tokio::spawn(async move {
-                            dispatcher.unregister(&session_id, TrackKind::Video).await;
+                            dispatcher.unregister(&session_id, kind).await;
                         });
-                        pubkey_str
+                        pubkey_str.map(|p| (p, on_event))
                     } else {
                         None
                     }
@@ -1420,9 +1515,9 @@ impl VoiceController {
                     None
                 }
             }; // lock released here
-            if let Some(pubkey) = shed_pubkey {
+            if let Some((pubkey, on_event)) = shed {
                 self.emitter.emit(
-                    "voice://peer-video-sharing",
+                    on_event,
                     serde_json::json!({ "pubkey": pubkey, "sharing": false }),
                 );
             }
@@ -1492,6 +1587,7 @@ impl VoiceController {
         // arm guards on presence, so calling it for a kind the peer never had is a no-op.
         self.on_peer_track_disabled(session_id, TrackKind::Audio).await;
         self.on_peer_track_disabled(session_id, TrackKind::Video).await;
+        self.on_peer_track_disabled(session_id, TrackKind::Camera).await;
         self.on_peer_track_disabled(session_id, TrackKind::ScreenAudio).await;
     }
 
@@ -1516,6 +1612,17 @@ impl VoiceController {
                     eprintln!("[voice] re-enable Audio on peer join failed: {e}");
                 }
             }
+        }
+        // The same for our camera; the page makes a whole picture next, so the newcomer sees it at once.
+        let camera = self.inner.lock().await.active.as_ref().and_then(|c| c.camera.as_ref().map(|m| (c.server.clone(), c.channel_id, m.key)));
+        if let Some((server, channel_id, key)) = camera {
+            if let Err(e) = offer_track_key(&server, channel_id, TrackKind::Camera, &key).await {
+                eprintln!("[voice] re-offer of the camera key on peer join failed: {e}");
+            }
+            if let Err(e) = server.enable_track(TrackKind::Camera).await {
+                eprintln!("[voice] re-enable Camera on peer join failed: {e}");
+            }
+            self.emitter.emit("voice://camera-keyframe", serde_json::json!({}));
         }
         let reoffer = {
             let mut inner = self.inner.lock().await;
@@ -1694,7 +1801,7 @@ impl VoiceController {
             let mut encoder = crate::video_encoder::VideoEncoder::new(fps, video_bitrate);
             let told = emitter_t.clone();
             encoder.tell = Box::new(move |r| told.emit("voice://share-encoder", serde_json::to_value(r).unwrap_or_default()));
-            let mut sender = crate::voice::send_video::VideoSender::new(video_key, my_session_id, my_pk_bytes);
+            let mut sender = crate::voice::send_video::VideoSender::new(TrackKind::Video, video_key, my_session_id, my_pk_bytes);
             let (stopped, ended) = (stop_t.clone(), emitter_t.clone());
             crate::screenshare::run_encode_loop(rx, encoder, stop_t, force_t, fps, max_width, max_height, move |enc| {
                 // Self-preview: emit the same encoded frame locally so the sharer's
@@ -1828,11 +1935,12 @@ impl VoiceController {
         Ok(silent)
     }
 
-    /// Tells every window whether something is shared now.
+    /// Tells every window whether something is shared, and whether the camera is on, now.
     async fn say_sharing(&self) {
         let snap = {
             let mut inner = self.inner.lock().await;
             inner.state.sharing = inner.active.as_ref().is_some_and(|c| c.video_share.is_some());
+            inner.state.camera = inner.active.as_ref().is_some_and(|c| c.camera.is_some());
             inner.state.clone()
         };
         self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
@@ -1947,6 +2055,9 @@ mod controller_tests {
         disabled_kinds: StdMutex<Vec<TrackKind>>,
         /// Kinds the server refuses.
         refuses: StdMutex<Vec<TrackKind>>,
+        /// A server from before cameras.
+        old: AtomicBool,
+        sent: StdMutex<Vec<Bytes>>,
     }
 
     impl FakeServerSession {
@@ -1973,6 +2084,8 @@ mod controller_tests {
                 enabled_kinds: StdMutex::new(Vec::new()),
                 disabled_kinds: StdMutex::new(Vec::new()),
                 refuses: StdMutex::new(Vec::new()),
+                old: AtomicBool::new(false),
+                sent: StdMutex::new(Vec::new()),
             })
         }
         fn calls(&self) -> Vec<String> {
@@ -2012,7 +2125,7 @@ mod controller_tests {
         async fn enable_track(&self, k: TrackKind) -> Result<(), String> {
             self.log("enable_track");
             if self.refuses.lock().unwrap().contains(&k) {
-                return Err(if k == TrackKind::Audio { MAY_NOT_SPEAK } else { MAY_NOT_SHARE }.into());
+                return Err(match k { TrackKind::Audio => MAY_NOT_SPEAK, TrackKind::Camera => MAY_NOT_SHOW_CAMERA, _ => MAY_NOT_SHARE }.into());
             }
             self.enabled_kinds.lock().unwrap().push(k);
             Ok(())
@@ -2022,6 +2135,7 @@ mod controller_tests {
             self.disabled_kinds.lock().unwrap().push(k);
             Ok(())
         }
+        fn knows_cameras(&self) -> bool { !self.old.load(Ordering::Relaxed) }
         async fn set_mute(&self, muted: bool) -> Result<(), String> {
             self.set_mute_calls.lock().unwrap().push(muted);
             Ok(())
@@ -2030,7 +2144,8 @@ mod controller_tests {
             self.set_deafen_calls.lock().unwrap().push(deafened);
             Ok(())
         }
-        fn send_datagram(&self, _b: Bytes) -> Result<(), String> {
+        fn send_datagram(&self, b: Bytes) -> Result<(), String> {
+            self.sent.lock().unwrap().push(b);
             Ok(())
         }
         fn my_keypair(&self) -> Arc<Keypair> {
@@ -2225,6 +2340,59 @@ mod controller_tests {
         assert!(!ctrl.state().await.sharing);
         assert!(emitter.events().iter().any(|(e, p)| e == "voice://share-ended" && p["reason"] == MAY_NOT_SHARE));
         assert_eq!(ctrl.start_screen_share(15, 320, 240, None, None).await.unwrap_err(), MAY_NOT_SHARE);
+        ctrl.leave().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_camera_goes_out_under_its_own_key_and_reaches_the_page_apart_from_a_shared_screen() {
+        // Both ends: what one controller sends, another one opens.
+        let (ctrl, emitter) = make_controller();
+        let peer = Keypair::generate();
+        let server = FakeServerSession::new_with_members(vec![VoiceMember { public_key: peer.public_key(), display_name: "peer".into(), joined_at: 0 }]);
+        server.old.store(true, Ordering::Relaxed);
+        ctrl.join(7, server.clone()).await.unwrap();
+        assert!(ctrl.start_camera().await.unwrap_err().contains("too old"));
+        assert!(!server.offered_kinds.lock().unwrap().contains(&TrackKind::Camera), "nothing is asked of an old server");
+        server.old.store(false, Ordering::Relaxed);
+        ctrl.send_camera(vec![1], true).await;
+        assert!(server.sent.lock().unwrap().is_empty(), "nothing leaves while it is off");
+        ctrl.start_camera().await.unwrap();
+        assert!(ctrl.state().await.camera && !ctrl.state().await.sharing);
+        ctrl.send_camera(vec![0, 0, 0, 1, 0x65], true).await;
+        let sent = server.sent.lock().unwrap().pop().unwrap();
+        assert_eq!(farder_protocol::media_datagram::OuterHeader::parse(&sent).unwrap().0.track_kind, TrackKind::Camera);
+        // Somebody comes later: the key again, the track again, and a whole picture.
+        ctrl.on_peer_stream_joined([8u8; 16], false, false).await;
+        assert_eq!(server.offered_kinds.lock().unwrap().iter().filter(|k| **k == TrackKind::Camera).count(), 2);
+        assert_eq!(emitter.count("voice://camera-keyframe"), 1);
+        // The other way round, with a shared screen of the same person next to it.
+        let sid = [8u8; 16];
+        let pk = peer.public_key();
+        for (kind, frame) in [(TrackKind::Video, 1u8), (TrackKind::Camera, 2)] {
+            let key = farder_crypto::media::derive_stream_key();
+            let wrapped = farder_crypto::media::wrap_stream_key_for_peer(&key, peer.signing_key_bytes(), server.my_keypair().public_key().as_bytes()).unwrap();
+            ctrl.on_stream_key_offer(sid, kind, pk.clone(), wrapped).await;
+            ctrl.on_track_enabled(sid, kind).await;
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+            let mut s = crate::voice::send_video::VideoSender::new(kind, key, sid, *pk.as_bytes());
+            let mut out = Vec::new();
+            s.send(&crate::video_encoder::EncodedFrame { data: vec![frame], is_keyframe: true, timestamp_ms: 0 }, |b| out.push(b));
+            for b in out { server.dispatcher().dispatch(b).await; }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        use base64::Engine;
+        for (event, frame) in [("voice://peer-video-frame", 1u8), ("voice://peer-camera-frame", 2)] {
+            let got: Vec<_> = emitter.events().into_iter().filter(|(e, _)| e == event).collect();
+            assert_eq!(got.len(), 1, "{event}");
+            assert_eq!(got[0].1["data"], base64::engine::general_purpose::STANDARD.encode([frame]));
+        }
+        ctrl.on_peer_track_disabled(sid, TrackKind::Camera).await;
+        assert_eq!(emitter.events().last().unwrap(), &("voice://peer-camera".to_string(), serde_json::json!({ "pubkey": pk.to_string(), "sharing": false })));
+        // The server forbids it during the call.
+        server.refuses.lock().unwrap().push(TrackKind::Camera);
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::Camera).await;
+        assert!(!ctrl.state().await.camera);
+        assert_eq!(emitter.count("voice://camera-ended"), 1);
         ctrl.leave().await.unwrap();
     }
 
