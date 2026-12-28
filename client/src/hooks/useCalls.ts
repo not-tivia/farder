@@ -4,6 +4,7 @@ import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { CALL_DO_EVENT, RING_MS, getCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
+import { CAMERAS_APART } from "../components/CameraStage";
 import { WATCH_APART } from "../components/ScreenShareStage";
 import type { UseVoice } from "./useVoice";
 import { announceCall, getOwnPk } from "./useServerEvents";
@@ -128,6 +129,13 @@ export function useCalls(voice: UseVoice): void {
         if (r.apart && !v.watching.has(who)) window.dispatchEvent(new Event(WATCH_APART));
         return;
       }
+      if ((r.action === "camera" || r.action === "cameras") && c.phase === "on") {
+        const cam = voiceRef.current.camera;
+        if (r.action === "camera") await cam.toggle();
+        // Asked in a small window: this one may not be on screen at all.
+        if (r.apart && (r.action === "cameras" || !cam.on)) window.dispatchEvent(new Event(CAMERAS_APART));
+        return;
+      }
       if (r.action === "mute" && c.phase === "on") {
         await api.voiceSetMute(!c.muted).catch(() => {});
         const l = getCall(); if (l?.phase === "on") setCall({ ...l, muted: !c.muted });
@@ -177,6 +185,11 @@ export function useCalls(voice: UseVoice): void {
 
   // Who shares, for the call bar in every window.
   const sharing = voice.isSharing, shared = voice.sharingPeers.size > 0, watching = voice.watching.size > 0;
+  const camera = voice.camera.on || voice.camera.starting, cameras = voice.camera.peers.size > 0, cameraNote = voice.camera.note;
+  useEffect(() => {
+    const c = getCall();
+    if (c?.phase === "on" && (!!c.camera !== camera || !!c.cameras !== cameras || (c.cameraNote ?? null) !== cameraNote)) setCall({ ...c, camera, cameras, cameraNote });
+  }, [camera, cameras, cameraNote, call?.phase]);
   useEffect(() => {
     const c = getCall();
     if (c?.phase === "on" && (!!c.sharing !== sharing || !!c.shared !== shared || !!c.watching !== watching)) setCall({ ...c, sharing, shared, watching });

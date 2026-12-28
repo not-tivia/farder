@@ -1279,6 +1279,7 @@ async fn negotiate_protocol(state: &AppState, server_id: &str) {
     .await;
     match negotiated {
         Ok(ServerResponse::ProtocolVersion { server_version, min_client_version_for_e2ee }) => {
+            if let Some(c) = state.servers.lock().unwrap().get(server_id) { c.server_version.store(server_version, std::sync::atomic::Ordering::Relaxed); }
             eprintln!(
                 "[protocol] {}: negotiated client={} server={} min_client_for_e2ee={}",
                 server_id, SERVER_PROTOCOL_VERSION, server_version, min_client_version_for_e2ee
@@ -1386,6 +1387,7 @@ pub async fn connect_server(
         relayed,
         on_fallback: Mutex::new(on_fallback.clone()),
         moved_to: Mutex::new(None),
+        server_version: AtomicU32::new(1),
     });
 
     let handle = bridge::spawn_event_reader(app, address.clone(), Arc::clone(&server_conn), recv);
@@ -4837,6 +4839,7 @@ pub async fn leave_stream(state: State<'_, Arc<AppState>>, server_id: String) ->
 fn parse_track_kind(kind: &str) -> Result<farder_protocol::server::TrackKind, String> {
     match kind {
         "audio" | "Audio" => Ok(farder_protocol::server::TrackKind::Audio),
+        "camera" | "Camera" => Ok(farder_protocol::server::TrackKind::Camera),
         "video" | "Video" => Ok(farder_protocol::server::TrackKind::Video),
         "screenAudio" | "screen_audio" | "ScreenAudio" => {
             Ok(farder_protocol::server::TrackKind::ScreenAudio)
@@ -5002,6 +5005,53 @@ pub async fn voice_stop_screen_share(
     voice: State<'_, Arc<crate::voice::VoiceController>>,
 ) -> Result<(), String> {
     voice.stop_screen_share().await
+}
+
+/// Lets this app's own page (and nothing else) use the camera, so Windows' web view does not ask a second time after the
+/// person clicked the button. Other pages in Farder have web views of their own and gain nothing.
+#[tauri::command]
+pub async fn allow_own_camera(window: tauri::WebviewWindow) -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        let url = window.url().map_err(|e| e.to_string())?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        window.with_webview(move |view| unsafe {
+            use webview2_com::{Microsoft::Web::WebView2::Win32::*, SetPermissionStateCompletedHandler};
+            use windows_core_061::{Interface, HSTRING};
+            let tx = std::sync::Arc::new(std::sync::Mutex::new(Some(tx)));
+            let said = tx.clone();
+            let set = || -> windows_core_061::Result<()> {
+                let profile = view.controller().CoreWebView2()?.cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile4>()?;
+                profile.SetPermissionState(COREWEBVIEW2_PERMISSION_KIND_CAMERA, &HSTRING::from(url.origin().ascii_serialization()), COREWEBVIEW2_PERMISSION_STATE_ALLOW,
+                    &SetPermissionStateCompletedHandler::create(Box::new(move |_| { if let Some(t) = said.lock().unwrap().take() { let _ = t.send(()); } Ok(()) })))
+            };
+            // An older WebView2 without this asks the person itself.
+            if let Err(e) = set() { eprintln!("[camera] permission: {e}"); if let Some(t) = tx.lock().unwrap().take() { let _ = t.send(()); } }
+        }).map_err(|e| e.to_string())?;
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(3), rx).await;
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
+/// Turns the own camera on for the others in the call.
+#[tauri::command]
+pub async fn voice_start_camera(voice: State<'_, Arc<crate::voice::VoiceController>>) -> Result<(), String> {
+    voice.start_camera().await
+}
+
+/// One compressed picture of it, as base64.
+#[tauri::command]
+pub async fn voice_send_camera(voice: State<'_, Arc<crate::voice::VoiceController>>, data: String, key: bool) -> Result<(), String> {
+    use base64::Engine;
+    voice.send_camera(base64::engine::general_purpose::STANDARD.decode(data).map_err(|e| e.to_string())?, key).await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn voice_stop_camera(voice: State<'_, Arc<crate::voice::VoiceController>>) -> Result<(), String> {
+    voice.stop_camera().await
 }
 
 #[tauri::command]
@@ -5243,6 +5293,7 @@ pub async fn create_local_server(
         relayed,
         on_fallback: Mutex::new(None),
         moved_to: Mutex::new(None),
+        server_version: AtomicU32::new(1),
     });
 
     let handle = bridge::spawn_event_reader(app.clone(), address.clone(), Arc::clone(&server_conn), recv);

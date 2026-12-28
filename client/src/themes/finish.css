@@ -407,3 +407,20 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 
 /* How many are in a voice channel: readable on a light sidebar too. */
 .voice-count { color: inherit; opacity: .7; }
+
+/* Cameras in a call: a small panel in the main window, or a window of their own. */
+.camera-stage { position: fixed; top: 92px; right: 18px; z-index: 190; width: 300px; max-width: calc(100vw - 36px); box-sizing: border-box; overflow: hidden; border: 1px solid var(--f-line); border-radius: calc(12px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); box-shadow: 0 12px 34px rgba(0,0,0,.38); font-size: 12px; }
+.camera-stage.many { width: 440px; }
+.camera-stage.away { width: auto; }
+.camera-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; cursor: move; user-select: none; }
+.camera-title { flex: 1; font-weight: 600; white-space: nowrap; }
+.camera-tiles { display: grid; gap: 6px; padding: 0 6px 6px; max-height: calc(100vh - 220px); overflow-y: auto; }
+.many > .camera-tiles, .camera-tiles.window.many { grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); }
+.camera-tiles.window { position: fixed; inset: 0; max-height: none; padding: 6px; background: var(--f-box); grid-auto-rows: minmax(0, 1fr); }
+.camera-tile { position: relative; min-height: 0; aspect-ratio: 16 / 9; overflow: hidden; border-radius: calc(8px * var(--f-soft, 1)); background: #14151a; }
+.camera-tiles.window .camera-tile { aspect-ratio: auto; }
+.camera-tile canvas { display: block; width: 100%; height: 100%; object-fit: cover; }
+.camera-tiles.window .camera-tile canvas { object-fit: contain; }
+.camera-tile.me canvas { transform: scaleX(-1); }
+.camera-name { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); box-sizing: border-box; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 9px; background: rgba(12,13,18,.68); color: #f1f1f4; font-size: 11px; }
+.camera-try { display: block; width: 100%; max-width: 360px; margin: 8px 0; border-radius: calc(8px * var(--f-soft, 1)); background: #14151a; transform: scaleX(-1); }

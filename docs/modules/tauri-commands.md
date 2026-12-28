@@ -1427,6 +1427,17 @@ track-disabled signal.
 
 ---
 
+### `allow_own_camera(window)`, `voice_start_camera(voice)`, `voice_send_camera(voice, data, key)`, `voice_stop_camera(voice)`
+
+**What they do:** the camera in a call. `allow_own_camera` lets the app's own page use the camera without a second question by the
+web view (Windows; the person has clicked the button). `voice_start_camera` announces it to the others, `voice_send_camera` locks and
+sends one compressed picture (base64 H.264, `key`: a whole one), `voice_stop_camera` ends it.
+**Errors:** `voice_start_camera`: not in a call, the server is too old, `MAY_NOT_SHOW_CAMERA`.
+**Connects to:** `VoiceController::{start_camera, send_camera, stop_camera}`; see `camera.md`.
+**invoke names:** `allowOwnCamera()`, `voiceStartCamera()`, `voiceSendCamera(data, key)`, `voiceStopCamera()`.
+
+---
+
 ### `voice_request_keyframe(voice) -> Result<(), String>`
 
 **What it does:** forces the LOCAL screen-share encoder to emit a fresh IDR

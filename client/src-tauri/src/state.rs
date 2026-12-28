@@ -30,6 +30,8 @@ pub struct ServerConnection {
     /// hosting term than one this app has seen). The app only reads from it: `bridge::send_request`
     /// refuses every request that is not `ServerRequest::is_read_only`.
     pub moved_to: Mutex<Option<String>>,
+    /// The protocol version the server says it speaks (`NegotiateProtocol`); 1 until it has said so.
+    pub server_version: AtomicU32,
 }
 
 impl ServerConnection {

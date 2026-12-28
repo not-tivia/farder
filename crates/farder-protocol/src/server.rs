@@ -25,6 +25,9 @@ pub enum TrackKind {
     Audio,
     Video,
     ScreenAudio,
+    /// A person's camera. Newer than the others: only for connections of at least
+    /// [`MIN_VERSION_FOR_CAMERA`], in both directions (see [`event_min_version`]).
+    Camera,
 }
 
 /// What a member is doing right now (ephemeral activity). Source-agnostic so a
@@ -235,11 +238,16 @@ pub struct ChannelInfo {
 /// Why the server refuses `EnableTrack`: the person lacks SPEAK (or STREAM) in the channel, or is timed out.
 /// The app compares with these, so they are part of the protocol; it shows them as they are.
 pub const MAY_NOT_SPEAK: &str = "This server lets you listen here, but not talk.";
+pub const MAY_NOT_SHOW_CAMERA: &str = "This server does not let you use your camera here.";
 pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen here.";
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 2;
+pub const SERVER_PROTOCOL_VERSION: u32 = 3;
+
+/// The lowest version that knows [`TrackKind::Camera`]. An older app loses its whole event stream on the unknown name,
+/// and an older server drops the connection that asks with it.
+pub const MIN_VERSION_FOR_CAMERA: u32 = 3;
 
 /// The lowest client version that may be shown an E2EE channel or handed a
 /// v2-only frame. **Fail closed:** a connection that has not negotiated is
@@ -1335,6 +1343,18 @@ pub enum ServerEvent {
 /// event cannot be silently classified as safe for v1 clients. Every shipped
 /// (v1) variant answers `false` — v1 clients keep receiving exactly what they
 /// received before.
+/// The lowest protocol version whose app can read this event.
+pub fn event_min_version(event: &ServerEvent) -> u32 {
+    match event {
+        ServerEvent::TrackEnabled { kind: TrackKind::Camera, .. }
+        | ServerEvent::TrackDisabled { kind: TrackKind::Camera, .. }
+        | ServerEvent::StreamKeyOffer { kind: TrackKind::Camera, .. }
+        | ServerEvent::TrackActivityChanged { kind: TrackKind::Camera, .. } => MIN_VERSION_FOR_CAMERA,
+        e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
+        _ => 1,
+    }
+}
+
 pub fn event_requires_v2(event: &ServerEvent) -> bool {
     match event {
         ServerEvent::SealedMessage { .. }

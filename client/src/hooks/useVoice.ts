@@ -1,3 +1,4 @@
+import { useCamera, type UseCamera } from "./useCamera";
 import { useEffect, useState, useCallback } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri-bridge";
@@ -83,6 +84,7 @@ export interface UseVoice extends ShareSetup {
   pushToTalk: boolean;
   keysBlocked: string | null;
   mayNotSpeak: boolean;
+  camera: UseCamera;
   connectionQuality: { rttMs: number; lossPct: number } | null;
   peerVolume: (pubkey: string) => number;
   setPeerVolume: (pubkey: string, v: number) => Promise<void>;
@@ -122,7 +124,7 @@ export function useVoice(): UseVoice {
   const [connectionQuality, setConnectionQuality] =
     useState<{ rttMs: number; lossPct: number } | null>(null);
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
-  const share = useShareSetup(), { setShareNote } = share;
+  const share = useShareSetup(), { setShareNote } = share, camera = useCamera();
   const [isSharing, setIsSharing] = useState(false);
   const [sharingPeers, setSharingPeers] = useState<Set<string>>(new Set());
   const [watching, setWatching] = useState<Set<string>>(new Set());
@@ -234,5 +236,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
+  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, camera, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
 }

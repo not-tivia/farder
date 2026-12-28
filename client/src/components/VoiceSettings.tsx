@@ -25,6 +25,7 @@ import RadioOption from "./settings/RadioOption";
 import SoundCleaningSettings from "./settings/SoundCleaningSettings";
 import VoiceKeySettings from "./settings/VoiceKeySettings";
 import TalkOverlaySettings from "./settings/TalkOverlaySettings";
+import CameraSettings from "./settings/CameraSettings";
 import VideoEncoderSettings from "./settings/VideoEncoderSettings";
 import ScreensharePreview from "./ScreensharePreview";
 
@@ -251,6 +252,9 @@ export default function VoiceSettings() {
           </p>
         )}
       </SettingsSection>
+
+      <div className="settings-divider" />
+      <CameraSettings />
 
       <div className="settings-divider" />
       <VideoEncoderSettings />

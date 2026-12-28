@@ -4,6 +4,7 @@ import TitleBar from "./TitleBar";
 import ChannelSidebar from "./ChannelSidebar";
 import ChatPanel from "./ChatPanel";
 import UnreachableServer from "./UnreachableServer";
+import CameraStage from "./CameraStage";
 import ScreenShareStage from "./ScreenShareStage";
 import { MessageSearchOverlay } from "./MessageSearchOverlay";
 import MemberSidebar from "./MemberSidebar";
@@ -149,6 +150,7 @@ export default function AppShell() {
         {unreached && serverId ? <UnreachableServer serverId={serverId} name={activeServer!.serverName} /> : <ChatPanel />}
         <MemberSidebar />
         <ScreenShareStage voice={voice} />
+        <CameraStage camera={voice.camera} />
         <DmPanel />
         {activeServer?.connectionLost && !unreached && (
           <div className="reconnect-overlay" role="status">

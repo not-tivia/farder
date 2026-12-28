@@ -60,6 +60,12 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
           aria-pressed={voice.deafened}
           onClick={() => voice.setDeafen(!voice.deafened)}
         ><Icon name="headphones" /></button>
+        <button
+          className={`vcb-btn${voice.camera.on ? " active" : ""}`}
+          title={voice.camera.on ? "Turn your camera off" : "Turn your camera on"}
+          aria-pressed={voice.camera.on || voice.camera.starting}
+          onClick={() => void voice.camera.toggle()}
+        ><Icon name="camera" slot="call-camera" /></button>
         {voice.isSharing ? (
           <button className="vcb-btn active vcb-live" title="Stop sharing your screen" onClick={() => { void voice.stopShare(); }}>
             <span className="vcb-live-dot" /> LIVE
@@ -74,6 +80,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
         )}
         <button className="vcb-btn leave" title="Disconnect" onClick={() => (onDisconnect ? onDisconnect() : voice.leave())}><Icon name="leave" /></button>
       </div>
+      {voice.camera.note && <p className="hold-talk-note" role="status">{voice.camera.note}</p>}
       {voice.shareNote && <p className="hold-talk-note" role="status">{voice.shareNote}</p>}
       {voice.isSharing && voice.shareByProcessor && <p className="hold-talk-note" role="status">Your graphics card can't do the sharing, so the processor does. A game may run slower.</p>}
       <div className="vcb-e2e"><Icon name="lock" slot="call-lock" /> End-to-end encrypted</div>

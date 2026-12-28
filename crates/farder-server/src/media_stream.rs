@@ -69,6 +69,7 @@ pub fn build_media_frame(
         TrackKind::Audio => MEDIA_FRAME_TYPE_AUDIO,
         TrackKind::Video => MEDIA_FRAME_TYPE_VIDEO,
         TrackKind::ScreenAudio => MEDIA_FRAME_TYPE_AUDIO, // inner frame == audio crypto
+        TrackKind::Camera => MEDIA_FRAME_TYPE_VIDEO, // inner frame == video crypto
     };
     let mut buf = Vec::with_capacity(MEDIA_FRAME_HEADER_LEN + ciphertext.len());
     buf.push(MEDIA_FRAME_VERSION);
@@ -189,6 +190,7 @@ impl Default for StreamState {
 pub struct MediaConfig {
     pub audio_max_bps: u64,
     pub video_max_bps: u64,
+    pub camera_max_bps: u64,
 }
 
 impl Default for MediaConfig {
@@ -196,6 +198,7 @@ impl Default for MediaConfig {
         Self {
             audio_max_bps: 64_000,
             video_max_bps: 8_000_000,
+            camera_max_bps: 1_000_000,
         }
     }
 }
@@ -250,6 +253,7 @@ pub fn on_frame_ingress(
         TrackKind::Audio => config.audio_max_bps,
         TrackKind::Video => config.video_max_bps,
         TrackKind::ScreenAudio => config.audio_max_bps,
+        TrackKind::Camera => config.camera_max_bps,
     };
     // Each TrackKind gets its OWN bucket. Audio (mic) and ScreenAudio (game)
     // both use audio_max_bps but as SEPARATE buckets on purpose: a sharer sends
@@ -265,6 +269,7 @@ pub fn on_frame_ingress(
         TrackKind::Audio => session.last_audio_frame_ms = Some(now_ms),
         TrackKind::Video => session.last_video_frame_ms = Some(now_ms),
         TrackKind::ScreenAudio => session.last_screen_audio_frame_ms = Some(now_ms),
+        TrackKind::Camera => {} // who shows a camera is known from its track
     }
 
     let channel_id = session.channel_id;
@@ -322,6 +327,7 @@ pub fn compute_activity_transitions(
                 TrackKind::Audio => session.last_audio_frame_ms,
                 TrackKind::Video => session.last_video_frame_ms,
                 TrackKind::ScreenAudio => session.last_screen_audio_frame_ms,
+                TrackKind::Camera => None,
             };
             let is_active = match last_ms {
                 Some(t) => now_ms.saturating_sub(t) < ACTIVITY_TIMEOUT_MS,
@@ -752,7 +758,7 @@ mod tests {
         let mut state = StreamState::new();
         // Deliberately tiny audio cap so a single medium frame exceeds it,
         // but video cap is enormous (proving we picked the right branch).
-        let config = MediaConfig { audio_max_bps: 500, video_max_bps: 8_000_000 };
+        let config = MediaConfig { audio_max_bps: 500, video_max_bps: 8_000_000, camera_max_bps: 1_000_000 };
         let session = [7u8; 16];
         let conn = [0xcc; 32];
         let mut tracks = HashSet::new();

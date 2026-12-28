@@ -120,6 +120,10 @@ impl ServerSession for QuinnServerSession {
         }
     }
 
+    fn knows_cameras(&self) -> bool {
+        self.conn.server_version.load(std::sync::atomic::Ordering::Relaxed) >= farder_protocol::server::MIN_VERSION_FOR_CAMERA
+    }
+
     async fn set_mute(&self, muted: bool) -> Result<(), String> {
         let resp = send_request(&self.state, &self.server_id, ServerRequest::SetMute { muted })
             .await

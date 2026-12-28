@@ -33,6 +33,13 @@ async function check(name, fn) {
     return false;
   }
 }
+/** Before any camera button is pressed: every test copy's web view must have been started with its own pretend camera. Never a real one. */
+async function pretendCameraOnly() {
+  const { execFileSync } = await import("node:child_process");
+  const lines = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+    `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match '--remote-debugging-port=(${PORT_A}|${PORT_B})\\b' -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }`], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2 || !lines.every((l) => l.includes("--use-fake-device-for-media-stream"))) throw new Error(`the pretend camera is not certain (${lines.length} web views), so no camera is touched`);
+}
 async function shot(page, tag) {
   const dir = process.env.SHOTS || "selftest-shots";
   fs.mkdirSync(dir, { recursive: true });
@@ -1517,7 +1524,7 @@ async function messenger() {
     await list.locator(".buddy-me-words", { hasText: "busy testing " + stamp }).waitFor();
     await B.page.locator(".member-item", { hasText: "busy testing " + stamp }).waitFor({ timeout: 30000 });
   });
-  await check("A calls Bob with the button under his name: it rings at B only, B answers, each one hears the other, B shares a window and A watches it until it is closed", async () => {
+  await check("A calls Bob with the button under his name: it rings at B only, B answers, each one hears the other, B shares a window and A watches it until it is closed, both show their cameras", async () => {
     const call = (page, cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
     await list.locator('[role="tab"]', { hasText: "Online" }).click();
     // He wrote just now: read it first, so that a click picks him instead of opening his chat.
@@ -1578,7 +1585,21 @@ async function messenger() {
       await bar.getByRole("button", { name: "Share your screen" }).waitFor({ timeout: 20000 }); await gone;
       await list.locator(".call-bar").getByRole("button", { name: "Share your screen" }).waitFor();
     } finally { try { ps("-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue; exit 0`); } catch { /* closed already */ } }
+    // Cameras: A turns hers on in the buddy list, with the main window hidden; the pictures get a window of their own.
+    await pretendCameraOnly();
+    await list.locator(".call-bar").getByRole("button", { name: "Turn your camera on" }).click();
+    const cams = await pageMatching(A, /popout=cameras/);
+    await B.page.locator(".call-bar").getByRole("button", { name: "Turn your camera on" }).click();
+    const moving = (page, n) => page.waitForFunction(async (n) => {
+      const all = [...document.querySelectorAll(".camera-tile canvas")]; if (all.length !== n || all.some((c) => c.width === 300)) return false;
+      const look = () => all.map((c) => { const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let h = 0; for (let k = 0; k < d.length; k += 404) h = (h * 31 + d[k + 1]) | 0; return h; });
+      const was = look(); await new Promise((r) => setTimeout(r, 700)); return look().every((h, i) => h !== was[i]);
+    }, n, { timeout: 25000 });
+    await moving(cams, 2); await moving(B.page, 2);
+    await shot(cams, "A-call-cameras"); await shot(list, "A-call-camera-on"); await shot(B.page, "B-call-cameras");
+    const camsGone = cams.waitForEvent("close", { timeout: 20000 });
     await B.page.locator(".call-bar").getByRole("button", { name: "Hang up" }).click();
+    await camsGone;
     await list.locator(".call-bar.over", { hasText: "ended" }).waitFor();
     for (const c of [A, B]) if ((await call(c.page, "voice_get_state")).channel_id) throw new Error(c.who + "'s microphone is still open");
     await list.locator(".call-bar").waitFor({ state: "hidden" });
@@ -2593,6 +2614,53 @@ async function voice() {
     }
     return said.join("; ");
   });
+  await check("A and B turn their cameras on while A shares a window: each sees both cameras move, B gets the shared picture apart from it, and off is off", async () => {
+    // The pretend camera is green with a clock: count how many different pictures a tile shows.
+    const moves = (page, who) => page.evaluate(async (who) => {
+      const seen = new Set(); let size = "", green = false;
+      for (let i = 0; i < 30; i++) {
+        const c = document.querySelector(`.camera-tile[data-who${who === "me" ? '="me"' : '^="vk_"'}] canvas`);
+        if (c && c.width !== 300) {
+          size = `${c.width}x${c.height}`;
+          const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let h = 0;
+          for (let k = 0; k < d.length; k += 404) h = (h * 31 + d[k + 1]) | 0;
+          green ||= d[1 + 4 * (c.width * 20 + 200)] > 90; seen.add(h);
+        }
+        await new Promise((r) => setTimeout(r, 100));
+      }
+      return { pictures: seen.size, size, green };
+    }, who);
+    await pretendCameraOnly();
+    const button = (c, on) => c.page.getByTitle(on ? "Turn your camera on" : "Turn your camera off").first();
+    const [w] = (await call(A.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder");
+    try {
+      for (const c of [A, B]) await button(c, true).click();
+      for (const c of [A, B]) await button(c, false).waitFor({ timeout: 15000 });
+      await call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId: w.id, sound: null });
+      await B.page.evaluate(() => window.__watch());
+      await new Promise((r) => setTimeout(r, 3000));
+      const said = [];
+      for (const [c, who] of [[A, "me"], [A, "other"], [B, "me"], [B, "other"]]) {
+        const m = await moves(c.page, who);
+        if (m.pictures < 8 || !m.green) throw new Error(`${c.who} sees of ${who}: ${JSON.stringify(m)}`);
+        said.push(`${c.who}/${who} ${m.pictures}`); said.size = m.size;
+      }
+      const shared = await B.page.evaluate(() => ({ shown: window.__seen.shown, size: window.__seen.size, error: window.__seen.error }));
+      if (shared.error || shared.shown < 1 || shared.size === said.size) throw new Error("the shared window next to the cameras: " + JSON.stringify(shared));
+      await shot(A.page, "A-cameras"); await shot(B.page, "B-cameras");
+      // B leaves and comes back: A's camera is there again, although it was on all the time.
+      await call(B.page, "voice_leave", {}); await new Promise((r) => setTimeout(r, 1000));
+      await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await new Promise((r) => setTimeout(r, 3500));
+      const late = await moves(B.page, "other"); if (late.pictures < 8) throw new Error("B came back and sees of A: " + JSON.stringify(late));
+      if (await B.page.locator('.camera-tile[data-who="me"]').count()) throw new Error("B's own camera came back by itself");
+      await button(A, false).click();
+      await B.page.locator(".camera-tile").waitFor({ state: "detached", timeout: 10000 });
+      return `pictures in 3 seconds: ${said.join(", ")}; camera ${said.size}, shared window ${shared.size}`;
+    } finally {
+      await call(A.page, "voice_stop_screen_share", {}).catch(() => {});
+      for (const c of [A, B]) if (await button(c, false).count()) await button(c, false).click().catch(() => {});
+    }
+  });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
     const hears = async () => {
@@ -2648,7 +2716,7 @@ async function voice() {
       await A.page.getByTitle("Server Settings").click();
       await A.page.locator(".settings-tab", { hasText: "Roles" }).click();
       try {
-        await flip("Share their screen", false);
+        await flip("Show their screen or camera", false);
         await until("sharing should have stopped", (s) => !s.sharing && !s.may_not_speak);
         await B.page.getByText("does not let you share your screen here").first().waitFor({ timeout: 5000 });
         const refused = await share(); if (!/does not let you share/.test(refused)) throw new Error("sharing again: " + (refused || "it started"));
@@ -2660,13 +2728,13 @@ async function voice() {
         const toB = async () => (await state()).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
         const was = await toB(), silent = await during(3000), still = (await toB()) - was;
         if (!(await state()).muted || silent !== 0 || still < 50) throw new Error(`A heard ${silent}, B heard ${still}: ${JSON.stringify(await state()).slice(0, 200)}`);
-        await flip("Talk", true); await flip("Share their screen", true);
+        await flip("Talk", true); await flip("Show their screen or camera", true);
         await until("the note should go, still muted", (s) => s.muted && !s.may_not_speak);
         await call(B.page, "voice_set_mute", { muted: false }); await wait(800);
         const again = await during(3000); if (again < 50) throw new Error(`after giving it back A hears ${again}`);
         return `frames in 3 seconds: A hears ${silent}, B ${still}; given back, A hears ${again}`;
       } finally {
-        for (const name of ["Talk", "Share their screen"]) { const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name }); if (!(await box.isChecked().catch(() => true))) await box.click().catch(() => {}); }
+        for (const name of ["Talk", "Show their screen or camera"]) { const box = A.page.locator(".organizer-row", { hasText: "Everyone" }).getByRole("checkbox", { name }); if (!(await box.isChecked().catch(() => true))) await box.click().catch(() => {}); }
         await call(B.page, "voice_stop_screen_share", {}).catch(() => {});
         await A.page.keyboard.press("Escape"); await A.page.locator(".modal-close:visible").first().click({ timeout: 1000 }).catch(() => {});
       }
