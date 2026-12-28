@@ -250,6 +250,10 @@ fn resolve_member_perms(
     channel_id: u64,
     is_owner: bool,
 ) -> Result<u64> {
+    // A private conversation is only for its people. No role and no owner of the server gets into it.
+    if channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type == ChannelType::Dm) && !channels::is_dm_participant(conn, channel_id, member)? {
+        return Ok(0);
+    }
     if is_owner {
         return Ok(permissions::ALL_PERMISSIONS);
     }
@@ -1194,7 +1198,7 @@ fn handle_request_inner(
                 }
             }
             let mut msgs = messages::search_messages(conn, &query, channel_id, limit, member)?;
-            if channel_id.is_none() && !is_owner {
+            if channel_id.is_none() {
                 // Filter results to channels the member can read.
                 msgs.retain(|msg| {
                     resolve_member_perms(conn, member, msg.channel_id, is_owner)
@@ -5360,6 +5364,37 @@ mod tests {
     // -----------------------------------------------------------------------
     // DM handler tests
     // -----------------------------------------------------------------------
+
+    #[test]
+    fn a_private_conversation_is_only_for_its_two_people() {
+        let (conn, owner) = setup();
+        let (a, b, c) = (add_member(&conn, "A"), add_member(&conn, "B"), add_member(&conn, "C"));
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, *who == owner, r, "", &fake_state()).unwrap().response;
+        let ServerResponse::DmOpened { channel, .. } = ask(&a, ServerRequest::OpenDm { target_key: b.clone() }) else { panic!() };
+        let ch = channel.id;
+        let ServerResponse::MessageSent { id, .. } = ask(&a, ServerRequest::SendMessage { channel_id: ch, content: "hush".into(), reply_to: None, attachment_ids: vec![] }) else { panic!() };
+        for who in [&c, &owner] {
+            for r in [
+                ServerRequest::FetchHistory { channel_id: ch, before_id: None, limit: 50 },
+                ServerRequest::Search { query: "hush".into(), channel_id: Some(ch), limit: 50 },
+                ServerRequest::Typing { channel_id: ch },
+                ServerRequest::AddReaction { message_id: id, emoji: "x".into(), file_id: None },
+                ServerRequest::PinMessage { message_id: id },
+                ServerRequest::DeleteMessage { message_id: id },
+            ] {
+                let said = format!("{r:?}");
+                assert!(matches!(ask(who, r), ServerResponse::Error { .. }), "{said}");
+            }
+            let ServerResponse::SearchResults { messages } = ask(who, ServerRequest::Search { query: "hush".into(), channel_id: None, limit: 50 }) else { panic!() };
+            assert!(messages.is_empty());
+            // What is attached to it is guarded by the same.
+            assert_eq!(resolve_member_perms_pub(&conn, who, ch, *who == owner).unwrap(), 0);
+        }
+        for who in [&a, &b] {
+            let ServerResponse::History { messages } = ask(who, ServerRequest::FetchHistory { channel_id: ch, before_id: None, limit: 50 }) else { panic!() };
+            assert_eq!(messages.len(), 1);
+        }
+    }
 
     #[test]
     fn test_handle_open_dm() {
