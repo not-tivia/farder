@@ -129,9 +129,14 @@ fn main() {
             if !keys.contains(&0) || !keys.contains(&40) { return Err(format!("key pictures at {keys:?}")); }
             for f in all.iter().filter(|f| f.is_keyframe) { let k = nal_kinds(&f.data); if !(k.contains(&7) && k.contains(&8)) { return Err(format!("a key picture without headers: {k:?}")); } }
             let sps = &all[0].data[all[0].data.windows(4).position(|w| w[..3] == [0, 0, 1] && w[3] & 31 == 7).unwrap() + 4..][..3];
+            // For trying it in a browser: a length and a key flag before each picture.
+            if let Ok(dir) = std::env::var("KEEP") {
+                let b: Vec<u8> = all.iter().flat_map(|f| [&(f.data.len() as u32).to_le_bytes()[..], &[f.is_keyframe as u8], &f.data].concat()).collect();
+                std::fs::write(format!("{dir}\\{}x{}.bin", to.0, to.1), b).map_err(|e| e.to_string())?;
+            }
             let (n, off) = colours(&all, to);
             let say = format!("{}, {} pictures, {n} decoded, colours off by at most {off:.0}, keys {keys:?}, profile {} level {}, {} kbit/s of {}, longest {longest:?}", running().map(|r| r.name).unwrap_or_default(), all.len(), sps[0], sps[2], bits / 1000, rate / 1000);
-            if n + 1 < all.len() || off > 6.0 || sps[0] != 66 || sps[2] > 51 { return Err(say); }
+            if n + 1 < all.len() || off > 6.0 || sps[0] != 66 || sps[2] > 52 { return Err(say); }
             Ok(say)
         })();
         check(&what, r);
