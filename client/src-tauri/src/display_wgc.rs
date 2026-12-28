@@ -43,7 +43,7 @@ struct FrameHandler {
 impl FrameHandler {
     fn on_card(&mut self, frame: &Frame) -> Result<Option<GpuFrame>, String> {
         let from = (frame.width(), frame.height());
-        let (w, h) = crate::display::fit_dims(from.0, from.1, self.format.max_width, self.format.max_height);
+        let (w, h) = crate::display::fit_dims(from.0, from.1, self.format.max_width.min(crate::gpu_video::LARGEST), self.format.max_height.min(crate::gpu_video::LARGEST));
         let to = (w & !1, h & !1);
         if !self.shrinker.as_ref().is_some_and(|s| s.from == from && s.to == to) {
             self.shrinker = None;

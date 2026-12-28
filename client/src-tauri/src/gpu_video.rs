@@ -61,6 +61,9 @@ pub struct Shrinker {
 }
 unsafe impl Send for Shrinker {}
 
+/// Cards compress H.264 up to this many pixels a side; a very wide screen is shrunk to it.
+pub const LARGEST: u32 = 4096;
+
 /// Pictures that can be on their way at once: waiting for the encoder, in it, and the last one kept for a new viewer.
 const SLOTS: usize = 8;
 

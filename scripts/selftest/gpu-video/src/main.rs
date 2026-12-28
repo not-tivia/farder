@@ -108,7 +108,7 @@ fn colours(all: &[EncodedFrame], to: (u32, u32)) -> (usize, f32) {
 fn main() {
     let mut bad = 0;
     let mut check = |name: &str, r: Result<String, String>| match r { Ok(s) => println!("PASS {name}  -- {s}"), Err(s) => { bad += 1; println!("FAIL {name}  -- {s}") } };
-    for (from, to, fps, rate) in [((5120, 1440), (1280, 360), 30, 2_700_000), ((2560, 1440), (1920, 1080), 60, 12_000_000), ((1017, 733), (1016, 732), 30, 2_700_000), ((2560, 1440), (2560, 1440), 60, 16_000_000), ((300, 200), (300, 200), 30, 1_000_000)] {
+    for (from, to, fps, rate) in [((5120, 1440), (1280, 360), 30, 2_700_000), ((2560, 1440), (1920, 1080), 60, 12_000_000), ((1017, 733), (1016, 732), 30, 2_700_000), ((2560, 1440), (2560, 1440), 60, 16_000_000), ((300, 200), (300, 200), 30, 1_000_000), ((5120, 1440), (4096, 1152), 60, 16_000_000)] {
         let what = format!("{}x{} as {}x{} at {fps}", from.0, from.1, to.0, to.1);
         let card = Card::new(from.0, from.1);
         let refused = Arc::new(AtomicBool::new(false));
@@ -136,6 +136,20 @@ fn main() {
         })();
         check(&what, r);
     }
+    // A card that cannot do it, here because the picture is too wide: it is told to stop, and the processor goes on with a key picture.
+    check("the card says no", (|| {
+        let card = Card::new(5120, 1440);
+        let refused = Arc::new(AtomicBool::new(false));
+        let mut e = VideoEncoder::new(30, 2_000_000);
+        let g = Shrinker::new(&card.device, &card.context, (5120, 1440), (5120, 1440), 30)?.shrink(&card.picture, &refused)?.ok_or("no slot")?;
+        let r = e.encode(&VideoFrame { width: 5120, height: 1440, stride: 0, pixels: vec![], timestamp_ms: 0, gpu: Some(g) }, true);
+        let Err(why) = r else { return Err("this card does it".to_string()) };
+        if !refused.load(std::sync::atomic::Ordering::Relaxed) { return Err("the capture was not told".into()); }
+        let out = e.encode(&nearest(&card.copy(), 640, 180), false)?;
+        let now = running().ok_or("nothing runs")?;
+        if !out[0].is_keyframe || now.by != video_encoder::Choice::Cpu || now.instead.as_deref() != Some(&why) { return Err(format!("{now:?}")); }
+        Ok(why)
+    })());
     // How much work it is, at the pace of a real sharing.
     for (to, fps, rate) in [((1280, 360), 30, 2_700_000), ((1920, 540), 60, 12_000_000)] {
         let card = Card::new(5120, 1440);
