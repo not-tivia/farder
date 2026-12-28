@@ -3750,7 +3750,7 @@ async function takeover() {
       await shot(A.page, "A-asked-to-confirm");
       await A.page.getByRole("button", { name: "Run it here" }).click();
       await A.page.locator(".recovery-banner").waitFor({ state: "detached", timeout: 120000 });
-      let f; for (let i = 0; i < 60; i++) { f = await facts(A); if (f.local && f.route === null) break; await A.page.waitForTimeout(1000); }
+      let f; for (let i = 0; i < 60; i++) { f = await facts(A); if (f.local && f.route === null && !f.copy) break; await A.page.waitForTimeout(1000); }
       if (!f.local || f.route !== null || f.moved !== null || f.link !== before.link || f.copy) throw new Error(JSON.stringify(f));
     });
     await check("B comes back by itself with the link it always had, and both can write", async () => {

@@ -1806,18 +1806,31 @@ pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, c
         return Err(e);
     }
     crate::copies::close_saved(&server_id);
-    if let Err(e) = std::fs::rename(from.join("files"), to.join("files")) {
-        if from.join("files").exists() { eprintln!("[promotion] the attachments stay in {}: {e}", from.display()); }
+    let (files, there) = (from.join("files"), to.join("files"));
+    if files.exists() {
+        let _ = std::fs::remove_dir(&there); // the read-only server may have made an empty one
+        if let Err(e) = when_released(|| std::fs::rename(&files, &there)).await { eprintln!("[promotion] the attachments stay in {}: {e}", from.display()); }
     }
     let template = "blank".to_string();
     change_server_entry(&server_id, |e| { e.keep_copy = false; e.local = Some(LocalServerConfig { data_dir: data_dir.clone(), template: template.clone() }); })?;
     let (info, child) = sm::spawn_server_with_data_dir(&name, &template, &data_dir, Some(target.relay_addrs()), None)?;
     procs.register(info, child);
-    if !from.join("files").exists() { let _ = std::fs::remove_dir_all(&from); }
+    if !files.exists() {
+        if let Err(e) = when_released(|| std::fs::remove_dir_all(&from)).await { eprintln!("[promotion] the old copy stays in {}: {e}", from.display()); }
+    }
     if let Some(c) = state.servers.lock().unwrap().get(&server_id) {
         c.connection.close(0u32.into(), b"this computer is the host now");
     }
     Ok(())
+}
+
+/// Windows keeps the files of a program that just ended locked for a moment: try for up to 3 seconds.
+async fn when_released(f: impl Fn() -> std::io::Result<()>) -> std::io::Result<()> {
+    for _ in 0..15 {
+        if f().is_ok() { return Ok(()); }
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    }
+    f()
 }
 
 /// `Some(address)` when this server is currently reached through a backup address (a read-only saved
