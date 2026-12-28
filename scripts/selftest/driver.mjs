@@ -941,6 +941,23 @@ async function forward() {
     await seesText(B, `changed ${run}`, 30000); await pictureLoads(B, `changed ${run}`);
     await general(B, first);
   });
+  await check("A file dropped right after changing the conversation is taken, every time", async () => {
+    let lost = 0;
+    for (let n = 0; n < 8; n++) {
+      await B.page.locator(".dm-item:visible", { hasText: "Alice" }).first().click();
+      await B.page.locator(".channel-header-name", { hasText: "Alice" }).first().waitFor();
+      await B.page.evaluate(async (p) => {
+        [...document.querySelectorAll(".channel-item")].find((x) => x.textContent.includes("general")).click();
+        while (!document.querySelector(".channel-header-name")?.textContent.includes("general")) await new Promise((r) => setTimeout(r, 0));
+        await window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } });
+      }, path);
+      const box = B.page.locator(".attachment-preview", { hasText: fileName });
+      if (await box.first().waitFor({ timeout: 4000 }).then(() => false, () => true)) lost++;
+    }
+    await B.page.locator(".dm-item:visible", { hasText: "Alice" }).first().click(); await general(B, first);
+    if (await B.page.locator(".attachment-preview").count()) throw new Error("the file followed B into another conversation");
+    if (lost) throw new Error(`${lost} of 8 dropped files were lost`);
+  });
   await check("The same picture sent by B as well arrives with the picture", async () => {
     await general(A, first);
     await dropAndSend(B, path, fileName, `mine too ${run}`); await seesText(A, `mine too ${run}`, 30000); await pictureLoads(A, `mine too ${run}`);
