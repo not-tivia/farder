@@ -28,6 +28,8 @@ pub struct MixerTaskConfig {
     /// rings but each carrying its OWN gain (independent of that peer's voice
     /// gain). Same type + per-frame treatment as `peer_rings`.
     pub screen_audio_rings: PeerRings,
+    /// The own sound of the soundboard: one hears what the others hear.
+    pub clip: Arc<crate::soundboard::Clip>,
     pub playback_tx: mpsc::SyncSender<PcmChunk>,
 }
 
@@ -44,7 +46,7 @@ fn run_with_limits(cfg: MixerTaskConfig, limits: impl Fn() -> (f32, Option<f32>)
     // what echo removal is told is what actually reaches the speakers.
     let mut limiter = crate::audio_limit::Limiter::new(crate::opus_codec::OPUS_SAMPLE_RATE, 150.0);
     loop {
-        let mut mixed = mix_one_frame(&cfg.peer_rings, &cfg.screen_audio_rings);
+        let mut mixed = mix_one_frame(&cfg.peer_rings, &cfg.screen_audio_rings, cfg.clip.next_heard());
         let (master, ceiling) = limits();
         limiter.process(&mut mixed, master, ceiling);
         let chunk = PcmChunk { samples: mixed, timestamp_ms: 0 };
@@ -54,13 +56,14 @@ fn run_with_limits(cfg: MixerTaskConfig, limits: impl Fn() -> (f32, Option<f32>)
     }
 }
 
-fn mix_one_frame(peer_rings: &PeerRings, screen_audio_rings: &PeerRings) -> Vec<f32> {
+fn mix_one_frame(peer_rings: &PeerRings, screen_audio_rings: &PeerRings, clip: Option<Vec<f32>>) -> Vec<f32> {
     let mut acc = vec![0.0f32; OPUS_FRAME_SAMPLES_MONO];
     // Voice rings (unchanged behavior) then screen-audio rings, summed into the
     // SAME accumulator before the single soft-clip. Each ring applies its own
     // gain, so screen audio is independent of any peer's voice gain.
     sum_rings_into(peer_rings, &mut acc);
     sum_rings_into(screen_audio_rings, &mut acc);
+    if let Some(c) = clip { acc.iter_mut().zip(c).for_each(|(a, c)| *a += c); }
     for s in acc.iter_mut() {
         *s = soft_clip(*s);
     }
@@ -116,6 +119,7 @@ mod tests {
         let cfg_with_capture = MixerTaskConfig {
             peer_rings: cfg.peer_rings,
             screen_audio_rings: cfg.screen_audio_rings,
+            clip: cfg.clip,
             playback_tx: capture_tx,
         };
         let handle = std::thread::spawn(move || run(cfg_with_capture));
@@ -139,6 +143,7 @@ mod tests {
         let cfg = MixerTaskConfig {
             peer_rings,
             screen_audio_rings: Default::default(),
+            clip: Default::default(),
             playback_tx: tx,
         };
         let chunks = run_for_n_frames(cfg, 3);
@@ -158,6 +163,7 @@ mod tests {
         let cfg = MixerTaskConfig {
             peer_rings,
             screen_audio_rings: Default::default(),
+            clip: Default::default(),
             playback_tx: tx,
         };
         let chunks = run_for_n_frames(cfg, 3);
@@ -176,6 +182,7 @@ mod tests {
         let cfg = MixerTaskConfig {
             peer_rings,
             screen_audio_rings: Default::default(),
+            clip: Default::default(),
             playback_tx: tx,
         };
         let chunks = run_for_n_frames(cfg, 3);
@@ -194,7 +201,7 @@ mod tests {
             .lock()
             .unwrap()
             .insert([1u8; 16], (make_ring_with_sine(440.0, 5), gain_bits(0.0)));
-        let mixed = mix_one_frame(&peer_rings, &Default::default());
+        let mixed = mix_one_frame(&peer_rings, &Default::default(), None);
         assert!(mixed.iter().all(|&s| s == 0.0), "gain 0.0 must silence the peer");
     }
 
@@ -212,8 +219,8 @@ mod tests {
             .lock()
             .unwrap()
             .insert([1u8; 16], (make_ring_with_sine(440.0, 5), gain_bits(2.0)));
-        let a = mix_one_frame(&unity, &Default::default());
-        let b = mix_one_frame(&doubled, &Default::default());
+        let a = mix_one_frame(&unity, &Default::default(), None);
+        let b = mix_one_frame(&doubled, &Default::default(), None);
         // For at least one clearly non-zero sample, doubled magnitude > unity.
         let idx = a.iter().position(|&s| s.abs() > 0.05).expect("some signal");
         assert!(b[idx].abs() > a[idx].abs(), "gain 2.0 must increase amplitude");
@@ -241,7 +248,7 @@ mod tests {
             .unwrap()
             .insert([2u8; 16], (screen_ring, gain_bits(0.5)));
 
-        let mixed = mix_one_frame(&peer_rings, &screen_audio_rings);
+        let mixed = mix_one_frame(&peer_rings, &screen_audio_rings, None);
 
         // Per sample: sum = 1.0*0.1 + 0.5*0.2 = 0.2, output = softclip(0.2).
         let sum = 1.0f32 * 0.1 + 0.5 * 0.2;
@@ -278,6 +285,7 @@ mod tests {
             let cfg = MixerTaskConfig {
                 peer_rings: rings,
                 screen_audio_rings: Arc::new(Mutex::new(HashMap::new())),
+                clip: Default::default(),
                 playback_tx: tx,
             };
             let handle = std::thread::spawn(move || run_with_limits(cfg, move || limits));

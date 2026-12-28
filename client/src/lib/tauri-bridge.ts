@@ -2131,3 +2131,18 @@ export async function setWindowBehavior(closeToTray: boolean, startMinimized: bo
 export async function setAutostart(enabled: boolean): Promise<boolean> {
   return invoke<boolean>("set_autostart", { enabled });
 }
+
+/** The soundboard (docs/modules/soundboard.md): short sounds kept on this computer. */
+export interface SoundInfo { id: string; name: string; ms: number }
+export interface SoundBoard { volume: number; sounds: SoundInfo[] }
+export async function listSounds(): Promise<SoundBoard> { return invoke<SoundBoard>("list_sounds"); }
+/** `pcm`: base64 of 16-bit 48 kHz mono. */
+export async function addSound(name: string, pcm: string): Promise<SoundBoard> { return invoke<SoundBoard>("add_sound", { name, pcm }); }
+/** Another name, or null: away with it. */
+export async function changeSound(id: string, name: string | null): Promise<SoundBoard> { return invoke<SoundBoard>("change_sound", { id, name }); }
+export async function setSoundVolume(volume: number): Promise<void> { return invoke("set_sound_volume", { volume }); }
+/** Base64 WAV, to listen to it alone. */
+export async function getSound(id: string): Promise<string> { return invoke<string>("get_sound", { id }); }
+/** For everybody in the call. */
+export async function playSound(id: string): Promise<void> { return invoke("play_sound", { id }); }
+export async function stopSound(): Promise<void> { return invoke("stop_sound"); }

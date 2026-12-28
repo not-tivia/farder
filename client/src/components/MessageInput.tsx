@@ -349,7 +349,8 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
 
   async function handleSend() {
     let text = content.trim();
-    if ((!text && !attachedFileId) || sending) return;
+    // While a file is on its way Enter waits too, like the button: the text would go without it, and the file would be lost.
+    if ((!text && !attachedFileId) || sending || uploading) return;
 
     if (text.startsWith("/")) {
       const [word, ...rest] = text.slice(1).split(/\s+/);

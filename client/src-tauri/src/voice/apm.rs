@@ -491,13 +491,13 @@ pub(crate) mod tests {
             let format = AudioFormat { sample_rate: 48_000, channels: 1, samples_per_chunk: F };
             // Two listeners at the speakers: echo removal, and the air in the room.
             let card = speakers.start_playback(None, format, room.clone()).unwrap();
-            let mix = std::thread::spawn({ let r = rings.clone(); move || mixer::run(mixer::MixerTaskConfig { peer_rings: r, screen_audio_rings: Default::default(), playback_tx: card }) });
+            let mix = std::thread::spawn({ let r = rings.clone(); move || mixer::run(mixer::MixerTaskConfig { peer_rings: r, clip: Default::default(), screen_audio_rings: Default::default(), playback_tx: card }) });
             let (mic, pcm_rx) = mpsc::channel();
             let sent = Arc::new(Mutex::new(0usize));
             let (level_tx, level_rx) = tokio::sync::watch::channel((0.0, false));
             let task = std::thread::spawn({
                 let (played, sent) = (played.clone(), sent.clone());
-                move || send::run(send::SendTaskConfig {
+                move || send::run(send::SendTaskConfig { clip: Default::default(),
                     pcm_rx, cleaning: Box::new(move || now), gate: GateMode::Open, session_id: [7; 16], stream_key: [1; 32], speaker_pk: [2; 32],
                     played, speak_threshold: Arc::new(AtomicU32::new(0.008f32.to_bits())), input_level_tx: level_tx,
                     datagram_sink: Box::new(move |_| *sent.lock().unwrap() += 1),

@@ -55,6 +55,8 @@ pub fn run_encode_loop(
         want_keyframe |= force_keyframe.swap(false, Ordering::AcqRel);
         let frame = match next {
             Ok(f) => {
+                // Whoever lost a part of the way to this picture can go on from here. The processor makes none by itself.
+                want_keyframe |= whole.elapsed() >= WHOLE;
                 if !pace.due(Instant::now()) && !want_keyframe { continue; }
                 // Downscale to the target before encoding (native res is too heavy). H.264 needs even sides.
                 let (dw, dh) = fit_dims(f.width, f.height, max_width, max_height);
@@ -289,6 +291,36 @@ mod tests {
         });
         drop(tx);
         assert!(whole[2] >= WHOLE * 2 && whole[2] < WHOLE * 3, "{whole:?}");
+    }
+
+    #[test]
+    fn a_moving_picture_is_sent_whole_every_two_seconds_too() {
+        let backend = MockDisplayBackend::new();
+        let rx = backend.start_capture("mock-display", DisplayFormat { fps: 30, max_width: 160, max_height: 120, gpu: false }).unwrap();
+        let (stop, from, mut whole) = (Arc::new(AtomicBool::new(false)), Instant::now(), Vec::new());
+        let stop_s = stop.clone();
+        run_encode_loop(rx, VideoEncoder::new(30, 1_000_000), stop, Arc::new(AtomicBool::new(false)), 30, 1280, 720, |e| {
+            if e.is_keyframe { whole.push(from.elapsed()); }
+            if whole.len() == 3 || from.elapsed() > WHOLE * 4 { stop_s.store(true, Ordering::Relaxed); }
+        });
+        backend.stop_capture().unwrap();
+        assert!(whole.len() == 3 && whole[2] >= WHOLE * 2 && whole[2] < WHOLE * 3, "{whole:?}");
+    }
+
+    /// When too much moves for the bitrate the processor's encoder skips pictures. Sent as empty ones they stop a viewer's decoder.
+    #[test]
+    fn a_skipped_picture_is_not_sent() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let (stop, mut got) = (Arc::new(AtomicBool::new(false)), Vec::new());
+        let mut x = 1u32;
+        for t in 0..40u64 {
+            let pixels = (0..320 * 240 * 4).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+            tx.send(VideoFrame { width: 320, height: 240, stride: 1280, pixels, timestamp_ms: t * 33, gpu: None }).unwrap();
+        }
+        drop(tx);
+        run_encode_loop(rx, VideoEncoder::new(30, 200_000), stop, Arc::new(AtomicBool::new(false)), 100_000, 1280, 720, |e| got.push((e.is_keyframe, e.data.len())));
+        assert!(got.len() < 40, "the encoder skipped none, so this shows nothing: {got:?}");
+        assert!(got[0].0 && got.iter().all(|g| g.1 > 0), "{got:?}");
     }
 
     #[test]

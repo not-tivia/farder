@@ -348,6 +348,7 @@ pub struct PipelineParams {
     pub screen_audio_rings: crate::voice::mixer::PeerRings,
     pub muted: Arc<std::sync::atomic::AtomicBool>,
     pub gate: crate::voice::gate::GateMode,
+    pub clip: Arc<crate::soundboard::Clip>,
     pub speak_threshold: Arc<std::sync::atomic::AtomicU32>,
     pub local_speaking_tx: tokio::sync::watch::Sender<bool>,
     pub input_level_tx: tokio::sync::watch::Sender<(f32, bool)>,
@@ -411,11 +412,13 @@ impl VoicePipelineFactory for AudioPipelineFactory {
         // Mixer.
         let mixer_rings = params.peer_rings.clone();
         let mixer_screen_rings = params.screen_audio_rings.clone();
+        let (clip, mixer_clip) = (params.clip.clone(), params.clip);
         tokio::task::spawn_blocking(move || {
             let _first = crate::voice::ahead_of_games();
             crate::voice::mixer::run(crate::voice::mixer::MixerTaskConfig {
                 peer_rings: mixer_rings,
                 screen_audio_rings: mixer_screen_rings,
+                clip: mixer_clip,
                 playback_tx,
             });
         });
@@ -437,6 +440,7 @@ impl VoicePipelineFactory for AudioPipelineFactory {
                     pcm_rx,
                     cleaning: Box::new(crate::voice::apm::current),
                     gate,
+                    clip,
                     session_id,
                     stream_key,
                     speaker_pk,
@@ -472,6 +476,8 @@ pub struct VoiceController {
     /// Push-to-talk (not Open Mic), and whether its key is held; the send task reads both for every frame.
     ptt: Arc<AtomicBool>,
     transmit: Arc<AtomicBool>,
+    /// The sound of the soundboard that is playing.
+    clip: Arc<crate::soundboard::Clip>,
     in_call: tokio::sync::watch::Sender<bool>,
 }
 
@@ -637,6 +643,7 @@ impl VoiceController {
             )),
             ptt: Arc::new(AtomicBool::new(false)),
             transmit: Arc::new(AtomicBool::new(false)),
+            clip: Default::default(),
             in_call: tokio::sync::watch::channel(false).0,
         }
     }
@@ -753,6 +760,7 @@ impl VoiceController {
             screen_audio_rings: screen_audio_rings.clone(),
             muted: muted_flag,
             gate: crate::voice::gate::GateMode::Live { push_to_talk: self.ptt.clone(), talking: self.transmit.clone() },
+            clip: self.clip.clone(),
             speak_threshold: self.speak_threshold.clone(),
             local_speaking_tx: speak_tx,
             input_level_tx: level_tx,
@@ -861,6 +869,7 @@ impl VoiceController {
         // Between here and Phase 3, inner.active is None — any concurrent
         // join() that checks active.is_some() will not see an active call.
         let call = self.inner.lock().await.active.take();
+        self.clip.stop();
 
         if let Some(mut call) = call {
             // Phase 2: all network I/O + audio teardown outside the lock so
@@ -958,6 +967,7 @@ impl VoiceController {
             let mut inner = self.inner.lock().await;
             inner.state.may_not_speak = true;
             inner.pre_deafen_muted = true;
+            self.clip.stop();
         }
         let _ = self.set_mute(true).await;
     }
@@ -1084,6 +1094,19 @@ impl VoiceController {
         Ok(())
     }
 
+    /// A sound for everybody in the call, also while the microphone is muted. Not for somebody who may only listen, nor while
+    /// deafened: one should hear what one plays.
+    pub async fn play_sound(&self, pcm: Vec<f32>) -> Result<(), String> {
+        let inner = self.inner.lock().await;
+        if inner.active.is_none() { return Err("You are not in a call.".into()); }
+        if inner.state.may_not_speak { return Err("This server lets you listen here, but not talk.".into()); }
+        if inner.state.deafened { return Err("You have switched your sound off. Switch it on to play something.".into()); }
+        self.clip.play(pcm); // still locked: whoever takes the permission away stops it after this
+        Ok(())
+    }
+
+    pub fn stop_sound(&self) { self.clip.stop(); }
+
     pub async fn set_deafen(&self, deafened: bool) -> Result<(), String> {
         let (snap, server) = {
             let mut inner = self.inner.lock().await;
@@ -1091,6 +1114,7 @@ impl VoiceController {
                 inner.pre_deafen_muted = inner.muted.load(Ordering::Acquire);
                 inner.muted.store(true, Ordering::Release);
                 inner.deafened.store(true, Ordering::Release);
+                self.clip.stop();
             } else {
                 let restore = inner.pre_deafen_muted;
                 inner.muted.store(restore, Ordering::Release);
@@ -2293,6 +2317,33 @@ mod controller_tests {
         // Payload muted flag tracks the call.
         assert_eq!(events[0].1.get("muted"), Some(&serde_json::json!(true)));
         assert_eq!(events[1].1.get("muted"), Some(&serde_json::json!(false)));
+    }
+
+    #[tokio::test]
+    async fn a_sound_needs_a_call_the_right_to_talk_and_open_ears() {
+        let (ctrl, _emitter) = make_controller();
+        let server = FakeServerSession::new();
+        let sound = || vec![0.5; 48_000];
+        assert!(ctrl.play_sound(sound()).await.is_err());
+        ctrl.join(7, server.clone()).await.unwrap();
+        ctrl.set_mute(true).await.unwrap();
+        ctrl.play_sound(sound()).await.unwrap();
+        assert!(ctrl.clip.next_sent().is_some());
+        ctrl.set_deafen(true).await.unwrap();
+        assert!(ctrl.clip.next_sent().is_none(), "stops with the ears");
+        assert!(ctrl.play_sound(sound()).await.is_err());
+        ctrl.set_deafen(false).await.unwrap();
+        ctrl.play_sound(sound()).await.unwrap();
+        // The right to talk is taken away while it plays.
+        server.refuses.lock().unwrap().push(TrackKind::Audio);
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::Audio).await;
+        assert!(ctrl.clip.next_sent().is_none());
+        assert!(ctrl.play_sound(sound()).await.is_err());
+        server.refuses.lock().unwrap().clear();
+        ctrl.on_powers_changed().await;
+        ctrl.play_sound(sound()).await.unwrap();
+        ctrl.leave().await.unwrap();
+        assert!(ctrl.clip.next_sent().is_none(), "nothing is left for the next call");
     }
 
     #[tokio::test]

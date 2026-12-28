@@ -170,7 +170,8 @@ impl VideoEncoder {
         if key || fresh { cpu.force_keyframe(); }
         let out = cpu.encode(frame)?;
         self.say(Choice::Cpu, String::new());
-        Ok(vec![out])
+        // Too much moved for the bitrate, and it skipped this one: there is nothing to send.
+        Ok(if out.data.is_empty() { Vec::new() } else { vec![out] })
     }
 
     #[cfg(windows)]

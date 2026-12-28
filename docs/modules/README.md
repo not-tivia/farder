@@ -15,6 +15,7 @@ module relevant to what you're touching. New docs use
 - [`camera.md`](camera.md) — cameras in calls.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
 - [`forwarding.md`](forwarding.md) — passing a message on to another conversation.
+- [`soundboard.md`](soundboard.md) — short sounds played into a call.
 
 ## Server (`crates/farder-server/`)
 - [`server-handlers.md`](server-handlers.md) — request dispatch, per-request permissions + DB effects + event broadcasts.

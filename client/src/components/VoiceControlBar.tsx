@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { UseVoice } from "../hooks/useVoice";
 import ShareSetupPopover from "./ShareSetupPopover";
 import HoldToTalk from "./HoldToTalk";
+import { SoundsButton } from "./Soundboard";
 import { classifyQuality } from "../lib/connectionQuality";
 
 interface Props {
@@ -78,6 +79,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
             onClick={() => setSharePopover((v) => !v)}
           ><Icon name="screen" /></button>
         )}
+        {!voice.mayNotSpeak && <SoundsButton className="vcb-btn" />}
         <button className="vcb-btn leave" title="Disconnect" onClick={() => (onDisconnect ? onDisconnect() : voice.leave())}><Icon name="leave" /></button>
       </div>
       {voice.camera.note && <p className="hold-talk-note" role="status">{voice.camera.note}</p>}

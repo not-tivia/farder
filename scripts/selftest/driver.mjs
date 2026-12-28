@@ -2237,7 +2237,8 @@ async function orangePng(stamp, label = "orange") {
 // then send it with a caption.
 async function dropAndSend(c, path, fileName, caption) {
   await c.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
-  const staged = await c.page.getByText(fileName).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
+  // In the box itself: the same name may be on screen already, in an older message.
+  const staged = await c.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 }).then(() => true, () => false);
   if (!staged) {
     const errs = await c.page.locator(".error-text").allInnerTexts().catch(() => []);
     const previews = await c.page.locator(".attachment-preview").allInnerTexts().catch(() => []);
@@ -2696,7 +2697,7 @@ async function voice() {
       // Decoded as in ScreenShareStage.tsx: pictures that arrive but cannot be shown do not count.
       const t = window.__TAURI_INTERNALS__;
       window.__watch = () => {
-        window.__seen?.decoder.close();
+        if (window.__seen?.decoder.state !== "closed") window.__seen?.decoder.close();
         const s = window.__seen = { came: 0, shown: 0, size: "", colours: 0, error: "", key: false };
         s.decoder = new VideoDecoder({
           output: (f) => {
@@ -2716,6 +2717,11 @@ async function voice() {
         try { s.decoder.decode(new EncodedVideoChunk({ type: p.key ? "key" : "delta", timestamp: p.seq ?? 0, data: Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0)) })); } catch (e) { s.error ||= String(e); }
       }) });
     });
+    // What A sends, to tell "never made" from "lost on the way".
+    await A.page.evaluate(async () => {
+      const t = window.__TAURI_INTERNALS__; window.__sent = [];
+      await t.invoke("plugin:event|listen", { event: "voice://self-video-frame", target: { kind: "Any" }, handler: t.transformCallback(({ payload: p }) => window.__sent.push([p.key, Math.round(p.data.length * 0.75), p.seq])) });
+    });
     const said = [];
     for (const by of ["gpu", "cpu"]) {
       await call(A.page, "set_video_encoder", { by });
@@ -2728,10 +2734,21 @@ async function voice() {
         if (s.error || s.shown < 1 || s.colours < 3) throw new Error(`${by}: B cannot show it: ${JSON.stringify(s)}`);
         const [, now] = await call(A.page, "get_video_encoder", {});
         if (now?.by !== by) throw new Error(`${by} was chosen, but it is ${JSON.stringify(now)}`);
+        if (process.env.LATE) {
+          await B.page.evaluate(() => { const d = document.createElement("div"); d.id = "moving"; d.style.cssText = "position:fixed;inset:80px;z-index:99999;font:14px monospace;overflow:hidden;background:#123;color:#fff"; document.body.append(d); window.__mv = setInterval(() => { d.textContent = Array.from({ length: 400 }, () => Math.random().toString(36)).join(" "); }, 60); });
+          for (let n = 0; n < Number(process.env.LATE); n++) {
+            await A.page.evaluate(() => { window.__sent = []; }); await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
+            await new Promise((r) => setTimeout(r, 4000));
+            const sent = await A.page.evaluate(() => window.__sent), got = await B.page.evaluate(() => ({ came: window.__seen.came, shown: window.__seen.shown }));
+            console.log(`  LATE ${by} ${n}: sent ${sent.length}, whole ones ${JSON.stringify(sent.filter((x) => x[0]).map((x) => x[1]))}, others up to ${Math.max(0, ...sent.filter((x) => !x[0]).map((x) => x[1]))}; came ${got.came}, shown ${got.shown}`);
+          }
+          await B.page.evaluate(() => { clearInterval(window.__mv); document.getElementById("moving").remove(); });
+        }
         // Somebody who comes later, while nothing moves, gets a picture too.
         await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
         for (let i = 0; i < 20 && !(await B.page.evaluate(() => window.__seen.shown)); i++) await new Promise((r) => setTimeout(r, 250));
-        if (!(await B.page.evaluate(() => window.__seen.shown))) throw new Error(`${by}: nothing for somebody who comes later`);
+        const late = await B.page.evaluate(() => ({ ...window.__seen, decoder: null }));
+        if (!late.shown) throw new Error(`${by}: nothing for somebody who comes later: ${JSON.stringify(late)}, before: ${JSON.stringify(s)}, ${JSON.stringify(now)}`);
         said.push(`${now.name || "processor"}: ${s.shown} shown, ${s.size}`);
       } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
       await new Promise((r) => setTimeout(r, 1000));
@@ -2748,7 +2765,7 @@ async function voice() {
           size = `${c.width}x${c.height}`;
           const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let h = 0;
           for (let k = 0; k < d.length; k += 404) h = (h * 31 + d[k + 1]) | 0;
-          green ||= d[1 + 4 * (c.width * 20 + 200)] > 90; seen.add(h);
+          { const k = 4 * (c.width * 20 + 200); green ||= d[k + 1] > 50 && d[k + 1] > 2 * d[k] && d[k + 1] > 2 * d[k + 2]; } seen.add(h);
         }
         await new Promise((r) => setTimeout(r, 100));
       }
@@ -2783,6 +2800,36 @@ async function voice() {
     } finally {
       await call(A.page, "voice_stop_screen_share", {}).catch(() => {});
       for (const c of [A, B]) if (await button(c, false).count()) await button(c, false).click().catch(() => {});
+    }
+  });
+  await check("soundboard: B, muted, plays a sound that A hears; Stop ends it; one added from a file plays too", async () => {
+    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
+    const p = B.page, box = p.getByRole("dialog", { name: "Sounds" }), key = (name) => box.locator(".sound-key", { hasText: name });
+    await call(p, "voice_set_mute", { muted: true });
+    try {
+      await new Promise((r) => setTimeout(r, 600));
+      const before = await heard(2000);
+      await p.getByTitle("Play a sound").first().click();
+      await key("Sad trombone").click(); const trombone = await heard(3000);
+      await shot(p, "B-sounds");
+      await key("Sad trombone").click(); await new Promise((r) => setTimeout(r, 300)); await box.getByRole("button", { name: "Stop" }).click(); await new Promise((r) => setTimeout(r, 400));
+      const stopped = await heard(1500);
+      // Two seconds of a tone, stereo, 44.1 kHz.
+      const n = 88200, wav = Buffer.alloc(44 + n * 4);
+      wav.write("RIFF", 0); wav.writeUInt32LE(wav.length - 8, 4); wav.write("WAVEfmt ", 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(2, 22);
+      wav.writeUInt32LE(44100, 24); wav.writeUInt32LE(176400, 28); wav.writeUInt16LE(4, 32); wav.writeUInt16LE(16, 34); wav.write("data", 36); wav.writeUInt32LE(n * 4, 40);
+      for (let i = 0; i < n; i++) for (const c of [0, 2]) wav.writeInt16LE(Math.round(Math.sin(i * 0.1) * 9000), 44 + i * 4 + c);
+      await box.getByLabel("Sound file").setInputFiles({ name: "my_beep.wav", mimeType: "audio/wav", buffer: wav });
+      await key("my beep").click(); const own = await heard(2600);
+      const mine = (await call(p, "list_sounds", {})).sounds.find((s) => s.name === "my beep");
+      if (Math.abs(mine.ms - 2000) > 60) throw new Error("the file became " + mine.ms + " ms");
+      await call(p, "change_sound", { id: mine.id, name: null });
+      const said = `frames A hears: muted ${before}, the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
+      if (before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
+      return said;
+    } finally {
+      await box.getByRole("button", { name: "Close" }).click().catch(() => {});
+      await call(p, "voice_set_mute", { muted: false });
     }
   });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
@@ -2851,6 +2898,9 @@ async function voice() {
         await call(B.page, "voice_set_mute", { muted: false }); await wait(500);
         const toB = async () => (await state()).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
         const was = await toB(), silent = await during(3000), still = (await toB()) - was;
+        const [horn] = (await call(B.page, "list_sounds", {})).sounds;
+        const quiet = await call(B.page, "play_sound", { id: horn.id }).then(() => "it played", String);
+        if (!/listen here, but not talk/.test(quiet)) throw new Error("a sound without the right to talk: " + quiet);
         if (!(await state()).muted || silent !== 0 || still < 50) throw new Error(`A heard ${silent}, B heard ${still}: ${JSON.stringify(await state()).slice(0, 200)}`);
         await flip("Talk", true); await flip("Show their screen or camera", true);
         await until("the note should go, still muted", (s) => s.muted && !s.may_not_speak);

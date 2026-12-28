@@ -34,6 +34,10 @@ pub fn build_video_datagrams(
     Ok(fragment(kind, session_id, frame_id, &wire, DEFAULT_MAX_DGRAM_PAYLOAD))
 }
 
+/// A whole picture up to this size goes out twice. It is in many datagrams, nobody sends a lost one again, and without it a viewer
+/// waits for the next whole picture. (Bigger ones would push each other out of the 1 MB that wait to be sent.)
+const TWICE: usize = 256 * 1024;
+
 /// A reusable sender that seals+fragments each frame and pushes datagrams to a
 /// sink, advancing its own seq/frame_id counters.
 pub struct VideoSender {
@@ -55,9 +59,9 @@ impl VideoSender {
     pub fn send(&mut self, frame: &EncodedFrame, mut sink: impl FnMut(Bytes)) {
         match build_video_datagrams(self.kind, &self.stream_key, &self.session_id, &self.speaker_pk, self.seq, self.frame_id, frame) {
             Ok(dgrams) => {
-                for d in dgrams {
-                    sink(Bytes::from(d));
-                }
+                let all: Vec<Bytes> = dgrams.into_iter().map(Bytes::from).collect();
+                all.iter().for_each(|d| sink(d.clone()));
+                if frame.is_keyframe && frame.data.len() <= TWICE { all.into_iter().for_each(sink); }
             }
             Err(e) => eprintln!("[voice::send_video] dropped a frame: {e}"),
         }
@@ -125,7 +129,8 @@ mod tests {
         let collected = std::cell::RefCell::new(Vec::new());
         s.send(&enc_frame(true, b"a"), |b| collected.borrow_mut().push(b));
         s.send(&enc_frame(false, b"b"), |b| collected.borrow_mut().push(b));
-        assert_eq!(collected.borrow().len(), 2, "two small frames -> two datagrams");
-        assert_ne!(collected.borrow()[0], collected.borrow()[1]);
+        let c = collected.borrow();
+        assert_eq!(c.len(), 3, "the whole picture twice, the other once");
+        assert!(c[0] == c[1] && c[1] != c[2]);
     }
 }

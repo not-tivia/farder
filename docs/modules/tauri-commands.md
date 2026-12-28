@@ -1454,6 +1454,17 @@ track-disabled signal.
 
 ---
 
+### `list_sounds()`, `add_sound(name, pcm)`, `change_sound(id, name)`, `set_sound_volume(volume)`, `get_sound(id)`, `play_sound(voice, id)`, `stop_sound(voice)`
+
+**What they do:** the soundboard (`soundboard.md`, `client/src-tauri/src/soundboard.rs`). `pcm` is base64 of 16-bit 48 kHz mono, at most
+ten seconds. `change_sound` without a name throws the sound away. `get_sound` gives the WAV as base64, to listen to it alone.
+`play_sound` plays it for everybody in the call.
+**Returns:** the first three the whole board, `{ volume, sounds: [{ id, name, ms }] }`.
+**Errors:** `play_sound`: not in a call, may only listen here, own sound switched off.
+**invoke names:** `listSounds()`, `addSound()`, `changeSound()`, `setSoundVolume()`, `getSound()`, `playSound()`, `stopSound()`.
+
+---
+
 ### `allow_own_camera(window)`, `voice_start_camera(voice)`, `voice_send_camera(voice, data, key)`, `voice_stop_camera(voice)`
 
 **What they do:** the camera in a call. `allow_own_camera` lets the app's own page use the camera without a second question by the
