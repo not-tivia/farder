@@ -33,6 +33,13 @@ async function check(name, fn) {
     return false;
   }
 }
+/** Before any camera button is pressed: every test copy's web view must have been started with its own pretend camera. Never a real one. */
+async function pretendCameraOnly() {
+  const { execFileSync } = await import("node:child_process");
+  const lines = execFileSync("powershell.exe", ["-NoProfile", "-Command",
+    `Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" | Where-Object { $_.CommandLine -match '--remote-debugging-port=(${PORT_A}|${PORT_B})\\b' -and $_.CommandLine -notmatch '--type=' } | ForEach-Object { $_.CommandLine }`], { encoding: "utf8" }).split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2 || !lines.every((l) => l.includes("--use-fake-device-for-media-stream"))) throw new Error(`the pretend camera is not certain (${lines.length} web views), so no camera is touched`);
+}
 async function shot(page, tag) {
   const dir = process.env.SHOTS || "selftest-shots";
   fs.mkdirSync(dir, { recursive: true });
@@ -1577,6 +1584,7 @@ async function messenger() {
       await list.locator(".call-bar").getByRole("button", { name: "Share your screen" }).waitFor();
     } finally { try { ps("-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue; exit 0`); } catch { /* closed already */ } }
     // Cameras: A turns hers on in the buddy list, with the main window hidden; the pictures get a window of their own.
+    await pretendCameraOnly();
     await list.locator(".call-bar").getByRole("button", { name: "Turn your camera on" }).click();
     const cams = await pageMatching(A, /popout=cameras/);
     await B.page.locator(".call-bar").getByRole("button", { name: "Turn your camera on" }).click();
@@ -2620,8 +2628,7 @@ async function voice() {
       }
       return { pictures: seen.size, size, green };
     }, who);
-    const fake = await A.page.evaluate(async () => (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === "videoinput").map((d) => d.label).join());
-    if (fake && !/fake/i.test(fake)) throw new Error("this is not the pretend camera: " + fake);
+    await pretendCameraOnly();
     const button = (c, on) => c.page.getByTitle(on ? "Turn your camera on" : "Turn your camera off").first();
     const [w] = (await call(A.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder");
     try {
