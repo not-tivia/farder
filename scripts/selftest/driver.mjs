@@ -422,6 +422,9 @@ async function dropped() {
       await inv("set_presence_game", { enabled: false }); await gone("switched off");
       await inv("set_presence_game", { enabled: true }); await line.waitFor({ timeout: 15000 });
       execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]); await gone("the game was closed");
+    } catch (e) {
+      const seen = await inv("get_games").catch((x) => String(x)), row = await A.page.locator(".member-item", { hasText: "Bob" }).first().innerText().catch(() => "?");
+      throw new Error(`${String(e.message || e).split("\n")[0]} (B finds ${JSON.stringify(seen.now ?? null)}, says ${JSON.stringify(seen.says ?? seen)}; A shows ${JSON.stringify(row)})`, { cause: e });
     } finally {
       try { execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue`]); } catch { /* closed already */ }
       await inv("set_presence_game", { enabled: false }).catch(() => {}); await inv("set_presence_enabled", { enabled: false }).catch(() => {});
