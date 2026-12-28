@@ -74,6 +74,7 @@ Each `Override` carries two `u64` fields: `allow` (bits to force-grant) and `den
 
 `permissions::resolve` implements this algorithm exactly:
 
+0. **Private conversations** (`resolve_member_perms`, before anything else) — in a channel of type `Dm` whoever is not one of its people has no permissions, the owner included.
 1. **Owner shortcut** — if `is_owner` is true, return `ALL_PERMISSIONS` immediately. No further checks.
 2. **Base = @everyone** — start with the `@everyone` role's permission bits.
 3. **OR in all role bits** — for each role the member holds, OR its permission bits into the base. Roles are additive; there is no concept of a role "removing" permissions at this stage.
@@ -242,7 +243,7 @@ The connection handler (outside these modules) drives the handshake:
 
 ## Known gotchas
 
-- **`is_owner` is a runtime flag, not a permission bit.** The server owner is not identified by the `ADMIN` bit in a role — they are identified by comparing the authenticated public key to the owner key stored at the connection level. `is_owner = true` bypasses every permission check, including all override logic, before any bit is even looked at.
+- **`is_owner` is a runtime flag, not a permission bit.** The server owner is not identified by the `ADMIN` bit in a role — they are identified by comparing the authenticated public key to the owner key stored at the connection level. `is_owner = true` bypasses every permission check, including all override logic, except in a private conversation the owner is not part of. Fetching a file by its id does not ask these permissions for the owner or an allowed replica (`handle_download_stream`).
 - **ADMIN cannot be stripped by channel/category overrides** — if a member earns ADMIN through their roles (step 3 of resolution), the code records that fact before applying overrides and restores it afterward. A deny override on the ADMIN bit for a specific channel has no effect on an actual admin.
 - **`require_base_perm` vs. `resolve_member_perms`** — base-perm checks skip all overrides. This means a deny override on (e.g.) `MANAGE_ROLES` set at the channel level does NOT prevent the member from managing roles — that check never sees the channel context. This is intentional: server-scoped operations should not be blockable per-channel.
 - **Talking and sharing during a call:** after every change of roles, overrides, a channel's category or a timeout, `connection.rs` runs `close_refused_tracks`: whoever may no longer send a track gets it closed (`TrackDisabled`), and frames of a closed track are dropped. The refusals `MAY_NOT_SPEAK` / `MAY_NOT_SHARE` / `MAY_NOT_SHOW_CAMERA` are constants in `farder-protocol`, because the app compares with them. A timed-out member may do neither. Private calls need no role.
