@@ -7,9 +7,10 @@ set -u
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"; cd "$ROOT"
 TMP="${SELFTEST_TMP:-/tmp/farder-guest-live}"; mkdir -p "$TMP"
 export GUEST_SITE="${GUEST_SITE:-https://farder.xyz}"
-R=client/src-tauri/src/default_relay.rs
-val() { grep -m1 "^    $1: \"" "$R" | cut -d'"' -f2; }
-export GUEST_RELAY_AT="${GUEST_RELAY_AT:-$(val addr),fp=$(val cert_fp_hex)}"
+# The first relay of the list: ("ip:port", "fingerprint").
+FIRST=$(grep -m1 -oE '^    \("[0-9.]+:[0-9]+", "[0-9a-f]{64}"\)' crates/farder-protocol/src/default_relay.rs | sed -E 's/^ *\("([^"]+)", "([^"]+)"\)$/\1,fp=\2/')
+export GUEST_RELAY_AT="${GUEST_RELAY_AT:-$FIRST}"
+[ -n "$GUEST_RELAY_AT" ] || { echo "no relay address found"; exit 1; }
 cargo build -q -p farder-server || exit 1
 cargo build -q -p farder-gateway --example guest_fixture || exit 1
 ( cd scripts/selftest/voice-peer && CMAKE_POLICY_VERSION_MINIMUM=3.5 cargo build -q --target-dir ../../../target/voice-peer ) || exit 1
