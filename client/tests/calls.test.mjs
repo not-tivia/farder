@@ -24,6 +24,17 @@ test("the reason and the length in plain words", () => {
   assert.deepEqual([0, 65_000, 3_725_000, -5].map(c.clock), ["0:00", "1:05", "1:02:05", "0:00"]);
 });
 
+test("a group call: its own words, and who of the group is in it but you", () => {
+  const g = (phase, x) => call(phase, { name: "Film night", group: true, ...x });
+  assert.deepEqual([g("out"), g("in", { from: "Ann" }), g("on")].map(c.overWords), ["Nobody picked up.", "You missed a call from Ann in Film night.", "Everybody else has left the call."]);
+  const key = (n) => ({ bytes: Array(32).fill(n) }), vk = (n) => "vk_" + n.toString(16).padStart(2, "0").repeat(32), who = (...n) => n.map((x) => ({ publicKey: vk(x) }));
+  const dm = { group: { me: vk(1), members: [1, 2, 3].map((n) => ({ public_key: key(n) })) } };
+  // Somebody who was taken out of the group (9) does not count.
+  assert.deepEqual([who(), who(1), who(1, 2), who(2, 3, 9)].map((v) => c.inGroupCall(dm, v)), [0, 0, 1, 2]);
+  assert.equal(c.inGroupCall({ group: null }, who(2)), 0);
+  assert.equal(c.inGroupCall(dm, undefined), 0);
+});
+
 test("one call at a time, and everybody who shows it hears of a change", () => {
   let n = 0; const off = c.onCall(() => n++);
   c.setCall(call("out")); assert.equal(c.getCall().phase, "out");

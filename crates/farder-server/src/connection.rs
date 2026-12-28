@@ -1,4 +1,4 @@
-use crate::{attachments, auth, events::EventTarget, handlers, invites, members, permissions, state::{EventSender, ServerState}};
+use crate::{attachments, auth, events::{BroadcastEvent, EventTarget}, handlers, invites, members, permissions, state::{EventSender, ServerState}};
 use rusqlite::OptionalExtension;
 use anyhow::{Context, Result};
 use farder_crypto::identity::PublicKey;
@@ -863,9 +863,13 @@ pub(crate) async fn cleanup_session(
     let mut calls = Vec::new();
     if gone {
         let conn_db = state.db.lock().unwrap();
-        for (channel, _) in crate::channels::list_dm_channels(&conn_db, public_key).unwrap_or_default() {
-            if crate::channels::leave_voice(&conn_db, channel.id, public_key).unwrap_or(false) {
-                calls.extend(crate::handlers::call_over(&conn_db, public_key, channel.id).unwrap_or_default());
+        let direct = crate::channels::list_dm_channels(&conn_db, public_key).unwrap_or_default().into_iter().map(|(channel, _)| channel.id);
+        for id in direct.chain(crate::groups::of(&conn_db, public_key).unwrap_or_default()) {
+            if crate::channels::leave_voice(&conn_db, id, public_key).unwrap_or(false) {
+                // In a group the others may go on without them.
+                let people = crate::channels::dm_people(&conn_db, id).unwrap_or_default();
+                calls.push(BroadcastEvent { target: EventTarget::Members(people), event: ServerEvent::MediaLeft { channel_id: id, public_key: public_key.clone() } });
+                calls.extend(crate::handlers::call_over(&conn_db, public_key, id, true).unwrap_or_default());
             }
         }
     }

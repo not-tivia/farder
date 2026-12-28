@@ -20,9 +20,9 @@ export default function CallBar({ call }: { call: CallView }) {
     <div className={`call-bar ${call.phase}`} role="status">
       <Icon name="phone" slot="call-bar" />
       <span className="call-words" title={call.words}>
-        {call.phase === "in" && <><b>{call.name}</b> is calling</>}
+        {call.phase === "in" && (call.from ? <><b>{call.from}</b> is calling <b>{call.name}</b></> : <><b>{call.name}</b> is calling</>)}
         {call.phase === "out" && <>Calling <b>{call.name}</b>...</>}
-        {call.phase === "on" && <><b>{call.name}</b> {clock(Date.now() - (call.since ?? Date.now()))}</>}
+        {call.phase === "on" && <><b>{call.name}</b>{call.group && (call.people ?? 0) > 1 ? ` (${call.people})` : ""} {clock(Date.now() - (call.since ?? Date.now()))}</>}
         {call.phase === "over" && call.words}
       </span>
       {call.phase === "on" && call.talking !== undefined && <HoldToTalk on={call.talking} muted={!!call.muted} blocked={call.blocked} short />}

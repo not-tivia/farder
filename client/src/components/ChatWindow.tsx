@@ -89,6 +89,7 @@ export default function ChatWindow() {
           {chat?.who && <PersonLine serverId={chat.server_id} who={chat.who} />}
         </span>
         {chat?.group && <button className="composer-btn group-count" title="Who is in this group" onClick={() => showGroup(chat.server_id, chat.channel_id)}><Icon name="people" />{chat.group}</button>}
+        {chat?.group && !chat.call && <button className={chat.calling ? "call-btn yes" : "composer-btn"} aria-label={chat.calling ? "Join the call" : "Call"} title={chat.calling ? `${chat.calling} in the call now` : `Call everybody in ${chat.title}`} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: chat.server_id, channel_id: chat.channel_id, name: chat.title })}><Icon name="phone" slot="call" />{chat.calling ? "Join" : null}</button>}
         {chat?.who && !chat.call && <button className="composer-btn" aria-label="Call" title={`Call ${chat.title}`} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: chat.server_id, channel_id: chat.channel_id, name: chat.title })}><Icon name="phone" slot="call" /></button>}
       </div>
       {chat?.call && <CallBar call={chat.call} />}

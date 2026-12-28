@@ -1,7 +1,7 @@
 # Private calls
 
-> **File(s):** `client/src/lib/calls.ts`, `client/src/hooks/useCalls.ts`, `client/src/components/CallBar.tsx`; server: `JoinChannelMedia` ... `SetMute` and `voice_audience`, `call_partner`, `call_over`, `voice_refused` in `handlers.rs`, `cleanup_session` in `connection.rs`
-> **Last reviewed:** 2026-12-26
+> **File(s):** `client/src/lib/calls.ts`, `client/src/hooks/useCalls.ts`, `client/src/components/CallBar.tsx`; server: `JoinChannelMedia` ... `SetMute` and `voice_audience`, `call_partners`, `call_over`, `out_of_group_call`, `voice_refused` in `handlers.rs`, `cleanup_session` in `connection.rs`
+> **Last reviewed:** 2026-12-27
 
 A direct message is also a voice call between its two people, with the same engine and encryption as a voice channel. Buttons: under a person in
 messenger mode, in their chat window, and in the header of a direct message in the main window.
@@ -13,6 +13,21 @@ messenger mode, in their chat window, and in the header of a direct message in t
 3. **Answer:** `join_voice` at theirs. Each side starts the voice engine (`voice_join`) once BOTH are in.
 4. **Hang up, give up, decline:** all are `leave_voice`; the server sends `StreamCallEnded` to the other one, also when the one who leaves never joined.
    45 seconds without an answer give up by themselves; a lost connection ends the call (`cleanup_session`).
+
+## In a group chat
+
+The same call between all people of a group; `CallView.group` is set and `name` is the group's name.
+
+- The first one in rings everybody else, but nobody who blocked them or whom they blocked, and no app from before groups.
+- **Declining stops only your own ringing.** The others hear nothing of it.
+- **Coming in later:** the phone button says "Join" while others are in the call (`inGroupCall`, from the voice states of the group's channel, which
+  `useCalls` asks for once and the server keeps up to date). Joining does not ring.
+- **It is over when only one is left** (`call_over`): the last one is told, and it stops ringing wherever it still rang. So a caller who gives up before
+  anybody came ends it too.
+- Leaving the group, or being taken out, is leaving its call (`out_of_group_call`): the server closes their sound and pictures at once.
+- Test: the server's `a_group_call_rings_everybody_goes_on_without_one_and_ends_with_the_last_but_one`, self-test `groups`.
+
+## One at a time
 
 Only one call or voice channel at a time: a call leaves the channel, joining a channel ends the call (`endCallFirst`), and whoever is busy declines by itself.
 

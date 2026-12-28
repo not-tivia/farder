@@ -11,7 +11,7 @@ import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
 import { displayGarble } from "./garble";
 import { formatPresence } from "./presence";
 import { forwardOf, unmark } from "./forward";
-import type { CallView } from "./calls";
+import { inGroupCall, type CallView } from "./calls";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
 export const BUDDY_READY_EVENT = "buddy:ready";
@@ -34,6 +34,7 @@ export interface ServerView {
   readState: Record<number, number>;
   currentChannelId: number | null;
   sealedDecrypts?: Record<number, SealedDecryptEntry>;
+  voiceStates?: Record<number, { publicKey: string }[]>;
 }
 
 export interface BuddyEntry {
@@ -288,6 +289,8 @@ export interface ChatState {
   who?: { key: string; profile: string | null; online?: boolean; availability?: "away" | "busy"; doing?: string };
   /** A group chat: how many people are in it. */
   group?: number;
+  /** A group: how many others are in its call now. */
+  calling?: number;
   /** The call with them, ringing or going on. */
   call?: CallView;
   lines: ChatLine[];
@@ -346,7 +349,7 @@ export function buildChatState(view: ServerView | undefined, serverId: string, c
     channel_id: channelId,
     title: dm ? (dm.group ? groupName(dm.group) : memberDisplayName(dm.participant.display_name)) : `#${channel!.name}`,
     kind: dm ? "person" : "channel",
-    ...(dm?.group ? { group: dm.group.members.length } : {}),
+    ...(dm?.group ? { group: dm.group.members.length, calling: inGroupCall(dm, view.voiceStates?.[channelId]) } : {}),
     ...(dm && !dm.group ? { who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null, ...stateOf(view.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(dm.participant.public_key)) ?? dm.participant) } } : {}),
     can_send: !encrypted,
     reason: encrypted ? "This channel is encrypted. Reply from the Farder window." : null,

@@ -28,4 +28,4 @@ kept on a server that all its people are on, like a direct message.
   in the conversation. The dialog is in the main window, which other windows ask with the event `group:show`.
 - **Versions:** protocol version 4 (`MIN_VERSION_FOR_GROUPS`). An older app is told nothing about groups; with an older server the app
   says that the server is too old.
-- **Not there yet:** calls in a group (the server refuses them).
+- **Calls:** see `calls.md`.

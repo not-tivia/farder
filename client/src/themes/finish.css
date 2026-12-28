@@ -100,6 +100,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .channel-header-topic { font-size: 11px; color: var(--f-dim); }
 .search-toggle { width: 28px; height: 28px; border: none; border-radius: calc(9px * var(--f-soft, 1)); }
 .search-toggle:hover { background: var(--f-hover); }
+.search-toggle.calling { display: inline-flex; align-items: center; gap: 5px; width: auto; padding: 0 10px; background: var(--xp-blue); color: var(--f-on); font: inherit; font-size: 12px; }
 
 /* channels and conversations */
 .server-header { min-height: 42px; box-sizing: border-box; padding: 6px 8px 6px 14px; }
