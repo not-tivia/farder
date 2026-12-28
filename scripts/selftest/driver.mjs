@@ -1572,6 +1572,7 @@ async function messenger() {
       await list.locator(".call-bar").getByRole("button", { name: "Stop watching" }).click(); await closed;
       await list.locator(".call-bar").getByRole("button", { name: "Watch", exact: true }).click();
       const again = await pageMatching(A, /popout=screenshare/), gone = again.waitForEvent("close", { timeout: 20000 });
+      gone.catch(() => {}); // told below, when it is waited for
       ps("-Command", `Stop-Process -Id ${pid} -Force`);
       await bar.getByRole("button", { name: "Share your screen" }).waitFor({ timeout: 20000 }); await gone;
       await list.locator(".call-bar").getByRole("button", { name: "Share your screen" }).waitFor();
