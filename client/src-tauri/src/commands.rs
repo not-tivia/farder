@@ -1805,7 +1805,7 @@ pub async fn run_server_here(state: State<'_, Arc<AppState>>, procs: State<'_, c
         let _ = std::fs::remove_dir_all(&to);
         return Err(e);
     }
-    crate::copies::close_saved(&server_id);
+    let _moving = crate::copies::move_out(&server_id);
     let (files, there) = (from.join("files"), to.join("files"));
     if files.exists() {
         let _ = std::fs::remove_dir(&there); // the read-only server may have made an empty one
