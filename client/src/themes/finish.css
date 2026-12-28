@@ -393,3 +393,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .game-now > span, .game-row > span, .game-row > label { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .game-row > label { display: flex; gap: 8px; align-items: center; }
 .game-row input { flex: 1; min-width: 0; }
+/* In a buddy list or chat window: labelled buttons and notes under the name, and the chooser inside the window. */
+.call-bar:has(.wide, .hold-talk-note):not(:has(+ .main-layout)) { flex-wrap: wrap; }
+.call-bar:not(:has(+ .main-layout)) > .wide { order: 1; flex: 1 0 100%; justify-content: center; box-sizing: border-box; }
+.share-popover { box-sizing: border-box; max-width: calc(100% - 16px); }
+.share-popover-quality { flex-wrap: wrap; }
+.share-popover select { min-width: 0; }

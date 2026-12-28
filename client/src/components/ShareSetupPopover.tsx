@@ -1,8 +1,8 @@
 import { useEffect } from "react";
 import Icon from "./Icon";
-import type { UseVoice } from "../hooks/useVoice";
+import type { ShareSetup } from "../hooks/useVoice";
 
-export default function ShareSetupPopover({ voice, onClose }: { voice: UseVoice; onClose: () => void }) {
+export default function ShareSetupPopover({ voice, onClose }: { voice: ShareSetup; onClose: () => void }) {
   useEffect(() => { void voice.refreshDisplaySources(); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const screens = voice.displaySources.filter((s) => s.kind === "Screen");

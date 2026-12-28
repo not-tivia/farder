@@ -6,6 +6,8 @@ const call = (phase, x) => ({ server_id: "a", channel_id: 3, name: "Mara", phase
 test("a request from another window is checked", () => {
   assert.deepEqual(c.parseCallRequest({ action: "call", server_id: "a", channel_id: 3, name: "Mara" }), { action: "call", server_id: "a", channel_id: 3, name: "Mara" });
   assert.equal(c.parseCallRequest({ action: "call", server_id: "a", channel_id: 0, key: "vk_1", name: "" }).key, "vk_1");
+  assert.deepEqual(c.parseCallRequest({ action: "watch", server_id: "a", channel_id: 3, name: "Mara", apart: true }), { action: "watch", server_id: "a", channel_id: 3, name: "Mara", apart: true });
+  assert.ok(!("apart" in c.parseCallRequest({ action: "watch", server_id: "a", channel_id: 3, name: "Mara", apart: "yes" })));
   for (const bad of [null, {}, { action: "listen", server_id: "a", channel_id: 3 }, { action: "call", server_id: "", channel_id: 3 }, { action: "call", server_id: "a", channel_id: 0 }, { action: "call", server_id: "a", channel_id: 1.5 }]) assert.equal(c.parseCallRequest(bad), null);
 });
 
