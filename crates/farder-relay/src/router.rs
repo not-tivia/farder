@@ -190,7 +190,11 @@ async fn handle_register(
         match &held {
             Some(h) if !may_take(h, &right) => Some(h.claim.clone()),
             _ => {
-                if right.rank > held.map(|h| h.rank).unwrap_or_default() { state.claims.remember(&server_id, &right.claim); }
+                match held.map(|h| h.rank) {
+                    Some(r) if right.rank <= r => state.claims.still_there(&server_id),
+                    None if right.claim.is_empty() => {}
+                    _ => state.claims.remember(&server_id, &right.claim, |a| map.contains_key(a)),
+                }
                 if let Some(before) = map.insert(server_id.clone(), RegisteredServer { conn: conn.clone() }) {
                     warn!("server id re-registered, replacing previous ({} bytes)", server_id.len());
                     // Its people are sent to the new one: their apps come back by themselves.
@@ -223,6 +227,7 @@ async fn handle_register(
         // Only remove if it is still OUR connection (not a newer re-registration).
         if existing.conn.stable_id() == conn.stable_id() {
             map.remove(&server_id);
+            state.claims.still_there(&server_id);
             info!("server unregistered ({} bytes id)", server_id.len());
         }
     }

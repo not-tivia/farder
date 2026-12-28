@@ -267,7 +267,7 @@ async function offlineStart() {
     await p.locator(".message-input").waitFor();
     if (await lost.count()) throw new Error("B was not connected to begin with");
     const pid = fs.readFileSync(`${process.env.DATAROOT}/pids.txt`, "utf8").trim().split(/\s+/)[0];
-    execFileSync("powershell.exe", ["-NoProfile", "-Command", `Stop-Process -Id ${pid} -Force`]);
+    execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `. '${import.meta.dirname}/drop-tray-icon.ps1'; $null = Remove-TrayIcon ${pid}; Stop-Process -Id ${pid} -Force`]);
     const t0 = Date.now();
     for (const name of [`SelfTest ${stamp}`, `Direct ${stamp}`]) {
       await icon(name).click();

@@ -115,6 +115,18 @@ async fn keep_serving(endpoint: &Endpoint, state: Arc<ServerState>, relay_addr: 
     }
 }
 
+/// Does the relay have to be shown the claim again? Not for the first one of a server nobody owned yet: it takes nothing from
+/// anybody, so its people are not dropped for it. For every change after that, yes.
+fn has_to_hear<C: PartialEq>(shown: &mut Option<C>, now: Option<C>) -> bool {
+    if *shown == now { return false; }
+    let first = shown.is_none();
+    *shown = now;
+    !first
+}
+
+/// How often the server looks whether its owner changed.
+const CLAIM_CHECK: Duration = Duration::from_secs(if cfg!(debug_assertions) { 5 } else { 30 });
+
 async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_key: &Keypair, server_id: [u8; 32], state: &Arc<ServerState>) -> Result<()> {
     let conn = endpoint.connect(relay_addr, "farder-relay").context("connect relay")?.await.context("relay handshake")?;
     let (mut send, mut recv) = conn.open_bi().await?;
@@ -166,15 +178,15 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_k
         });
     }
 
-    let mut look = tokio::time::interval(Duration::from_secs(30));
+    let mut shown = claim;
+    let mut look = tokio::time::interval(CLAIM_CHECK);
     loop {
         let (s, r) = tokio::select! {
             stream = conn.accept_bi() => stream?,
             _ = look.tick() => {
                 // The owner changed: the relay has to hear it, or the old owner's word would still count there.
                 let now = crate::address::claim_for(&state.db.lock().unwrap(), state, server_key, &server_id)?;
-                // A server that had none (nobody owned it yet) shows it the next time it registers.
-                if claim.is_none() || now == claim { continue; }
+                if !has_to_hear(&mut shown, now) { continue; }
                 conn.close(0u32.into(), b"new claim");
                 anyhow::bail!("the owner changed, so registering again");
             }
@@ -265,4 +277,15 @@ async fn run_relay_webhook(
     let _ = write_framed(&mut send, &code.to_be_bytes()).await;
     let _ = send.finish();
     Ok(())
+}
+
+#[cfg(test)]
+mod claim_tests {
+    #[test]
+    fn a_server_that_registered_without_an_owner_still_tells_the_relay_when_its_owner_changes() {
+        let mut shown = None;
+        let says: Vec<bool> = [None, Some("first owner"), Some("first owner"), Some("new owner"), Some("new owner")]
+            .into_iter().map(|now| super::has_to_hear(&mut shown, now)).collect();
+        assert_eq!(says, [false, false, false, true, false]);
+    }
 }

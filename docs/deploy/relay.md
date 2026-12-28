@@ -226,7 +226,7 @@ With one relay, every relayed server is out of reach while it is down. Set up an
 - Servers hosted in the app register at all relays in the list; a headless one with `--relay farder` (what `deploy/server` uses), or with `--relay` for each.
 - The same links work at both. Apps try the first, give it 3 seconds, then the next; an app that was connected through a relay that goes down comes back through the other by itself.
 - Webhook addresses and the web page belong to the first relay: those wait until it is back.
-- A relay remembers nothing that matters: who may answer under an address is proved again at each one.
+- Who may answer under an address is proved at each relay by itself; each keeps the newest host of an address in `claims/`.
 
 ---
 
@@ -283,7 +283,7 @@ The relay has two built-in abuse controls:
 
 **This is important, and it is the step we got wrong once already.** `relay_cert.der` plus `relay_key.der` are the relay's identity. If they are deleted or regenerated (e.g. the volume was wiped, or the VPS went away), the fingerprint changes: every client binary built with the old fingerprint refuses to connect, every invite link carrying the old fingerprint is dead, and the only way back is to rebuild and redistribute the client.
 
-Back it up the moment the relay first starts, and again before anything destructive to the host.
+Back it up the moment the relay first starts, and again before anything destructive to the host. `claims/` next to it (which machine is the newest host of each address) belongs in the later backups too.
 
 ```bash
 # Docker -- ask the container for its volume name first.
