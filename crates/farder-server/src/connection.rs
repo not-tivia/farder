@@ -2339,6 +2339,25 @@ mod protocol_version_tests {
         }
     }
 
+    #[test]
+    fn a_version_3_connection_is_never_told_of_a_group() {
+        use farder_protocol::server::{GroupEntry, MIN_VERSION_FOR_GROUPS};
+        let db = crate::db::open_in_memory().unwrap();
+        let id = crate::channels::create_channel(&db, "g", farder_protocol::server::ChannelType::Dm, None, 0).unwrap();
+        let channel = crate::channels::get_channel(&db, id).unwrap().unwrap();
+        let state = ServerState::new_for_test().unwrap();
+        let owner = Keypair::generate().public_key();
+        let key = *Keypair::generate().public_key().as_bytes();
+        let about = [
+            ServerEvent::GroupGone { channel_id: 1 },
+            ServerEvent::GroupChanged { group: GroupEntry { channel, name: "g".into(), owner, members: vec![], last_message: None } },
+        ];
+        for (version, told) in [(1, false), (2, false), (3, false), (MIN_VERSION_FOR_GROUPS, true)] {
+            state.client_protocol.write().unwrap().insert(key, version);
+            for ev in &about { assert_eq!(may_receive(&state, &key, ev), told, "version {version}: {ev:?}"); }
+        }
+    }
+
     /// Fail closed in the other direction too: a version we do not recognise is
     /// only ever trusted for what it explicitly claims. A client claiming a
     /// FUTURE version still satisfies the floor (it can decode v2 by definition),

@@ -19,6 +19,7 @@ pub mod connection;
 pub mod db;
 pub mod events;
 pub mod giveaways;
+pub mod groups;
 pub mod handlers;
 pub mod invites;
 pub mod media_stream;

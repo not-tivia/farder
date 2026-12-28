@@ -2807,6 +2807,102 @@ pub async fn list_dms(
     }
 }
 
+// --- group chats (docs/modules/group-chats.md) ---
+
+fn own_keys(state: &AppState) -> Result<([u8; 32], farder_crypto::identity::PublicKey), String> {
+    let sk = state.signing_key_bytes.lock().map_err(|e| e.to_string())?.ok_or("no identity — unlock your identity first")?;
+    Ok((sk, Keypair::from_signing_key_bytes(&sk).public_key()))
+}
+
+/// Whether the server knows group chats. An older one drops the connection that asks with an unknown name.
+fn knows_groups(state: &AppState, server_id: &str) -> bool {
+    state.servers.lock().unwrap().get(server_id)
+        .is_some_and(|c| c.server_version.load(std::sync::atomic::Ordering::Relaxed) >= farder_protocol::server::MIN_VERSION_FOR_GROUPS)
+}
+const TOO_OLD_FOR_GROUPS: &str = "This server is too old for group chats. It needs an update.";
+
+/// The same shape as a direct message, with `group` instead of `participant`.
+fn group_json(g: farder_protocol::server::GroupEntry, me: &farder_crypto::identity::PublicKey) -> serde_json::Value {
+    serde_json::json!({
+        "channel": g.channel, "participant": null, "last_message": g.last_message,
+        "group": { "name": g.name, "owner": g.owner.to_string(), "me": me.to_string(), "members": g.members },
+    })
+}
+
+#[tauri::command]
+pub async fn list_groups(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<serde_json::Value>, String> {
+    if !knows_groups(&state, &server_id) {
+        return Ok(Vec::new());
+    }
+    let (_, me) = own_keys(&state)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::ListGroups).await.map_err(|e| e.to_string())? {
+        ServerResponse::Groups { groups } => Ok(groups.into_iter().map(|g| group_json(g, &me)).collect()),
+        // A temporary member has none.
+        ServerResponse::Error { .. } => Ok(Vec::new()),
+        other => Err(format!("unexpected: {:?}", other)),
+    }
+}
+
+#[tauri::command]
+pub async fn create_group(state: State<'_, Arc<AppState>>, server_id: String, name: String, members: Vec<String>) -> Result<serde_json::Value, String> {
+    if !knows_groups(&state, &server_id) {
+        return Err(TOO_OLD_FOR_GROUPS.into());
+    }
+    let (_, me) = own_keys(&state)?;
+    let members = members.iter().map(|k| parse_public_key(k)).collect::<Result<_, _>>()?;
+    match bridge::send_request(&state, &server_id, ServerRequest::CreateGroup { name, members }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Groups { groups } => groups.into_iter().next().map(|g| group_json(g, &me)).ok_or_else(|| "the server sent no group".into()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {:?}", other)),
+    }
+}
+
+/// `{"name": ..}`, `{"add": key}` or `{"remove": key}` (your own key: leave).
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GroupChangeInput {
+    Name(String),
+    Add(String),
+    Remove(String),
+}
+
+#[tauri::command]
+pub async fn change_group(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, change: GroupChangeInput) -> Result<(), String> {
+    use farder_protocol::server::GroupChange;
+    if !knows_groups(&state, &server_id) {
+        return Err(TOO_OLD_FOR_GROUPS.into());
+    }
+    let change = match change {
+        GroupChangeInput::Name(n) => GroupChange::Name(n),
+        GroupChangeInput::Add(k) => GroupChange::Add(parse_public_key(&k)?),
+        GroupChangeInput::Remove(k) => GroupChange::Remove(parse_public_key(&k)?),
+    };
+    match bridge::send_request(&state, &server_id, ServerRequest::ChangeGroup { channel_id, change }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {:?}", other)),
+    }
+}
+
+/// Locks a message for each member of the group.
+#[tauri::command]
+pub fn group_encrypt(state: State<'_, Arc<AppState>>, channel_id: u64, members: Vec<String>, plaintext: String) -> Result<String, String> {
+    let (sk, me) = own_keys(&state)?;
+    let mut keys = vec![*me.as_bytes()];
+    for m in &members {
+        let k = *parse_public_key(m)?.as_bytes();
+        if !keys.contains(&k) { keys.push(k); }
+    }
+    farder_crypto::group_message::seal(&sk, channel_id, &keys, &plaintext).map_err(|e| e.to_string())
+}
+
+/// Opens a message of a group. An error when it was not written for this person, or not by `author`.
+#[tauri::command]
+pub fn group_decrypt(state: State<'_, Arc<AppState>>, channel_id: u64, author: String, sealed: String) -> Result<String, String> {
+    let (sk, me) = own_keys(&state)?;
+    farder_crypto::group_message::open(&sk, me.as_bytes(), channel_id, parse_public_key(&author)?.as_bytes(), &sealed).map_err(|e| e.to_string())
+}
+
 /// One entry of the caller's block list, for the UI.
 ///
 /// `public_key` is the string form the unblock command takes back, so the list

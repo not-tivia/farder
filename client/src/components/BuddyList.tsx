@@ -89,7 +89,7 @@ export default function BuddyList() {
   const pick = (e: BuddyEntry) => { open(e); setQuery(""); };
   const id = (r: BuddyEntry) => `${r.server_id}:${r.web?.person ?? r.who?.key ?? r.channel_id}`;
   // One click shows what can be done, two open the chat. Whoever wrote is answered with one click, and a channel has no buttons.
-  const click = (r: BuddyEntry) => { if (r.kind !== "person" || r.unread > 0 || r.news) pick(r); else setPicked(picked === id(r) ? null : id(r)); };
+  const click = (r: BuddyEntry) => { if (r.kind !== "person" || r.group || r.unread > 0 || r.news) pick(r); else setPicked(picked === id(r) ? null : id(r)); };
 
   return (
     <div className={`channel-sidebar buddy-list${me ? " messenger" : ""}`} style={{ width: "100%", minWidth: 0, height: "100%", boxSizing: "border-box" }}>
@@ -276,7 +276,7 @@ function BuddyRow({ entry, onOpen, onClick, rich, plain }: { entry: BuddyEntry; 
       onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); onOpen(entry); } }}
     >
       {person
-        ? <span className={`buddy-face${entry.online === false ? " away" : ""}`}><Face entry={entry} className="dm-avatar-mini" />{entry.online && <StatusDot is={entry.availability ?? "online"} className="buddy-dot" />}</span>
+        ? <span className={`buddy-face${entry.online === false ? " away" : ""}`}>{entry.group ? <span className="group-face"><Icon name="people" /></span> : <Face entry={entry} className="dm-avatar-mini" />}{entry.online && <StatusDot is={entry.availability ?? "online"} className="buddy-dot" />}</span>
         : <span className="channel-prefix"><Icon name={entry.encrypted ? "lock" : "channel"} /></span>}
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}{rich && entry.who && <Words entry={entry} />}</span>
       {entry.unread > 0 && <span className="buddy-unread">{badge(entry.unread)}</span>}

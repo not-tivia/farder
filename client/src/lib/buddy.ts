@@ -59,6 +59,8 @@ export interface BuddyEntry {
   doing?: string;
   /** Somebody from a server you never wrote to: there is no conversation yet, a click starts one (`channel_id` is 0). */
   fresh?: boolean;
+  /** A group chat: how many people are in it. */
+  group?: number;
 }
 
 export interface BuddyState {
@@ -88,7 +90,7 @@ export const BUDDY_TABS = [["online", "Online"], ["all", "All"], ["pending", "Pe
 export type BuddyTab = (typeof BUDDY_TABS)[number][0];
 /** `online`: only who is there for sure, and who wrote. Nobody knows that about the people of other apps, so they are under All. */
 export function tabGroups(groups: BuddyGroup[], tab: BuddyTab): BuddyGroup[] {
-  return tab === "online" ? groups.filter((g) => g.id === "new" || g.id === "online") : tab === "all" ? groups : [];
+  return tab === "online" ? groups.filter((g) => g.id === "new" || g.id === "online" || g.id === "groups") : tab === "all" ? groups : [];
 }
 /** Blocked people are under Blocked and nowhere else. */
 export function withoutBlocked(entries: BuddyEntry[], blocked: BuddyOther[]): BuddyEntry[] {
@@ -100,9 +102,9 @@ export const MESSENGER_SHOW_EVENT = "messenger:show";
 export const BUDDY_START_EVENT = "buddy:start";
 /** ... and hears when that did not work. */
 export const BUDDY_ERROR_EVENT = "buddy:error";
-export type MessengerScreen = "nothing" | "settings" | "apps" | "look" | "add" | "everything";
+export type MessengerScreen = "nothing" | "settings" | "apps" | "look" | "add" | "group" | "everything";
 export function parseScreen(v: unknown): MessengerScreen | null {
-  return (["nothing", "settings", "apps", "look", "add", "everything"] as const).find((s) => s === v) ?? null;
+  return (["nothing", "settings", "apps", "look", "add", "group", "everything"] as const).find((s) => s === v) ?? null;
 }
 /** Servers bigger than this only show the people you wrote with; the others are found by the search. */
 export const SMALL_CIRCLE = 60;
@@ -134,6 +136,11 @@ export function markChannelSeen(
   return { ...readState, [channelId]: latest };
 }
 
+/** Its name; without one, its people but you. */
+export function groupName(g: NonNullable<DmEntry["group"]>): string {
+  return g.name || g.members.filter((m) => publicKeyToString(m.public_key) !== g.me).map((m) => memberDisplayName(m.display_name)).join(", ") || "Only you";
+}
+
 function lastId(view: ServerView, channelId: number): number {
   return (view.messages[channelId] ?? []).reduce((m, x) => Math.max(m, x.id), 0);
 }
@@ -148,13 +155,20 @@ function stateOf(m: MemberInfo): { online?: boolean; availability?: "away" | "bu
 export function buildBuddyState(servers: Record<string, ServerView>, order: string[], ownPk: string | null, activeServerId: string | null = null, everybody = false): BuddyState {
   const people: (BuddyEntry & { last: number })[] = [];
   const channels: BuddyEntry[] = [];
-  const known = new Set(everybody ? order.flatMap((sid) => (servers[sid]?.dms ?? []).map((d) => publicKeyToString(d.participant.public_key))) : []);
+  const known = new Set(everybody ? order.flatMap((sid) => (servers[sid]?.dms ?? []).flatMap((d) => (d.group ? [] : [publicKeyToString(d.participant.public_key)]))) : []);
   const fresh: BuddyEntry[] = [];
   for (const sid of order) {
     const v = servers[sid];
     if (!v) continue;
     const byKey = new Map(v.members.map((m) => [publicKeyToString(m.public_key), m]));
     for (const dm of v.dms) {
+      if (dm.group) {
+        people.push({
+          server_id: sid, channel_id: dm.channel.id, label: groupName(dm.group), kind: "person", server_name: v.serverName, encrypted: false,
+          unread: unreadCount(v, dm.channel.id, ownPk, sid === activeServerId), group: dm.group.members.length, last: lastId(v, dm.channel.id),
+        });
+        continue;
+      }
       people.push({
         server_id: sid,
         channel_id: dm.channel.id,
@@ -233,11 +247,12 @@ export interface BuddyGroup { id: string; name: string; rows: BuddyEntry[] }
  *  A person with something new stands on top once, not in two places. */
 export function buddyGroups(rows: BuddyEntry[], channels: boolean): BuddyGroup[] {
   const isNew = (e: BuddyEntry) => e.kind === "person" && (e.unread > 0 || !!e.news);
-  const rest = rows.filter((e) => !isNew(e)), people = rest.filter((e) => e.kind === "person" && !e.web);
+  const rest = rows.filter((e) => !isNew(e)), people = rest.filter((e) => e.kind === "person" && !e.web && !e.group);
   const by = (list: BuddyEntry[], prefix: string) => [...new Set(list.map((e) => e.server_name))].map((name) => ({ id: prefix + name, name, rows: list.filter((e) => e.server_name === name) }));
   return [
     { id: "new", name: "New messages", rows: rows.filter(isNew) },
     { id: "online", name: "Online", rows: people.filter((e) => e.online) },
+    { id: "groups", name: "Group chats", rows: rest.filter((e) => e.group) },
     ...by(rest.filter((e) => e.web || e.server_id.startsWith("ext:")), "app:"),
     { id: "people", name: "People", rows: people.filter((e) => e.online === undefined && !e.server_id.startsWith("ext:")) },
     { id: "offline", name: "Offline", rows: people.filter((e) => e.online === false) },
@@ -268,6 +283,8 @@ export interface ChatState {
   notice?: string;
   /** Who it is with, when that is one Farder person. */
   who?: { key: string; profile: string | null; online?: boolean; availability?: "away" | "busy"; doing?: string };
+  /** A group chat: how many people are in it. */
+  group?: number;
   /** The call with them, ringing or going on. */
   call?: CallView;
   lines: ChatLine[];
@@ -322,9 +339,10 @@ export function buildChatState(view: ServerView | undefined, serverId: string, c
   return {
     server_id: serverId,
     channel_id: channelId,
-    title: dm ? memberDisplayName(dm.participant.display_name) : `#${channel!.name}`,
+    title: dm ? (dm.group ? groupName(dm.group) : memberDisplayName(dm.participant.display_name)) : `#${channel!.name}`,
     kind: dm ? "person" : "channel",
-    ...(dm ? { who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null, ...stateOf(view.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(dm.participant.public_key)) ?? dm.participant) } } : {}),
+    ...(dm?.group ? { group: dm.group.members.length } : {}),
+    ...(dm && !dm.group ? { who: { key: publicKeyToString(dm.participant.public_key), profile: dm.participant.profile_hash ?? null, ...stateOf(view.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(dm.participant.public_key)) ?? dm.participant) } } : {}),
     can_send: !encrypted,
     reason: encrypted ? "This channel is encrypted. Reply from the Farder window." : null,
     lines,

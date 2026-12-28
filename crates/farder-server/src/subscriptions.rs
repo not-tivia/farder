@@ -136,6 +136,7 @@ pub async fn apply_subscribe(
 /// | `RoleUpdated` / `RoleDeleted` | a role's permission bits changed or vanished |
 /// | `ChannelUpdated` / `ChannelDeleted` | channel moved between categories (new overrides apply), or deleted |
 /// | `MemberLeft` / `MemberBanned` / `YouWereKicked` / `YouWereBanned` | kick, ban, bot removal |
+/// | `GroupChanged` / `GroupGone` | somebody came into or left a group chat |
 /// | `MembershipChanged` | mesh event-log `MemberRemoved` / `MemberBanned` / join / approval |
 pub fn event_changes_access(event: &ServerEvent) -> bool {
     matches!(
@@ -148,6 +149,8 @@ pub fn event_changes_access(event: &ServerEvent) -> bool {
             | ServerEvent::MemberLeft { .. }
             | ServerEvent::MemberBanned { .. }
             | ServerEvent::MembershipChanged { .. }
+            | ServerEvent::GroupChanged { .. }
+            | ServerEvent::GroupGone { .. }
             | ServerEvent::YouWereKicked
             | ServerEvent::YouWereBanned { .. }
     )

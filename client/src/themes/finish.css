@@ -424,3 +424,23 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .camera-tile.me canvas { transform: scaleX(-1); }
 .camera-name { position: absolute; left: 6px; bottom: 6px; max-width: calc(100% - 12px); box-sizing: border-box; padding: 2px 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-radius: 9px; background: rgba(12,13,18,.68); color: #f1f1f4; font-size: 11px; }
 .camera-try { display: block; width: 100%; max-width: 360px; margin: 8px 0; border-radius: calc(8px * var(--f-soft, 1)); background: #14151a; transform: scaleX(-1); }
+
+/* Group chats. */
+.group-face { display: inline-grid; place-items: center; flex: none; width: 22px; height: 22px; border-radius: 50%; background: var(--xp-blue); color: var(--f-on); }
+.group-face .ico { width: 14px; height: 14px; }
+.group-count { display: inline-flex; align-items: center; gap: 4px; width: auto; font-size: 12px; }
+.channel-category.with-new { display: flex; align-items: center; justify-content: space-between; }
+.group-new { display: grid; place-items: center; width: 22px; height: 22px; padding: 0; border: 0; border-radius: calc(6px * var(--f-soft, 1)); background: none; color: inherit; cursor: pointer; }
+.group-new:hover { background: color-mix(in srgb, currentColor 16%, transparent); }
+.group-new .ico { width: 14px; height: 14px; }
+.group-dialog { display: flex; flex-direction: column; gap: 10px; font-size: 13px; }
+.group-dialog h3 { margin: 6px 0 0; font-size: 13px; }
+.group-dialog p { margin: 0; }
+.group-dialog .connect-input { width: 100%; box-sizing: border-box; margin: 0; }
+.group-row { display: flex; align-items: center; gap: 8px; white-space: nowrap; }
+.group-list { display: flex; flex-direction: column; max-height: 230px; overflow-y: auto; }
+.group-person { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 2px 6px; border-radius: calc(6px * var(--f-soft, 1)); }
+label.group-person { cursor: pointer; }
+label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, transparent); }
+.group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.group-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

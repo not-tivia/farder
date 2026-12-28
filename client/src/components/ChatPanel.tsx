@@ -1,3 +1,5 @@
+import { NOT_FOR_YOU, chatName, peerOf, readPage } from "../lib/privateChat";
+import { showGroup } from "./GroupHost";
 import ServerText from "./ServerText";
 import { CALL_DO_EVENT } from "../lib/calls";
 import { emit } from "@tauri-apps/api/event";
@@ -36,6 +38,7 @@ export default function ChatPanel() {
   const channels = activeServer?.channels ?? [];
   const messages = activeServer?.messages ?? {};
   const dms = activeServer?.dms ?? [];
+  const openDm = dms.find((d) => d.channel.id === activeServer?.currentChannelId);
   const currentChannelId = activeServer?.currentChannelId ?? null;
   const threadChannelId = activeServer?.threadChannelId ?? null;
 
@@ -128,6 +131,8 @@ export default function ChatPanel() {
     if (el.scrollTop === 0 && !loadingMore && hasMore && currentChannelId && serverId) {
       const oldest = channelMessages[0];
       if (!oldest) return;
+      // Before that, nothing was written for you.
+      if (openDm?.group && oldest.content === NOT_FOR_YOU) { setHasMore(false); return; }
       setLoadingMore(true);
       try {
         const older = currentChannel?.class === "E2ee"
@@ -136,7 +141,8 @@ export default function ChatPanel() {
         if (older.length === 0) {
           setHasMore(false);
         } else {
-          dispatch({ type: "PREPEND_MESSAGES", serverId, payload: { channelId: currentChannelId, messages: older.reverse() } });
+          const readable = openDm ? await readPage(peerOf(openDm), older) : older;
+          dispatch({ type: "PREPEND_MESSAGES", serverId, payload: { channelId: currentChannelId, messages: readable.reverse() } });
         }
       } catch {}
       setLoadingMore(false);
@@ -213,7 +219,7 @@ export default function ChatPanel() {
         )}
         <span className="channel-header-name">
           {currentChannel?.channel_type === "Dm"
-            ? dms.find(d => d.channel.id === currentChannelId)?.participant.display_name ?? "DM"
+            ? openDm ? chatName(openDm) : "DM"
             : <>{"#\u00a0"}<ServerText serverId={serverId} text={currentChannel?.name ?? "unknown"} /></>}
         </span>
         {isE2eeChannel(currentChannel) && (
@@ -222,7 +228,8 @@ export default function ChatPanel() {
         {currentChannel?.topic && (
           <ServerText className="channel-header-topic" serverId={serverId} text={currentChannel.topic} />
         )}
-        {currentChannel?.channel_type === "Dm" && (
+        {openDm?.group && <button className="search-toggle group-count" title="Who is in this group" onClick={() => showGroup(serverId, openDm.channel.id)}><Icon name="people" />{openDm.group.members.length}</button>}
+        {currentChannel?.channel_type === "Dm" && !openDm?.group && (
           <button className="search-toggle" title="Call" aria-label="Call" onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" /></button>
         )}
         {currentChannel?.channel_type === "Dm" && (

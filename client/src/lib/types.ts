@@ -225,11 +225,11 @@ export interface CommandInfo {
   kind: string;
 }
 
-export interface DmEntry {
-  channel: ChannelInfo;
-  participant: MemberInfo;
-  last_message: MessageInfo | null;
-}
+/** A private conversation: with one person, or (`group`) with up to ten. */
+export type DmEntry = { channel: ChannelInfo; last_message: MessageInfo | null } & (
+  | { participant: MemberInfo; group?: undefined }
+  | { participant: null; group: { name: string; owner: string; me: string; members: MemberInfo[] } }
+);
 
 export interface ConnectResult {
   server_name: string;

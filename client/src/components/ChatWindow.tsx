@@ -1,3 +1,4 @@
+import { showGroup } from "./GroupHost";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -85,6 +86,7 @@ export default function ChatWindow() {
           <span>{chat === undefined ? "..." : chat === null ? "Conversation not found" : chat.title}</span>
           {chat?.who && <PersonLine serverId={chat.server_id} who={chat.who} />}
         </span>
+        {chat?.group && <button className="composer-btn group-count" title="Who is in this group" onClick={() => showGroup(chat.server_id, chat.channel_id)}><Icon name="people" />{chat.group}</button>}
         {chat?.who && !chat.call && <button className="composer-btn" aria-label="Call" title={`Call ${chat.title}`} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: chat.server_id, channel_id: chat.channel_id, name: chat.title })}><Icon name="phone" slot="call" /></button>}
       </div>
       {chat?.call && <CallBar call={chat.call} />}

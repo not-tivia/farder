@@ -798,6 +798,79 @@ async function threads() {
   for (const c of [A, B]) { await back(c).catch(() => {}); await c.browser.close().catch(() => {}); }
 }
 
+// A group chat (run after `core`): A makes it with B, both write, A renames it and changes a line; B is taken out, misses a line,
+// is added again and leaves. Three and more people, blocks and limits: the server's tests.
+async function groups() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const run = Date.now().toString(36), name = `Film ${run}`, later = `Cinema ${run}`;
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const dialog = (c) => c.page.locator(".modal-dialog:visible", { has: c.page.locator(".group-dialog") });
+  const item = (c, n) => c.page.locator(".channel-item:visible, .dm-item:visible", { hasText: n }).first();
+  const shut = async (c) => { await dialog(c).getByRole("button", { name: "Close" }).first().click(); await dialog(c).waitFor({ state: "detached" }); };
+  await check("A makes a group chat with B; it appears for B by itself, and a line goes both ways", async () => {
+    await A.page.locator('button[aria-label="New group chat"]:visible').first().click();
+    await dialog(A).getByLabel("Name of the group").fill(name);
+    await dialog(A).locator(".group-person", { hasText: "Bob" }).locator("input").check();
+    await dialog(A).getByRole("button", { name: "Make the group" }).click();
+    await dialog(A).waitFor({ state: "detached", timeout: 15000 });
+    await item(B, name).click({ timeout: 15000 });
+    await sendText(A, `group one ${run}`); await seesText(B, `group one ${run}`);
+    await sendText(B, `group two ${run}`); await seesText(A, `group two ${run}`);
+    await shot(B.page, "B-group");
+  });
+  await check("What the server keeps of it cannot be read", async () => {
+    const raw = await A.page.evaluate(async (n) => {
+      const ask = (c, a) => window.__TAURI_INTERNALS__.invoke(c, a);
+      for (const s of await ask("list_servers")) {
+        const g = (await ask("list_groups", { serverId: s.id }).catch(() => [])).find((x) => x.group.name === n);
+        if (g) return JSON.stringify(await ask("fetch_history", { serverId: s.id, channelId: g.channel.id, beforeId: null, limit: 20 }));
+      }
+      return null;
+    }, name);
+    if (!raw || raw.length < 200) throw new Error("no history came back: " + raw);
+    if (/group (one|two)/.test(raw)) throw new Error("the text is in it");
+  });
+  await check("A changes a line and the group's name; B sees both", async () => {
+    await A.page.locator(".message", { hasText: `group one ${run}` }).first().click({ button: "right" });
+    await A.page.locator(".context-menu-item", { hasText: "Edit Message" }).click();
+    await A.page.locator(".message-edit-input").fill(`group changed ${run}`); await A.page.locator(".message-edit-input").press("Enter");
+    await seesText(B, `group changed ${run}`); await seesText(A, `group changed ${run}`);
+    await A.page.getByTitle("Who is in this group").click();
+    await dialog(A).getByLabel("Name of the group").fill(later); await dialog(A).getByRole("button", { name: "Save" }).click();
+    await item(B, later).waitFor({ timeout: 15000 });
+  });
+  await check("A takes B out: it goes away for B; added again, B reads only what is written from then on", async () => {
+    await dialog(A).getByRole("button", { name: "Take out" }).click();
+    await item(B, later).waitFor({ state: "detached", timeout: 15000 });
+    await shut(A);
+    await sendText(A, `without Bob ${run}`); await seesText(A, `without Bob ${run}`);
+    await A.page.getByTitle("Who is in this group").click();
+    await dialog(A).locator(".group-person", { hasText: "Bob" }).locator("input").check();
+    await dialog(A).getByRole("button", { name: "Add", exact: true }).click();
+    await item(B, later).click({ timeout: 15000 });
+    await shut(A);
+    await sendText(A, `with Bob ${run}`); await seesText(B, `with Bob ${run}`);
+    await B.page.getByText("Earlier messages are not shown").first().waitFor();
+    if (await B.page.getByText(`without Bob ${run}`).count()) throw new Error("B reads what was written without them");
+    await shot(B.page, "B-group-again");
+  });
+  await check("B leaves; A is alone in it, and leaving too ends it", async () => {
+    for (const c of [B, A]) {
+      if (c === A) await A.page.getByTitle("Who is in this group").filter({ hasText: /^1$/ }).waitFor({ timeout: 15000 });
+      await c.page.getByTitle("Who is in this group").click();
+      await dialog(c).getByRole("button", { name: "Leave the group" }).click();
+      await dialog(c).getByRole("button", { name: "Leave", exact: true }).click();
+      await item(c, later).waitFor({ state: "detached", timeout: 15000 });
+    }
+  });
+  for (const c of [A, B]) await c.browser.close().catch(() => {});
+}
+
 // Reporting a message (run after `core`): B reports A's message, the moderator is told, reads it and closes it.
 async function report() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
@@ -5000,6 +5073,7 @@ try {
   else if (scenario === "account-setup") await accountSetup();
   else if (scenario === "account-restore") await accountRestore();
   else if (scenario === "report") await report();
+  else if (scenario === "groups") await groups();
   else if (scenario === "web-link") await webLink();
   else if (scenario === "accounts") await accounts();
   else if (scenario === "buddy") await buddy();

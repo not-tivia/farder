@@ -276,6 +276,9 @@ WebRTC session.
 |---|---|---|---|---|
 | `OpenDm` | Find or create a DM channel with `target_key`; checks both sides for blocks | Target must be a member; block check | `channels::open_dm_channel` | `DmCreated { channel, participant }` → `All` (only when newly created) |
 | `ListDms` | Return the caller's DM list sorted by most-recent message | None | Read only | None |
+| `ListGroups` | The caller's group chats (`groups.rs`) | None (not for temporary members) | Read only | None |
+| `CreateGroup` | Make a group chat with these members | Not timed out; nobody who blocked or is blocked by the caller, no bots or temporary members; at most 10 | channel, `group_chats`, `dm_participants` | `GroupChanged` → its members |
+| `ChangeGroup` | Name, add, take out, leave | In the group; taking others out: only its maker | same | `GroupChanged` → its members, `GroupGone` → who is out |
 
 ### Profile sync
 

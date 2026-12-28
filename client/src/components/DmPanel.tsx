@@ -1,3 +1,4 @@
+import { chatName, peerOf } from "../lib/privateChat";
 import { useEffect, useRef } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { publicKeyToString } from "../lib/types";
@@ -24,13 +25,11 @@ export default function DmPanel() {
   for (const m of members) {
     memberNames[publicKeyToString(m.public_key)] = m.display_name;
   }
-  if (dm) {
-    memberNames[publicKeyToString(dm.participant.public_key)] = dm.participant.display_name;
-  }
+  for (const m of dm ? dm.group?.members ?? [dm.participant!] : []) memberNames[publicKeyToString(m.public_key)] = m.display_name;
 
   useEffect(() => {
     if (!channelId || !serverId || !dm) return;
-    loadHistory(dispatch, serverId, dm.channel, publicKeyToString(dm.participant.public_key))
+    loadHistory(dispatch, serverId, dm.channel, peerOf(dm))
       .catch((e) => console.error("[dm] failed to load history:", e));
   }, [channelId, serverId]);
 
@@ -43,7 +42,7 @@ export default function DmPanel() {
   return (
     <div className="dm-panel">
       <div className="dm-panel-header">
-        <span>{dm.participant.display_name}</span>
+        <span>{chatName(dm)}</span>
         <button className="modal-close" onClick={() => dispatch({ type: "CLOSE_DM_PANEL", serverId: serverId! })} aria-label="Close"><Icon name="leave" slot="close" /></button>
       </div>
       <div className="dm-panel-messages">

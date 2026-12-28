@@ -446,6 +446,9 @@ fn call_partner(conn: &Connection, member: &PublicKey, channel_id: u64) -> Resul
     if !people.contains(member) {
         return Ok(Err("not a participant in this DM"));
     }
+    if crate::groups::is_group(conn, channel_id)? {
+        return Ok(Err("Calls in a group chat are not possible yet."));
+    }
     let Some(other) = people.into_iter().find(|p| p != member) else {
         return Ok(Err("nobody to call here"));
     };
@@ -458,7 +461,7 @@ fn call_partner(conn: &Connection, member: &PublicKey, channel_id: u64) -> Resul
 /// Tells the other person of a direct message that the call is over. Nothing for any other channel.
 pub(crate) fn call_over(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<Vec<BroadcastEvent>> {
     let people = channels::dm_people(conn, channel_id)?;
-    if !people.contains(member) {
+    if !people.contains(member) || crate::groups::is_group(conn, channel_id)? {
         return Ok(Vec::new());
     }
     Ok(people.into_iter().filter(|p| p != member).map(|other| BroadcastEvent {
@@ -2253,6 +2256,46 @@ fn handle_request_inner(
             });
 
             ok(ServerResponse::DmList { dms: entries })
+        }
+
+        ServerRequest::CreateGroup { name, members: people } => {
+            if let Some(denied) = require_not_timed_out(conn, member)? {
+                return Ok(denied);
+            }
+            match crate::groups::create(conn, member, &name, &people)? {
+                Err(reason) => err(&reason),
+                Ok(channel_id) => {
+                    let group = crate::groups::entry(conn, state, channel_id, member)?;
+                    ok_with(ServerResponse::Groups { groups: vec![group] }, crate::groups::announce(conn, state, channel_id)?)
+                }
+            }
+        }
+
+        ServerRequest::ChangeGroup { channel_id, change } => {
+            // Leaving is always possible.
+            let leaving = matches!(&change, farder_protocol::server::GroupChange::Remove(pk) if pk == member);
+            if !leaving {
+                if let Some(denied) = require_not_timed_out(conn, member)? {
+                    return Ok(denied);
+                }
+            }
+            let gone = match &change { farder_protocol::server::GroupChange::Remove(pk) => Some(pk.clone()), _ => None };
+            if let Err(reason) = crate::groups::change(conn, member, channel_id, change)? {
+                return err(&reason);
+            }
+            let mut events = crate::groups::announce(conn, state, channel_id)?;
+            if let Some(pk) = gone {
+                events.push(BroadcastEvent { target: EventTarget::Members(vec![pk]), event: ServerEvent::GroupGone { channel_id } });
+            }
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::ListGroups => {
+            let mut groups = Vec::new();
+            for id in crate::groups::of(conn, member)? {
+                groups.push(crate::groups::entry(conn, state, id, member)?);
+            }
+            ok(ServerResponse::Groups { groups })
         }
 
         ServerRequest::BlockUser { target_key } => {
@@ -5204,6 +5247,118 @@ mod tests {
             }
             other => panic!("expected DeletionStatusResp, got {:?}", other),
         }
+    }
+
+    // -----------------------------------------------------------------------
+    // Group chats
+    // -----------------------------------------------------------------------
+
+    fn ask(conn: &Connection, who: &PublicKey, owner: bool, r: ServerRequest) -> HandleResult {
+        handle_request(conn, who, owner, r, "", &fake_state()).unwrap()
+    }
+    fn refused(r: HandleResult) -> String {
+        match r.response { ServerResponse::Error { reason } => reason, other => panic!("not refused: {other:?}") }
+    }
+    fn new_group(conn: &Connection, by: &PublicKey, people: &[&PublicKey]) -> u64 {
+        match ask(conn, by, false, ServerRequest::CreateGroup { name: " Film ".into(), members: people.iter().map(|p| (*p).clone()).collect() }).response {
+            ServerResponse::Groups { groups } => { assert_eq!(groups[0].name, "Film"); groups[0].channel.id }
+            other => panic!("{other:?}"),
+        }
+    }
+    fn groups_of(conn: &Connection, who: &PublicKey) -> Vec<farder_protocol::server::GroupEntry> {
+        match ask(conn, who, false, ServerRequest::ListGroups).response { ServerResponse::Groups { groups } => groups, other => panic!("{other:?}") }
+    }
+    fn change(conn: &Connection, who: &PublicKey, channel_id: u64, change: farder_protocol::server::GroupChange) -> HandleResult {
+        ask(conn, who, false, ServerRequest::ChangeGroup { channel_id, change })
+    }
+
+    #[test]
+    fn a_direct_message_never_lands_in_a_group_of_the_same_two() {
+        let (conn, _) = setup();
+        let (a, b) = (add_member(&conn, "A"), add_member(&conn, "B"));
+        let group = new_group(&conn, &a, &[&b]);
+        let ServerResponse::DmOpened { channel, .. } = ask(&conn, &a, false, ServerRequest::OpenDm { target_key: b.clone() }).response else { panic!() };
+        assert_ne!(channel.id, group);
+        // Each list holds only its own.
+        let ServerResponse::DmList { dms } = ask(&conn, &a, false, ServerRequest::ListDms).response else { panic!() };
+        assert_eq!(dms.iter().map(|d| d.channel.id).collect::<Vec<_>>(), [channel.id]);
+        assert_eq!(groups_of(&conn, &b).iter().map(|g| g.channel.id).collect::<Vec<_>>(), [group]);
+    }
+
+    #[test]
+    fn a_group_is_only_for_its_people_not_even_for_the_owner_of_the_server() {
+        let (conn, owner) = setup();
+        let (a, b, c) = (add_member(&conn, "A"), add_member(&conn, "B"), add_member(&conn, "C"));
+        let r = ask(&conn, &a, false, ServerRequest::CreateGroup { name: String::new(), members: vec![b.clone()] });
+        let ServerResponse::Groups { groups } = &r.response else { panic!() };
+        let group = groups[0].channel.id;
+        // Only its people are told.
+        assert_eq!(r.events.len(), 1);
+        assert!(matches!(&r.events[0].target, EventTarget::Members(m) if m == &vec![a.clone(), b.clone()]));
+        let say = |content: &str| ServerRequest::SendMessage { channel_id: group, content: content.into(), reply_to: None, attachment_ids: vec![] };
+        assert!(matches!(ask(&conn, &b, false, say("x")).response, ServerResponse::MessageSent { .. }));
+        for (who, is_owner) in [(&owner, true), (&c, false)] {
+            refused(ask(&conn, who, is_owner, say("x")));
+            refused(ask(&conn, who, is_owner, ServerRequest::FetchHistory { channel_id: group, before_id: None, limit: 5 }));
+            assert!(!channel_visible(&conn, who, group, is_owner).unwrap());
+            for ch in [farder_protocol::server::GroupChange::Name("x".into()), farder_protocol::server::GroupChange::Add(c.clone()), farder_protocol::server::GroupChange::Remove(b.clone())] {
+                // The same answer as for a group that does not exist.
+                assert_eq!(refused(ask(&conn, who, is_owner, ServerRequest::ChangeGroup { channel_id: group, change: ch.clone() })),
+                    refused(ask(&conn, who, is_owner, ServerRequest::ChangeGroup { channel_id: 9999, change: ch })));
+            }
+            assert!(groups_of(&conn, who).is_empty());
+        }
+        assert!(channels::list_channels(&conn).unwrap().iter().all(|ch| ch.id != group));
+        assert!(refused(ask(&conn, &a, false, ServerRequest::JoinChannelMedia { channel_id: group })).contains("group"));
+    }
+
+    #[test]
+    fn people_come_and_go_in_a_group() {
+        use farder_protocol::server::GroupChange::*;
+        let (conn, _) = setup();
+        let p: Vec<PublicKey> = (0..12).map(|i| add_member(&conn, &format!("P{i}"))).collect();
+        let group = new_group(&conn, &p[0], &[&p[1], &p[2], &p[1], &p[0]]);
+        let who = |conn: &Connection| groups_of(conn, &p[1]).pop().map(|g| (g.owner, g.members.into_iter().map(|m| m.public_key).collect::<Vec<_>>()));
+        assert_eq!(who(&conn).unwrap(), (p[0].clone(), p[..3].to_vec()));
+        // Anybody in it adds; only its maker takes others out.
+        let r = change(&conn, &p[1], group, Add(p[3].clone()));
+        assert!(matches!(&r.events[0].target, EventTarget::Members(m) if m.contains(&p[3])));
+        refused(change(&conn, &p[1], group, Remove(p[2].clone())));
+        let r = change(&conn, &p[0], group, Remove(p[2].clone()));
+        assert!(matches!(&r.events[1], BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::GroupGone { channel_id } } if m == &vec![p[2].clone()] && *channel_id == group));
+        assert!(!channel_visible(&conn, &p[2], group, false).unwrap());
+        // Ten at most.
+        for pk in &p[4..11] { change(&conn, &p[1], group, Add(pk.clone())); }
+        assert_eq!(who(&conn).unwrap().1.len(), 10);
+        assert!(refused(change(&conn, &p[1], group, Add(p[11].clone()))).contains("at most 10"));
+        // Its maker leaves: the one who has been in it the longest takes over. A kick or a ban from the server is leaving, too.
+        change(&conn, &p[0], group, Remove(p[0].clone()));
+        assert_eq!(who(&conn).unwrap().0, p[1]);
+        members::remove_member(&conn, &p[3]).unwrap();
+        members::ban_member(&conn, &p[4], None).unwrap();
+        assert_eq!(who(&conn).unwrap().1, [&p[1..2], &p[5..11]].concat());
+        // The last one out: nothing is left of it.
+        for pk in p[5..11].iter().chain([&p[1]]) { change(&conn, pk, group, Remove(pk.clone())); }
+        assert!(channels::get_channel(&conn, group).unwrap().is_none());
+    }
+
+    #[test]
+    fn who_cannot_be_brought_into_a_group() {
+        use farder_protocol::server::GroupChange::Add;
+        let (conn, _) = setup();
+        let (a, b, c) = (add_member(&conn, "A"), add_member(&conn, "B"), add_member(&conn, "C"));
+        let stranger = Keypair::generate().public_key();
+        let group = new_group(&conn, &a, &[&b]);
+        members::block_user(&conn, &c, &a).unwrap();
+        for pk in [&c, &stranger] {
+            refused(ask(&conn, &a, false, ServerRequest::CreateGroup { name: String::new(), members: vec![pk.clone()] }));
+            refused(change(&conn, &a, group, Add(pk.clone())));
+        }
+        refused(ask(&conn, &a, false, ServerRequest::CreateGroup { name: String::new(), members: vec![a.clone()] }));
+        refused(ask(&conn, &a, false, ServerRequest::CreateGroup { name: "x".repeat(61), members: vec![b.clone()] }));
+        members::set_timeout(&conn, &a, current_unix_ms() + 60_000, None).unwrap();
+        refused(change(&conn, &a, group, farder_protocol::server::GroupChange::Name("x".into())));
+        assert!(matches!(change(&conn, &a, group, farder_protocol::server::GroupChange::Remove(a.clone())).response, ServerResponse::Ok), "leaving is always possible");
     }
 
     // -----------------------------------------------------------------------
@@ -11218,6 +11373,9 @@ mod tests {
                 | ServerRequest::ListBotAlerts { .. }
                 | ServerRequest::ListCommands {}
                 | ServerRequest::ListDms
+                | ServerRequest::ListGroups
+                | ServerRequest::CreateGroup { .. }
+                | ServerRequest::ChangeGroup { .. }
                 | ServerRequest::ListMyReminders
                 | ServerRequest::ListMySubscriptions
                 | ServerRequest::ListWebhooks { .. }

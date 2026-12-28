@@ -173,6 +173,14 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
             FOREIGN KEY (channel_id) REFERENCES channels(id)
         );
 
+        -- A direct message with a row here is a group chat (groups.rs).
+        CREATE TABLE IF NOT EXISTS group_chats (
+            channel_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            owner_key BLOB NOT NULL,
+            FOREIGN KEY (channel_id) REFERENCES channels(id)
+        );
+
         CREATE TABLE IF NOT EXISTS blocked_users (
             blocker_key BLOB NOT NULL,
             blocked_key BLOB NOT NULL,
@@ -888,6 +896,7 @@ mod tests {
             "reactions",
             "deletion_requests",
             "dm_participants",
+            "group_chats",
             "blocked_users",
             "voice_state",
         ];

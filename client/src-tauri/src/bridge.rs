@@ -197,6 +197,9 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:category_updated", serde_json::json!({ "server_id": sid, "category": category })),
         ServerEvent::CategoryDeleted { category_id } =>
             app.emit("server:category_deleted", serde_json::json!({ "server_id": sid, "category_id": category_id })),
+        // The app asks for the list again: it then also knows what this event does not carry.
+        ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } =>
+            app.emit("server:groups_changed", serde_json::json!({ "server_id": sid })),
         ServerEvent::DmCreated { channel, participant } =>
             app.emit("server:dm_created", serde_json::json!({ "server_id": sid, "channel": channel, "participant": participant })),
         ServerEvent::RoleCreated { role } =>

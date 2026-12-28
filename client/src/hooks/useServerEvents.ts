@@ -1,3 +1,4 @@
+import { chatName, lockText, peerOf, readMessage, readPage, readText } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
@@ -124,7 +125,8 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
     const server = serverLookup?.(serverId);
     const sender = server?.members.find((m) => publicKeyToString(m.public_key) === author)?.display_name ?? null;
     const channel = server?.channels.find((c) => c.id === message.channel_id)?.name ?? null;
-    const shown = buildNotificationText(normalizePopupContent(notifPrefs?.popupContent), { sender, channel, text });
+    const group = server?.dms.find((d) => d.channel.id === message.channel_id && d.group);
+    const shown = buildNotificationText(normalizePopupContent(notifPrefs?.popupContent), { sender: group ? `${sender ?? "Someone"} (${chatName(group)})` : sender, channel, text });
 
     // A muted preview of a direct video/image link, but only from someone the
     // person has chosen to trust (never under Data Saver / reduced motion) and
@@ -279,11 +281,7 @@ export function useServerEvents(): void {
             // known yet): load the conversation again, decrypted, to replace it.
             const dm = dms.find((d) => d.channel.id === channelId);
             if (!dm) return;
-            const peer = publicKeyToString(dm.participant.public_key);
-            const raw = await api.fetchHistory(serverId, channelId);
-            const plain = await Promise.all(raw.map(async (m) => {
-              try { return { ...m, content: await api.dmDecrypt(peer, m.content) }; } catch { return m; }
-            }));
+            const plain = await readPage(peerOf(dm), await api.fetchHistory(serverId, channelId));
             dispatch({ type: "SET_MESSAGES", serverId, payload: { channelId, messages: plain.reverse() } });
           }).catch(() => {});
         }
@@ -295,10 +293,9 @@ export function useServerEvents(): void {
 
       if (dmEntry) {
         // Decrypt asynchronously then dispatch
-        const peerPk = publicKeyToString(dmEntry.participant.public_key);
-        api.dmDecrypt(peerPk, message.content)
-          .then((plaintext) => {
-            const decryptedMsg = { ...message, content: plaintext };
+        readMessage(peerOf(dmEntry), message)
+          .then((decryptedMsg) => {
+            const plaintext = decryptedMsg.content;
             if (serverId === activeRef.current) {
               dispatch({ type: "NEW_MESSAGE", serverId, payload: decryptedMsg });
               // Reading it right now needs no pop-up; reading it from behind
@@ -310,15 +307,7 @@ export function useServerEvents(): void {
               notifyIfWanted(serverId, decryptedMsg, plaintext);
             }
           })
-          .catch(() => {
-            // Decryption failed (e.g. message from before E2EE was set up) — dispatch as-is
-            if (serverId === activeRef.current) {
-              dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
-            } else {
-              dispatch({ type: "INCREMENT_UNREAD", serverId });
-              keepLoaded(serverId, message);
-            }
-          });
+          .catch((e) => console.error("[dm] could not show a message:", e));
         return;
       }
 
@@ -335,13 +324,14 @@ export function useServerEvents(): void {
     listen("server:message_edited", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;
+      const server = stateRef.current.servers[serverId], channelId = data.channel_id as number, messageId = data.message_id as number;
+      // Nobody loaded it: there is nothing to change.
+      const old = server?.messages[channelId]?.find((m) => m.id === messageId);
+      if (!old) return;
+      const dm = server.dms.find((d) => d.channel.id === channelId), sent = data.new_content as string;
       // Every server, not just the one on screen: a chat window may show it.
-      dispatch({ type: "MESSAGE_EDITED", serverId, payload: {
-        channelId: data.channel_id as number,
-        messageId: data.message_id as number,
-        newContent: data.new_content as string,
-        editedAt: data.edited_at as number,
-      }});
+      void (dm ? readText(peerOf(dm), publicKeyToString(old.author), sent) : Promise.resolve(sent)).then((newContent) =>
+        dispatch({ type: "MESSAGE_EDITED", serverId, payload: { channelId, messageId, newContent, editedAt: data.edited_at as number } }));
     }).then(safePush);
 
     listen("server:message_deleted", (e) => {
@@ -795,7 +785,7 @@ export function useServerEvents(): void {
       const server = typeof req?.serverId === "string" ? stateRef.current.servers[req.serverId] : undefined;
       const view: ReplyServerView | undefined = server && {
         channels: server.channels.map((c) => ({ id: c.id, class: c.class })),
-        dms: server.dms.map((d) => ({ channel: { id: d.channel.id }, peerKey: publicKeyToString(d.participant.public_key) })),
+        dms: server.dms.map((d) => ({ channel: { id: d.channel.id }, peerKey: peerOf(d) })),
         logServerId: server.logServerId,
       };
       const planned = planReply(req, view);
@@ -807,7 +797,7 @@ export function useServerEvents(): void {
         await executeReply(planned.plan, req, text, {
           sendMessage: (s, c, t) => api.sendMessage(s, c, t),
           submitEvent: (s, l, c, t, r, caps) => api.submitEvent(s, l, c, t, r, caps),
-          dmEncrypt: (peer, t) => api.dmEncrypt(peer, t),
+          dmEncrypt: lockText,
         });
         void respond({ ok: true });
       } catch (err) {
@@ -941,6 +931,17 @@ export function useServerEvents(): void {
       // Every server, not only the one on screen: the buddy list shows them all.
       dispatch({ type: "DM_CREATED", serverId, payload: { channel: data.channel, participant: data.participant } });
     }).then(safePush);
+
+    // A group chat is new or changed, or you are not in it any more: ask how it is now.
+    const groupsAgain = (serverId: string) => { api.listDms(serverId).then((dms) => dispatch({ type: "SET_DMS", serverId, payload: dms })).catch((e) => console.warn("[groups] not refreshed:", e)); };
+    listen("server:groups_changed", (e) => groupsAgain((e.payload as { server_id: string }).server_id)).then(safePush);
+    // Whoever is gone from the server is gone from its groups.
+    const someoneLeft = (e: { payload: unknown }) => {
+      const { server_id, public_key } = e.payload as { server_id: string; public_key: string };
+      if (stateRef.current.servers[server_id]?.dms.some((d) => d.group?.members.some((m) => publicKeyToString(m.public_key) === public_key))) groupsAgain(server_id);
+    };
+    listen("server:member_left", someoneLeft).then(safePush);
+    listen("server:member_banned", someoneLeft).then(safePush);
 
     listen("server:role_created", (e) => {
       const data = e.payload as any;

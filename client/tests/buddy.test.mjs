@@ -183,3 +183,15 @@ test("what a small window asks about a person is checked", () => {
   assert.deepEqual(b.parseBuddyDo({ action: "block", server_id: "a", key: hex(5) }), { action: "block", server_id: "a", key: hex(5) });
   for (const bad of [null, {}, { action: "ban", server_id: "a", key: hex(5) }, { action: "block", server_id: "a", key: "vk_1" }, { action: "block", key: hex(5) }]) assert.equal(b.parseBuddyDo(bad), null);
 });
+
+test("a group chat is in the list and in the Online tab, not among the people, and its window says who wrote", () => {
+  const g = { channel: { id: 11 }, participant: null, last_message: null, group: { name: "", owner: hex(1), me: hex(1), members: [{ public_key: ME, display_name: "chris" }, { public_key: MARA, display_name: "Mara" }] } };
+  const v = view({ dms: [g], messages: { 11: [msg(7, 11, MARA, "hello all")] }, readState: { 11: 7 } });
+  const row = b.buildBuddyState({ a: v }, ["a"], hex(1), null, true).entries.find((e) => e.group);
+  assert.deepEqual([row.label, row.group, row.who], ["Mara", 2, undefined]);
+  // Mara is still there as a person without a conversation.
+  assert.ok(b.buildBuddyState({ a: v }, ["a"], hex(1), null, true).entries.some((e) => e.fresh && e.label === "Mara"));
+  assert.deepEqual(b.tabGroups(b.buddyGroups([row], false), "online").map((x) => x.name), ["Group chats"]);
+  const c = b.buildChatState(v, "a", 11, hex(1));
+  assert.deepEqual([c.title, c.group, c.who, c.lines[0].author], ["Mara", 2, undefined, "Mara"]);
+});

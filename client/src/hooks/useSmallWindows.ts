@@ -1,3 +1,4 @@
+import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef } from "react";
 import { emitTo, listen } from "@tauri-apps/api/event";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
@@ -132,7 +133,7 @@ export function useSmallWindows(): void {
     const channel = server.channels.find((c) => c.id === ref.channelId);
     if (!dm && !channel) return;
     try {
-      await loadChannel(dispatch, ref.serverId, (dm?.channel ?? channel)!, dm ? publicKeyToString(dm.participant.public_key) : null);
+      await loadChannel(dispatch, ref.serverId, (dm?.channel ?? channel)!, dm ? peerOf(dm) : null);
     } catch (e) {
       console.warn("[chat] could not load the history for", ref.label, e);
     }
@@ -173,6 +174,7 @@ export function useSmallWindows(): void {
     keep(listen("server:member_left", again));
     keep(listen("server:member_profile_updated", again));
     keep(listen("server:dm_created", again));
+    keep(listen("server:groups_changed", again));
     keep(listen("server:membership_changed", (e) => { const sid = (e.payload as { server_id?: string }).server_id; if (sid && asked.current.has(sid)) void askOthers(sid); }));
     // Let somebody in or not, block or unblock.
     keep(listen(BUDDY_DO_EVENT, (e) => {

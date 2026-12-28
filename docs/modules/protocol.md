@@ -242,6 +242,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 |---|---|---|
 | `OpenDm` | `target_key: PublicKey` | Open (or retrieve) the DM channel with another member. |
 | `ListDms` | — | Fetch all of the caller's DM channels with their participants and last message. |
+| `CreateGroup` / `ChangeGroup` / `ListGroups` | `name`, `members` / `channel_id`, `change: GroupChange` (`Name`, `Add`, `Remove`) / — | Group chats (`group-chats.md`); protocol version 4. |
 
 ### File transfer
 
@@ -369,6 +370,7 @@ Every request receives exactly one response.
 | `UrlFetched` | `file_id: u64` | The server-assigned file ID for the proxied URL in response to `FetchUrl`. |
 | `DmOpened` | `channel: ChannelInfo`, `participant: MemberInfo` | The DM channel and participant info in response to `OpenDm`. |
 | `DmList` | `dms: Vec<DmEntry>` | All DM entries in response to `ListDms`. |
+| `Groups` | `groups: Vec<GroupEntry>` | The caller's group chats, or the one just made. |
 | `StreamSessionStarted` | `session_id: [u8; 16]` | The 16-byte session identifier assigned to this stream in response to `JoinStream`. Used to correlate all subsequent `Stream*` events. |
 | `MediaStateResp` | `participants: Vec<VoiceMember>` | Current voice roster in response to `GetMediaState`. |
 | `BotPollInterval` | `secs: u64` | Current bot price-poll interval in response to `GetBotPollInterval`. Value is floored at 30 and defaults to 60 when unset. |
@@ -465,6 +467,7 @@ These events fall into two categories in `bridge.rs`: some are re-emitted to the
 | `StreamJoined` | `channel_id: u64`, `public_key: PublicKey`, `display_name: String`, `session_id: [u8; 16]`, `active_tracks: Vec<TrackKind>`, `muted: bool`, `deafened: bool` | A peer opened a media stream session. Routed to `VoiceController::on_peer_stream_joined`. |
 | `StreamLeft` | `channel_id: u64`, `session_id: [u8; 16]` | A peer's stream session ended. Routed to `VoiceController::on_peer_stream_left`. |
 | `TrackEnabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer activated a track (Audio or Video). Routed to `VoiceController::on_peer_track_enabled`. |
+| `GroupChanged` / `GroupGone` | `group: GroupEntry` / `channel_id: u64` | To the members of a group chat; to somebody who is not in it any more. Only to protocol version 4 and newer (`event_min_version`). |
 | `TrackDisabled` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind` | A peer deactivated a track. Routed to `VoiceController::on_peer_track_disabled`. |
 | `TrackActivityChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `kind: TrackKind`, `active: bool` | Reserved: no server sends it and the app ignores it (who talks is heard, `tauri-voice.md`). |
 | `StreamStateChanged` | `channel_id: u64`, `session_id: [u8; 16]`, `muted: bool`, `deafened: bool` | A peer changed their mute/deafen state. Routed to `VoiceController::on_peer_stream_state`. |

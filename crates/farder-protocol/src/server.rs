@@ -58,6 +58,27 @@ pub struct DmEntry {
     pub last_message: Option<MessageInfo>,
 }
 
+/// A group chat as its members see it. The channel is a direct message with more than two people
+/// (`ChannelType::Dm`), so everything that protects a direct message protects it too.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GroupEntry {
+    pub channel: ChannelInfo,
+    /// Empty: shown by the names of its people.
+    pub name: String,
+    /// Made it; may take people out. When they leave, it is whoever has been in it the longest.
+    pub owner: PublicKey,
+    pub members: Vec<MemberInfo>,
+    pub last_message: Option<MessageInfo>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub enum GroupChange {
+    Name(String),
+    Add(PublicKey),
+    /// Oneself: leaving.
+    Remove(PublicKey),
+}
+
 /// One message report, as a moderator sees it.
 ///
 /// `evidence` is present only when the reporter chose to attach their decrypted
@@ -243,7 +264,10 @@ pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen 
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 3;
+pub const SERVER_PROTOCOL_VERSION: u32 = 4;
+
+/// The lowest version that knows group chats: an older app is told of none, an older server is asked for none.
+pub const MIN_VERSION_FOR_GROUPS: u32 = 4;
 
 /// The lowest version that knows [`TrackKind::Camera`]. An older app loses its whole event stream on the unknown name,
 /// and an older server drops the connection that asks with it.
@@ -943,6 +967,12 @@ pub enum ServerRequest {
     GetAccountBackup,
     /// Forget the caller's backup; signed like `SetAccountBackup`. Appended last.
     RemoveAccountBackup { recovery_id: String, time: u64, signature: Vec<u8> },
+    // --- group chats (MIN_VERSION_FOR_GROUPS) ---
+    /// Answer: `Groups` with the new one.
+    CreateGroup { name: String, members: Vec<PublicKey> },
+    /// Answer: `Ok`; the members learn of it with `GroupChanged` and `GroupGone`.
+    ChangeGroup { channel_id: u64, change: GroupChange },
+    ListGroups,
 }
 
 impl ServerRequest {
@@ -1151,6 +1181,7 @@ pub enum ServerResponse {
     Sessions { sessions: Vec<SessionInfo> },
     /// Answer to `SetAccountBackup`, `GetAccountBackup` and `RemoveAccountBackup`. Appended last.
     AccountBackupStatus { info: Option<AccountBackupInfo> },
+    Groups { groups: Vec<GroupEntry> },
 }
 
 /// One accepted event with the server's own bookkeeping, as handed to a copy.
@@ -1326,6 +1357,10 @@ pub enum ServerEvent {
     /// A garble rule or consent changed. A bare pointer: clients re-ask
     /// `GetGarbleState` rather than trusting a server-shaped summary. v2-only.
     GarbleChanged { target: PublicKey },
+    /// To each member of a group chat: it is new, or its name or people changed.
+    GroupChanged { group: GroupEntry },
+    /// To somebody who is not in the group any more.
+    GroupGone { channel_id: u64 },
     /// The receiver's own account backup was just handed out. Best effort: the app also compares
     /// `AccountBackupInfo` at every connect. v2-only.
     AccountBackupOpened { at: u64 },
@@ -1350,6 +1385,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         | ServerEvent::TrackDisabled { kind: TrackKind::Camera, .. }
         | ServerEvent::StreamKeyOffer { kind: TrackKind::Camera, .. }
         | ServerEvent::TrackActivityChanged { kind: TrackKind::Camera, .. } => MIN_VERSION_FOR_CAMERA,
+        ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } => MIN_VERSION_FOR_GROUPS,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1367,6 +1403,8 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
         | ServerEvent::GarbleChanged { .. }
+        | ServerEvent::GroupChanged { .. }
+        | ServerEvent::GroupGone { .. }
         | ServerEvent::AccountBackupOpened { .. }
         | ServerEvent::SessionUpdated { .. }
         | ServerEvent::SessionEnded { .. } => true,

@@ -100,7 +100,7 @@ export function useCalls(voice: UseVoice): void {
             id = channel.id;
           }
           const dm = view.dms.find((d) => d.channel.id === id);
-          name = memberDisplayName(dm?.participant.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
+          name = memberDisplayName(dm?.participant?.display_name ?? view.members.find((m) => publicKeyToString(m.public_key) === r.key)?.display_name ?? r.name);
           setCall({ server_id: r.server_id, channel_id: id, name, phase: "out" });
           await leaveChannels();
           await api.joinVoice(r.server_id, id);
