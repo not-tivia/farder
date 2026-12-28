@@ -3977,6 +3977,7 @@ async function keepcopy() {
     });
   } else if (phase === "door") {
     await check("B lets the others read the copy: A is told, before anything goes wrong", async () => {
+      if (!await B.page.getByLabel("Let the others use it while the host is off").count()) await openTab();
       await B.page.getByLabel("Let the others use it while the host is off").click();
       await B.page.locator(".connect-section", { hasText: "everybody can go on here through" }).waitFor({ timeout: 15000 });
       await shot(B.page, "B-lets-the-others-read");
