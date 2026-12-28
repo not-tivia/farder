@@ -133,7 +133,8 @@ pub async fn run(cfg: RecvTaskConfig) {
         };
         // Insert into jitter; pop one slot per inbound frame for simple v1
         // pacing (the mixer's own cadence smooths out timing).
-        jitter.insert(seq, opus_pkt);
+        // Twice, or too late to be played: taking a slot for it would run ahead of the sender, and everything after it would be too late as well.
+        if !jitter.insert(seq, opus_pkt) { continue; }
         match jitter.pop() {
             Some(pkt) => match decoder.decode(&pkt) {
                 Ok(mut pcm) => {
@@ -249,6 +250,18 @@ pub mod tests {
             run(RecvTaskConfig { session_id: sid, stream_key: [1; 32], deafened: Default::default(), datagram_rx: rx, pcm_ring: Arc::new(PeerPcmRing::new(10)), clean: || false, voice }).await;
             assert_eq!(talked_at(&sid).is_some(), talks, "loudness {loud}, a microphone: {voice}");
             assert!(frames_heard(&sid) > 0);
+        }
+    }
+
+    /// One that overtakes three others used to leave that person silent for the rest of the call.
+    #[tokio::test]
+    async fn a_voice_goes_on_after_pieces_came_twice_or_in_the_wrong_order() {
+        for (sid, first) in [([0x81u8; 16], vec![0, 1, 5, 2, 3, 4]), ([0x82; 16], vec![0, 1, 2, 2, 2, 3, 4, 5])] {
+            let (tx, rx) = mpsc::unbounded_channel();
+            for seq in first.into_iter().chain(6..106) { tx.send(tone_frame(&[1; 32], &sid, seq, 0.2)).unwrap(); }
+            drop(tx);
+            run(RecvTaskConfig { session_id: sid, stream_key: [1; 32], deafened: Default::default(), datagram_rx: rx, pcm_ring: Arc::new(PeerPcmRing::new(10)), clean: || false, voice: true }).await;
+            assert!(frames_heard(&sid) >= 100, "heard {} of 106", frames_heard(&sid));
         }
     }
 
