@@ -42,7 +42,8 @@ pub async fn run(mut cfg: RecvVideoConfig, mut sink: impl FnMut(VideoOut)) {
             Ok(t) => t,
             Err(_) => continue, // wrong key / not yet keyed / corrupt -> drop
         };
-        if plaintext.is_empty() {
+        // Older versions also sent the pictures their encoder had skipped: empty ones, which stop a decoder.
+        if plaintext.len() < 2 {
             continue;
         }
         let is_keyframe = plaintext[0] == 1;

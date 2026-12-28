@@ -307,6 +307,22 @@ mod tests {
         assert!(whole.len() == 3 && whole[2] >= WHOLE * 2 && whole[2] < WHOLE * 3, "{whole:?}");
     }
 
+    /// When too much moves for the bitrate the processor's encoder skips pictures. Sent as empty ones they stop a viewer's decoder.
+    #[test]
+    fn a_skipped_picture_is_not_sent() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(64);
+        let (stop, mut got) = (Arc::new(AtomicBool::new(false)), Vec::new());
+        let mut x = 1u32;
+        for t in 0..40u64 {
+            let pixels = (0..320 * 240 * 4).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; x as u8 }).collect();
+            tx.send(VideoFrame { width: 320, height: 240, stride: 1280, pixels, timestamp_ms: t * 33, gpu: None }).unwrap();
+        }
+        drop(tx);
+        run_encode_loop(rx, VideoEncoder::new(30, 200_000), stop, Arc::new(AtomicBool::new(false)), 100_000, 1280, 720, |e| got.push((e.is_keyframe, e.data.len())));
+        assert!(got.len() < 40, "the encoder skipped none, so this shows nothing: {got:?}");
+        assert!(got[0].0 && got.iter().all(|g| g.1 > 0), "{got:?}");
+    }
+
     #[test]
     fn fit_dims_caps_oversize_and_passes_through_small() {
         // Already within bounds → unchanged.

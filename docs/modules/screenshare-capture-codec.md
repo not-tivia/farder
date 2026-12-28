@@ -77,7 +77,8 @@ another when a viewer joins, and it is asked for again until one was really made
 A still screen delivers no pictures at all. So when nothing has moved for 200 ms the last picture is sent once more, again
 whenever a viewer joins. Whether it moves or not, a whole one goes out every 2 seconds at least: a viewer who missed a part of the
 last one would see nothing otherwise. Whole pictures up to 256 KB are sent twice (`voice/send_video.rs`), because a single lost
-datagram makes them useless; the receiver shows them once.
+datagram makes them useless; the receiver shows them once. A picture that openh264 skipped (too much moved for the bitrate) is
+empty and is not sent: it would stop the viewer's decoder.
 
 ## Commands
 
