@@ -404,3 +404,6 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .role-voice-checks { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 22px; }
 .role-voice-checks .settings-check { margin: 0; padding: 4px 0; width: auto; gap: 8px; }
 .role-voice-checks .settings-check:has(input:disabled) { opacity: .6; }
+
+/* How many are in a voice channel: readable on a light sidebar too. */
+.voice-count { color: inherit; opacity: .7; }
