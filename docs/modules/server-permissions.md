@@ -261,3 +261,4 @@ The connection handler (outside these modules) drives the handshake:
   channels (`handlers::changes_voice_powers`) `handlers::put_out_refused` takes out whoever may not be there any more, and
   `close_refused_tracks` closes what somebody may not send any more. Everybody is told (`MediaLeft`, `StreamLeft`); the app of the
   person hangs up on its own `StreamLeft` (`VoiceController::on_peer_stream_left`) and says so (`voice://put-out`). Private calls have no roles.
+- **Writing:** `handlers::may_write` is the one rule for every way in: `SendMessage`, bot commands, and a signed event (`SubmitEvent`, asked for its author, with timeouts).

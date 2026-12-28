@@ -162,8 +162,13 @@ pub fn check_run_command_channel_auth(
     }
 
     // 3. Channel-level check (mirrors SendMessage).
-    let channel = channels::get_channel(conn, channel_id)?
-        .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
+    may_write(conn, member, is_owner, channel_id)
+}
+
+/// Why `member` may not write in this channel, or None. Every way in asks this, a signed event for its author.
+/// Timeouts are the caller's to check.
+fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, channel_id: u64) -> Result<Option<String>> {
+    let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(Some("channel not found".to_string())) };
 
     if channel.channel_type == ChannelType::Dm {
         // DM: caller must be a participant and not blocked by the other party (mirrors SendMessage).
@@ -1009,27 +1014,7 @@ fn handle_request_inner(
                 return err("too many attachments (max 10)");
             }
 
-            let channel = channels::get_channel(conn, channel_id)?
-                .ok_or_else(|| anyhow::anyhow!("channel not found"))?;
-
-            if channel.channel_type == ChannelType::Dm {
-                // DM: check participation and blocks.
-                if !channels::is_dm_participant(conn, channel_id, member)? {
-                    return err("not a participant in this DM");
-                }
-                let others = channels::list_dm_channels(conn, member)?;
-                if let Some((_, other_key)) = others.iter().find(|(ch, _)| ch.id == channel_id) {
-                    if members::is_blocked(conn, member, other_key)? {
-                        return err("this user is blocked");
-                    }
-                }
-            } else {
-                // Normal channel: check permissions.
-                let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-                if !permissions::has(perms, permissions::SEND_MESSAGES) {
-                    return err("missing SEND_MESSAGES permission");
-                }
-            }
+            if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
 
@@ -3472,6 +3457,14 @@ fn handle_request_inner(
                 if channels::get_channel(conn, *channel_id)?.is_none() {
                     return err("channel not found");
                 }
+            }
+            // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
+            if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
+                | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
+            {
+                let author = &event.core.author;
+                if let Some(denied) = require_not_timed_out(conn, author)? { return Ok(denied); }
+                if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
             }
 
             // 4. Persist the event (source of truth) + derive the message row + its
@@ -11866,6 +11859,44 @@ mod tests {
 
     fn now_ts() -> u64 {
         crate::db::now()
+    }
+
+    #[test]
+    fn a_signed_message_needs_the_same_leave_to_write_as_any_other() {
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 9, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&conn, &invite);
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let (alice, dev) = (Keypair::generate(), Keypair::generate());
+        members::register_member(&conn, &alice.public_key(), "Alice").unwrap();
+        members::assign_role(&conn, &alice.public_key(), everyone).unwrap();
+        let mut head: Option<Event> = None;
+        let mut say = |payload: EP| -> std::result::Result<(), String> {
+            let e = Event::next(&dev, alice.public_key(), f.g.server_id(), head.as_ref(), 5, 5, payload);
+            match handle_request(&conn, &alice.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &state).unwrap().response {
+                ServerResponse::EventAccepted { .. } => { head = Some(e); Ok(()) }
+                ServerResponse::Error { reason } => Err(reason),
+                other => panic!("{other:?}"),
+            }
+        };
+        say(EP::DeviceAuthorized { cert: DeviceCert::create(&alice, &dev.public_key(), 1) }).unwrap();
+        say(EP::MemberJoined { member: alice.public_key(), invite: invite.hash() }).unwrap();
+        let text = |channel_id| EP::MessagePosted { channel_id, content: "hi".into(), reply_to: None, attachments: vec![] };
+        let open = channels::create_channel(&conn, "open", ChannelType::Text, None, 0).unwrap();
+        let closed = channels::create_channel(&conn, "news", ChannelType::Text, None, 1).unwrap();
+        channels::set_channel_override(&conn, closed, everyone, 0, permissions::SEND_MESSAGES).unwrap();
+        say(text(open)).unwrap();
+        assert!(say(text(closed)).is_err(), "a channel she may only read");
+        // A conversation of two others.
+        let (bob, carol) = (add_member(&conn, "Bob"), add_member(&conn, "Carol"));
+        let ServerResponse::DmOpened { channel, .. } = handle_request(&conn, &bob, false, ServerRequest::OpenDm { target_key: carol }, "", &fake_state()).unwrap().response else { panic!() };
+        assert!(say(text(channel.id)).is_err(), "somebody else's private conversation");
+        members::set_timeout(&conn, &alice.public_key(), current_unix_ms() + 60_000, None).unwrap();
+        assert!(say(text(open)).is_err(), "while timed out");
+        members::clear_timeout(&conn, &alice.public_key()).unwrap();
+        say(text(open)).unwrap();
     }
 
     fn event_is_stored(conn: &Connection, event: &Event) -> bool {
