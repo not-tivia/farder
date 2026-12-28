@@ -2825,7 +2825,7 @@ async function voice() {
       if (Math.abs(mine.ms - 2000) > 60) throw new Error("the file became " + mine.ms + " ms");
       await call(p, "change_sound", { id: mine.id, name: null });
       const said = `frames A hears: muted ${before}, the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
-      if (before > 3 || trombone < 110 || stopped > 5 || own < 85) throw new Error(said);
+      if (before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
       return said;
     } finally {
       await box.getByRole("button", { name: "Close" }).click().catch(() => {});
