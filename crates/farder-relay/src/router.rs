@@ -3,38 +3,36 @@ use farder_protocol::{codec, messages::Message};
 use quinn::{Connection, Endpoint, RecvStream, SendStream};
 use std::collections::HashMap;
 use std::sync::atomic::AtomicU32;
-use std::sync::{Arc, Mutex};
+use crate::claims::Claims;
+use std::sync::Arc;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 /// A server registered with the relay: its QUIC connection.
 pub struct RegisteredServer {
     pub conn: Connection,
-    right: Right,
 }
 
 /// What a server showed for its address. Without a claim (no signed history) the rank is the lowest.
-#[derive(Clone, Default)]
+#[derive(Default)]
 struct Right {
     rank: farder_crypto::address_claim::Rank,
     host: Vec<u8>,
     claim: Vec<u8>,
 }
 
-/// After the host of an address left, how long an older claim to it is still refused: it is probably only reconnecting.
-const HOST_MAY_RETURN: std::time::Duration = std::time::Duration::from_secs(120);
-
-/// May `new` have an address that `held` has, or had until a moment ago? The newest claim wins; the same machine is a reconnect.
+/// May `new` have an address of which `held` is the newest claim ever seen? The newer claim wins; the machine that holds the
+/// newest one always may.
 fn may_take(held: &Right, new: &Right) -> bool {
-    new.rank > held.rank || (new.rank == held.rank && new.host == held.host)
+    new.rank > held.rank || new.host == held.host
 }
 
 /// All relay routing state: registered servers, live relayed clients keyed by
 /// their routing handle, and the monotonic handle allocator.
 pub struct RelayState {
     pub servers: RwLock<HashMap<Vec<u8>, RegisteredServer>>,
-    /// Who had an address until a moment ago (`HOST_MAY_RETURN`).
-    left: Mutex<HashMap<Vec<u8>, (Right, std::time::Instant)>>,
+    /// The newest claim to each address, also of hosts that are away: an earlier host never gets it back.
+    claims: Claims,
     pub clients: RwLock<HashMap<u32, Connection>>,
     pub next_handle: AtomicU32,
     /// This relay's own certificate: a registration proof names it.
@@ -79,10 +77,10 @@ pub fn new_embed_context() -> Result<Arc<EmbedContext>> {
     }))
 }
 
-pub fn new_state(cert_fp: farder_tls::Fingerprint) -> SharedState {
+pub fn new_state(cert_fp: farder_tls::Fingerprint, claims: Claims) -> SharedState {
     Arc::new(RelayState {
         servers: RwLock::new(HashMap::new()),
-        left: Mutex::new(HashMap::new()),
+        claims,
         clients: RwLock::new(HashMap::new()),
         // Handle 0 is reserved (never assigned) so it can read as "no handle".
         next_handle: AtomicU32::new(1),
@@ -188,14 +186,12 @@ async fn handle_register(
     };
     let newer = {
         let mut map = state.servers.write().await;
-        let mut left = state.left.lock().unwrap();
-        left.retain(|_, (_, when)| when.elapsed() < HOST_MAY_RETURN);
-        let held = map.get(&server_id).map(|r| &r.right).or(left.get(&server_id).map(|(r, _)| r));
-        match held.filter(|h| !may_take(h, &right)) {
-            Some(h) => Some(h.claim.clone()),
-            None => {
-                left.remove(&server_id);
-                if let Some(before) = map.insert(server_id.clone(), RegisteredServer { conn: conn.clone(), right: right.clone() }) {
+        let held = state.claims.newest(&server_id).map(|(claim, h)| Right { rank: h.rank, host: h.host.to_vec(), claim });
+        match &held {
+            Some(h) if !may_take(h, &right) => Some(h.claim.clone()),
+            _ => {
+                if right.rank > held.map(|h| h.rank).unwrap_or_default() { state.claims.remember(&server_id, &right.claim); }
+                if let Some(before) = map.insert(server_id.clone(), RegisteredServer { conn: conn.clone() }) {
                     warn!("server id re-registered, replacing previous ({} bytes)", server_id.len());
                     // Its people are sent to the new one: their apps come back by themselves.
                     before.conn.close(0u32.into(), b"replaced");
@@ -227,7 +223,6 @@ async fn handle_register(
         // Only remove if it is still OUR connection (not a newer re-registration).
         if existing.conn.stable_id() == conn.stable_id() {
             map.remove(&server_id);
-            state.left.lock().unwrap().insert(server_id.clone(), (right, std::time::Instant::now()));
             info!("server unregistered ({} bytes id)", server_id.len());
         }
     }
@@ -570,7 +565,7 @@ mod tests {
         let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path())
             .unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state(cert_fp);
+        let state = new_state(cert_fp, Claims::in_dir(dir.path()));
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             10_000, 10_000, std::time::Duration::from_secs(60),
         ));
@@ -664,17 +659,16 @@ mod tests {
         }
         // Somebody who only saw the claim has not got the host's key.
         assert!(matches!(try_claim(relay, &id, &taken, &test_key(43)).await.1, Message::RelayError { .. }));
-        // The new host is away for a moment: its address waits for it.
+        // The new host is away: its address waits for it, however long.
         new.close(0u32.into(), b"");
         for _ in 0..100 { if state.servers.read().await.is_empty() { break; } tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
         assert!(matches!(try_claim(relay, &id, &first, &k0).await.1, Message::RelayNewerHost { .. }));
-        let (_new, answer) = try_claim(relay, &id, &taken, &k1).await;
+        let (_away, answer) = try_claim(relay, &id, &taken, &k1).await;
         assert!(matches!(answer, Message::RelayRegistered), "{answer:?}");
-        // Gone for longer: the old host may show what it has.
-        _new.close(0u32.into(), b"");
-        for _ in 0..100 { if state.servers.read().await.is_empty() { break; } tokio::time::sleep(std::time::Duration::from_millis(20)).await; }
-        for (_, when) in state.left.lock().unwrap().values_mut() { *when -= HOST_MAY_RETURN; }
-        assert!(matches!(try_claim(relay, &id, &first, &k0).await.1, Message::RelayRegistered));
+        // The owner makes the old machine the host again: that is a newer claim.
+        let back = taken.with_term(term(&owner, 2, &id)).unwrap();
+        assert!(matches!(try_claim(relay, &id, &back, &k0).await.1, Message::RelayRegistered));
+        assert!(matches!(try_claim(relay, &id, &taken, &k1).await.1, Message::RelayNewerHost { .. }));
     }
 
     /// Connect to the relay and register as a server under `id`, spawning an
@@ -818,7 +812,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let (ep, cert_fp) = crate::listener::create_endpoint("127.0.0.1:0".parse().unwrap(), dir.path()).unwrap();
         let addr = ep.local_addr().unwrap();
-        let state = new_state(cert_fp);
+        let state = new_state(cert_fp, Claims::in_dir(dir.path()));
         let limiter = std::sync::Arc::new(crate::limits::ConnectionLimiter::new(
             1, 10_000, std::time::Duration::from_secs(60),
         ));

@@ -391,9 +391,8 @@ that moment and a `HostTerm` signed by that owner (missing in the last step: the
 | `check(address) -> Holder { host, rank }` | Every signature, one history, at most 8 steps. Of two claims the greater `Rank` is right. |
 | `sign_proof` / `verify_proof` | The host's answer to a relay's nonce: names the claim and the relay. |
 
-**Limits.** Somebody who has lost the server (an earlier owner) still holds an old statement: it loses against every newer one, so
-only while no newer host has been at the relay for two minutes. The first host's key itself always counts: who has that file is
-this server.
+A relay remembers the newest claim it has seen for each address. The first host's key itself always counts: who has that file is this
+server.
 
 ## `login.rs` — what is signed at the door
 

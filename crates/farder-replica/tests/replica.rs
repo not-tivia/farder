@@ -861,19 +861,25 @@ async fn real_relay() -> (std::process::Child, SocketAddr, String, tempfile::Tem
     let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-relay");
     assert!(bin.exists(), "build the relay first: cargo build -p farder-relay");
     let dir = tempfile::tempdir().unwrap();
-    let port = free_port();
-    let log = dir.path().join("relay.log");
+    let addr: SocketAddr = format!("127.0.0.1:{}", free_port()).parse().unwrap();
+    let (child, fp) = relay_in(dir.path(), addr).await;
+    (child, addr, fp, dir)
+}
+
+/// The same in a folder that may have been used before.
+async fn relay_in(dir: &std::path::Path, addr: SocketAddr) -> (std::process::Child, String) {
+    let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/debug/farder-relay");
+    let log = dir.join("relay.log");
     let out = std::fs::File::create(&log).unwrap();
     let child = std::process::Command::new(&bin)
-        .args(["--bind", &format!("127.0.0.1:{port}"), "--webhook-bind", "127.0.0.1:0", "--data-dir"]).arg(dir.path().join("relay"))
+        .args(["--bind", &addr.to_string(), "--webhook-bind", "127.0.0.1:0", "--data-dir"]).arg(dir.join("relay"))
         .stdout(out.try_clone().unwrap()).stderr(out).spawn().unwrap();
-    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().unwrap();
     // Its certificate, as anybody sees it.
     let mut ep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
     ep.set_default_client_config(farder_tls::client_config(None).unwrap());
     for _ in 0..50 {
         if let Ok(Ok(c)) = tokio::time::timeout(Duration::from_secs(1), ep.connect(addr, "farder-relay").unwrap()).await {
-            return (child, addr, hex::encode(farder_tls::peer_fingerprint(&c).unwrap()), dir);
+            return (child, hex::encode(farder_tls::peer_fingerprint(&c).unwrap()));
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
@@ -895,7 +901,7 @@ async fn on_relay(relay: SocketAddr, db: &std::path::Path, data: &std::path::Pat
 
 #[tokio::test]
 async fn a_copy_that_takes_over_answers_under_the_old_address_and_the_old_host_steps_back() {
-    let (mut relay_child, relay, fp, _r) = real_relay().await;
+    let (mut relay_child, relay, fp, relay_dir) = real_relay().await;
     let work = tempfile::tempdir().unwrap();
     let (host_db, host_data) = (work.path().join("host.db"), work.path().join("host"));
     let (mut host, host_log) = on_relay(relay, &host_db, &host_data, false).await;
@@ -963,9 +969,18 @@ async fn a_copy_that_takes_over_answers_under_the_old_address_and_the_old_host_s
     let mut again = Session::open(&to(address), &owner, None, None).await.unwrap();
     assert!(history_has(&mut again, general, "after the move").await, "the address still leads to the new host");
 
-    // The new host is started again as an ordinary server: the same.
+    // The new host is off. The old one is started again and still gets nobody, also after the relay was restarted.
     drop(c); drop(m); drop(again);
     let _ = copy.kill(); let _ = copy.wait();
+    let _ = old.kill(); let _ = old.wait();
+    let _ = relay_child.kill(); let _ = relay_child.wait();
+    let (mut relay_child, _) = relay_in(relay_dir.path(), relay).await;
+    let (mut old, old_log) = on_relay(relay, &host_db, &host_data, false).await;
+    assert!(wait_for_log(&old_log, "another machine is the host of this server now", 20).await, "{}", std::fs::read_to_string(&old_log).unwrap());
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert!(Session::open(&to(address), &owner, None, None).await.is_err(), "the old host answers under the address of the new one");
+
+    // The new host is started again as an ordinary server: the same.
     let (mut copy, copy_log) = on_relay(relay, &rep.join("latest.db"), &copy_data, false).await;
     assert!(wait_for_log(&copy_log, "took over", 15).await, "{}", std::fs::read_to_string(&copy_log).unwrap());
     let mut back = None;
