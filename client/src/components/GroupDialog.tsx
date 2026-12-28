@@ -72,7 +72,7 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
         )}
         {naming}
         {choose}
-        <p className="settings-help">Only the people in the group can read it. Everybody in it must be on the same server.</p>
+        <p className="settings-help">What you write can be read only by the people in the group. Everybody in it must be on the same server.</p>
         {error && <div className="error-text" role="alert">{error}</div>}
         <div className="group-foot"><button className="xp-button quiet" disabled={busy} onClick={onClose}>Cancel</button><button className="xp-button" disabled={busy || picked.length === 0} onClick={() => run(() => api.createGroup(serverId, name, picked), onClose)}>Make the group</button></div>
       </div>

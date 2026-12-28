@@ -12,7 +12,7 @@ kept on a server that all its people are on, like a direct message.
 - **Who may do what:** anybody in it adds people and changes the name; only its maker takes others out; everybody may leave. When the
   maker leaves, whoever has been in it the longest takes over; when the last one leaves, it is deleted. A kick or ban from the
   server also ends the membership. Not possible: bots, temporary members, somebody who blocked you or whom you blocked.
-- **Locked for each member separately:** a line has its own key, wrapped once for every member there is at that moment. So somebody who is
+- **The text is locked for each member separately:** a line has its own key, wrapped once for every member there is at that moment. So somebody who is
   added later cannot read what was written before, and somebody taken out cannot read what comes after. The wrapped part names the
   group and the text, so neither the server nor another member can change a line or move it to another group.
   Because of the wrapped keys a line can be about 3000 letters long in a group of ten (the server's limit is 8000 locked ones).
