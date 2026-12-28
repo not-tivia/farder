@@ -75,6 +75,25 @@ fn ids(base: &Path) -> Vec<String> {
     more
 }
 
+/// A server hosted here got a new id (hex): every account's list, settings and pictures that name the old one follow.
+/// Best effort: what cannot be written keeps the old link, which then has to be joined again.
+pub(crate) fn server_id_changed(base: &Path, old: &str, new: &str) {
+    for dir in ids(base).iter().filter_map(|id| dir_of(base, id)) {
+        for file in ["servers.json", "settings.json", "notifications.json", "pushed_profiles.json"].map(|f| dir.join(f)) {
+            let Ok(text) = std::fs::read_to_string(&file) else { continue };
+            if !text.contains(old) { continue; }
+            let tmp = file.with_extension("json.tmp");
+            if let Err(e) = std::fs::write(&tmp, text.replace(old, new)).and_then(|_| std::fs::rename(&tmp, &file)) {
+                eprintln!("[restart] could not move the settings in {} along: {e}", file.display());
+            }
+        }
+        for picture in ["server_avatars", "profile_overrides"].iter().filter_map(|d| std::fs::read_dir(dir.join(d)).ok()).flatten().flatten() {
+            let name = picture.file_name().to_string_lossy().into_owned();
+            if name.contains(old) { let _ = std::fs::rename(picture.path(), picture.path().with_file_name(name.replace(old, new))); }
+        }
+    }
+}
+
 fn name_in(dir: &Path) -> Option<String> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(dir.join("profile.json")).ok()?).ok()?;
     v["display_name"].as_str().filter(|s| !s.trim().is_empty()).map(str::to_string)
@@ -286,5 +305,25 @@ mod tests {
         assert_eq!(new_id(t.path(), serde_json::json!({})).unwrap(), id);
         account(t.path(), &id, None);
         assert_ne!(new_id(t.path(), serde_json::json!({})).unwrap(), id, "never somebody's account");
+    }
+
+    #[test]
+    fn a_new_server_id_moves_what_every_account_filed_under_the_old_one() {
+        let base = std::env::temp_dir().join(format!("farder-new-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (old, new, other) = ("a1".repeat(32), "b2".repeat(32), "c3".repeat(32));
+        let second = base.join("accounts/0123456789abcdef");
+        for d in [&base, &second] {
+            std::fs::create_dir_all(d.join("server_avatars")).unwrap();
+            std::fs::write(d.join("servers.json"), format!(r#"[{{"id":"farder://relayd/{old}/"}},{{"id":"farder://relayd/{other}/"}}]"#)).unwrap();
+            std::fs::write(d.join("server_avatars").join(format!("farder___relayd_{old}_.png")), b"x").unwrap();
+        }
+        server_id_changed(&base, &old, &new);
+        for d in [&base, &second] {
+            let list = std::fs::read_to_string(d.join("servers.json")).unwrap();
+            assert!(list.contains(&new) && list.contains(&other) && !list.contains(&old), "{list}");
+            assert!(d.join("server_avatars").join(format!("farder___relayd_{new}_.png")).exists());
+        }
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }
