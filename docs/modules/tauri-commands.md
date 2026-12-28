@@ -2563,11 +2563,23 @@ rewrites `servers.json`.
 
 ---
 
-## Group 24 — Screenshare preview (`screenshare.rs`)
+## Group 24 — Screen sharing: who compresses, and the preview (`screenshare.rs`)
 
-These commands start and stop the Phase B local capture→encode→emit loopback.
-No server connection is needed. See `docs/modules/screenshare-capture-codec.md`
-for the full design reference.
+No server connection is needed. See `docs/modules/screenshare-capture-codec.md` for how it works.
+
+---
+
+### `get_video_encoder() -> (Choice, Option<Running>)`
+
+**What it does:** the choice (`"gpu"`, the default, or `"cpu"`), and what the sharing that goes on now really uses:
+`{ by, name, instead }`, null when nothing is shared. `name` is the graphics card's encoder; `instead` is the reason when the
+processor does it although the graphics card was chosen. The same object is the payload of `voice://share-encoder`.
+**invoke name:** `"get_video_encoder"` → `getVideoEncoder()`; Settings > Voice > "Screen sharing uses".
+
+### `set_video_encoder(by) -> Result<(), String>`
+
+**What it does:** saves the choice for this computer. Counts from the next sharing.
+**invoke name:** `"set_video_encoder"` → `setVideoEncoder(by)`.
 
 ---
 
@@ -2576,20 +2588,19 @@ for the full design reference.
 **What it does:** starts a local screen-capture and H.264 encode loop. Picks the
 first available display source from the platform backend (Windows Graphics
 Capture on Windows; mock gradient frames on other platforms). Spawns a dedicated
-thread that constructs an `H264Encoder` (which is `!Send` and must stay on its
+thread that constructs a `VideoEncoder` (which is `!Send` and must stay on its
 own thread), then continuously captures frames, encodes them to Annex-B H.264,
 and emits each as a `screenshare:frame` Tauri event with a base64 payload.
 Forces a keyframe at loop start so a fresh WebCodecs decoder can begin decoding
 immediately.
 
 **Parameters:**
-- `fps` — requested frame rate; passed to `DisplayFormat` (advisory for the WGC backend).
-- `max_width`, `max_height` — advisory max frame dimensions; WGC captures at native resolution in Phase B; downscaling is Phase C.
+- `fps` — frame rate.
+- `max_width`, `max_height` — the picture is shrunk to fit.
 
 **Returns:** `Ok(())` once the capture and encode thread are running.
 **Errors:**
 - `"a screenshare preview is already running"` — only one preview at a time.
-- Encoder init failure (pre-flight `H264Encoder::new()` check).
 - Backend `start_capture` failure (no capture sources, bad format, WGC API error).
 
 **Side effects:** calls `make_display_backend()` and `backend.start_capture()`;
@@ -2660,7 +2671,7 @@ will exit and no further `screenshare:frame` events will be emitted.
 - **`tauri-bridge.ts`** — every command's typed TypeScript wrapper; the
   `invoke("X")` strings here must match the Rust function names and the
   `generate_handler!` entries in `main.rs`.
-- **`screenshare.rs`** (`DisplayBackend`, `H264Encoder`, `run_encode_loop`) — called by
+- **`screenshare.rs`** (`DisplayBackend`, `VideoEncoder`, `run_encode_loop`) — called by
   `start_screenshare_preview` / `stop_screenshare_preview`; see
   `docs/modules/screenshare-capture-codec.md`.
 

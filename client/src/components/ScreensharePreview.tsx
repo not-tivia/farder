@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri-bridge";
 
-// OpenH264 emits Annex-B (start codes); Chromium's VideoDecoder accepts it when
-// configure() is called WITHOUT a `description`. Constrained Baseline 3.0.
-const H264_CODEC = "avc1.42E01E";
+// Both encoders emit Annex-B (start codes); Chromium's VideoDecoder accepts it when
+// configure() is called WITHOUT a `description`. The same as in ScreenShareStage.
+const H264_CODEC = "avc1.42E033";
 
 function b64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64);
@@ -94,7 +94,7 @@ export default function ScreensharePreview() {
         )}
       </div>
       {error && <div className="screenshare-preview-error">{error}</div>}
-      <canvas ref={canvasRef} className="screenshare-preview-canvas" />
+      <canvas ref={canvasRef} className="screenshare-preview-canvas" hidden={!running} />
     </div>
   );
 }

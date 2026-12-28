@@ -74,6 +74,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
         <button className="vcb-btn leave" title="Disconnect" onClick={() => (onDisconnect ? onDisconnect() : voice.leave())}><Icon name="leave" /></button>
       </div>
       {voice.shareNote && <p className="hold-talk-note" role="status">{voice.shareNote}</p>}
+      {voice.isSharing && voice.shareByProcessor && <p className="hold-talk-note" role="status">Your graphics card can't do the sharing, so the processor does. A game may run slower.</p>}
       <div className="vcb-e2e"><Icon name="lock" slot="call-lock" /> End-to-end encrypted</div>
       {sharePopover && !voice.isSharing && (
         <ShareSetupPopover voice={voice} onClose={() => setSharePopover(false)} />

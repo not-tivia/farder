@@ -1,6 +1,6 @@
-//! H.264 software encoder wrapping the `openh264` crate. Turns RGBA
-//! `VideoFrame`s (from the DisplayBackend) into Annex-B H.264 frames for the
-//! screenshare pipeline. Decode happens in the webview (WebCodecs); the
+//! H.264 for the screenshare pipeline: `VideoEncoder` uses the graphics card (`gpu_video.rs`) unless the person chose the
+//! processor or the card cannot do it, and then the software encoder of the `openh264` crate, which turns RGBA
+//! `VideoFrame`s (from the DisplayBackend) into Annex-B H.264 frames. Decode happens in the webview (WebCodecs); the
 //! openh264 decoder is used here only in tests to prove the output is valid.
 
 use crate::display::VideoFrame;
@@ -25,7 +25,7 @@ pub struct H264Encoder {
 impl H264Encoder {
     /// Build an encoder for the given frame rate + bitrate. Keyframe every ~2 s
     /// (2×fps frames). `fps`/`bitrate_bps` are chosen by the user-facing quality
-    /// settings (NVENC hardware encode is the phase-2 upgrade for high fps/res).
+    /// settings.
     pub fn new(fps: u32, bitrate_bps: u32) -> Result<Self, String> {
         let fps = fps.clamp(1, 240);
         let config = EncoderConfig::new()
@@ -70,6 +70,138 @@ impl H264Encoder {
     }
 }
 
+/// Who compresses a shared picture (Settings > Voice).
+#[derive(Clone, Copy, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Choice {
+    #[default]
+    Gpu,
+    Cpu,
+}
+
+/// What the sharing that goes on now really uses.
+#[derive(Clone, Debug, PartialEq, serde::Serialize)]
+pub struct Running {
+    pub by: Choice,
+    /// The graphics card's encoder by name.
+    pub name: String,
+    /// Why it is the processor although the graphics card was chosen.
+    pub instead: Option<String>,
+}
+
+static RUNNING: std::sync::Mutex<Option<Running>> = std::sync::Mutex::new(None);
+pub fn running() -> Option<Running> { RUNNING.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
+/// The kinds of the parts of an Annex-B stream: 7 and 8 are the headers a decoder starts with, 5 a key picture, 1 any other.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn nal_kinds(data: &[u8]) -> Vec<u8> {
+    let mut kinds = Vec::new();
+    let mut i = 0;
+    while i + 3 < data.len() {
+        if data[i..i + 3] == [0, 0, 1] { kinds.push(data[i + 3] & 31); i += 3; } else { i += 1; }
+    }
+    kinds
+}
+
+/// Compresses whatever comes: a picture on the graphics card there, one in normal memory with the processor. When the card
+/// fails, at the start or later, it is told to stop (`GpuFrame::refuse`), and the pictures after that come in normal memory.
+pub struct VideoEncoder {
+    fps: u32,
+    bitrate: u32,
+    #[cfg(windows)]
+    gpu: Option<crate::gpu_video::GpuEncoder>,
+    cpu: Option<H264Encoder>,
+    failed: Option<String>,
+    /// Called when it is known who does it, and when that changes.
+    pub tell: Box<dyn FnMut(&Running)>,
+}
+
+impl VideoEncoder {
+    pub fn new(fps: u32, bitrate: u32) -> Self {
+        Self { fps, bitrate, #[cfg(windows)] gpu: None, cpu: None, failed: None, tell: Box::new(|_| {}) }
+    }
+
+    fn say(&mut self, by: Choice, name: String) {
+        let now = Running { by, name, instead: self.failed.clone() };
+        let mut r = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        if r.as_ref() == Some(&now) { return; }
+        *r = Some(now.clone());
+        drop(r);
+        (self.tell)(&now);
+    }
+
+    /// None or more pictures: some cards give one back only when the next comes in.
+    pub fn encode(&mut self, frame: &VideoFrame, key: bool) -> Result<Vec<EncodedFrame>, String> {
+        #[cfg(windows)]
+        if let Some(g) = &frame.gpu {
+            // After it stopped, the last ones that were on their way, and a still screen that delivers no other.
+            if self.failed.is_some() { return self.on_processor(&g.read(frame.timestamp_ms)?, key); }
+            return match self.on_card(g, frame.timestamp_ms, key) {
+                Ok(all) => Ok(all),
+                Err(e) => {
+                    g.refuse();
+                    self.gpu = None;
+                    eprintln!("[screenshare] the graphics card stopped, the processor goes on: {e}");
+                    self.failed = Some(e);
+                    self.on_processor(&g.read(frame.timestamp_ms)?, true)
+                }
+            };
+        }
+        self.on_processor(frame, key)
+    }
+
+    fn on_processor(&mut self, frame: &VideoFrame, key: bool) -> Result<Vec<EncodedFrame>, String> {
+        // openh264 takes no more than this, either way up.
+        let (mw, mh) = if frame.width >= frame.height { (3840, 2160) } else { (2160, 3840) };
+        let small;
+        let frame = if frame.width > mw || frame.height > mh {
+            let (w, h) = crate::display::fit_dims(frame.width, frame.height, mw, mh);
+            small = crate::display::downscale_nearest(frame, w & !1, h & !1);
+            &small
+        } else { frame };
+        // The capture may have found out that the card cannot do it, before any picture came.
+        let fresh = self.cpu.is_none();
+        if fresh {
+            self.cpu = Some(H264Encoder::new(self.fps, self.bitrate)?);
+            #[cfg(windows)]
+            { if self.failed.is_none() { self.failed = frame_refused(); } }
+        }
+        let cpu = self.cpu.as_mut().expect("just made");
+        if key || fresh { cpu.force_keyframe(); }
+        let out = cpu.encode(frame)?;
+        self.say(Choice::Cpu, String::new());
+        Ok(vec![out])
+    }
+
+    #[cfg(windows)]
+    fn on_card(&mut self, g: &crate::display::GpuFrame, timestamp_ms: u64, key: bool) -> Result<Vec<EncodedFrame>, String> {
+        let fresh = !self.gpu.as_ref().is_some_and(|e| e.fits(g));
+        if fresh {
+            self.gpu = None; // before the new one: some cards allow only a few at once
+            self.gpu = Some(crate::gpu_video::GpuEncoder::new(g, self.fps, self.bitrate)?);
+        }
+        let e = self.gpu.as_mut().expect("just made");
+        let all = e.encode(g, timestamp_ms, key || fresh)?;
+        let name = e.name.clone();
+        if !all.is_empty() { self.say(Choice::Gpu, name); }
+        Ok(all)
+    }
+}
+
+impl Drop for VideoEncoder {
+    fn drop(&mut self) {
+        *RUNNING.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        #[cfg(windows)]
+        { *REFUSED.lock().unwrap_or_else(|e| e.into_inner()) = None; }
+    }
+}
+
+/// Why the capture could not leave its pictures on the graphics card.
+#[cfg(windows)]
+pub static REFUSED: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+#[cfg(windows)]
+fn frame_refused() -> Option<String> { REFUSED.lock().unwrap_or_else(|e| e.into_inner()).clone() }
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -87,7 +219,7 @@ mod tests {
                 pixels[i + 3] = 255;
             }
         }
-        VideoFrame { width: w, height: h, stride: (w * 4) as usize, pixels, timestamp_ms: t }
+        VideoFrame { width: w, height: h, stride: (w * 4) as usize, pixels, timestamp_ms: t, gpu: None }
     }
 
     #[test]
@@ -99,6 +231,26 @@ mod tests {
         assert!(!out.data.is_empty(), "encoded data must be non-empty");
         // Annex-B start code at the front.
         assert_eq!(&out.data[..4], &[0x00, 0x00, 0x00, 0x01], "expected Annex-B start code");
+    }
+
+    #[test]
+    fn the_parts_of_a_stream_are_found() {
+        assert_eq!(nal_kinds(&[0, 0, 0, 1, 0x67, 9, 0, 0, 1, 0x68, 0, 0, 0, 1, 0x65, 1, 2]), [7, 8, 5]);
+        assert_eq!(nal_kinds(&[0, 0, 1, 0x41]), [1]);
+        assert!(nal_kinds(&[0, 0, 1]).is_empty());
+        let mut e = VideoEncoder::new(30, 1_000_000);
+        let out = e.encode(&gradient_frame(320, 240, 0), true).unwrap();
+        assert_eq!(nal_kinds(&out[0].data)[..2], [7, 8]);
+        assert_eq!(running().unwrap().by, Choice::Cpu);
+    }
+
+    #[test]
+    fn a_very_wide_screen_is_shrunk_to_what_the_encoder_takes() {
+        let mut e = VideoEncoder::new(30, 8_000_000);
+        for (w, h) in [(5120, 1440), (1440, 5120)] {
+            let out = e.encode(&gradient_frame(w, h, 0), true).unwrap();
+            assert!(out[0].is_keyframe, "{w}x{h}");
+        }
     }
 
     #[test]

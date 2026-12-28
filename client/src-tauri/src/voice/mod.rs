@@ -1575,9 +1575,6 @@ impl VoiceController {
     /// capture->encode loop into the C1 VideoSender over this call's connection.
     /// `sound`: see `screen_audio::choose`. Ok(Some(why)): it is shared, but without its sound.
     pub async fn start_screen_share(&self, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, sound: Option<String>) -> Result<Option<String>, String> {
-        // Fail-fast: validate the encoder can init (it's built inside the thread).
-        drop(crate::video_encoder::H264Encoder::new(30, 3_000_000)?);
-
         let (server, my_session_id, channel_id, my_pk_bytes, already) = {
             let inner = self.inner.lock().await;
             match inner.active.as_ref() {
@@ -1606,7 +1603,7 @@ impl VoiceController {
             }
         };
         let sound = crate::screen_audio::choose(sound.as_deref(), source_id.starts_with("window:"), backend.program_of(&source_id));
-        let rx = backend.start_capture(&source_id, crate::display::DisplayFormat { fps, max_width, max_height })?;
+        let rx = backend.start_capture(&source_id, crate::display::DisplayFormat { fps, max_width, max_height, gpu: crate::screenshare::choice() == crate::video_encoder::Choice::Gpu })?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let force_keyframe = Arc::new(AtomicBool::new(false));
@@ -1620,10 +1617,9 @@ impl VoiceController {
         let video_bitrate = ((max_width as u64 * max_height as u64 * fps as u64 / 10)
             .clamp(1_000_000, 16_000_000)) as u32;
         let thread = std::thread::spawn(move || {
-            let encoder = match crate::video_encoder::H264Encoder::new(fps, video_bitrate) {
-                Ok(e) => e,
-                Err(e) => { eprintln!("[voice] video encoder init failed: {e}"); return; }
-            };
+            let mut encoder = crate::video_encoder::VideoEncoder::new(fps, video_bitrate);
+            let told = emitter_t.clone();
+            encoder.tell = Box::new(move |r| told.emit("voice://share-encoder", serde_json::to_value(r).unwrap_or_default()));
             let mut sender = crate::voice::send_video::VideoSender::new(video_key, my_session_id, my_pk_bytes);
             crate::screenshare::run_encode_loop(rx, encoder, stop_t, force_t, fps, max_width, max_height, move |enc| {
                 // Self-preview: emit the same encoded frame locally so the sharer's

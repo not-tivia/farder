@@ -3,56 +3,39 @@
 //! paints a canvas. No networking — this proves the capture/codec/decode path
 //! end to end on one machine.
 
-use crate::display::{make_display_backend, DisplayBackend, DisplayFormat, VideoFrame};
-use crate::video_encoder::{EncodedFrame, H264Encoder};
+use crate::display::{downscale_nearest, fit_dims, make_display_backend, DisplayBackend, DisplayFormat, Pace, VideoFrame};
+use crate::video_encoder::{Choice, EncodedFrame, Running, VideoEncoder};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::Receiver;
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
 
-/// Largest (even) `WxH` that fits `(sw, sh)` within `(max_w, max_h)` keeping the
-/// aspect ratio. NEVER upscales (returns the source dims unchanged when it
-/// already fits). Downscaled dims are forced even (H.264 / YUV420 requires it).
-pub fn fit_dims(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
-    if sw == 0 || sh == 0 || (sw <= max_w && sh <= max_h) {
-        return (sw, sh);
-    }
-    let scale = f32::min(max_w as f32 / sw as f32, max_h as f32 / sh as f32);
-    let dw = (((sw as f32 * scale).round() as u32).max(2)) & !1;
-    let dh = (((sh as f32 * scale).round() as u32).max(2)) & !1;
-    (dw, dh)
+/// The person's choice: the graphics card unless they said otherwise.
+pub fn choice() -> Choice {
+    crate::commands::settings_get("video_encoder").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
 }
 
-/// Nearest-neighbour downscale of a packed-RGBA `VideoFrame` to `dw x dh`.
-/// Cheap (no filtering) — fine for a live screen share and far cheaper than
-/// encoding native resolution on a software encoder.
-pub fn downscale_nearest(frame: &VideoFrame, dw: u32, dh: u32) -> VideoFrame {
-    let (sw, sh) = (frame.width, frame.height);
-    let mut pixels = vec![0u8; dw as usize * dh as usize * 4];
-    for dy in 0..dh {
-        let sy = (((dy as u64 * sh as u64) / dh as u64) as u32).min(sh.saturating_sub(1));
-        for dx in 0..dw {
-            let sx = (((dx as u64 * sw as u64) / dw as u64) as u32).min(sw.saturating_sub(1));
-            let si = sy as usize * frame.stride + sx as usize * 4;
-            let di = (dy as usize * dw as usize + dx as usize) * 4;
-            pixels[di..di + 4].copy_from_slice(&frame.pixels[si..si + 4]);
-        }
-    }
-    VideoFrame { width: dw, height: dh, stride: dw as usize * 4, pixels, timestamp_ms: frame.timestamp_ms }
+/// The choice, and what the sharing that goes on now really uses.
+#[tauri::command]
+pub fn get_video_encoder() -> (Choice, Option<Running>) { (choice(), crate::video_encoder::running()) }
+
+/// For the next time something is shared.
+#[tauri::command]
+pub fn set_video_encoder(by: Choice) -> Result<(), String> {
+    crate::commands::settings_set("video_encoder", serde_json::to_value(by).map_err(|e| e.to_string())?)
 }
 
 /// The capture→encode loop. Factored to take a sink callback so it's testable
-/// without a Tauri runtime, and to construct the encoder ON THIS THREAD (the
-/// openh264 Encoder is !Send and must never cross a thread boundary). Forces a
-/// keyframe first; downscales each frame to fit `(max_width, max_height)` and
-/// caps the encode rate to ~`target_fps` (a CPU encoder can't keep up with a
-/// 1440p/4K monitor at the source's native frame rate). Encode errors drop that
+/// without a Tauri runtime, and to construct the encoder ON THIS THREAD (an
+/// encoder is !Send and must never cross a thread boundary). Forces a
+/// keyframe first; pictures from the graphics card come in the right size, others are downscaled here
+/// to fit `(max_width, max_height)`; caps the encode rate to ~`target_fps`. Encode errors drop that
 /// frame (live policy).
 #[allow(clippy::too_many_arguments)]
 pub fn run_encode_loop(
     rx: Receiver<VideoFrame>,
-    mut encoder: H264Encoder,
+    mut encoder: VideoEncoder,
     stop: Arc<AtomicBool>,
     force_keyframe: Arc<AtomicBool>,
     target_fps: u32,
@@ -60,44 +43,54 @@ pub fn run_encode_loop(
     max_height: u32,
     mut sink: impl FnMut(EncodedFrame),
 ) {
-    encoder.force_keyframe(); // first frame is always a keyframe
-    let min_interval = Duration::from_millis(1000 / target_fps.max(1) as u64);
-    let mut last_encode: Option<Instant> = None;
+    let mut pace = Pace::new(target_fps);
+    // The first one is always a keyframe.
+    let mut want_keyframe = true;
+    let mut last: Option<(VideoFrame, Instant)> = None;
+    let mut settled = true;
+    let mut whole = Instant::now(); // when the last keyframe went out
     while !stop.load(Ordering::Relaxed) {
-        let frame = match rx.recv() {
-            Ok(f) => f,
-            Err(_) => break, // capture ended
-        };
+        let next = rx.recv_timeout(STILL);
         // A viewer joined mid-stream: emit a fresh IDR so they can start.
-        let want_keyframe = force_keyframe.swap(false, Ordering::AcqRel);
-        // Rate-cap: the source can deliver far faster than target_fps (e.g. a
-        // 144 Hz game). Drop frames that arrive too soon so we don't grind the
-        // CPU encoder on frames we'd never want. A forced keyframe always goes.
-        let now = Instant::now();
-        if !want_keyframe {
-            if let Some(prev) = last_encode {
-                if now.duration_since(prev) < min_interval {
-                    continue;
-                }
+        want_keyframe |= force_keyframe.swap(false, Ordering::AcqRel);
+        let frame = match next {
+            Ok(f) => {
+                if !pace.due(Instant::now()) && !want_keyframe { continue; }
+                // Downscale to the target before encoding (native res is too heavy). H.264 needs even sides.
+                let (dw, dh) = fit_dims(f.width, f.height, max_width, max_height);
+                let (dw, dh) = (dw & !1, dh & !1);
+                settled = false;
+                if f.gpu.is_some() || (dw, dh) == (f.width, f.height) { f } else { downscale_nearest(&f, dw, dh) }
             }
-        }
-        last_encode = Some(now);
-        if want_keyframe {
-            encoder.force_keyframe();
-        }
-        // Downscale to the target before encoding (native res is too heavy).
-        let (dw, dh) = fit_dims(frame.width, frame.height, max_width, max_height);
-        let result = if dw == frame.width && dh == frame.height {
-            encoder.encode(&frame)
-        } else {
-            encoder.encode(&downscale_nearest(&frame, dw, dh))
+            // Nothing moves on the shared screen, so no picture comes. Send the last one again: once, because some encoders
+            // hold on to it until the next; for a viewer who has just come; and a whole one every two seconds as while things
+            // move, because a viewer who missed a part of the last one would see nothing until something moves.
+            Err(RecvTimeoutError::Timeout) => match last.take() {
+                Some((mut f, at)) if want_keyframe || !settled || whole.elapsed() >= WHOLE => {
+                    want_keyframe |= whole.elapsed() >= WHOLE;
+                    settled = true;
+                    f.timestamp_ms += at.elapsed().as_millis() as u64;
+                    f
+                }
+                kept => { last = kept; continue; }
+            },
+            Err(RecvTimeoutError::Disconnected) => break, // capture ended
         };
-        match result {
-            Ok(encoded) => sink(encoded),
+        match encoder.encode(&frame, want_keyframe) {
+            Ok(all) => {
+                // A keyframe that was asked for but not made is asked for again.
+                if all.iter().any(|e| e.is_keyframe) { want_keyframe = false; whole = Instant::now(); }
+                all.into_iter().for_each(&mut sink);
+            }
             Err(e) => eprintln!("[screenshare] encode dropped a frame: {e}"),
         }
+        last = Some((frame, Instant::now()));
     }
 }
+
+/// So long without a new picture means that nothing moves.
+const STILL: Duration = Duration::from_millis(200);
+const WHOLE: Duration = Duration::from_secs(2);
 
 // --- live preview state (one at a time) -------------------------------------
 
@@ -124,14 +117,10 @@ pub async fn start_screenshare_preview(
             return Err("a screenshare preview is already running".into());
         }
     }
-    // Fail-fast: validate the encoder can init before we start capturing.
-    // (The actual encoder is constructed INSIDE the thread below — it's !Send.)
-    drop(H264Encoder::new(30, 3_000_000)?);
-
     let backend = make_display_backend();
     let sources = backend.enumerate_sources()?;
     let source_id = sources.first().map(|s| s.id.clone()).ok_or("no capture source")?;
-    let format = DisplayFormat { fps, max_width, max_height };
+    let format = DisplayFormat { fps, max_width, max_height, gpu: choice() == Choice::Gpu };
     let rx = backend.start_capture(&source_id, format)?;
     let stop = Arc::new(AtomicBool::new(false));
 
@@ -143,13 +132,7 @@ pub async fn start_screenshare_preview(
     let app_for_loop = app.clone();
     std::thread::spawn(move || {
         // Encoder built HERE (never crosses a thread boundary — !Send).
-        let encoder = match H264Encoder::new(fps, 3_000_000) {
-            Ok(e) => e,
-            Err(e) => {
-                eprintln!("[screenshare] encoder init failed in thread: {e}");
-                return;
-            }
-        };
+        let encoder = VideoEncoder::new(fps, 3_000_000);
         run_encode_loop(rx, encoder, stop, Arc::new(AtomicBool::new(false)), fps, max_width, max_height, move |enc| {
             use base64::Engine;
             let b64 = base64::engine::general_purpose::STANDARD.encode(&enc.data);
@@ -189,9 +172,9 @@ mod tests {
         // Mock backend → real encoder → collect encoded frames via the sink.
         let backend = MockDisplayBackend::new();
         let rx = backend
-            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 320, max_height: 240 })
+            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 320, max_height: 240, gpu: false })
             .unwrap();
-        let encoder = H264Encoder::new(30, 3_000_000).unwrap();
+        let encoder = VideoEncoder::new(30, 3_000_000);
         let stop = Arc::new(AtomicBool::new(false));
 
         let count = Arc::new(AtomicUsize::new(0));
@@ -227,9 +210,9 @@ mod tests {
     fn force_keyframe_flag_injects_a_midstream_keyframe() {
         let backend = MockDisplayBackend::new();
         let rx = backend
-            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 160, max_height: 120 })
+            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 160, max_height: 120, gpu: false })
             .unwrap();
-        let encoder = H264Encoder::new(30, 3_000_000).unwrap();
+        let encoder = VideoEncoder::new(30, 3_000_000);
         let stop = Arc::new(AtomicBool::new(false));
         let force = Arc::new(AtomicBool::new(false));
 
@@ -254,9 +237,9 @@ mod tests {
     fn no_force_flag_keeps_midstream_frames_as_deltas() {
         let backend = MockDisplayBackend::new();
         let rx = backend
-            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 160, max_height: 120 })
+            .start_capture("mock-display", DisplayFormat { fps: 30, max_width: 160, max_height: 120, gpu: false })
             .unwrap();
-        let encoder = H264Encoder::new(30, 3_000_000).unwrap();
+        let encoder = VideoEncoder::new(30, 3_000_000);
         let stop = Arc::new(AtomicBool::new(false));
         let force = Arc::new(AtomicBool::new(false)); // never set
 
@@ -272,6 +255,40 @@ mod tests {
         });
         backend.stop_capture().unwrap();
         assert!(!midstream_was_key.load(Ordering::Relaxed), "without the force flag, frame 4 must be a delta, not a keyframe");
+    }
+
+    /// Nothing moves on the shared screen, and somebody comes to watch: they must get a picture.
+    #[test]
+    fn a_still_picture_is_sent_again_for_a_new_viewer_and_odd_sizes_work() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        tx.send(VideoFrame { width: 161, height: 121, stride: 161 * 4, pixels: vec![90; 161 * 121 * 4], timestamp_ms: 0, gpu: None }).unwrap();
+        let (stop, force) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (stop_s, force_s) = (stop.clone(), force.clone());
+        let mut got = Vec::new();
+        run_encode_loop(rx, VideoEncoder::new(30, 1_000_000), stop, force, 30, 1280, 720, |e| {
+            got.push((e.is_keyframe, e.timestamp_ms));
+            // The first, the same once more, and then nothing until somebody asks.
+            if got.len() == 2 { let f = force_s.clone(); std::thread::spawn(move || { std::thread::sleep(STILL * 4); f.store(true, Ordering::Relaxed); }); }
+            if got.len() == 3 { stop_s.store(true, Ordering::Relaxed); }
+        });
+        drop(tx);
+        assert_eq!(got.iter().map(|g| g.0).collect::<Vec<_>>(), [true, false, true]);
+        assert!(got[2].1 >= got[1].1 + 700, "nothing in between, and the time goes on: {got:?}");
+    }
+
+    /// A lost part of the first picture must not leave a viewer without one for as long as nothing moves.
+    #[test]
+    fn a_still_picture_is_sent_whole_every_two_seconds() {
+        let (tx, rx) = std::sync::mpsc::sync_channel(4);
+        tx.send(VideoFrame { width: 160, height: 120, stride: 640, pixels: vec![90; 160 * 120 * 4], timestamp_ms: 0, gpu: None }).unwrap();
+        let (stop, from, mut whole) = (Arc::new(AtomicBool::new(false)), Instant::now(), Vec::new());
+        let stop_s = stop.clone();
+        run_encode_loop(rx, VideoEncoder::new(30, 1_000_000), stop, Arc::new(AtomicBool::new(false)), 30, 1280, 720, |e| {
+            if e.is_keyframe { whole.push(from.elapsed()); }
+            if whole.len() == 3 { stop_s.store(true, Ordering::Relaxed); }
+        });
+        drop(tx);
+        assert!(whole[2] >= WHOLE * 2 && whole[2] < WHOLE * 3, "{whole:?}");
     }
 
     #[test]
@@ -292,7 +309,7 @@ mod tests {
     fn downscale_nearest_produces_a_packed_target_frame() {
         // 4x4 solid red → 2x2; output is packed RGBA at the target size.
         let pixels = [255u8, 0, 0, 255].repeat(4 * 4);
-        let frame = VideoFrame { width: 4, height: 4, stride: 16, pixels, timestamp_ms: 7 };
+        let frame = VideoFrame { width: 4, height: 4, stride: 16, pixels, timestamp_ms: 7, gpu: None };
         let out = downscale_nearest(&frame, 2, 2);
         assert_eq!((out.width, out.height), (2, 2));
         assert_eq!(out.stride, 8);

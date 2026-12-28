@@ -2470,7 +2470,7 @@ async function voice() {
     } finally { await call(A.page, "voice_set_mute", { muted: false }).catch(() => {}); await set({ when: "game", spot: "top-left" }); }
   });
   // What is shared is B's own test window, never the screen of the person whose computer this is.
-  await check("A shares a window: the one that was chosen, B gets its picture; a window that is gone says so", async () => {
+  await check("A shares a window: the one that was chosen, B can show its picture, from the graphics card and from the processor; a window that is gone says so", async () => {
     const windows = async () => (await call(A.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder");
     const start = (sourceId) => call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId, sound: null });
     const [w] = await windows();
@@ -2480,17 +2480,50 @@ async function voice() {
     const gone = await start("window:1").then(() => "it started", String);
     if (!/not open any more/.test(gone)) throw new Error("a window that is gone: " + gone);
     await B.page.evaluate(async () => {
-      const t = window.__TAURI_INTERNALS__; window.__pictures = 0;
-      await t.invoke("plugin:event|listen", { event: "voice://peer-video-frame", target: { kind: "Any" }, handler: t.transformCallback(() => { window.__pictures++; }) });
+      // Decoded as in ScreenShareStage.tsx: pictures that arrive but cannot be shown do not count.
+      const t = window.__TAURI_INTERNALS__;
+      window.__watch = () => {
+        window.__seen?.decoder.close();
+        const s = window.__seen = { came: 0, shown: 0, size: "", colours: 0, error: "", key: false };
+        s.decoder = new VideoDecoder({
+          output: (f) => {
+            s.shown++; s.size = `${f.displayWidth}x${f.displayHeight}`;
+            const c = new OffscreenCanvas(64, 48), x = c.getContext("2d"); x.drawImage(f, 0, 0, 64, 48); f.close();
+            const p = x.getImageData(0, 0, 64, 48).data, all = new Set();
+            for (let i = 0; i < p.length; i += 4) all.add((p[i] >> 3) + "," + (p[i + 1] >> 3) + "," + (p[i + 2] >> 3));
+            s.colours = Math.max(s.colours, all.size);
+          },
+          error: (e) => { s.error = String(e); },
+        });
+        s.decoder.configure({ codec: "avc1.42E033", optimizeForLatency: true });
+      };
+      await t.invoke("plugin:event|listen", { event: "voice://peer-video-frame", target: { kind: "Any" }, handler: t.transformCallback(({ payload: p }) => {
+        const s = window.__seen; if (!s) return;
+        s.came++; if (!s.key && !p.key) return; s.key = true;
+        try { s.decoder.decode(new EncodedVideoChunk({ type: p.key ? "key" : "delta", timestamp: p.seq ?? 0, data: Uint8Array.from(atob(p.data), (c) => c.charCodeAt(0)) })); } catch (e) { s.error ||= String(e); }
+      }) });
     });
-    const silent = await start(w.id);
-    try {
-      if (silent) throw new Error("no sound: " + silent);
-      let n = 0;
-      for (let i = 0; i < 40 && n < 2; i++) { await new Promise((r) => setTimeout(r, 250)); n = await B.page.evaluate(() => window.__pictures); }
-      if (n < 1) throw new Error("no picture reached B");
-      return `${n} pictures`;
-    } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); }
+    const said = [];
+    for (const by of ["gpu", "cpu"]) {
+      await call(A.page, "set_video_encoder", { by });
+      await B.page.evaluate(() => window.__watch());
+      const silent = await start(w.id);
+      try {
+        if (silent) throw new Error("no sound: " + silent);
+        let s;
+        for (let i = 0; i < 40 && !(s?.shown >= 2); i++) { await new Promise((r) => setTimeout(r, 250)); s = await B.page.evaluate(() => ({ ...window.__seen, decoder: null })); }
+        if (s.error || s.shown < 1 || s.colours < 3) throw new Error(`${by}: B cannot show it: ${JSON.stringify(s)}`);
+        const [, now] = await call(A.page, "get_video_encoder", {});
+        if (now?.by !== by) throw new Error(`${by} was chosen, but it is ${JSON.stringify(now)}`);
+        // Somebody who comes later, while nothing moves, gets a picture too.
+        await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
+        for (let i = 0; i < 20 && !(await B.page.evaluate(() => window.__seen.shown)); i++) await new Promise((r) => setTimeout(r, 250));
+        if (!(await B.page.evaluate(() => window.__seen.shown))) throw new Error(`${by}: nothing for somebody who comes later`);
+        said.push(`${now.name || "processor"}: ${s.shown} shown, ${s.size}`);
+      } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    return said.join("; ");
   });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);

@@ -1759,6 +1759,7 @@ dependencies = [
  "wasapi",
  "webview2-com",
  "windows 0.58.0",
+ "windows 0.62.2",
  "windows-capture",
  "windows-core 0.61.2",
 ]

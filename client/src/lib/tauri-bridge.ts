@@ -1126,6 +1126,13 @@ export const startPopupPlace = () => invoke<void>("notify_place_start");
 /** Only for the pop-up window: the sample is up (`begin`), or done with, keeping its place (`save`) or not. */
 export const notifyPlace = (begin: boolean, save: boolean) => invoke<void>("notify_place", { begin, save });
 
+/** Who compresses what you share: the graphics card or the processor. */
+export type VideoEncoderChoice = "gpu" | "cpu";
+/** What a sharing really uses; `instead`: why it is the processor although the card was chosen. Also the payload of `voice://share-encoder`. */
+export interface VideoEncoderRunning { by: VideoEncoderChoice; name: string; instead: string | null }
+export const getVideoEncoder = () => invoke<[VideoEncoderChoice, VideoEncoderRunning | null]>("get_video_encoder");
+export const setVideoEncoder = (by: VideoEncoderChoice) => invoke<void>("set_video_encoder", { by });
+
 /** Who is talking, on top of a game. `spot`: like the pop-ups' place; `side`: where the names keep to; `choosing`: the sample is up. */
 export interface TalkOverlaySettings { when: "off" | "game" | "always"; spot: string; side: "left" | "middle" | "right"; choosing: boolean }
 export const getTalkOverlay = () => invoke<TalkOverlaySettings>("get_talk_overlay");

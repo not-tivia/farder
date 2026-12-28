@@ -63,6 +63,8 @@ mod popup_place;
 mod talk_overlay;
 mod screenshare;
 mod video_encoder;
+#[cfg(windows)]
+mod gpu_video;
 mod voice;
 mod voice_bridge;
 mod test_window;
@@ -433,6 +435,8 @@ pub fn run() {
             talk_overlay::talk_layout,
             talk_overlay::talk_place_start,
             talk_overlay::talk_place,
+            screenshare::get_video_encoder,
+            screenshare::set_video_encoder,
             notify_popup::notify_activate,
             notify_popup::notify_focus,
             commands::get_notification_prefs,

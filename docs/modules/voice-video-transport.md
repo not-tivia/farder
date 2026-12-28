@@ -275,24 +275,22 @@ unchanged; C2 wires them to the capture/encode loop and the frontend.
 
 The local share entry point on `VoiceController`. One sharer per call.
 
-1. Fail-fast: constructs and drops a throwaway `H264Encoder` so an unusable
-   encoder errors before any state is touched.
-2. Locks `inner`, requires an active call (else `"not in a voice channel"`), and
+1. Locks `inner`, requires an active call (else `"not in a voice channel"`), and
    reads whether a `video_share` already exists. If so, returns
    `"already sharing your screen"` — **the one-sharer-per-call guard**.
-3. Derives a fresh per-call VIDEO stream key (`derive_stream_key`) and offers it
+2. Derives a fresh per-call VIDEO stream key (`derive_stream_key`) and offers it
    to the current channel members via the `offer_video_key` helper (wraps the key
    per peer with `wrap_stream_key_for_peer`, skipping self, and calls
    `offer_stream_key(Video, …)`).
-4. Starts the Phase B capture backend, then spawns the capture→encode→send
-   thread: it builds the `H264Encoder` (kept off the async runtime because the
+3. Starts the capture backend, then spawns the capture→encode→send
+   thread: it builds the `VideoEncoder` (graphics card or processor; kept off the async runtime because the
    encoder is `!Send`), constructs a `VideoSender` (the C1 stateful sealer), and
    runs `run_encode_loop`, whose sink calls `VideoSender::send(frame, |b| server.send_datagram(b))`
    for every encoded frame. The loop also receives a `force_keyframe:
    Arc<AtomicBool>` flag (see below).
-5. Enables the Video track (`enable_track(Video)`) so peers set up their recv
+4. Enables the Video track (`enable_track(Video)`) so peers set up their recv
    pipeline. If that fails, the just-spawned thread is torn down before returning.
-6. Stores `VideoShareState { stop, force_keyframe, backend, video_key, thread }`
+5. Stores `VideoShareState { stop, force_keyframe, backend, video_key, thread }`
    in `call.video_share`. A concurrent-start race that lost (another
    `video_share` already present) tears down the share it built without clobbering
    the winner; a call that ended mid-start tears down and disables the track.
