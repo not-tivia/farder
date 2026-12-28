@@ -268,6 +268,8 @@ pub const SERVER_PROTOCOL_VERSION: u32 = 6;
 
 /// The lowest version that passes on the letters of a direct call (`CallLetter`).
 pub const MIN_VERSION_FOR_DIRECT_CALLS: u32 = 6;
+/// The first version that answers `GetChannelOverrides`. An older server hangs up on a request it does not know.
+pub const MIN_VERSION_FOR_CHANNEL_RULES: u32 = 6;
 
 /// The lowest version where a member can ask to keep a copy of the server (`AskForCopy` and the events around it).
 pub const MIN_VERSION_FOR_COPIES: u32 = 5;
