@@ -5181,11 +5181,13 @@ async function safety() {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   await check("slow mode: B writes once and is then told to wait, with the words still in the box; A, the owner, can go on", async () => {
+    await wait(30000); // what B wrote just before counts too
     await slow("One message every 30 seconds");
-    await sendText(B, `${t} one`); await seesText(A, `${t} one`);
-    await refused(B, `${t} too soon`, /slow mode is on in this channel/);
-    for (const n of ["first", "second"]) { await sendText(A, `${t} owner ${n}`); await seesText(B, `${t} owner ${n}`); }
-    await slow("Off");
+    try {
+      await sendText(B, `${t} one`); await seesText(A, `${t} one`);
+      await refused(B, `${t} too soon`, /slow mode is on in this channel/);
+      for (const n of ["first", "second"]) { await sendText(A, `${t} owner ${n}`); await seesText(B, `${t} owner ${n}`); }
+    } finally { await close(A); await slow("Off"); }
     await sendText(B, `${t} off again`); await seesText(A, `${t} off again`);
   });
   await check("word filter: a word and links that A does not want are refused for B, also in an edit, and not for A; taken out, B can write them", async () => {
