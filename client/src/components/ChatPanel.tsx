@@ -6,6 +6,7 @@ import { CALL_DO_EVENT, inGroupCall, sameCall } from "../lib/calls";
 import { useCall } from "./CallBar";
 import { emit } from "@tauri-apps/api/event";
 import Icon from "./Icon";
+import TicketBar from "./TicketBar";
 import ChatNotices from "./ChatNotices";
 import SessionBanner from "./SessionBanner";
 import { useSessions } from "../hooks/useSessions";
@@ -260,6 +261,7 @@ export default function ChatPanel() {
       {/* Server-wide notices sit in the page flow under the header, pushing the messages down rather than
           covering the channel name or the first message. */}
       <ChatNotices />
+      {openDm?.group && <TicketBar serverId={serverId} channelId={openDm.channel.id} name={openDm.group.name} people={openDm.group.members.length} />}
       {(() => {
         const session = sessions.find((s) => s.channel_id === currentChannelId);
         return session && serverId ? (

@@ -711,8 +711,13 @@ export interface CardAnswer { card: CardInfo; mine: number[]; said: string | nul
 export interface RoleMenu { title: string; text: string; roles: number[]; one_only: boolean }
 export const getCard = (serverId: string, cardId: number) => invoke<CardAnswer>("get_card", { serverId, cardId });
 export const pressCard = (serverId: string, cardId: number, button: number, answers: string[] = []) => invoke<CardAnswer>("press_card", { serverId, cardId, button, answers });
-/** Posts a menu where people pick roles themselves, or (`cardId`) changes one. */
-export const postRoleMenu = (serverId: string, channelId: number, menu: RoleMenu, cardId: number | null = null) => invoke<CardAnswer>("post_role_menu", { serverId, channelId, menu, cardId });
+export type NewCard = { Roles: RoleMenu } | { Suggestions: { title: string; text: string; to: number | null } } | { Tickets: { title: string; text: string; roles: number[] } };
+/** Posts a card that members press buttons on, or (`cardId`) changes one: only a menu of roles can be changed. */
+export const postCard = (serverId: string, channelId: number, card: NewCard, cardId: number | null = null) => invoke<CardAnswer>("post_card", { serverId, channelId, card, cardId });
+export interface TicketInfo { channel_id: number; number: number; by: { bytes: number[] }; closed_at: number | null }
+/** The tickets we are in: group chats with those who help. */
+export const listTickets = (serverId: string) => invoke<TicketInfo[]>("list_tickets", { serverId });
+export const setTicket = (serverId: string, channelId: number, open: boolean) => invoke<void>("set_ticket", { serverId, channelId, open });
 
 export interface ChannelOverride { role_id: number; allow: number; deny: number }
 export async function getChannelOverrides(serverId: string, channelId: number): Promise<ChannelOverride[]> {

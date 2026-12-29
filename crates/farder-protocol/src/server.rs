@@ -1089,13 +1089,58 @@ pub enum ServerRequest {
     PressCard { card_id: i64, button: u64, answers: Vec<String> },
     /// Posts a menu where people pick roles, or (`card_id`) changes one. Needs MANAGE_ROLES, and each role has to be below the
     /// caller's own and without power over others. Answer: `Card`.
-    PostRoleMenu { channel_id: u64, menu: RoleMenu, card_id: Option<i64> },
+    PostCard { channel_id: u64, card: NewCard, card_id: Option<i64> },
     /// From somebody who waits to be let in: what the server wants to know. Answer: `JoinQuestions`.
     GetJoinQuestions,
     /// Their answers, one for each question; they can be sent again until somebody decides. Answer: `Ok`.
     AnswerJoinQuestions { answers: Vec<String> },
     /// What the people who wait have answered. Needs KICK_MEMBERS, like `GetPendingMembers`. Answer: `JoinAnswers`.
     GetJoinAnswers,
+    /// The tickets the caller is in. Answer: `Tickets`.
+    ListTickets,
+    /// Closes a ticket, or opens it again. For everybody who is in it. Answer: `Ok`.
+    SetTicket { channel_id: u64, open: bool },
+}
+
+/// A card that somebody who runs the server posts with `PostCard`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum NewCard {
+    /// Needs MANAGE_ROLES. The only one that can be changed afterwards.
+    Roles(RoleMenu),
+    /// Needs MANAGE_SERVER, like the next.
+    Suggestions(SuggestionBox),
+    Tickets(TicketDesk),
+}
+
+/// Where members leave ideas, which the others vote on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuggestionBox {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    /// The channel the ideas are posted in; None: where the box is.
+    #[serde(default)]
+    pub to: Option<u64>,
+}
+
+/// Where members ask for a private conversation with those who run the server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TicketDesk {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    /// Everybody with one of these roles is in each ticket.
+    pub roles: Vec<u64>,
+}
+
+/// A group chat (`GroupEntry`) between somebody and those who help them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TicketInfo {
+    pub channel_id: u64,
+    pub number: u32,
+    pub by: PublicKey,
+    /// Unix seconds; a week later it is deleted.
+    pub closed_at: Option<u64>,
 }
 
 /// What somebody who waits to be let in answered.
@@ -1444,7 +1489,9 @@ pub enum ServerResponse {
     JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
     /// Answer to `GetJoinAnswers`.
     JoinAnswers { people: Vec<JoinAnswer> },
-    /// Answer to `GetCard`, `PressCard` and `PostRoleMenu`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
+    /// Answer to `ListTickets`.
+    Tickets { tickets: Vec<TicketInfo> },
+    /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {
         card: CardInfo,

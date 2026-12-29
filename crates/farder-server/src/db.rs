@@ -405,6 +405,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     }
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS cards (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS card_votes (card_id INTEGER NOT NULL, member_key BLOB NOT NULL, button INTEGER NOT NULL, PRIMARY KEY (card_id, member_key));
+         CREATE TABLE IF NOT EXISTS tickets (channel_id INTEGER PRIMARY KEY, number INTEGER NOT NULL, card_id INTEGER NOT NULL, opener BLOB NOT NULL, opened_at INTEGER NOT NULL, closed_at INTEGER);
          CREATE INDEX IF NOT EXISTS idx_cards_message ON cards(message_id);
          CREATE TABLE IF NOT EXISTS join_answers (public_key BLOB PRIMARY KEY, answers TEXT NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient BLOB NOT NULL, text TEXT NOT NULL);",

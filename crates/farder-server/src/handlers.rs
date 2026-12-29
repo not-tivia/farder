@@ -2265,41 +2265,78 @@ fn handle_request_inner(
             None => err(CARD_NOT_FOUND),
         },
 
-        ServerRequest::PressCard { card_id, button, answers: _ } => {
+        ServerRequest::PressCard { card_id, button, answers } => {
             if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
             if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
             let Some(row) = visible_card(conn, member, is_owner, card_id)? else { return err(CARD_NOT_FOUND) };
-            let done = match crate::cards::press(conn, &row, member, button)? { Ok(d) => d, Err(reason) => return err(&reason) };
+            let staff = is_owner || permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            let mut done = match crate::cards::press(conn, &row, member, staff, button, &answers)? { Ok(d) => d, Err(reason) => return err(&reason) };
+            if let Some(chat) = done.go_to { done.events.extend(crate::groups::announce(conn, state, chat)?); }
             // Read again: pressing may have changed it.
             let row = crate::cards::get(conn, card_id)?.unwrap_or(row);
             ok_with(card_answer(conn, &row, member, done.said, done.go_to)?, done.events)
         }
 
-        ServerRequest::PostRoleMenu { channel_id, mut menu, card_id } => {
-            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_ROLES, "MANAGE_ROLES")? { return Ok(denied); }
+        ServerRequest::PostCard { channel_id, card, card_id } => {
+            use crate::cards::Body;
+            use farder_protocol::server::NewCard;
+            let (bit, name) = if matches!(card, NewCard::Roles(_)) { (permissions::MANAGE_ROLES, "MANAGE_ROLES") } else { (permissions::MANAGE_SERVER, "MANAGE_SERVER") };
+            if let Some(denied) = require_base_perm(conn, member, is_owner, bit, name)? { return Ok(denied); }
             if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
             if !crate::cards::open_to_the_server(conn, channel_id)? { return err("the server can only write in an ordinary channel that is not encrypted"); }
-            menu.title = menu.title.trim().to_string();
-            menu.text = menu.text.trim().to_string();
-            if menu.title.is_empty() || menu.title.chars().count() > 120 || menu.text.chars().count() > 1000 { return err("the menu needs a title (at most 120 letters), and its text can have at most 1000"); }
-            let mut seen = std::collections::HashSet::new();
-            menu.roles.retain(|r| seen.insert(*r));
-            if menu.roles.is_empty() || menu.roles.len() > 25 { return err("choose between 1 and 25 roles"); }
-            if let Err(reason) = crate::cards::may_offer(conn, member, is_owner, &menu.roles)? { return err(&reason); }
+            let words = |title: &str, text: &str| -> std::result::Result<(String, String), &'static str> {
+                let (title, text) = (title.trim(), text.trim());
+                if title.is_empty() || title.chars().count() > 120 || text.chars().count() > 1000 { return Err("it needs a title (at most 120 letters), and its text can have at most 1000"); }
+                Ok((title.into(), text.into()))
+            };
+            let once = |roles: Vec<u64>| { let mut seen = std::collections::HashSet::new(); roles.into_iter().filter(|r| seen.insert(*r)).collect::<Vec<_>>() };
+            let (what, body) = match card {
+                NewCard::Roles(m) => {
+                    let (title, text) = match words(&m.title, &m.text) { Ok(w) => w, Err(e) => return err(e) };
+                    let roles = once(m.roles);
+                    if roles.is_empty() || roles.len() > 25 { return err("choose between 1 and 25 roles"); }
+                    if let Err(reason) = crate::cards::may_offer(conn, member, is_owner, &roles)? { return err(&reason); }
+                    ("role_menu", Body::Roles(farder_protocol::server::RoleMenu { title, text, roles, one_only: m.one_only }))
+                }
+                NewCard::Suggestions(b) => {
+                    let (title, text) = match words(&b.title, &b.text) { Ok(w) => w, Err(e) => return err(e) };
+                    if let Some(to) = b.to {
+                        if let Some(reason) = may_write(conn, member, is_owner, to)? { return err(&reason); }
+                        if !crate::cards::open_to_the_server(conn, to)? { return err("the server can only write in an ordinary channel that is not encrypted"); }
+                    }
+                    ("suggestions", Body::Suggestions(farder_protocol::server::SuggestionBox { title, text, to: b.to }))
+                }
+                NewCard::Tickets(d) => {
+                    let (title, text) = match words(&d.title, &d.text) { Ok(w) => w, Err(e) => return err(e) };
+                    let roles = once(d.roles);
+                    let known = members::list_roles(conn)?;
+                    // With @everyone, everybody would read every ticket.
+                    if roles.is_empty() || roles.iter().any(|r| !known.iter().any(|k| k.id == *r && k.name != "@everyone")) { return err("choose the roles of those who answer tickets"); }
+                    ("tickets", Body::Tickets(farder_protocol::server::TicketDesk { title, text, roles }))
+                }
+            };
             let (row, mut events) = match card_id {
                 None => {
-                    let (id, events) = crate::cards::post(conn, channel_id, "Farder", &crate::cards::Body::Roles(menu))?;
+                    let (id, events) = crate::cards::post(conn, channel_id, "Farder", &body)?;
                     (crate::cards::get(conn, id)?.ok_or_else(|| anyhow::anyhow!("the card is gone"))?, events)
                 }
                 Some(id) => {
-                    let Some(mut row) = visible_card(conn, member, is_owner, id)?.filter(|r| r.channel_id == channel_id && matches!(r.body, crate::cards::Body::Roles(_))) else { return err(CARD_NOT_FOUND) };
-                    row.body = crate::cards::Body::Roles(menu);
+                    let Some(mut row) = visible_card(conn, member, is_owner, id)?.filter(|r| r.channel_id == channel_id && matches!((&r.body, &body), (Body::Roles(_), Body::Roles(_)))) else { return err(CARD_NOT_FOUND) };
+                    row.body = body;
                     let e = crate::cards::change(conn, &row)?;
                     (row, vec![e])
                 }
             };
-            events.extend(audit_emit(conn, member, None, "role_menu_posted", json!({ "channel_id": channel_id })));
+            events.extend(audit_emit(conn, member, None, "card_posted", json!({ "channel_id": channel_id, "card": what })));
             ok_with(card_answer(conn, &row, member, None, None)?, events)
+        }
+
+        ServerRequest::ListTickets => ok(ServerResponse::Tickets { tickets: crate::tickets::list(conn, member)? }),
+
+        ServerRequest::SetTicket { channel_id, open } => {
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            if let Err(reason) = crate::tickets::set(conn, member, channel_id, open)? { return err(&reason); }
+            ok_with(ServerResponse::Ok, crate::groups::announce(conn, state, channel_id)?)
         }
 
         ServerRequest::GetChannelOverrides { channel_id } => {
@@ -8855,6 +8892,92 @@ mod tests {
         );
     }
 
+    /// Suggestions and tickets, through the same door as the app.
+    #[test]
+    fn suggestions_are_voted_on_and_tickets_are_private_chats_with_those_who_help() {
+        use farder_protocol::server::{NewCard, SuggestionBox, TicketDesk};
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let conn = state.db.lock().unwrap();
+        let everyone = members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        let person = |name: &str| { let k = Keypair::generate().public_key(); members::register_member(&conn, &k, name).unwrap(); members::assign_role(&conn, &k, everyone).unwrap(); k };
+        let (owner, ann, ben, cid, dan) = (person("Owner"), person("Ann"), person("Ben"), person("Cid"), person("Dan"));
+        let helper = members::create_role(&conn, "Helper", 0, None, 1, false, false).unwrap();
+        for who in [&ben, &cid] { members::assign_role(&conn, who, helper).unwrap(); }
+        let (hall, ideas) = (channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap(), channels::create_channel(&conn, "ideas", ChannelType::Text, None, 1).unwrap());
+        let ask = |who: &PublicKey, req: ServerRequest| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let refused = |r: HandleResult| match r.response { ServerResponse::Error { reason } => reason, other => panic!("{other:?}") };
+        let press = |who: &PublicKey, card_id: i64, button: u64, words: &[&str]| ask(who, ServerRequest::PressCard { card_id, button, answers: words.iter().map(|w| w.to_string()).collect() });
+        let post = |who: &PublicKey, card: NewCard| ask(who, ServerRequest::PostCard { channel_id: hall, card, card_id: None });
+        let card = |r: HandleResult| match r.response { ServerResponse::Card { card, mine, said, go_to } => (card, mine, said, go_to), other => panic!("{other:?}") };
+
+        // ---- Suggestions ----
+        let a_box = || NewCard::Suggestions(SuggestionBox { title: " Ideas ".into(), text: String::new(), to: Some(ideas) });
+        assert!(refused(post(&ann, a_box())).contains("MANAGE_SERVER"));
+        let the_box = card(post(&owner, a_box())).0;
+        assert_eq!((the_box.title.as_str(), the_box.buttons[0].ask.len()), ("Ideas", 1));
+        for none in [&[][..], &["  "]] { refused(press(&ann, the_box.id, 1, none)); }
+        refused(press(&ann, the_box.id, 1, &["x".repeat(1001).as_str()]));
+        let r = press(&ann, the_box.id, 1, &["A film night"]);
+        let message = r.events.iter().find_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.clone()), _ => None }).unwrap();
+        assert!(message.channel_id == ideas && message.content.contains("A film night"), "{}", message.content);
+        assert!(!message.content.contains("Planned"), "what only staff can press is not in the words");
+        let idea = conn.query_row("SELECT id FROM cards WHERE message_id = ?1", [message.id as i64], |r| r.get::<_, i64>(0)).unwrap();
+        let counts = |c: &farder_protocol::server::CardInfo| (c.buttons[0].count.unwrap(), c.buttons[1].count.unwrap());
+        assert_eq!(counts(&card(press(&ben, idea, 1, &[])).0), (1, 0));
+        let (c, mine, ..) = card(press(&ann, idea, 1, &[]));
+        assert_eq!((counts(&c), mine), ((2, 0), vec![1]));
+        assert_eq!(counts(&card(press(&ann, idea, 2, &[])).0), (1, 1), "one vote each, and it can move");
+        assert_eq!(counts(&card(press(&ann, idea, 2, &[])).0), (1, 0), "or be taken back");
+        refused(press(&ann, idea, 9, &[]));
+        for b in 10..13 { assert!(refused(press(&cid, idea, b, &[])).contains("manage the server")); }
+        assert_eq!(card(press(&owner, idea, 10, &[])).0.status.as_deref(), Some("Planned"));
+        assert_eq!(counts(&card(press(&dan, idea, 1, &[])).0), (2, 0), "planned: still open");
+        assert_eq!(card(press(&owner, idea, 11, &[])).0.status.as_deref(), Some("Done"));
+        assert!(refused(press(&cid, idea, 1, &[])).contains("decided"));
+        for _ in 0..9 { press(&ann, the_box.id, 1, &["More"]); }
+        // Past what one person may press in a minute by now, so asked of the card itself.
+        let row = crate::cards::get(&conn, the_box.id).unwrap().unwrap();
+        let made: i64 = conn.query_row("SELECT COUNT(*) FROM cards WHERE body LIKE '%\"Idea\"%'", [], |r| r.get(0)).unwrap();
+        for _ in made..10 { crate::cards::press(&conn, &row, &ann, false, 1, &["More".into()]).unwrap().unwrap(); }
+        assert!(crate::cards::press(&conn, &row, &ann, false, 1, &["More".into()]).unwrap().unwrap_err().contains("tomorrow"));
+        crate::cards::press(&conn, &row, &ben, false, 1, &["Mine".into()]).unwrap().unwrap();
+
+        // ---- Tickets ----
+        let desk = |roles: Vec<u64>| NewCard::Tickets(TicketDesk { title: "Help".into(), text: String::new(), roles });
+        for bad in [vec![], vec![everyone], vec![9999]] { refused(post(&owner, desk(bad))); }
+        let the_desk = card(post(&owner, desk(vec![helper]))).0;
+        let fresh = |who: &PublicKey| crate::tickets::open(&conn, the_desk.id, &TicketDesk { title: String::new(), text: String::new(), roles: vec![helper] }, who).unwrap();
+        let r = press(&dan, the_desk.id, 1, &[]);
+        assert!(r.events.iter().any(|e| matches!((&e.target, &e.event), (EventTarget::Members(m), ServerEvent::GroupChanged { group }) if m.len() == 3 && m.contains(&ben) && m.contains(&cid) && group.name == "Ticket 1")));
+        let at = card(r).3.unwrap();
+        assert_eq!(fresh(&dan).unwrap(), at, "one at a time: back to the same");
+        assert_ne!(fresh(&ben).unwrap(), at, "those who help can ask too");
+        let tickets = |who: &PublicKey| match ask(who, ServerRequest::ListTickets).response { ServerResponse::Tickets { tickets } => tickets, other => panic!("{other:?}") };
+        assert_eq!((tickets(&dan).len(), tickets(&cid).len(), tickets(&ann).len(), tickets(&owner).len()), (1, 2, 0, 0), "nobody else, not even the owner");
+        let set = |who: &PublicKey, open: bool| ask(who, ServerRequest::SetTicket { channel_id: at, open });
+        assert_eq!(refused(set(&ann, false)), refused(ask(&ann, ServerRequest::SetTicket { channel_id: 9999, open: false })));
+        refused(ask(&dan, ServerRequest::ChangeGroup { channel_id: at, change: farder_protocol::server::GroupChange::Name("Mine".into()) }));
+        refused(ask(&dan, ServerRequest::ChangeGroup { channel_id: at, change: farder_protocol::server::GroupChange::Remove(ben.clone()) }));
+        assert!(set(&cid, false).events.iter().any(|e| matches!(&e.event, ServerEvent::GroupChanged { group } if group.name == "Ticket 1 (closed)")));
+        let write = || ask(&dan, ServerRequest::SendMessage { channel_id: at, content: "hello?".into(), reply_to: None, attachment_ids: vec![] });
+        assert!(refused(write()).contains("closed"));
+        assert_ne!(fresh(&dan).unwrap(), at, "closed: a new one");
+        set(&dan, true);
+        assert!(!refused_or_ok(write()).contains("closed"));
+        // A week after closing it is gone, for everybody, with all that was said.
+        set(&dan, false);
+        let now = crate::db::now();
+        assert!(crate::tickets::delete_old(&conn, now + 6 * 86_400).unwrap().is_empty());
+        let gone = crate::tickets::delete_old(&conn, now + 7 * 86_400 + 1).unwrap();
+        assert!(gone.len() == 1 && gone[0].1 == at && gone[0].0.len() == 3);
+        assert!(channels::get_channel(&conn, at).unwrap().is_none() && !tickets(&dan).iter().any(|t| t.channel_id == at));
+        // Nobody to answer.
+        for who in [&ben, &cid] { members::unassign_role(&conn, who, helper).unwrap(); }
+        assert!(fresh(&ann).unwrap_err().contains("nobody here"));
+    }
+
+    fn refused_or_ok(r: HandleResult) -> String { match r.response { ServerResponse::Error { reason } => reason, _ => String::new() } }
+
     #[test]
     fn get_pending_members_lists_pending_and_requires_kick() {
         use crate::event_ingest;
@@ -12174,7 +12297,9 @@ mod tests {
                 | ServerRequest::SetHelper { .. }
                 | ServerRequest::GetCard { .. }
                 | ServerRequest::PressCard { .. }
-                | ServerRequest::PostRoleMenu { .. }
+                | ServerRequest::PostCard { .. }
+                | ServerRequest::ListTickets
+                | ServerRequest::SetTicket { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

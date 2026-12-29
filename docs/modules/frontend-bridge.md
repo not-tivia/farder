@@ -349,7 +349,8 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `getCard` / `pressCard(serverId, cardId, button, answers?)` | `get_card` / `press_card` | A message of the server with buttons; `mine` are the ones that are on for us. |
 | `getJoinQuestions(serverId)` / `answerJoinQuestions(serverId, answers)` | `get_join_questions` / `answer_join_questions` | For somebody who waits to be let in; `answered` is empty until they have answered. |
 | `getJoinAnswers(serverId)` | `get_join_answers` | For who decides about them. |
-| `postRoleMenu(serverId, channelId, menu, cardId?)` | `post_role_menu` | Posts or changes a menu where people pick roles. |
+| `postCard(serverId, channelId, card, cardId?)` | `post_card` | Posts a menu of roles, a suggestion box or a ticket desk; changes a menu. |
+| `listTickets(serverId)` / `setTicket(serverId, channelId, open)` | `list_tickets` / `set_ticket` | Group chats with those who help; closing one and opening it again. |
 | `createRole(serverId, name, permissions, color?)` | `create_role` | Creates a new role. `permissions` is an integer bitmask. |
 | `deleteRole(serverId, roleId)` | `delete_role` | Deletes a role and strips it from all members. |
 | `updateRole(serverId, roleId, patch)` | `update_role` | Partially updates a role. `patch` fields (`name`, `permissions`, `color`, `position`, `hoist`) are all optional; omitted fields are sent as `null` and left unchanged server-side. |

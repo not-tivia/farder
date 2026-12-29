@@ -3,7 +3,7 @@
 //! its text is what an older app shows. What a card says is worked out anew each time, from its row and from what is true now.
 use anyhow::{Context, Result};
 use farder_crypto::identity::PublicKey;
-use farder_protocol::server::{CardButton, CardInfo, MessageInfo, RoleInfo, RoleMenu, ServerEvent};
+use farder_protocol::server::{CardButton, CardInfo, MessageInfo, RoleInfo, RoleMenu, ServerEvent, SuggestionBox, TicketDesk};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +13,17 @@ use crate::{events::{BroadcastEvent, EventTarget}, members, messages, permission
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum Body {
     Roles(RoleMenu),
+    Suggestions(SuggestionBox),
+    Idea { by: PublicKey, text: String, status: Option<u64> },
+    Tickets(TicketDesk),
 }
+
+const FOR: u64 = 1;
+const AGAINST: u64 = 2;
+/// What can become of an idea; the number is the button's.
+const STATUS: [(u64, &str); 3] = [(10, "Planned"), (11, "Done"), (12, "Declined")];
+/// Ideas of one person in a day.
+const IDEAS_A_DAY: i64 = 10;
 
 pub struct Row { pub id: i64, pub channel_id: u64, pub message_id: u64, pub body: Body }
 
@@ -96,18 +106,72 @@ pub fn info(conn: &Connection, row: &Row) -> Result<CardInfo> {
             }
             CardInfo { kind: if menu.one_only { "roles-one" } else { "roles" }.into(), title: menu.title.clone(), text: menu.text.clone(), status: Some(if menu.one_only { "Pick one" } else { "Pick what you like" }.into()), buttons, ..blank }
         }
+        Body::Suggestions(b) => CardInfo { kind: "suggestions".into(), title: b.title.clone(), text: b.text.clone(), buttons: vec![button(1, "Make a suggestion", None, &["Your suggestion"])], ..blank },
+        Body::Tickets(d) => CardInfo { kind: "tickets".into(), title: d.title.clone(), text: d.text.clone(), buttons: vec![button(1, "Open a ticket", None, &[])], ..blank },
+        Body::Idea { by, text, status } => {
+            let votes = |b: u64| -> Result<Option<u32>> {
+                let n: i64 = conn.query_row(
+                    "SELECT COUNT(*) FROM card_votes v JOIN members m ON m.public_key = v.member_key WHERE v.card_id = ?1 AND v.button = ?2 AND m.banned = 0 AND m.revoked = 0",
+                    params![row.id, b as i64], |r| r.get(0))?;
+                Ok(Some(n as u32))
+            };
+            let mut buttons = vec![button(FOR, "For", votes(FOR)?, &[]), button(AGAINST, "Against", votes(AGAINST)?, &[])];
+            buttons.extend(STATUS.iter().map(|(id, name)| CardButton { staff: true, ..button(*id, name, None, &[]) }));
+            let who = members::get_member(conn, by)?.map(|m| m.display_name).unwrap_or_else(|| "somebody who left".into());
+            let status = STATUS.iter().find(|(id, _)| Some(*id) == *status).map_or("Open for votes", |(_, name)| name);
+            CardInfo { kind: "idea".into(), title: format!("Suggestion by {who}"), text: text.clone(), status: Some(status.into()), buttons, ..blank }
+        }
     })
+}
+
+fn button(id: u64, label: &str, count: Option<u32>, ask: &[&str]) -> CardButton {
+    CardButton { id, label: label.into(), count, colour: None, ask: ask.iter().map(|a| a.to_string()).collect(), staff: false }
 }
 
 /// Which buttons are on for this person.
 pub fn mine(conn: &Connection, row: &Row, who: &PublicKey) -> Result<Vec<u64>> {
     Ok(match &row.body {
         Body::Roles(menu) => members::get_member_role_ids(conn, who)?.into_iter().filter(|r| menu.roles.contains(r)).collect(),
+        Body::Idea { status, .. } => {
+            let vote: Option<i64> = conn.query_row("SELECT button FROM card_votes WHERE card_id = ?1 AND member_key = ?2", params![row.id, who.as_bytes().as_slice()], |r| r.get(0)).optional()?;
+            vote.map(|v| v as u64).into_iter().chain(*status).collect()
+        }
+        Body::Suggestions(_) | Body::Tickets(_) => vec![],
     })
 }
 
-pub fn press(conn: &Connection, row: &Row, who: &PublicKey, button: u64) -> Answer<Pressed> {
+/// `staff`: whoever presses manages the server.
+pub fn press(conn: &Connection, row: &Row, who: &PublicKey, staff: bool, button: u64, answers: &[String]) -> Answer<Pressed> {
     match &row.body {
+        Body::Suggestions(b) => {
+            let text = answers.first().map(|a| a.trim()).unwrap_or_default();
+            if button != 1 || text.is_empty() { return Ok(Err("write your suggestion first".into())); }
+            if text.chars().count() > 1000 { return Ok(Err("a suggestion can have at most 1000 letters".into())); }
+            let to = b.to.unwrap_or(row.channel_id);
+            if !open_to_the_server(conn, to)? { return Ok(Err("the channel for suggestions is gone".into())); }
+            if let Some(reason) = crate::word_filter::not_allowed(conn, who, false, to, text)? { return Ok(Err(reason)); }
+            let today: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM cards c JOIN messages m ON m.id = c.message_id WHERE json_extract(c.body, '$.Idea.by') = json_extract(?1, '$') AND m.timestamp > ?2",
+                params![serde_json::to_string(who)?, crate::db::now() as i64 - 86_400], |r| r.get(0))?;
+            if today >= IDEAS_A_DAY { return Ok(Err(format!("you have made {IDEAS_A_DAY} suggestions today: more tomorrow"))); }
+            let (_, events) = post(conn, to, "Farder", &Body::Idea { by: who.clone(), text: text.into(), status: None })?;
+            Ok(Ok(Pressed { said: Some("Your suggestion is posted.".into()), events, ..Default::default() }))
+        }
+        Body::Idea { by, text, status } if STATUS.iter().any(|(id, _)| *id == button) => {
+            if !staff { return Ok(Err("only those who manage the server decide about suggestions".into())); }
+            let status = (*status != Some(button)).then_some(button);
+            let row = Row { body: Body::Idea { by: by.clone(), text: text.clone(), status }, ..*row };
+            Ok(Ok(Pressed { events: vec![change(conn, &row)?], ..Default::default() }))
+        }
+        Body::Idea { status, .. } => {
+            if button != FOR && button != AGAINST { return Ok(Err("there is no such button".into())); }
+            // Planned is not the end of it: what is wanted most can still go first.
+            if status.is_some_and(|s| s != STATUS[0].0) { return Ok(Err("this suggestion has been decided".into())); }
+            let again = conn.execute("DELETE FROM card_votes WHERE card_id = ?1 AND member_key = ?2 AND button = ?3", params![row.id, who.as_bytes().as_slice(), button as i64])? > 0;
+            if !again { conn.execute("INSERT OR REPLACE INTO card_votes (card_id, member_key, button) VALUES (?1, ?2, ?3)", params![row.id, who.as_bytes().as_slice(), button as i64])?; }
+            Ok(Ok(Pressed { events: vec![updated(conn, row)?], ..Default::default() }))
+        }
+        Body::Tickets(desk) => Ok(crate::tickets::open(conn, row.id, desk, who)?.map(|at| Pressed { go_to: Some(at), ..Default::default() })),
         Body::Roles(menu) => {
             // Asked again at every click: the role may have been given powers since the menu was made.
             if !offered(conn, menu)?.iter().any(|r| r.id == button) { return Ok(Err("this role cannot be picked any more".into())); }

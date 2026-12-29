@@ -2882,10 +2882,22 @@ pub async fn press_card(state: State<'_, Arc<AppState>>, server_id: String, card
     card_request(&state, &server_id, ServerRequest::PressCard { card_id, button, answers }).await
 }
 
-/// Posts a menu where people pick roles themselves, or changes one.
+/// Posts a card that members press buttons on: a menu of roles, a suggestion box, a ticket desk. With `card_id` it changes a menu.
 #[tauri::command]
-pub async fn post_role_menu(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, menu: farder_protocol::server::RoleMenu, card_id: Option<i64>) -> Result<CardAnswer, String> {
-    card_request(&state, &server_id, ServerRequest::PostRoleMenu { channel_id, menu, card_id }).await
+pub async fn post_card(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, card: farder_protocol::server::NewCard, card_id: Option<i64>) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::PostCard { channel_id, card, card_id }).await
+}
+
+/// The tickets we are in.
+#[tauri::command]
+pub async fn list_tickets(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::TicketInfo>, String> {
+    match helpers_request(&state, &server_id, ServerRequest::ListTickets).await? { ServerResponse::Tickets { tickets } => Ok(tickets), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Closes a ticket, or opens it again.
+#[tauri::command]
+pub async fn set_ticket(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, open: bool) -> Result<(), String> {
+    match helpers_request(&state, &server_id, ServerRequest::SetTicket { channel_id, open }).await? { ServerResponse::Ok => Ok(()), other => Err(format!("unexpected: {other:?}")) }
 }
 
 /// What each role may or may not do in a channel, apart from the server's own rules.

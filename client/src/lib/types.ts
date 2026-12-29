@@ -138,7 +138,7 @@ export interface MessageInfoV2 {
 export interface CardInfo {
   id: number;
   channel_id: number;
-  /** "roles", or "roles-one" when only one can be picked. */
+  /** "roles", or "roles-one" when only one can be picked; "suggestions", "idea", "tickets". */
   kind: string;
   title: string;
   text: string;

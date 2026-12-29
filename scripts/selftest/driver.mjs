@@ -5402,7 +5402,7 @@ async function helpers() {
   const makeRole = (name, permissions, color) => call(A.page, "create_role", { serverId, name: name + t, permissions, color });
   await makeRole("New", 0, "#888888"); await makeRole("Red", 0, "#cc3333"); await makeRole("Blue", 0, "#3366cc"); await makeRole("Boss", 1 << 10, "#000000");
   const roleId = async (name) => (await call(A.page, "get_server_info", { serverId })).roles.find((r) => r.name === name + t).id;
-  const settings = async (c, tab) => { await c.page.getByTitle(/server settings/i).first().click(); await c.page.locator(".settings-modal").getByText(tab, { exact: true }).first().click(); };
+  const settings = async (c, tab) => { await c.page.getByTitle(/server settings/i).first().click(); await c.page.locator(".settings-modal").getByText(tab, { exact: true }).first().click(); if (tab === "Helpers") { await c.page.locator("details.helper").first().waitFor(); await c.page.evaluate(() => document.querySelectorAll("details.helper").forEach((d) => { d.open = true; })); } };
   const close = (c) => c.page.locator(".modal-close:visible").first().click();
   const bobsRoles = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob")?.role_ids ?? null;
   const is = async (what, get, want) => { let r; for (let i = 0; i < 50; i++) { r = JSON.stringify(await get()); if (r === JSON.stringify(want)) return; await nap(200); } throw new Error(`${what}: ${r} and not ${JSON.stringify(want)}`); };
@@ -5437,8 +5437,8 @@ async function helpers() {
   const card = (c, title) => c.page.locator(".server-card", { hasText: title }), button = (c, title, name) => card(c, title).getByRole("button", { name: new RegExp("^" + name + t) });
   await check("A posts a menu of roles; B takes one, then the other instead, then none; both see the numbers", async () => {
     await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
-    await p.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await p.getByLabel("Title").fill(`Colour ${t}`); await p.getByLabel("Text (can stay empty)").fill("Pick your colour");
-    for (const n of ["Red", "Blue"]) await p.getByLabel(n + t).last().check(); await p.getByLabel("Only one of them at a time").check(); await shot(A.page, "A-role-menu-form");
+    const f = p.locator("details.helper", { hasText: "Roles people pick themselves" }); await f.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await f.getByLabel("Title").fill(`Colour ${t}`); await f.getByLabel("Text (can stay empty)").fill("Pick your colour");
+    for (const n of ["Red", "Blue"]) await f.getByLabel(n + t).check(); await f.getByLabel("Only one of them at a time").check(); await shot(A.page, "A-role-menu-form");
     await p.getByRole("button", { name: "Post the menu" }).click(); await p.getByText("Posted!").waitFor(); await close(A); await general(A);
     const [fresh, red, blue] = [await roleId("New"), await roleId("Red"), await roleId("Blue")], count = (c, n) => () => button(c, `Colour ${t}`, n).locator(".server-card-count").textContent();
     await button(B, `Colour ${t}`, "Red").click(); await is("roles", async () => (await bobsRoles()).sort((a, b) => a - b), [fresh, red]); await is("A sees Red", count(A, "Red"), "1");
@@ -5473,12 +5473,40 @@ async function helpers() {
     await general(B); await is("greetings", () => said(A, `Hello-${t} Bob`), 2); await is("Bob's roles", bobsRoles, [await roleId("New")]);
     if ((await call(A.page, "get_join_answers", { serverId })).length) throw new Error("the answers are still there");
   });
+  const make = async (part, title, post, more) => {
+    await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: part });
+    await f.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await f.getByLabel("Title").fill(title); await more?.(f);
+    await f.getByRole("button", { name: post }).click(); await f.getByText("Posted!").waitFor(); await close(A); await general(A); await general(B);
+  };
+  await check("suggestions: B writes one, both vote, a vote moves, only A decides, and then voting is over", async () => {
+    await make("Suggestions with votes", `Ideas ${t}`, "Post the suggestion box");
+    await card(B, `Ideas ${t}`).getByRole("button", { name: "Make a suggestion" }).click(); const f = B.page.locator(".server-card-ask"); if (!(await f.getByRole("button", { name: "Send" }).isDisabled())) throw new Error("an empty one can be sent");
+    await f.getByLabel("Your suggestion").fill(`A film night ${t}`); await shot(B.page, "B-suggest"); await f.getByRole("button", { name: "Send" }).click();
+    const idea = (c) => c.page.locator(".server-card", { hasText: `A film night ${t}` }), b = (c, n) => idea(c).getByRole("button", { name: new RegExp("^" + n) }), count = (c, n) => () => b(c, n).locator(".server-card-count").textContent();
+    await idea(A).getByText("Suggestion by Bob").waitFor(); await b(B, "For").click(); await b(A, "For").click(); await is("for, at B", count(B, "For"), "2"); await b(A, "Against").click(); await is("for, at B", count(B, "For"), "1"); await is("against, at B", count(B, "Against"), "1");
+    if (await b(B, "Planned").count()) throw new Error("Bob can decide"); await skinShots(A, "A-idea"); await b(A, "Done").click(); await idea(B).getByText("Done", { exact: true }).waitFor();
+    await b(B, "Against").click(); await idea(B).getByText("this suggestion has been decided").waitFor();
+  });
+  await check("a ticket: B gets a private chat with those who have the role, both write in it, closing stops that, opening it again too", async () => {
+    await makeRole("Help", 0, "#22aa66"); const help = await roleId("Help"), alice = (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Alice"), hex = "vk_" + alice.public_key.bytes.map((x) => x.toString(16).padStart(2, "0")).join("");
+    await make("Tickets: private help", `Desk ${t}`, "Post the ticket desk", (f) => f.getByLabel("Help" + t).check());
+    const go = () => card(B, `Desk ${t}`).getByRole("button", { name: "Open a ticket" }).click();
+    await go(); await card(B, `Desk ${t}`).getByText("nobody here to answer").waitFor();
+    await call(A.page, "assign_role", { serverId, memberKey: hex, roleId: help }); await nap(6500); await go();
+    await B.page.getByText("Only the 2 people in this ticket can read it.").waitFor(); await sendText(B, `My sound is gone ${t}`);
+    const bar = (c) => c.page.locator(".ticket-bar"); await A.page.locator(".dm-item", { hasText: /^.*Ticket \d+/ }).last().click(); await bar(A).waitFor(); await seesText(A, `My sound is gone ${t}`); await sendText(A, `Try this ${t}`); await seesText(B, `Try this ${t}`);
+    const raw = await call(A.page, "list_tickets", { serverId }); if (raw.length !== 1) throw new Error(JSON.stringify(raw));
+    await skinShots(B, "B-ticket"); await bar(A).getByRole("button", { name: "Close the ticket" }).click(); await bar(B).getByText("This ticket is closed.").waitFor(); await shot(B.page, "B-ticket-closed");
+    await sendText(B, `one more ${t}`); await nap(1500); if (await said(A, `one more ${t}`)) throw new Error("written in a closed ticket");
+    await bar(B).getByRole("button", { name: "Open it again" }).click(); await bar(A).getByText("Only the 2 people").waitFor(); await general(B); await go(); await bar(B).waitFor(); await is("still one ticket", async () => (await call(A.page, "list_tickets", { serverId })).length, 1);
+    await general(A); await general(B);
+  });
   await check("the settings page fits in the smallest window", async () => {
     const small = await A.page.context().newCDPSession(A.page);
     try {
       await small.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 560, deviceScaleFactor: 0, mobile: false }); await settings(A, "Helpers"); await nap(500); await shot(A.page, "A-helpers-small");
       const p = A.page.locator(".server-settings"); if (await p.evaluate((x) => x.scrollWidth > x.clientWidth + 1)) throw new Error("it is wider than the window");
-      await p.getByRole("button", { name: "Post the menu" }).scrollIntoViewIfNeeded(); await shot(A.page, "A-helpers-small-2"); await close(A);
+      await p.getByRole("button", { name: "Post the ticket desk" }).scrollIntoViewIfNeeded(); await shot(A.page, "A-helpers-small-2"); await close(A);
     } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); }
     await settings(A, "Helpers"); await skinShots(A, "A-helpers"); await close(A);
   });

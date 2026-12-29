@@ -46,4 +46,5 @@ pub mod stand_in;
 pub mod state;
 pub mod subscriptions;
 pub mod templates;
+pub mod tickets;
 pub mod widgets;

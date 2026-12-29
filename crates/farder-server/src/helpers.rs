@@ -261,14 +261,14 @@ mod tests {
         let (id, events) = cards::post(&conn, ch, "Farder", &cards::Body::Roles(menu)).unwrap();
         assert_eq!(said(&events), ["Colour\nRed, Blue"]);
         let row = cards::get(&conn, id).unwrap().unwrap();
-        assert!(cards::press(&conn, &row, &ann, boss).unwrap().is_err());
+        assert!(cards::press(&conn, &row, &ann, false, boss, &[]).unwrap().is_err());
         for (button, now) in [(red, vec![red]), (blue, vec![blue]), (blue, vec![])] {
-            cards::press(&conn, &row, &ann, button).unwrap().unwrap();
+            cards::press(&conn, &row, &ann, false, button, &[]).unwrap().unwrap();
             assert_eq!(cards::mine(&conn, &row, &ann).unwrap(), now);
         }
         // Red gets a power later: no longer to be had.
         conn.execute("UPDATE roles SET permissions = ?2 WHERE id = ?1", params![red as i64, permissions::BAN_MEMBERS as i64]).unwrap();
-        assert!(cards::press(&conn, &row, &ann, red).unwrap().is_err());
+        assert!(cards::press(&conn, &row, &ann, false, red, &[]).unwrap().is_err());
         assert_eq!(cards::info(&conn, &row).unwrap().buttons.len(), 1);
     }
 }

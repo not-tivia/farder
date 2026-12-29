@@ -554,4 +554,10 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .pending-answers-list { margin: 4px 0 0; max-height: 220px; overflow-y: auto; }
 .pending-answers-list dt { font-weight: 600; overflow-wrap: anywhere; }
 .pending-answers-list dd { margin: 0 0 6px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.helper-title { margin: 18px 0 6px; font-size: 14px; }
+.helper-title { margin: 6px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
+.helper { border-top: 1px solid var(--f-line); }
+.helper[open] { padding-bottom: 14px; }
+.server-card-ask { display: flex; flex-direction: column; gap: 8px; }
+.server-card-ask label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
+.ticket-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--f-line); background: var(--f-hover); font-size: 12px; }
+.ticket-bar-text { flex: 1; min-width: 160px; }

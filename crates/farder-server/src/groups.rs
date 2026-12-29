@@ -41,7 +41,7 @@ pub fn of(conn: &Connection, member: &PublicKey) -> Result<Vec<u64>> {
 }
 
 /// In the order they came.
-fn people(conn: &Connection, channel_id: u64) -> Result<Vec<PublicKey>> {
+pub(crate) fn people(conn: &Connection, channel_id: u64) -> Result<Vec<PublicKey>> {
     let mut stmt = conn.prepare("SELECT user_key FROM dm_participants WHERE channel_id = ?1 ORDER BY rowid")?;
     let rows = stmt.query_map(params![channel_id as i64], |r| r.get::<_, Vec<u8>>(0))?;
     rows.map(|r| Ok(PublicKey::from_bytes(r?.try_into().map_err(|_| anyhow::anyhow!("user_key blob wrong length"))?))).collect()
@@ -84,12 +84,18 @@ pub fn create(conn: &Connection, by: &PublicKey, name: &str, others: &[PublicKey
         if let Some(why) = not_welcome(conn, by, pk)? { return Ok(Err(why)); }
     }
     let tx = conn.unchecked_transaction()?;
-    tx.execute("INSERT INTO channels (name, channel_type, position) VALUES ('', 'dm', 0)", [])?;
-    let id = tx.last_insert_rowid() as u64;
-    tx.execute("INSERT INTO group_chats (channel_id, name, owner_key) VALUES (?1, ?2, ?3)", params![id as i64, name, by.as_bytes().as_slice()])?;
-    for pk in &all { put_in(&tx, id, pk)?; }
+    let id = found(&tx, by, name, &all)?;
     tx.commit()?;
     Ok(Ok(id))
+}
+
+/// A new group with these people in it. Inside a transaction.
+pub(crate) fn found(conn: &Connection, owner: &PublicKey, name: &str, people: &[PublicKey]) -> Result<u64> {
+    conn.execute("INSERT INTO channels (name, channel_type, position) VALUES ('', 'dm', 0)", [])?;
+    let id = conn.last_insert_rowid() as u64;
+    conn.execute("INSERT INTO group_chats (channel_id, name, owner_key) VALUES (?1, ?2, ?3)", params![id as i64, name, owner.as_bytes().as_slice()])?;
+    for pk in people { put_in(conn, id, pk)?; }
+    Ok(id)
 }
 
 pub fn change(conn: &Connection, by: &PublicKey, channel_id: u64, change: GroupChange) -> Answer<()> {
@@ -99,6 +105,7 @@ pub fn change(conn: &Connection, by: &PublicKey, channel_id: u64, change: GroupC
     let Some(owner) = owner.filter(|_| now.contains(by)) else { return Ok(Err(NOT_YOURS.into())) };
     match change {
         GroupChange::Name(name) => {
+            if crate::tickets::is_one(conn, channel_id)? { return Ok(Err("A ticket keeps its name.".into())); }
             let name = match name_of(&name) { Ok(n) => n, Err(e) => return Ok(Err(e)) };
             conn.execute("UPDATE group_chats SET name = ?2 WHERE channel_id = ?1", params![channel_id as i64, name])?;
         }
@@ -116,7 +123,7 @@ pub fn change(conn: &Connection, by: &PublicKey, channel_id: u64, change: GroupC
     Ok(Ok(()))
 }
 
-fn take_out(conn: &Connection, channel_id: u64, pk: &PublicKey) -> Result<()> {
+pub(crate) fn take_out(conn: &Connection, channel_id: u64, pk: &PublicKey) -> Result<()> {
     channels::leave_voice(conn, channel_id, pk)?;
     conn.execute("DELETE FROM dm_participants WHERE channel_id = ?1 AND user_key = ?2", params![channel_id as i64, pk.as_bytes().as_slice()])?;
     match people(conn, channel_id)?.first() {
@@ -127,6 +134,7 @@ fn take_out(conn: &Connection, channel_id: u64, pk: &PublicKey) -> Result<()> {
         // Nobody can ever read it again.
         None => {
             conn.execute("DELETE FROM group_chats WHERE channel_id = ?1", params![channel_id as i64])?;
+            conn.execute("DELETE FROM tickets WHERE channel_id = ?1", params![channel_id as i64])?;
             channels::hard_delete_channel(conn, channel_id)?;
         }
     }
@@ -162,6 +170,7 @@ pub const CHANGED: &str = "the people in this group have changed";
 /// `None`: fine, or not a group.
 pub fn not_for_all(conn: &Connection, channel_id: u64, content: &str) -> Result<Option<String>> {
     if !is_group(conn, channel_id)? { return Ok(None); }
+    if crate::tickets::is_closed(conn, channel_id)? { return Ok(Some("This ticket is closed. Open it again to write in it.".into())); }
     let Some(mut locked_for) = farder_crypto::group_message::readers(content) else { return Ok(None) };
     let mut now = Vec::new();
     for pk in people(conn, channel_id)? {

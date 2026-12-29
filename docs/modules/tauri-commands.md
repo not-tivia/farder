@@ -707,10 +707,15 @@ What the people who wait have answered. Needs KICK_MEMBERS.
 A message of the server with buttons, and pressing one. `CardAnswer`: `{ card, mine, said, go_to }`, where `mine` are the buttons that are on for us.
 **invoke names:** `"get_card"` → `getCard()`, `"press_card"` → `pressCard()`. Used by `CardWidget.tsx`.
 
-### `post_role_menu(state, server_id, channel_id, menu, card_id) -> Result<CardAnswer, String>`
+### `post_card(state, server_id, channel_id, card, card_id) -> Result<CardAnswer, String>`
 
-Posts a menu where people pick roles themselves, or changes the one with `card_id`. Needs MANAGE_ROLES.
-**invoke name:** `"post_role_menu"` → `postRoleMenu()`. Used by `RoleMenuForm.tsx`.
+Posts a card with buttons (`{ Roles: ... }`, `{ Suggestions: ... }` or `{ Tickets: ... }`), or changes the menu of roles with `card_id`.
+**invoke name:** `"post_card"` → `postCard()`. Used by `CardForm.tsx`.
+
+### `list_tickets(state, server_id) -> Result<Vec<TicketInfo>, String>` / `set_ticket(state, server_id, channel_id, open)`
+
+The tickets we are in, and closing one or opening it again.
+**invoke names:** `"list_tickets"` → `listTickets()`, `"set_ticket"` → `setTicket()`. Used by `TicketBar.tsx`.
 
 ### `leave_server(state, server_id, log_server_id) -> Result<(), String>`
 

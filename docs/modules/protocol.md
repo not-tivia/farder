@@ -258,7 +258,8 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `GetCard` / `PressCard` | `card_id: i64` / `card_id`, `button: u64`, `answers: Vec<String>` | A card with buttons (`helpers.md`), answered with `Card { card, mine, said, go_to }`; pressing sends the others `CardUpdated`. Protocol 12. |
 | `GetJoinQuestions` / `AnswerJoinQuestions` | — / `answers: Vec<String>` | For somebody who waits to be let in (`helpers.md`). Answered with `JoinQuestions { ask, answered }` / `Ok`. Protocol 12. |
 | `GetJoinAnswers` | — | What the people who wait have answered. `KICK_MEMBERS`. Answered with `JoinAnswers { people }`. Protocol 12. |
-| `PostRoleMenu` | `channel_id: u64`, `menu: RoleMenu`, `card_id: Option<i64>` | Posts a menu where people pick roles, or changes one. `MANAGE_ROLES`. Answered with `Card`. Protocol 12. |
+| `PostCard` | `channel_id: u64`, `card: NewCard`, `card_id: Option<i64>` | Posts a card with buttons: a menu of roles (`MANAGE_ROLES`; can be changed with `card_id`), a suggestion box or a ticket desk (`MANAGE_SERVER`). Answered with `Card`. Protocol 12. |
+| `ListTickets` / `SetTicket` | — / `channel_id: u64`, `open: bool` | The tickets the caller is in, answered with `Tickets { tickets }`; closing one or opening it again. Protocol 12. |
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 

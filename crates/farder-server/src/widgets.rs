@@ -127,6 +127,12 @@ pub fn sweep_once(conn: &mut rusqlite::Connection, now: u64) -> SweepOutcome {
         Err(e) => tracing::warn!("widget sweeper: reminder list_due failed: {e}"),
     }
     sweep_events(conn, now, &mut out);
+    match crate::tickets::delete_old(conn, now) {
+        Ok(gone) => out.broadcasts.extend(gone.into_iter().map(|(all, channel_id)| PendingBroadcast {
+            target: crate::events::EventTarget::Members(all), event: farder_protocol::server::ServerEvent::GroupGone { channel_id },
+        })),
+        Err(e) => tracing::warn!("widget sweeper: old tickets failed: {e}"),
+    }
     match crate::helpers::take_outbox(conn) {
         Ok(waiting) => out.dms.extend(waiting.into_iter().map(|(recipient, text)| PendingDm { recipient, text })),
         Err(e) => tracing::warn!("widget sweeper: outbox failed: {e}"),

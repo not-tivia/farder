@@ -3,7 +3,7 @@ import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
 import Icon from "./Icon";
 import RoleChecks from "./RoleChecks";
-import RoleMenuForm from "./RoleMenuForm";
+import CardForm from "./CardForm";
 import { ServerChannelSelect } from "./ServerChannelSelect";
 
 /** What the server does by itself, so nobody has to add a bot for it (docs/modules/helpers.md). For who manages the server. */
@@ -14,7 +14,7 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [posted, setPosted] = useState(false);
+  const [posted, setPosted] = useState<string | null>(null);
   const [ask, setAsk] = useState<api.JoinQuestions | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
@@ -44,7 +44,7 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
     <div className="settings-tab-content">
       <p className="settings-help">Things the server does by itself. No bot is needed, and nothing leaves your server.</p>
 
-      <h3 className="helper-title">When somebody joins or leaves</h3>
+      <details className="helper"><summary className="helper-title">When somebody joins or leaves</summary>
       <div className="connect-section">
         <label className="connect-label" htmlFor="welcome-channel">Channel for these messages</label>
         <ServerChannelSelect id="welcome-channel" serverId={serverId} value={welcome.channel} onChange={(channel) => change({ channel })} none="None" />
@@ -70,7 +70,9 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       {saveError && <div className="error-text">{saveError}</div>}
       {saved && <div className="success-text">Saved!</div>}
 
-      <h3 className="helper-title">Questions before somebody is let in</h3>
+      </details>
+
+      <details className="helper"><summary className="helper-title">Questions before somebody is let in</summary>
       <p className="settings-help">Asked of people who come with an invite that needs approval (choose that when you make the invite). Who may remove members sees the answers above the member list, next to the buttons for letting somebody in or not.</p>
       <div className="connect-section">
         <label className="connect-label" htmlFor="ask-text">Text above the questions</label>
@@ -91,10 +93,25 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       </div>
       {askSaid && <div className={askSaid.ok ? "success-text" : "error-text"}>{askSaid.text}</div>}
 
-      <h3 className="helper-title">Roles people pick themselves</h3>
+      </details>
+
+      <details className="helper"><summary className="helper-title">Roles people pick themselves</summary>
       <p className="settings-help">Posts a message with a button for each role. People press a button to get the role, and again to give it back. To change the menu later, press the gear on it in the channel.</p>
-      <RoleMenuForm serverId={serverId} onDone={() => setPosted(true)} />
-      {posted && <div className="success-text">Posted!</div>}
+      <CardForm kind="roles" serverId={serverId} onDone={() => setPosted("roles")} />
+      {posted === "roles" && <div className="success-text">Posted!</div>}
+      </details>
+
+      <details className="helper"><summary className="helper-title">Suggestions with votes</summary>
+      <p className="settings-help">Posts a message with a button. Members press it and write an idea, everybody votes for or against it, and you mark it as planned, done or declined.</p>
+      <CardForm kind="suggestions" serverId={serverId} onDone={() => setPosted("suggestions")} />
+      {posted === "suggestions" && <div className="success-text">Posted!</div>}
+      </details>
+
+      <details className="helper"><summary className="helper-title">Tickets: private help</summary>
+      <p className="settings-help">Posts a message with a button. Whoever presses it gets a private chat with everybody who has one of the roles you choose (at most 24 people). Nobody else can read it, not even the owner of the server without such a role. A closed ticket is deleted after a week.</p>
+      <CardForm kind="tickets" serverId={serverId} onDone={() => setPosted("tickets")} />
+      {posted === "tickets" && <div className="success-text">Posted!</div>}
+      </details>
     </div>
   );
 }

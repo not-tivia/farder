@@ -1,6 +1,6 @@
 # Helpers and cards
 
-> **File(s):** `crates/farder-server/src/{helpers,cards}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,RoleMenuForm,RoleChecks,ServerChannelSelect}.tsx`
+> **File(s):** `crates/farder-server/src/{helpers,cards,tickets}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,CardForm,TicketBar,RoleChecks,ServerChannelSelect}.tsx`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
@@ -56,19 +56,40 @@ in words as the message's text, for apps that know no cards. All helpers use thi
 
 ### Roles people pick themselves
 
-`PostRoleMenu { channel_id, menu, card_id }` posts a menu or changes one: MANAGE_ROLES, and leave to write in that channel. With `one_only`, taking
+`PostCard { channel_id, card: NewCard::Roles(menu), card_id }` posts a menu or changes one: MANAGE_ROLES, and leave to write in that channel. With `one_only`, taking
 one gives the others of the menu back.
 
 **Which roles can be given out without a person** (`free_role`): those with nothing beyond what everybody has on a new server
 (`DEFAULT_EVERYONE`), on the whole server and in every channel and category. Whoever offers a role has to stand above it (`may_offer`). It is asked again
 at every press and every join, so a role that gets power later stops being given out; people who already have it keep it.
 
+### Suggestions
+
+`NewCard::Suggestions(SuggestionBox { title, text, to })` (MANAGE_SERVER) is a card with one button. Pressing it with one answer (at most 1000 letters; the
+word filter counts, ten a day for each person) posts another card, `Body::Idea`, in `to` or in the same channel. On that everybody has one vote, for or
+against, which can move or be taken back (`card_votes`); who voted what is told to nobody. Its three other buttons, Planned, Done and Declined, are
+for who has MANAGE_SERVER: `staff` in `CardButton` only tells the app what to show, `press` checks it. Once done or declined, voting is over.
+
+### Tickets (`tickets.rs`)
+
+`NewCard::Tickets(TicketDesk { title, text, roles })` (MANAGE_SERVER). Pressing its button makes a **group chat** (`group-chats.md`) of the person and everybody
+who has one of `roles` at that moment, and answers with where to go (`go_to`). So what is said in it is locked: the server knows that there is a ticket and
+who is in it, not what it is about, and for that reason asks no question first.
+
+- It belongs to nobody in it: nobody can take somebody else out or give it another name. Anybody in it can add people, also somebody who got the role later.
+- At most 24 who help, those who have been here longest first. Somebody who has blocked the person, or the other way round, is left out. With nobody left,
+  no ticket.
+- Each person has one open ticket at a desk (pressing again goes to it) and can open five a day.
+- `SetTicket { channel_id, open }`, for everybody in it. A closed one can be read but not written in; a week later the sweeper deletes it with all that was said.
+- The owner of the server is not in it without one of the roles, as with any private conversation.
+
 ## In the app
 
 - `HelpersTab.tsx`: Server Settings, Helpers. `RoleChecks` lists only free roles; the server has the last word.
-- `CardWidget.tsx`: shows any card. The gear on a role menu, for who manages roles, opens the same form again.
+- `CardForm.tsx` posts the three kinds of card. `TicketBar.tsx` stands above a ticket, in the main window and in a chat window: who can read it, and Close.
+- `CardWidget.tsx`: shows any card, and asks what a button wants to know before it is pressed. The gear on a role menu, for who manages roles, opens the same form again.
 - `ServerContext.cards` has what the shown cards say, filled by `GetCard` on showing and by `server:card_updated`.
 
 ## Tested by
 
-Unit tests in `helpers.rs`; `node scripts/selftest/driver.mjs helpers` with two real apps.
+Unit tests in `helpers.rs` and `handlers.rs` (`suggestions_are_voted_on_...`, `get_pending_members_...`); `node scripts/selftest/driver.mjs helpers` with two real apps.
