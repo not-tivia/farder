@@ -55,9 +55,32 @@ async fn send_server_frame(send: &mut SendStream, frame: &ServerFrame) -> Result
     write_frame(send, &data).await
 }
 
-async fn recv_client_frame(recv: &mut RecvStream) -> Result<ClientFrame> {
-    let data = read_frame(recv).await?;
-    codec::decode(&data).context("failed to decode client frame")
+/// Reads frames where the reading can be broken off at any moment and taken up again, as in the `select!` of `request_loop`.
+/// [`read_frame`] must not be used there: what it has read of a frame is lost when something else comes first, and everything
+/// after that is read from the wrong place. Until 2026-12-29 that ended the connection of people who asked for something at
+/// the very moment an event went out to them.
+#[derive(Default)]
+struct FrameReader { got: Vec<u8> }
+
+impl FrameReader {
+    async fn next(&mut self, recv: &mut (impl tokio::io::AsyncRead + Unpin)) -> Result<Vec<u8>> {
+        use tokio::io::AsyncReadExt;
+        loop {
+            if let Some(len) = self.got.first_chunk::<4>().map(|l| u32::from_be_bytes(*l)) {
+                if len > MAX_FRAME_SIZE { anyhow::bail!("frame too large: {} bytes", len); }
+                let end = 4 + len as usize;
+                if self.got.len() >= end {
+                    let rest = self.got.split_off(end);
+                    let mut frame = std::mem::replace(&mut self.got, rest);
+                    frame.drain(..4);
+                    return Ok(frame);
+                }
+            }
+            self.got.reserve(16 * 1024);
+            // Nothing is taken from the stream when this is broken off.
+            if recv.read_buf(&mut self.got).await.context("failed to read a frame")? == 0 { anyhow::bail!("the connection was closed"); }
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1092,6 +1115,7 @@ async fn request_loop(
     mut close_rx: mpsc::UnboundedReceiver<()>,
 ) -> Result<()> {
     let _ = is_owner_at_connect; // only the starting value: ownership is re-read for every request below
+    let mut frames = FrameReader::default();
     loop {
         // Ownership can change while a connection is open (a recovery takeover). Reading it
         // once at connect would let a person who was the owner a minute ago keep owner powers
@@ -1099,8 +1123,8 @@ async fn request_loop(
         let is_owner = state.is_current_owner(&member_key).await;
         tokio::select! {
             // Client request branch
-            frame_result = recv_client_frame(recv) => {
-                let frame = match frame_result {
+            frame_result = frames.next(recv) => {
+                let frame = match frame_result.and_then(|data| codec::decode(&data).context("failed to decode client frame")) {
                     Ok(f) => f,
                     Err(e) => {
                         return Err(e.context("failed to receive client frame"));
