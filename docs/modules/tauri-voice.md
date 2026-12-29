@@ -494,9 +494,11 @@ frames-heard check (`node scripts/selftest/driver.mjs voice`, `ubuntu-suite.sh s
 1. **Order.** `bridge.rs` handed each voice event to its own task, so a peer's `StreamKeyOffer` and `TrackEnabled`
    could run in either order, and a `TrackEnabled` handled first was dropped ("TrackEnabled before StreamKeyOffer").
    Voice events now go through ONE queue (`voice_queue`, `handle_voice_event`) in arrival order.
-2. **Held, not dropped.** `TrackEnabled` names only the session; `on_track_enabled` starts it if that session's key
-   has come, otherwise holds it in `pending_tracks` until `on_stream_key_offer` brings the key. Key offers that arrive
+2. **Held, not dropped.** `TrackEnabled` names only the session; `on_track_enabled` starts it if the key of that session AND
+   kind has come, otherwise holds it in `pending_tracks` until `on_stream_key_offer` brings that key. Key offers that arrive
    while our own join is still setting up (no active call yet) are held in `early` and replayed when the call is up.
+   Until 2026-12-29 the first key of a session (its voice) released all its held tracks, so the ones whose key came next were
+   lost: now and then a newcomer did not get a shared picture, a shared sound or a camera until it was started again.
 3. **Late joiner.** Our audio key was wrapped only for the people present when we joined. `on_peer_stream_joined`
    now re-offers it (and re-enables the Audio track) for a newcomer, as screen sharing already did for video.
 
