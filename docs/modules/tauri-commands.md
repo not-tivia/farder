@@ -692,6 +692,16 @@ What the server does by itself (`helpers.md`). `set_helper` changes one of them 
 with all, as they are stored. Needs MANAGE_SERVER; an older server answers with an error.
 **invoke names:** `"get_helpers"` → `getHelpers()`, `"set_helper"` → `setHelper()`. Used by `HelpersTab.tsx`.
 
+### `get_join_questions(state, server_id) -> Result<{ text, questions, answered }, String>` / `answer_join_questions(state, server_id, answers)`
+
+For somebody whose joining waits for approval: what the server asks, and our answers (one for each question).
+**invoke names:** `"get_join_questions"` → `getJoinQuestions()`, `"answer_join_questions"` → `answerJoinQuestions()`. Used by `JoinQuestions.tsx`.
+
+### `get_join_answers(state, server_id) -> Result<Vec<JoinAnswer>, String>`
+
+What the people who wait have answered. Needs KICK_MEMBERS.
+**invoke name:** `"get_join_answers"` → `getJoinAnswers()`. Used by `PendingApprovals.tsx`.
+
 ### `get_card(state, server_id, card_id) -> Result<CardAnswer, String>` / `press_card(state, server_id, card_id, button, answers)`
 
 A message of the server with buttons, and pressing one. `CardAnswer`: `{ card, mine, said, go_to }`, where `mine` are the buttons that are on for us.

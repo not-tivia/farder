@@ -1,7 +1,7 @@
 //! What the server does by itself, as switches in Server Settings (docs/modules/helpers.md). Kept as one setting.
 use anyhow::Result;
 use farder_crypto::identity::PublicKey;
-use farder_protocol::server::{HelperChange, Helpers, ServerEvent, Welcome};
+use farder_protocol::server::{HelperChange, Helpers, JoinAnswer, ServerEvent, Welcome};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::{cards::{self, Answer}, db, events::{BroadcastEvent, EventTarget}, members};
@@ -32,6 +32,13 @@ pub fn set(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChan
             let new: Vec<u64> = w.roles.iter().filter(|r| !now.welcome.roles.contains(r)).copied().collect();
             if let Err(why) = cards::may_offer(conn, by, is_owner, &new)? { return Ok(Err(why)); }
             now.welcome = w;
+        }
+        HelperChange::Questions(mut q) => {
+            q.text = q.text.trim().to_string();
+            q.questions = q.questions.iter().map(|x| x.trim().to_string()).filter(|x| !x.is_empty()).collect();
+            if q.text.chars().count() > LONGEST || q.questions.iter().any(|x| x.chars().count() > 200) { return Ok(Err("a question can have at most 200 letters, and the text above them 1000".into())); }
+            if q.questions.len() > 5 { return Ok(Err("at most 5 questions".into())); }
+            now.questions = q;
         }
     }
     db::set_setting(conn, KEY, &serde_json::to_string(&now)?)?;
@@ -115,6 +122,32 @@ pub fn left(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<Broa
 }
 
 /// A name nobody chose, or one the word filter would not let its owner write, is not said out loud by the server either.
+const ANSWER: usize = 500;
+
+/// What somebody who waits says to the questions of now.
+pub fn answer(conn: &Connection, who: &PublicKey, answers: Vec<String>) -> Answer<()> {
+    let questions = get(conn)?.questions.questions;
+    if questions.is_empty() || answers.len() != questions.len() { return Ok(Err("the questions have changed: look at them again".into())); }
+    let answers: Vec<String> = answers.iter().map(|a| a.trim().to_string()).collect();
+    if answers.iter().any(|a| a.is_empty()) { return Ok(Err("answer every question".into())); }
+    if answers.iter().any(|a| a.chars().count() > ANSWER) { return Ok(Err(format!("an answer can have at most {ANSWER} letters"))); }
+    let both: Vec<(String, String)> = questions.into_iter().zip(answers).collect();
+    conn.execute("INSERT INTO join_answers (public_key, answers, at) VALUES (?1, ?2, ?3) ON CONFLICT(public_key) DO UPDATE SET answers = ?2, at = ?3",
+        params![who.as_bytes().as_slice(), serde_json::to_string(&both)?, db::now() as i64])?;
+    Ok(Ok(()))
+}
+
+pub fn answers_of(conn: &Connection, who: &PublicKey) -> Result<Option<JoinAnswer>> {
+    let row = conn.query_row("SELECT answers, at FROM join_answers WHERE public_key = ?1", params![who.as_bytes().as_slice()], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))).optional()?;
+    row.map(|(a, at)| Ok(JoinAnswer { public_key: who.clone(), answers: serde_json::from_str(&a)?, at: at as u64 })).transpose()
+}
+
+/// It is decided, or they do not wait any more: nobody needs to know it from now on.
+pub fn forget_answers(conn: &Connection, who: &PublicKey) -> Result<()> {
+    conn.execute("DELETE FROM join_answers WHERE public_key = ?1", params![who.as_bytes().as_slice()])?;
+    Ok(())
+}
+
 fn name_of(conn: &Connection, who: &PublicKey, channel: Option<u64>) -> Result<String> {
     let name: Option<String> = conn.query_row("SELECT display_name FROM members WHERE public_key = ?1", params![who.as_bytes().as_slice()], |r| r.get(0)).optional()?;
     let name = name.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
@@ -195,6 +228,23 @@ mod tests {
         assert!(greet_the_nameless(&conn, "Home", db::now()).unwrap().is_empty());
         assert_eq!(said(&greet_the_nameless(&conn, "Home", db::now() + 61).unwrap()), ["Hi Somebody"]);
         assert!(greet_the_nameless(&conn, "Home", db::now() + 61).unwrap().is_empty());
+    }
+
+    #[test]
+    fn questions_are_answered_all_or_not_at_all_and_forgotten() {
+        let conn = db::open_in_memory().unwrap();
+        let (owner, ann) = (person(&conn, "Owner"), person(&conn, "Ann"));
+        let ask = |q: &[&str]| set(&conn, &owner, true, HelperChange::Questions(farder_protocol::server::JoinQuestions { text: String::new(), questions: q.iter().map(|x| x.to_string()).collect() })).unwrap();
+        assert!(answer(&conn, &ann, vec![]).unwrap().is_err(), "nothing is asked");
+        assert!(ask(&["1", "2", "3", "4", "5", "6"]).is_err());
+        assert_eq!(ask(&["Who sent you? ", " ", "Age?"]).unwrap().questions.questions, ["Who sent you?", "Age?"]);
+        let say = |a: &[&str]| answer(&conn, &ann, a.iter().map(|x| x.to_string()).collect()).unwrap();
+        assert!(say(&["Ben"]).is_err() && say(&["Ben", " "]).is_err() && say(&["Ben", &"x".repeat(501)]).is_err());
+        say(&["Ben", "40"]).unwrap();
+        ask(&["Other?"]).unwrap();
+        assert_eq!(answers_of(&conn, &ann).unwrap().unwrap().answers, [("Who sent you?".to_string(), "Ben".to_string()), ("Age?".into(), "40".into())]);
+        forget_answers(&conn, &ann).unwrap();
+        assert!(answers_of(&conn, &ann).unwrap().is_none());
     }
 
     #[test]

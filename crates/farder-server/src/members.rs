@@ -134,6 +134,12 @@ pub fn remove_member_row(conn: &Connection, pk: &PublicKey) -> Result<()> {
     Ok(())
 }
 
+/// Only the name: of somebody who still waits to be let in, the picture and the rest come when they are a member.
+pub fn set_member_name(conn: &Connection, pk: &PublicKey, name: &str) -> Result<()> {
+    conn.execute("UPDATE members SET display_name = ?2 WHERE public_key = ?1", params![pk.as_bytes().as_slice(), name])?;
+    Ok(())
+}
+
 pub fn set_member_profile(
     conn: &Connection,
     pk: &PublicKey,

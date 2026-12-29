@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
+import Icon from "./Icon";
 import RoleChecks from "./RoleChecks";
 import RoleMenuForm from "./RoleMenuForm";
 import { ServerChannelSelect } from "./ServerChannelSelect";
@@ -14,8 +15,10 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [posted, setPosted] = useState(false);
+  const [ask, setAsk] = useState<api.JoinQuestions | null>(null);
+  const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => setWelcome(h.welcome)).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -26,8 +29,17 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
     finally { setBusy(false); }
   }
 
+  const changeAsk = (part: Partial<api.JoinQuestions>) => { setAsk((q) => q && { ...q, ...part }); setAskSaid(null); };
+  async function saveQuestions() {
+    if (!ask) return;
+    setBusy(true); setAskSaid(null);
+    try { setAsk((await api.setHelper(serverId, { Questions: ask })).questions); setAskSaid({ ok: true, text: "Saved!" }); }
+    catch (e) { setAskSaid({ ok: false, text: String(e) }); }
+    finally { setBusy(false); }
+  }
+
   if (error) return <div className="settings-tab-content"><div className="error-text">{error}</div></div>;
-  if (!welcome) return null;
+  if (!welcome || !ask) return null;
   return (
     <div className="settings-tab-content">
       <p className="settings-help">Things the server does by itself. No bot is needed, and nothing leaves your server.</p>
@@ -57,6 +69,27 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       <div className="connect-actions"><button className="xp-button" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save"}</button></div>
       {saveError && <div className="error-text">{saveError}</div>}
       {saved && <div className="success-text">Saved!</div>}
+
+      <h3 className="helper-title">Questions before somebody is let in</h3>
+      <p className="settings-help">Asked of people who come with an invite that needs approval (choose that when you make the invite). Who may remove members sees the answers above the member list, next to the buttons for letting somebody in or not.</p>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="ask-text">Text above the questions</label>
+        <textarea id="ask-text" className="connect-input" rows={2} maxLength={1000} value={ask.text} placeholder="Tell us a little about yourself." onChange={(e) => changeAsk({ text: e.target.value })} />
+      </div>
+      {ask.questions.map((q, i) => (
+        <div className="connect-section" key={i}>
+          <label className="connect-label" htmlFor={`ask-${i}`}>Question {i + 1}</label>
+          <div className="helper-line">
+            <input id={`ask-${i}`} className="connect-input" maxLength={200} value={q} onChange={(e) => changeAsk({ questions: ask.questions.map((x, n) => (n === i ? e.target.value : x)) })} />
+            <button className="xp-button" aria-label={`Remove question ${i + 1}`} title="Remove" onClick={() => changeAsk({ questions: ask.questions.filter((_, n) => n !== i) })}><Icon name="remove" slot="question-remove" /></button>
+          </div>
+        </div>
+      ))}
+      <div className="connect-actions">
+        {ask.questions.length < 5 && <button className="xp-button" onClick={() => changeAsk({ questions: [...ask.questions, ""] })}>Add a question</button>}
+        <button className="xp-button" disabled={busy} onClick={() => void saveQuestions()}>Save questions</button>
+      </div>
+      {askSaid && <div className={askSaid.ok ? "success-text" : "error-text"}>{askSaid.text}</div>}
 
       <h3 className="helper-title">Roles people pick themselves</h3>
       <p className="settings-help">Posts a message with a button for each role. People press a button to get the role, and again to give it back. To change the menu later, press the gear on it in the channel.</p>

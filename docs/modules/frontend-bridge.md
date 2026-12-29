@@ -344,6 +344,12 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `assignRole(serverId, memberKey, roleId)` | `assign_role` | Adds a role to a member. |
 | `removeRole(serverId, memberKey, roleId)` | `remove_role` | Removes a role from a member. |
 | `copyRole(serverId, roleId)` | `copy_role` | A second role like this one, with what is set for it in single channels. |
+| `leaveServer(serverId, logServerId)` | `leave_server` | Stops being a member; `LeaveServer.tsx` then takes the server off the list. |
+| `getHelpers(serverId)` / `setHelper(serverId, change)` | `get_helpers` / `set_helper` | What the server does by itself, one helper at a time (`helpers.md`). |
+| `getCard` / `pressCard(serverId, cardId, button, answers?)` | `get_card` / `press_card` | A message of the server with buttons; `mine` are the ones that are on for us. |
+| `getJoinQuestions(serverId)` / `answerJoinQuestions(serverId, answers)` | `get_join_questions` / `answer_join_questions` | For somebody who waits to be let in; `answered` is empty until they have answered. |
+| `getJoinAnswers(serverId)` | `get_join_answers` | For who decides about them. |
+| `postRoleMenu(serverId, channelId, menu, cardId?)` | `post_role_menu` | Posts or changes a menu where people pick roles. |
 | `createRole(serverId, name, permissions, color?)` | `create_role` | Creates a new role. `permissions` is an integer bitmask. |
 | `deleteRole(serverId, roleId)` | `delete_role` | Deletes a role and strips it from all members. |
 | `updateRole(serverId, roleId, patch)` | `update_role` | Partially updates a role. `patch` fields (`name`, `permissions`, `color`, `position`, `hoist`) are all optional; omitted fields are sent as `null` and left unchanged server-side. |

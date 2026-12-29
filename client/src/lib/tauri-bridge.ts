@@ -692,10 +692,18 @@ export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<Wo
 
 /** What the server does by itself (docs/modules/helpers.md). In the texts `{name}`, `{server}` and `{count}` are filled in. */
 export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
-export interface Helpers { welcome: Welcome }
+/** Asked of people who come with an invite that needs approval. */
+export interface JoinQuestions { text: string; questions: string[] }
+export interface Helpers { welcome: Welcome; questions: JoinQuestions }
 /** One helper at a time. */
-export type HelperChange = { Welcome: Welcome };
+export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions };
 export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
+/** For somebody who waits to be let in. `answered` is empty until they have sent their answers. */
+export const getJoinQuestions = (serverId: string) => invoke<JoinQuestions & { answered: string[] }>("get_join_questions", { serverId });
+export const answerJoinQuestions = (serverId: string, answers: string[]) => invoke<void>("answer_join_questions", { serverId, answers });
+/** For who decides about them. */
+export interface JoinAnswer { public_key: { bytes: number[] }; answers: [string, string][]; at: number }
+export const getJoinAnswers = (serverId: string) => invoke<JoinAnswer[]>("get_join_answers", { serverId });
 export const setHelper = (serverId: string, change: HelperChange) => invoke<Helpers>("set_helper", { serverId, change });
 
 /** A message of the server with buttons. `mine`: the buttons that are on for us. */

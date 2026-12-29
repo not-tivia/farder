@@ -256,6 +256,8 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `LeaveServer` | — | The caller is no member any more. On a server with a signed history after their own `MemberRemoved`. Not for the owner; somebody in a timeout is refused, so their entry (and the timeout) stays. The others get `MemberLeft`. Protocol 12. |
 | `GetHelpers` / `SetHelper` | — / `change: HelperChange` | What the server does by itself (`helpers.md`). Needs `MANAGE_SERVER`. Answered with `Helpers { helpers }`. Protocol 12 (`MIN_VERSION_FOR_HELPERS`). |
 | `GetCard` / `PressCard` | `card_id: i64` / `card_id`, `button: u64`, `answers: Vec<String>` | A card with buttons (`helpers.md`), answered with `Card { card, mine, said, go_to }`; pressing sends the others `CardUpdated`. Protocol 12. |
+| `GetJoinQuestions` / `AnswerJoinQuestions` | — / `answers: Vec<String>` | For somebody who waits to be let in (`helpers.md`). Answered with `JoinQuestions { ask, answered }` / `Ok`. Protocol 12. |
+| `GetJoinAnswers` | — | What the people who wait have answered. `KICK_MEMBERS`. Answered with `JoinAnswers { people }`. Protocol 12. |
 | `PostRoleMenu` | `channel_id: u64`, `menu: RoleMenu`, `card_id: Option<i64>` | Posts a menu where people pick roles, or changes one. `MANAGE_ROLES`. Answered with `Card`. Protocol 12. |
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |

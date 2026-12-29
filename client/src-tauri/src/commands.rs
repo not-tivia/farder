@@ -2838,6 +2838,27 @@ pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, chan
     match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
 }
 
+/// What a server asks of somebody who waits to be let in, and what we have answered (empty: nothing yet).
+#[tauri::command]
+pub async fn get_join_questions(state: State<'_, Arc<AppState>>, server_id: String) -> Result<serde_json::Value, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetJoinQuestions).await? {
+        ServerResponse::JoinQuestions { ask, answered } => Ok(serde_json::json!({ "text": ask.text, "questions": ask.questions, "answered": answered })),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// Our answers, one for each question.
+#[tauri::command]
+pub async fn answer_join_questions(state: State<'_, Arc<AppState>>, server_id: String, answers: Vec<String>) -> Result<(), String> {
+    match helpers_request(&state, &server_id, ServerRequest::AnswerJoinQuestions { answers }).await? { ServerResponse::Ok => Ok(()), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// What the people who wait have answered.
+#[tauri::command]
+pub async fn get_join_answers(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::JoinAnswer>, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetJoinAnswers).await? { ServerResponse::JoinAnswers { people } => Ok(people), other => Err(format!("unexpected: {other:?}")) }
+}
+
 /// A card as the app sees it: what everybody sees, and what is only for this person.
 #[derive(serde::Serialize)]
 pub struct CardAnswer { card: farder_protocol::server::CardInfo, mine: Vec<u64>, said: Option<String>, go_to: Option<u64> }

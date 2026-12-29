@@ -4,6 +4,7 @@ import * as api from "../lib/tauri-bridge";
 import type { MemberInfo } from "../lib/types";
 import { publicKeyToString, memberDisplayName } from "../lib/types";
 import { useActiveServer } from "../context/ServerContext";
+import Icon from "./Icon";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 
 interface Props {
@@ -32,12 +33,18 @@ export default function PendingApprovals({ serverId }: Props) {
   const canApprove = isOwner || hasPermission(bits, PERMISSIONS.KICK_MEMBERS);
 
   const [pending, setPending] = useState<MemberInfo[]>([]);
+  const [answers, setAnswers] = useState<Record<string, [string, string][]>>({});
+  const [reading, setReading] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   function fetchPending() {
     api.getPendingMembers(serverId)
       .then((list) => setPending(list))
       .catch((e) => setError(String(e)));
+    // A server that is too old to ask questions has no answers either.
+    api.getJoinAnswers(serverId)
+      .then((all) => setAnswers(Object.fromEntries(all.map((a) => [publicKeyToString(a.public_key), a.answers]))))
+      .catch(() => setAnswers({}));
   }
 
   // Fetch on mount (and whenever serverId / canApprove flips true).
@@ -101,26 +108,36 @@ export default function PendingApprovals({ serverId }: Props) {
       {pending.map((m) => {
         const pkStr = publicKeyToString(m.public_key);
         return (
-          <div key={pkStr} className="member-item pending-approval-item">
+          <div key={pkStr}>
+          <div className="member-item pending-approval-item">
             <span className="member-name" style={{ flex: 1, minWidth: 0 }}>
               {memberDisplayName(m.display_name)}
             </span>
             <span className="pending-approval-actions">
               <button
                 className="pending-approve-btn"
-                title="Approve"
+                title="Let them in" aria-label={`Let ${memberDisplayName(m.display_name)} in`}
                 onClick={() => void handleApprove(m)}
               >
-                ✓
+                <Icon name="check" slot="approve" />
               </button>
               <button
                 className="pending-deny-btn"
-                title="Deny"
+                title="Refuse" aria-label={`Refuse ${memberDisplayName(m.display_name)}`}
                 onClick={() => void handleDeny(m)}
               >
-                ✗
+                <Icon name="leave" slot="refuse" />
               </button>
             </span>
+          </div>
+          {answers[pkStr] && (
+            <div className="pending-answers">
+              <button className="pending-answers-toggle" aria-expanded={reading === pkStr} onClick={() => setReading(reading === pkStr ? null : pkStr)}>
+                {reading === pkStr ? "Hide the answers" : "Read the answers"}
+              </button>
+              {reading === pkStr && <dl className="pending-answers-list">{answers[pkStr].map(([q, a], i) => <div key={i}><dt>{q}</dt><dd>{a}</dd></div>)}</dl>}
+            </div>
+          )}
           </div>
         );
       })}

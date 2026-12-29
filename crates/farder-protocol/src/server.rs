@@ -1090,6 +1090,32 @@ pub enum ServerRequest {
     /// Posts a menu where people pick roles, or (`card_id`) changes one. Needs MANAGE_ROLES, and each role has to be below the
     /// caller's own and without power over others. Answer: `Card`.
     PostRoleMenu { channel_id: u64, menu: RoleMenu, card_id: Option<i64> },
+    /// From somebody who waits to be let in: what the server wants to know. Answer: `JoinQuestions`.
+    GetJoinQuestions,
+    /// Their answers, one for each question; they can be sent again until somebody decides. Answer: `Ok`.
+    AnswerJoinQuestions { answers: Vec<String> },
+    /// What the people who wait have answered. Needs KICK_MEMBERS, like `GetPendingMembers`. Answer: `JoinAnswers`.
+    GetJoinAnswers,
+}
+
+/// What somebody who waits to be let in answered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinAnswer {
+    pub public_key: PublicKey,
+    /// Each question as it was when they answered it, and the answer.
+    pub answers: Vec<(String, String)>,
+    /// Unix seconds.
+    pub at: u64,
+}
+
+/// Asked of people who come with an invite that needs approval.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct JoinQuestions {
+    /// Shown above the questions.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub questions: Vec<String>,
 }
 
 /// What the server does by itself. Each part does nothing until it is filled in.
@@ -1097,12 +1123,15 @@ pub enum ServerRequest {
 pub struct Helpers {
     #[serde(default)]
     pub welcome: Welcome,
+    #[serde(default)]
+    pub questions: JoinQuestions,
 }
 
 /// One helper at a time, so an app that does not know another one cannot erase it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum HelperChange {
     Welcome(Welcome),
+    Questions(JoinQuestions),
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
@@ -1411,6 +1440,10 @@ pub enum ServerResponse {
     HiddenMessages { messages: Vec<HiddenMessage> },
     /// Answer to `GetHelpers` and `SetHelper`.
     Helpers { helpers: Helpers },
+    /// Answer to `GetJoinQuestions`. `answered`: what the caller has sent, empty when nothing yet.
+    JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
+    /// Answer to `GetJoinAnswers`.
+    JoinAnswers { people: Vec<JoinAnswer> },
     /// Answer to `GetCard`, `PressCard` and `PostRoleMenu`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {

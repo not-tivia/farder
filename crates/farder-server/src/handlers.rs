@@ -819,6 +819,15 @@ fn request_requires_membership(req: &ServerRequest) -> bool {
     )
 }
 
+/// What somebody may do whose joining waits for a decision, besides what everybody may: say who they are, and answer the questions.
+fn for_those_who_wait(req: &ServerRequest) -> bool {
+    matches!(req, ServerRequest::UpdateProfile { .. } | ServerRequest::GetJoinQuestions | ServerRequest::AnswerJoinQuestions { .. })
+}
+
+fn is_waiting(state: &crate::state::ServerState, who: &PublicKey) -> bool {
+    state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_pending(who))
+}
+
 /// The protocol version this connection negotiated. **Absent ⇒ v1**: the only
 /// fail-closed reading of "this client never told us what it speaks".
 pub fn connection_protocol_version(state: &crate::state::ServerState, member: &PublicKey) -> u32 {
@@ -1025,7 +1034,7 @@ fn handle_request_inner(
     // make bootstrap requests (submit join events, resolve an invite, read
     // server info); everything else is rejected. Legacy servers (no log) skip
     // this entirely.
-    if request_requires_membership(&request) {
+    if request_requires_membership(&request) && !(for_those_who_wait(&request) && is_waiting(state, member)) {
         if let Some(mut reason) = content_block_reason(state, member) {
             // After a host-side owner reset the old members are not in the new history. Say what
             // happened and what to do, instead of a bare "not a member".
@@ -1782,7 +1791,10 @@ fn handle_request_inner(
             // A ban or a timeout is kept in the row.
             let Some(row) = members::get_member(conn, member)? else { return ok(ServerResponse::Ok) };
             if row.banned || row.revoked { return err("you are not a member of this server"); }
+            // The signed history says who is a member: it has to say so first.
+            if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) { return err("your leaving is not in this server's history yet"); }
             if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            crate::helpers::forget_answers(conn, member)?;
             let bye = crate::helpers::left(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("goodbye failed: {e}"); vec![] });
             let gone = out_of_the_server(conn, state, member, || members::remove_member(conn, member))?;
             let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberLeft { public_key: member.clone() } }];
@@ -2221,10 +2233,31 @@ fn handle_request_inner(
 
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
-            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome" };
+            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions" };
             let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
             let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
             ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
+        }
+
+        ServerRequest::GetJoinQuestions => {
+            let answered = crate::helpers::answers_of(conn, member)?.map(|a| a.answers.into_iter().map(|(_, a)| a).collect()).unwrap_or_default();
+            ok(ServerResponse::JoinQuestions { ask: crate::helpers::get(conn)?.questions, answered })
+        }
+
+        ServerRequest::AnswerJoinQuestions { answers } => {
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+            if !is_waiting(state, member) { return err("you are not waiting to be let in"); }
+            if let Err(reason) = crate::helpers::answer(conn, member, answers)? { return err(&reason); }
+            // Whoever decides looks at the list again.
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::PermissionHolders(permissions::KICK_MEMBERS), event: ServerEvent::MembershipChanged { public_key: member.clone() } }])
+        }
+
+        ServerRequest::GetJoinAnswers => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::KICK_MEMBERS, "KICK_MEMBERS")? { return Ok(denied); }
+            let waiting = state.log_state.lock().unwrap().as_ref().map(|ls| ls.pending_members()).unwrap_or_default();
+            let mut people = Vec::new();
+            for pk in waiting { people.extend(crate::helpers::answers_of(conn, &pk)?); }
+            ok(ServerResponse::JoinAnswers { people })
         }
 
         ServerRequest::GetCard { card_id } => match visible_card(conn, member, is_owner, card_id)? {
@@ -3146,6 +3179,16 @@ fn handle_request_inner(
             }
 
             let hash = crate::attachments::compute_sha256(&profile);
+            if is_waiting(state, member) {
+                // A stranger still. Whoever decides sees a name and nothing more of them, and hears of it only when that is another one.
+                if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many changes"); }
+                let was = members::get_member(conn, member)?.map(|m| m.display_name);
+                members::set_member_name(conn, member, &signed.data.display_name)?;
+                let events = if was.as_deref() == Some(signed.data.display_name.as_str()) { vec![] } else {
+                    vec![BroadcastEvent { target: EventTarget::PermissionHolders(permissions::KICK_MEMBERS), event: ServerEvent::MembershipChanged { public_key: member.clone() } }]
+                };
+                return ok_with(ServerResponse::Ok, events);
+            }
             members::set_member_profile(conn, member, &signed.data.display_name, &profile, &hash)?;
             let greeting = crate::helpers::named(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] });
             ok_with(
@@ -3930,6 +3973,10 @@ fn handle_request_inner(
                     target: EventTarget::All,
                     event: ServerEvent::MembershipChanged { public_key: pk },
                 });
+            }
+            // It is signed and stored by now: a failure in any of this must not say otherwise.
+            if let EventPayload::MemberApproved { member } | EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } = &event.core.payload {
+                if let Err(e) = crate::helpers::forget_answers(conn, member) { tracing::warn!("answers not deleted: {e}"); }
             }
             // The server's own words about it. A failure here must not undo a membership that is already signed and stored.
             let words = match &event.core.payload {
@@ -8939,7 +8986,7 @@ mod tests {
         members::register_member(&conn, &plain_kp.public_key(), "Plain").unwrap();
         members::assign_role(&conn, &plain_kp.public_key(), everyone_id).unwrap();
         // Add plain to the log_state as a real member so the content gate passes.
-        {
+        let inv2 = {
             let mut guard = state.log_state.lock().unwrap();
             let ls = guard.as_mut().unwrap();
             // Manually insert via a second approval-free invite + join chain.
@@ -8980,7 +9027,8 @@ mod tests {
                 EP::MemberJoined { member: plain_kp.public_key(), invite: inv2.hash() },
             );
             ls.apply(&plain_join).unwrap();
-        }
+            inv2
+        };
         assert!(
             state.log_state.lock().unwrap().as_ref().unwrap().is_member(&plain_kp.public_key()),
             "plain member must be a log member for the content gate to pass"
@@ -9005,6 +9053,66 @@ mod tests {
             }
             other => panic!("expected Error for non-kick member, got {:?}", other),
         }
+
+        // ---- The questions for people who wait ----
+        let plain_pk = plain_kp.public_key();
+        let ask = |who: &PublicKey, owner: bool, req: ServerRequest| handle_request(&conn, who, owner, req, "", &state).unwrap();
+        let questions = farder_protocol::server::JoinQuestions { text: "Hi".into(), questions: vec!["Who sent you?".into()] };
+        assert!(matches!(ask(&owner_pk, true, ServerRequest::SetHelper { change: farder_protocol::server::HelperChange::Questions(questions.clone()) }).response, ServerResponse::Helpers { .. }));
+        match ask(&alice_pk, false, ServerRequest::GetJoinQuestions).response {
+            ServerResponse::JoinQuestions { ask, answered } => assert!(ask == questions && answered.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        let answer = || ServerRequest::AnswerJoinQuestions { answers: vec!["Ben".into()] };
+        let r = ask(&alice_pk, false, answer());
+        assert!(matches!(r.response, ServerResponse::Ok));
+        let only_to_who_decides = |events: &[BroadcastEvent]| events.len() == 1 && matches!(events[0].target, EventTarget::PermissionHolders(permissions::KICK_MEMBERS));
+        assert!(only_to_who_decides(&r.events));
+        // Who they are may be said while waiting, and nobody but those who decide hears of it.
+        let profile = farder_crypto::profile::SignedProfile::create(&alice_kp, "Alice B".into(), None, None).to_bytes();
+        let r = ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() });
+        assert!(matches!(r.response, ServerResponse::Ok) && only_to_who_decides(&r.events), "{:?}", r.response);
+        let row = members::get_member(&conn, &alice_pk).unwrap().unwrap();
+        assert!(row.display_name == "Alice B" && row.profile_hash.is_none(), "the name, and nothing more of a stranger");
+        assert!(ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() }).events.is_empty(), "the same again: nobody is told");
+        // Everything else stays shut, and so do the questions for somebody who is nobody here.
+        let refused = |r: HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
+        let stranger = Keypair::generate().public_key();
+        for shut in [ServerRequest::GetJoinQuestions, answer(), ServerRequest::UpdateProfile { profile }] { assert!(refused(ask(&stranger, false, shut))); }
+        assert!(refused(ask(&plain_pk, false, answer())), "a member does not wait");
+        assert!(refused(ask(&plain_pk, false, ServerRequest::GetJoinAnswers)), "needs the power to remove people");
+        match ask(&owner_pk, true, ServerRequest::GetJoinAnswers).response {
+            ServerResponse::JoinAnswers { people } => assert!(people.len() == 1 && people[0].public_key == alice_pk && people[0].answers == [("Who sent you?".to_string(), "Ben".to_string())]),
+            other => panic!("{other:?}"),
+        }
+
+        // Refused: nothing of what she wrote stays. The event is stored and signed as any other.
+        let no = Event::next(&owner_dev, owner_pk.clone(), g.server_id(), Some(&inv2), 3, 8, EP::MemberRemoved { member: alice_pk.clone() });
+        let r = ask(&owner_pk, true, ServerRequest::SubmitEvent { event: no });
+        assert!(matches!(r.response, ServerResponse::EventAccepted { .. }), "{:?}", r.response);
+        assert!(crate::helpers::answers_of(&conn, &alice_pk).unwrap().is_none());
+        crate::helpers::answer(&conn, &alice_pk, vec!["Ben".into()]).unwrap().unwrap();
+
+        // ---- Leaving ----
+        assert!(refused(ask(&owner_pk, true, ServerRequest::LeaveServer)), "the owner stays");
+        assert!(refused(ask(&plain_pk, false, ServerRequest::LeaveServer)), "the signed history still has them");
+        // As if both had signed it.
+        let mut g2 = LogState::from_genesis(&g);
+        g2.apply(&owner_da).unwrap();
+        *state.log_state.lock().unwrap() = Some(g2);
+        let r = ask(&plain_pk, false, ServerRequest::LeaveServer);
+        assert!(matches!(r.response, ServerResponse::Ok));
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::MemberLeft { public_key } if *public_key == plain_pk)));
+        assert!(members::get_member(&conn, &plain_pk).unwrap().is_none());
+        assert!(matches!(ask(&alice_pk, false, ServerRequest::LeaveServer).response, ServerResponse::Ok));
+        assert!(crate::helpers::answers_of(&conn, &alice_pk).unwrap().is_none(), "nothing of what they wrote stays");
+        // Somebody in a timeout keeps it when they come back.
+        let late = Keypair::generate().public_key();
+        members::register_member(&conn, &late, "Late").unwrap();
+        members::set_timeout(&conn, &late, u64::MAX / 4, None).unwrap();
+        assert!(refused(ask(&late, false, ServerRequest::LeaveServer)));
+        assert!(members::get_member(&conn, &late).unwrap().is_some());
     }
 
     #[test]
@@ -12060,6 +12168,9 @@ mod tests {
                 | ServerRequest::Search { .. }
                 | ServerRequest::SearchFor { .. }
                 | ServerRequest::GetHelpers
+                | ServerRequest::GetJoinQuestions
+                | ServerRequest::AnswerJoinQuestions { .. }
+                | ServerRequest::GetJoinAnswers
                 | ServerRequest::SetHelper { .. }
                 | ServerRequest::GetCard { .. }
                 | ServerRequest::PressCard { .. }

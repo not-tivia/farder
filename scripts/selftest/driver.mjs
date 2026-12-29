@@ -101,10 +101,11 @@ async function skipTranslation(c) {
   if (await skip.waitFor({ timeout: 6000 }).then(() => true, () => false)) await skip.click();
 }
 
-async function makeInvite(c) {
+async function makeInvite(c, approval = false) {
   await skipTranslation(c);
   const p = c.page;
   await p.getByTitle("Create Invite").click();
+  if (approval) await p.getByLabel(/require approval/i).check();
   await p.getByRole("button", { name: "Create Invite Link" }).click();
   const input = p.locator(".invite-link-display input");
   await input.waitFor({ timeout: 20000 });
@@ -114,7 +115,7 @@ async function makeInvite(c) {
   return link;
 }
 
-async function joinWithLink(c, link) {
+async function joinWithLink(c, link, waits = false) {
   const p = c.page;
   await p.getByText("Join a Server").click();
   await p.getByPlaceholder("farder://server/invite-code").fill(link);
@@ -124,7 +125,7 @@ async function joinWithLink(c, link) {
   if (await confirm.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
     await p.getByRole("button", { name: "Join", exact: true }).last().click();
   }
-  await p.getByText("general").first().waitFor({ timeout: 60000 });
+  await p.getByText(waits ? "Waiting for approval" : "general").first().waitFor({ timeout: 60000 });
   await skipTranslation(c);
 }
 
@@ -5453,6 +5454,24 @@ async function helpers() {
     await card(B, `Paint ${t}`).getByText("Pick what you like").waitFor({ timeout: 10000 });
     await call(A.page, "update_role", { serverId, roleId: await roleId("Red"), name: null, permissions: 1 << 11, color: null, position: null, hoist: null });
     await button(B, `Paint ${t}`, "Red").click(); await card(B, `Paint ${t}`).locator(".error-text").waitFor(); if ((await bobsRoles()).includes(await roleId("Red"))) throw new Error("Bob took a role with power");
+  });
+  await check("A asks questions; B, waiting to be let in, answers; A reads the answers and lets B in; B's name is there from the start", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    await p.getByLabel("Text above the questions").fill(`Tell us-${t}`); await p.getByRole("button", { name: "Add a question" }).click(); await p.getByLabel("Question 1", { exact: true }).fill("Who sent you?");
+    await p.getByRole("button", { name: "Add a question" }).click(); await p.getByLabel("Question 2", { exact: true }).fill("What do you play?"); await p.getByRole("button", { name: "Save questions" }).click(); await p.getByText("Saved!").waitFor(); await close(A);
+    await icon(B).click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon(B).waitFor({ state: "detached", timeout: 15000 });
+    const link = await makeInvite(A, true);
+    if (!(await B.page.getByText("Join a Server").count())) await B.page.getByTitle("Add Server").click();
+    await joinWithLink(B, link, true); await icon(B).click();
+    await B.page.getByText(`Tell us-${t}`).waitFor({ timeout: 20000 }); const send = B.page.getByRole("button", { name: "Send answers" });
+    await B.page.getByLabel("Who sent you?").fill("Ann did"); if (!(await send.isDisabled())) throw new Error("half the answers can be sent");
+    await B.page.getByLabel("What do you play?").fill("Old games\nand new ones"); await skinShots(B, "B-questions"); await send.click(); await B.page.getByText("Your answers are sent.").waitFor(); await shot(B.page, "B-questions-sent");
+    const row = A.page.locator(".pending-approvals-section"); await row.getByText("Bob", { exact: true }).waitFor({ timeout: 15000 });
+    await row.getByRole("button", { name: "Read the answers" }).click(); await row.getByText("Ann did").waitFor(); await row.getByText("Old games").waitFor(); await skinShots(A, "A-answers");
+    if (await said(A, `Hello-${t}`) !== 1) throw new Error("greeted before being let in");
+    await row.getByRole("button", { name: "Let Bob in" }).click(); await row.waitFor({ state: "detached", timeout: 15000 });
+    await general(B); await is("greetings", () => said(A, `Hello-${t} Bob`), 2); await is("Bob's roles", bobsRoles, [await roleId("New")]);
+    if ((await call(A.page, "get_join_answers", { serverId })).length) throw new Error("the answers are still there");
   });
   await check("the settings page fits in the smallest window", async () => {
     const small = await A.page.context().newCDPSession(A.page);

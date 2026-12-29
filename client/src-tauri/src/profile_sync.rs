@@ -209,6 +209,15 @@ pub(crate) async fn push_profile_on_connect(state: &AppState, server_id: &str) -
                     .find(|m| m.public_key == keypair.public_key())
                     .and_then(|m| m.profile_hash.clone()),
             ),
+            // We are no member (yet). While we wait to be let in, the server takes our name for those who decide; the rest goes out
+            // when we are in (`MembershipChanged` in bridge.rs), so this does not count as sent.
+            Ok(ServerResponse::Error { .. }) => {
+                return match crate::bridge::send_request(state, server_id, ServerRequest::UpdateProfile { profile: bytes }).await {
+                    Ok(ServerResponse::Error { reason }) => Err(reason),
+                    Ok(_) => Ok(()),
+                    Err(e) => Err(transport_failure(server_id, &e.to_string())),
+                };
+            }
             _ => None, // roster unavailable -> fall back to pushed-map behaviour
         };
 
