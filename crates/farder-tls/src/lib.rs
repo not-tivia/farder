@@ -66,7 +66,9 @@ pub fn client_config(pin: Option<Vec<u8>>) -> Result<quinn::ClientConfig> {
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(Check { pin, algorithms }))
         .with_no_client_auth();
-    Ok(quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?)))
+    let mut config = quinn::ClientConfig::new(Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto)?));
+    config.transport_config(Arc::new(transport()));
+    Ok(config)
 }
 
 #[cfg(test)]
