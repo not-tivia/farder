@@ -1881,7 +1881,7 @@ pub enum ServerEvent {
     /// A channel became a forum, or an ordinary channel again. This and the next two: MIN_VERSION_FOR_FORUMS.
     ForumChanged { channel_id: u64, on: bool },
     /// Something changed in this post, or (`thread_id` 0) in the list of posts: ask again.
-    PostChanged { channel_id: u64, thread_id: u64 },
+    PostChanged { channel_id: u64, thread_id: u64, closed: bool },
     /// A new answer in a post, to the people who wrote in it. `channel_id`: the forum.
     PostAnswered { channel_id: u64, message: MessageInfo },
 }

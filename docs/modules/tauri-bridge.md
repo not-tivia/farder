@@ -92,6 +92,9 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | `StreamCallEnded` | `server:call_ended` | `{ server_id, channel_id }` | the other one left, gave up or declined |
 | `MembershipChanged` | `server:membership_changed` | `public_key` | `useServerEvents` → `membership_changed` listener re-fetches caller's membership status, member list, and pending queue |
 | `PollUpdated` | `server:poll_updated` | `poll` (`PollInfo` — counts/closed state, never voter identities) | `useServerEvents` → `POLL_UPDATED` (dropped for background servers; widgets re-hydrate via `getPoll` on next mount) |
+| `ForumChanged` | `server:forum_changed` | `channel_id`, `on` | `useServerEvents` → `FORUM_CHANGED` |
+| `PostChanged` | `server:post_changed` | `channel_id`, `thread_id` (0: the list), `closed` | `useServerEvents` → `POST_CHANGED`; `ForumView` asks again |
+| `PostAnswered` | `server:post_answered` | `channel_id` (the forum), `message` | `useServerEvents` → `POST_ANSWERED`, and a pop-up |
 | `CardUpdated` | `server:card_updated` | `card` (`CardInfo`) | `useServerEvents` → `CARD` (dropped for background servers; `CardWidget` asks again when it is shown) |
 | `GiveawayUpdated` | `server:giveaway_updated` | `giveaway` (frontend JSON shape via `commands::giveaway_json` — `winner` as `"vk_<hex>"` string/null, `entry_count`, `status`; never entrant identities) | `useServerEvents` → `GIVEAWAY_UPDATED` (dropped for background servers; widgets re-hydrate via `getGiveaway` on next mount) |
 | `EventUpdated` | `server:event_updated` | `event` (`EventInfo`, plain serde — no remapping, it has no optional `PublicKey`; carries counts + the display-name roster capped at 10 per option, never attendee public keys, never the per-viewer `my_rsvp`) | `useServerEvents` → `EVENT_UPDATED` (dropped for background servers; widgets re-hydrate via `getEvent` on next mount) |

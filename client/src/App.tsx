@@ -7,6 +7,7 @@ import { MediaPlayersProvider } from "./context/MediaPlayersContext";
 import { DataSaverProvider } from "./context/DataSaverContext";
 import { useSmallWindows } from "./hooks/useSmallWindows";
 import { useSubscriptions } from "./hooks/useSubscriptions";
+import { useForums } from "./hooks/useForums";
 import { useServerEvents } from "./hooks/useServerEvents";
 import { useMlsSteward } from "./hooks/useMlsSteward";
 import { useSealedDecrypt } from "./hooks/useSealedDecrypt";
@@ -60,6 +61,7 @@ function AppInner() {
   useServerEvents();
   useSmallWindows();
   useSubscriptions();
+  useForums();
   useMlsSteward();
   // Order matters: hydration sets the gate `useSealedDecrypt` waits on.
   useLocalHistory();

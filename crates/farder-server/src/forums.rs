@@ -100,7 +100,7 @@ pub fn also(conn: &Connection, event: &ServerEvent) -> Result<Also> {
     let (forum, thread, start) = if is_forum(conn, channel_id)? { (channel_id, 0, 0) } else {
         match of_thread(conn, channel_id)? { Some((forum, start)) => (forum, channel_id, start), None => return Ok(out) }
     };
-    out.events.push(BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id: thread } });
+    out.events.push(BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id: thread, closed: closed_by(conn, thread)?.is_some() } });
     if let (ServerEvent::NewMessage { message }, true) = (event, thread != 0) {
         let keys: Vec<Vec<u8>> = conn.prepare("SELECT author FROM messages WHERE id = ?1 UNION SELECT author FROM messages WHERE channel_id = ?2")?
             .query_map(params![start as i64, thread as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;

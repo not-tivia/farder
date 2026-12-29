@@ -189,6 +189,10 @@ record of who called whom is a call-detail record and not the server's business.
 | `GetJoinAnswers` | Their answers | `KICK_MEMBERS` | `helpers::answers_of` | — |
 | `PostCard` | A menu of roles, a suggestion box, a ticket desk | `MANAGE_ROLES` for the first, else `MANAGE_SERVER`; and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
 | `MakePlan` / `ListPlans` / `StopPlan` | What repeats | see helpers.md | `plans::make` / `list` / `stop` | for an event `NewMessage`, `EventUpdated`; for a post `AuditEventCreated` |
+| `ListForums` | Which channels are forums (`forums.md`) | those the caller sees | `forums::list` | — |
+| `CreateForum` / `SetForum` | A forum channel | `MANAGE_CHANNEL` | `forums::set` | `ChannelCreated`, `ForumChanged`, `AuditEventCreated` |
+| `ListPosts` | The posts of one | reading that channel | `forums::posts` | — |
+| `SetPostClosed` | No more answers | having written it, or `MANAGE_MESSAGES` | `forums::set_closed` | `PostChanged` |
 | `ListFollows` / `AddFollow` / `RemoveFollow` / `SetTwitchKey` | Alerts for videos and streams | `MANAGE_SERVER` | `follows::list` / `add` / `remove` / `set_twitch_key` | `AuditEventCreated` when something changed |
 | `GetMessageLog` | Edited and deleted messages | `MANAGE_MESSAGES`, also in each channel | `message_log::list` | — |
 | `GetKept` | Whether those are kept | being a member | `helpers::get` | — |

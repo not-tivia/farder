@@ -132,6 +132,11 @@ of key to filename.
 - `client/src/lib/tauri-bridge.ts` — the command wrappers (`frontend-bridge.md`).
 - `docs/modules/tauri-bridge.md` — the event names the hooks listen for.
 
+## `useForums` (mounted in `App.tsx`)
+
+Asks every connected server which of its channels are forums (`forums.md`): after connecting, and when the text channels it has are others than
+before. Puts them in `forums` with `SET_FORUMS`; changes in between come with `server:forum_changed`.
+
 ## `useSubscriptions` (mounted in `App.tsx` after `useSmallWindows`)
 
 Sends each connected server the list of channels we want live messages for: every

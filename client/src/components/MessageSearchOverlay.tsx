@@ -216,7 +216,14 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
   function commit(messageId: number, channelId: number) {
     if (!serverId) return;
     onClose();
-    dispatch({ type: "SELECT_CHANNEL", serverId, payload: channelId });
+    const found = status.kind === "ready" ? status.results.find((r) => r.id === messageId) : undefined;
+    const known = activeServer?.channels.some((c) => c.id === channelId && c.channel_type !== "Thread") || activeServer?.dms.some((d) => d.channel.id === channelId);
+    // Said in a thread: that is what has to open. A post in a forum opens with its answers.
+    if (!known) dispatch({ type: "VIEW_THREAD", serverId, payload: channelId });
+    else {
+      dispatch({ type: "SELECT_CHANNEL", serverId, payload: channelId });
+      if (found?.thread_id != null && activeServer?.forums.includes(channelId)) dispatch({ type: "VIEW_THREAD", serverId, payload: found.thread_id, post: found });
+    }
     dispatch({
       type: "HIGHLIGHT_MESSAGE",
       serverId,

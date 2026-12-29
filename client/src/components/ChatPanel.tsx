@@ -19,6 +19,7 @@ import * as api from "../lib/tauri-bridge";
 import Message from "./Message";
 import MessageInput from "./MessageInput";
 import ThreadPanel from "./ThreadPanel";
+import ForumView from "./ForumView";
 import ActiveWidgetsBar from "./ActiveWidgetsBar";
 import { openMessageSearch } from "./AppShell";
 import { E2eeLeafNotice } from "./E2eeLeafNotice";
@@ -178,6 +179,8 @@ export default function ChatPanel() {
     );
   }
 
+  if (currentChannel && activeServer.forums.includes(currentChannel.id)) return <ForumView serverId={serverId} channel={currentChannel} />;
+
   const isE2ee = isE2eeChannel(currentChannel);
   const mlsState = activeServer?.mlsStates?.[currentChannelId];
   const equivocated = isE2ee && mlsState != null && mlsState.outcome === "equivocation";
@@ -221,7 +224,7 @@ export default function ChatPanel() {
         {/* Phone-width screens show the list OR the chat; this goes back to the list
             (hidden by lib/layout.ts's stylesheet everywhere else). */}
         {layout === "small" && (
-          <button className="xp-button phone-back" type="button" aria-label="Back to conversations" onClick={() => setPhoneView("list")}>&#8249;</button>
+          <button className="xp-button phone-back" type="button" aria-label="Back to conversations" onClick={() => setPhoneView("list")}><Icon name="back" /></button>
         )}
         <span className="channel-header-name">
           {currentChannel?.channel_type === "Dm"

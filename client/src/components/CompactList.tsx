@@ -56,7 +56,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
     marks: <>{isPinned(prefs, serverId ?? "", id) && <span className="channel-mark" title="Pinned"><Icon name="pin" /></span>}{muted(id) && <span className="channel-mark" title="Muted"><Icon name="bell-off" slot="muted-channel" /></span>}</>,
   });
 
-  const unread = (id: number) => id !== currentChannelId && !muted(id) && (messages[id] ?? []).some((m) => m.id > (readState[id] ?? 0));
+  const unread = (id: number) => id !== currentChannelId && !muted(id) && ((messages[id] ?? []).some((m) => m.id > (readState[id] ?? 0)) || !!server?.forumNews.includes(id));
 
   function open(ch: ChannelInfo) {
     const dm = dms.find((d) => d.channel.id === ch.id);

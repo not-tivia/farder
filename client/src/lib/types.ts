@@ -66,6 +66,14 @@ export interface MemberInfo {
   program?: boolean;
 }
 
+/** A post in a forum: the message that starts it, whose `thread_id` says where the answers are. */
+export interface PostInfo {
+  message: MessageInfo;
+  /** Of the newest answer, or of the post itself. Seconds. */
+  last_at: number;
+  closed: boolean;
+}
+
 export interface AttachmentInfo {
   id: number;
   file_id: number;

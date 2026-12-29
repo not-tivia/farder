@@ -2446,7 +2446,7 @@ fn handle_request_inner(
                 if crate::forums::closed_by(conn, thread_id)?.is_some_and(|by| by != member.as_bytes().as_slice()) { return err("a moderator closed this post"); }
             }
             crate::forums::set_closed(conn, thread_id, closed.then_some(member))?;
-            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id } }])
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id, closed } }])
         }
 
         ServerRequest::GetKept => ok(ServerResponse::Kept { message_log_days: crate::helpers::get(conn)?.message_log.days }),

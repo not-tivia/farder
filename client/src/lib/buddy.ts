@@ -35,6 +35,7 @@ export interface ServerView {
   messages: Record<number, MessageInfo[]>;
   readState: Record<number, number>;
   currentChannelId: number | null;
+  forums?: number[];
   sealedDecrypts?: Record<number, SealedDecryptEntry>;
   voiceStates?: Record<number, { publicKey: string }[]>;
 }
@@ -200,6 +201,7 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
     }
     for (const ch of [...v.channels].sort((a, b) => a.position - b.position)) {
       if (ch.channel_type !== "Text" && ch.channel_type !== "Announcement") continue;
+      if (v.forums?.includes(ch.id)) continue; // every line in it would be a new post
       channels.push({
         server_id: sid,
         channel_id: ch.id,

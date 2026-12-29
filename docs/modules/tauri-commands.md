@@ -718,6 +718,16 @@ What the server does again and again: a private reminder, a message in a channel
 **invoke names:** `"make_plan"`, `"list_plans"`, `"stop_plan"` → `makePlan()`, `listPlans()`, `stopPlan()`. Used by `RepeatingPosts.tsx`, `PlanList.tsx`,
 `EventBuilderModal.tsx`, `ReminderBuilderModal.tsx`, `EventWidget.tsx`, `MyReminders.tsx`.
 
+### `list_forums(state, server_id) -> Result<Vec<u64>, String>` / `create_forum(state, server_id, name, category_id)` / `set_forum(state, server_id, channel_id, on)`
+
+Which channels are forums (`forums.md`; none on a server older than protocol 15), a new one, and switching a text channel to and fro. The last two need MANAGE_CHANNEL.
+**invoke names:** `"list_forums"`, `"create_forum"`, `"set_forum"` → `listForums()`, `createForum()`, `setForum()`. Used by `useForums.ts`, `ServerSettingsDialog.tsx`, `ChannelSettingsDialog.tsx`.
+
+### `list_posts(state, server_id, channel_id, newest, skip, limit) -> Result<Vec<PostInfo>, String>` / `set_post_closed(state, server_id, thread_id, closed)`
+
+The posts of a forum, at most 50 at a time, and ending one or opening it again.
+**invoke names:** `"list_posts"`, `"set_post_closed"` → `listPosts()`, `setPostClosed()`. Used by `ForumView.tsx`, `ThreadPanel.tsx`.
+
 ### `list_follows(state, server_id)` / `add_follow(state, server_id, follow)` / `remove_follow(state, server_id, id)` / `set_twitch_key(state, server_id, client_id, secret)` `-> Result<Follows, String>`
 
 Alerts for new videos on YouTube and people who go live on Twitch. Each answers with how it is now; the key itself never comes back.

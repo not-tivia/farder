@@ -189,7 +189,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
         if (!logServerId) { setError("This server has no event log"); return; }
         await api.createE2eeChannel(serverId, logServerId, newChName.trim());
       } else {
-        await api.createChannel(serverId, newChName.trim(), newChType, newChCatId);
+        await (newChType === "Forum" ? api.createForum(serverId, newChName.trim(), newChCatId) : api.createChannel(serverId, newChName.trim(), newChType, newChCatId));
       }
       setNewChName("");
       setNewChE2ee(false);
@@ -423,6 +423,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                 <option value="Text">Text</option>
                 <option value="Announcement">Announce</option>
                 <option value="Voice">Voice</option>
+                <option value="Forum">Forum</option>
               </select>
               <select className="connect-input" style={{ width: 120 }} value={newChCatId ?? ""} disabled={newChE2ee} title={newChE2ee ? "Encrypted channels can't be categorized yet" : undefined} onChange={(e) => setNewChCatId(e.target.value ? Number(e.target.value) : undefined)}>
                 <option value="">No category</option>

@@ -27,6 +27,7 @@ import GiveawayBuilderModal from "./GiveawayBuilderModal";
 import EventBuilderModal from "./EventBuilderModal";
 import ReminderBuilderModal from "./ReminderBuilderModal";
 import { toast } from "../lib/toast";
+import { postText } from "../lib/forum";
 import { garbleText, makeTransform, MODE_LABELS } from "../lib/garble";
 import { GARBLE_CHANGED, getGarble, setGarble } from "../lib/garbleSettings";
 import { chooseReplyTarget, REPLY_TOO_OLD_NOTE } from "../lib/replyTarget";
@@ -37,9 +38,11 @@ interface MessageInputProps {
   serverId: string;
   replyTo?: number;
   onSent?: () => void;
+  /** A new post in a forum: its title, which goes on a line of its own above the text. */
+  title?: string;
 }
 
-export default function MessageInput({ channelId, serverId, replyTo, onSent }: MessageInputProps) {
+export default function MessageInput({ channelId, serverId, replyTo, onSent, title }: MessageInputProps) {
   const [content, setContent] = useState("");
   const [sending, setSending] = useState(false);
   // The sender's own garbler choice; the badge below shows while it is on.
@@ -375,7 +378,8 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
       const outcome = await api.uploadFile(serverId, channelId, filePath);
 
       // Send message with attachment
-      await api.sendMessage(serverId, channelId, "", undefined, [outcome.fileId]);
+      await api.sendMessage(serverId, channelId, postText(title ?? "", ""), undefined, [outcome.fileId]);
+      onSent?.();
     } catch (e) {
       setError(String(e));
     } finally {
@@ -388,7 +392,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
   async function handleSend() {
     let text = content.trim();
     // While a file is on its way Enter waits too, like the button: the text would go without it, and the file would be lost.
-    if ((!text && !attachedFileId) || sending || uploading) return;
+    if ((!text && !attachedFileId && !title?.trim()) || sending || uploading) return;
 
     if (text.startsWith("/")) {
       const [word, ...rest] = text.slice(1).split(/\s+/);
@@ -415,6 +419,11 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
         return;
       }
       // unknown /word -> fall through and send as a normal message
+    }
+
+    if (title !== undefined) {
+      if (!title.trim()) { setError("Give your post a title first."); return; }
+      text = postText(title, text);
     }
 
     // The sender's own "speak as..." choice (Settings -> Speech Garbler). Applied

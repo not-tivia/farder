@@ -2923,6 +2923,41 @@ async fn follows(state: &Arc<AppState>, server_id: &str, request: ServerRequest)
     match helpers_request(state, server_id, request).await? { ServerResponse::Follows { follows, twitch_ready } => Ok(Follows { follows, twitch_ready }), other => Err(format!("unexpected: {other:?}")) }
 }
 
+async fn forum_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_FORUMS)?;
+    helpers_request(state, server_id, request).await
+}
+
+/// Which channels are forums. A server from before there were any has none.
+#[tauri::command]
+pub async fn list_forums(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<u64>, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_FORUMS).is_err() { return Ok(Vec::new()); }
+    match forum_request(&state, &server_id, ServerRequest::ListForums).await? { ServerResponse::Forums { channels } => Ok(channels), other => Err(format!("unexpected: {other:?}")) }
+}
+
+#[tauri::command]
+pub async fn create_forum(state: State<'_, Arc<AppState>>, server_id: String, name: String, category_id: Option<u64>) -> Result<(), String> {
+    forum_request(&state, &server_id, ServerRequest::CreateForum { name, category_id }).await.map(|_| ())
+}
+
+/// Makes a forum of a text channel, or an ordinary channel again.
+#[tauri::command]
+pub async fn set_forum(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, on: bool) -> Result<(), String> {
+    forum_request(&state, &server_id, ServerRequest::SetForum { channel_id, on }).await.map(|_| ())
+}
+
+/// The posts of a forum: pinned ones first, then where somebody wrote last, or the newest.
+#[tauri::command]
+pub async fn list_posts(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, newest: bool, skip: u32, limit: u32) -> Result<Vec<farder_protocol::server::PostInfo>, String> {
+    match forum_request(&state, &server_id, ServerRequest::ListPosts { channel_id, newest, skip, limit }).await? { ServerResponse::Posts { posts } => Ok(posts), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Ends a post, or opens it again. `thread_id`: where its answers are.
+#[tauri::command]
+pub async fn set_post_closed(state: State<'_, Arc<AppState>>, server_id: String, thread_id: u64, closed: bool) -> Result<(), String> {
+    forum_request(&state, &server_id, ServerRequest::SetPostClosed { thread_id, closed }).await.map(|_| ())
+}
+
 /// Which channels of YouTube and Twitch the server watches.
 #[tauri::command]
 pub async fn list_follows(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::ListFollows).await }

@@ -572,3 +572,27 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .server-card-ask label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
 .ticket-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--f-line); background: var(--f-hover); font-size: 12px; }
 .ticket-bar-text { flex: 1; min-width: 160px; }
+
+/* Forum channels and threads (docs/modules/forums.md) */
+.thread-back-btn { width: 100%; border: 0; border-bottom: 1px solid var(--xp-border); font: inherit; font-size: 12px; text-align: left; color: var(--f-head); }
+.thread-back-btn:hover { background: var(--f-hover); }
+.thread-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-close { margin-left: auto; flex: none; }
+.thread-start { margin-bottom: 8px; padding-bottom: 8px; border-bottom: 1px solid var(--xp-border); }
+.thread-closed { padding: 8px 12px; border-top: 1px solid var(--xp-border); color: var(--f-dim); font-size: 12px; }
+.forum-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--xp-border); }
+.forum-sort { display: flex; align-items: center; gap: 6px; color: var(--xp-text); font-size: 12px; }
+.forum-sort .connect-input { width: auto; }
+.forum-new { padding: 8px 12px 0; border-bottom: 1px solid var(--xp-border); }
+.forum-new > .connect-input { width: 100%; }
+.forum-list { padding: 8px 12px; display: flex; flex-direction: column; gap: 6px; }
+.forum-list > * { flex: none; }
+.post-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--xp-border); border-radius: calc(9px * var(--f-soft, 1)); background: var(--xp-panel-bg); color: var(--xp-text); font: inherit; text-align: left; cursor: pointer; }
+.post-row:hover { background: var(--f-hover); }
+.post-face { width: 28px; height: 28px; flex: none; }
+.post-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.post-title { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; }
+.post-name, .post-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.post-row.fresh .post-name { font-weight: bold; }
+.post-rest { font-size: 12px; }
+.post-facts { display: flex; align-items: center; gap: 5px; color: var(--f-dim); font-size: 11px; }
