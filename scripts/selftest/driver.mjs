@@ -1782,6 +1782,15 @@ async function messenger() {
       await new Promise((r) => setTimeout(r, 1500));
       await bar.getByRole("button", { name: "Share your screen" }).click();
       const choose = B.page.getByRole("dialog", { name: "Start sharing" }), note = () => B.page.locator(".call-bar").allInnerTexts().catch(() => []);
+      // Only the sound first: A gets a volume in the small window's call bar, and nothing to watch.
+      await choose.getByLabel("Only the sound, no picture").check(); await choose.getByRole("button", { name: "Farder test game" }).click();
+      await choose.getByRole("button", { name: "Share the sound" }).click();
+      const loud = list.locator(".call-bar").getByLabel("How loud the shared sound is"); await loud.waitFor({ timeout: 15000 });
+      if (await list.locator(".call-bar").getByRole("button", { name: "Watch" }).count()) throw new Error("something to watch, although only sound is shared");
+      await loud.fill("0.5"); await chat.waitForFunction(() => document.querySelector('.call-bar [aria-label="How loud the shared sound is"][type=range]')?.value === "0.5", null, { timeout: 10000 });
+      await shot(list, "A-call-shared-sound"); await shot(B.page, "B-call-shares-sound");
+      await bar.getByRole("button", { name: "Stop sharing" }).click(); await loud.waitFor({ state: "detached" });
+      await bar.getByRole("button", { name: "Share your screen" }).click(); await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click();
       await choose.locator("select").first().selectOption("none");
       await shot(B.page, "B-call-share");
