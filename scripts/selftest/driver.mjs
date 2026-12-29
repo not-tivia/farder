@@ -2914,7 +2914,12 @@ async function voice() {
       if (outside.length) throw new Error("buttons stick out of the voice bar: " + outside);
       await shot(A.page, "A-shares-sound"); await shot(B.page, "B-shared-sound"); await skins(B.page, "B-shared-sound"); await B.page.keyboard.press("Escape");
       // B leaves and comes back while it goes on.
-      await call(B.page, "voice_leave", {}); await nap(1000); await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await nap(3000);
+      // Several times: what A announces again can come at any moment of B's joining, and one of those moments used to lose it.
+      const back = async () => { await call(B.page, "voice_leave", {}); await nap(700); await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); };
+      const missed = [];
+      for (let i = 1; i <= 6; i++) { await back(); await badge.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
+      if (missed.length) throw new Error(`B came back 6 times and did not get the sound at: ${missed}`);
+      await nap(1500);
       const later = await loud(); if (later < 80 || !(await badge.count())) throw new Error(`B came back and hears ${later}, badge ${await badge.count()}`);
       await bar.getByTitle("Stop sharing sound").click(); await badge.waitFor({ state: "detached" });
       await nap(500); const stopped = await loud(1500); if (stopped) throw new Error("after Stop B still hears " + stopped);
@@ -2926,7 +2931,10 @@ async function voice() {
       // A picture of one window with the sound of the game; then the picture goes and the sound stays.
       await open(); await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click(); await choose.getByRole("button", { name: "Go Live" }).click();
-      await join.waitFor(); const both = await loud();
+      await join.waitFor();
+      for (let i = 1; i <= 4; i++) { await back(); await join.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
+      if (missed.length) throw new Error(`B came back 4 times and did not get the picture at: ${missed}`);
+      await nap(1500); const both = await loud();
       await A.page.getByRole("button", { name: "Turn the picture off and go on with the sound" }).click();
       await join.waitFor({ state: "detached" }); await badge.waitFor();
       // Piece by piece, to tell a hole at the switch from a sound that is thin all over.
