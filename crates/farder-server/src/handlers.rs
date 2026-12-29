@@ -782,6 +782,18 @@ fn visible_event(
     Ok(Some(row))
 }
 
+const CARD_NOT_FOUND: &str = "card not found";
+
+/// One answer for "there is none" and "not for you", like [`visible_event`].
+fn visible_card(conn: &Connection, member: &PublicKey, is_owner: bool, id: i64) -> Result<Option<crate::cards::Row>> {
+    let Some(row) = crate::cards::get(conn, id)? else { return Ok(None) };
+    Ok(if widget_channel_visible(conn, member, row.channel_id, is_owner)? { Some(row) } else { None })
+}
+
+fn card_answer(conn: &Connection, row: &crate::cards::Row, member: &PublicKey, said: Option<String>, go_to: Option<u64>) -> Result<ServerResponse> {
+    Ok(ServerResponse::Card { card: crate::cards::info(conn, row)?, mine: crate::cards::mine(conn, row, member)?, said, go_to })
+}
+
 // ---------------------------------------------------------------------------
 // Mesh content gate
 // ---------------------------------------------------------------------------
@@ -1742,6 +1754,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
+            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::remove_member(conn, &member_key))?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Members(vec![member_key.clone()]),
@@ -1757,6 +1770,7 @@ fn handle_request_inner(
                 events.push(audit_evt);
             }
             events.extend(gone);
+            events.extend(bye);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1771,6 +1785,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
+            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::ban_member(conn, &member_key, reason.as_deref()))?;
             let reason_for_audit = reason.clone();
             let reason_for_target_event = reason.clone();
@@ -1799,6 +1814,7 @@ fn handle_request_inner(
                 events.push(audit_evt);
             }
             events.extend(gone);
+            events.extend(bye);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -2178,6 +2194,61 @@ fn handle_request_inner(
             let filter = match crate::word_filter::set(conn, filter)? { Ok(f) => f, Err(reason) => return err(&reason) };
             let events = audit_emit(conn, member, None, "word_filter_changed", json!({ "words": filter.words.len(), "links": filter.links, "invites": filter.invites }));
             ok_with(ServerResponse::WordFilter { filter }, events.into_iter().collect())
+        }
+
+        ServerRequest::GetHelpers => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            ok(ServerResponse::Helpers { helpers: crate::helpers::get(conn)? })
+        }
+
+        ServerRequest::SetHelper { change } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome" };
+            let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
+            let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
+            ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
+        }
+
+        ServerRequest::GetCard { card_id } => match visible_card(conn, member, is_owner, card_id)? {
+            Some(row) => ok(card_answer(conn, &row, member, None, None)?),
+            None => err(CARD_NOT_FOUND),
+        },
+
+        ServerRequest::PressCard { card_id, button, answers: _ } => {
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            let Some(row) = visible_card(conn, member, is_owner, card_id)? else { return err(CARD_NOT_FOUND) };
+            let done = match crate::cards::press(conn, &row, member, button)? { Ok(d) => d, Err(reason) => return err(&reason) };
+            // Read again: pressing may have changed it.
+            let row = crate::cards::get(conn, card_id)?.unwrap_or(row);
+            ok_with(card_answer(conn, &row, member, done.said, done.go_to)?, done.events)
+        }
+
+        ServerRequest::PostRoleMenu { channel_id, mut menu, card_id } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_ROLES, "MANAGE_ROLES")? { return Ok(denied); }
+            if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
+            if !crate::cards::open_to_the_server(conn, channel_id)? { return err("the server can only write in an ordinary channel that is not encrypted"); }
+            menu.title = menu.title.trim().to_string();
+            menu.text = menu.text.trim().to_string();
+            if menu.title.is_empty() || menu.title.chars().count() > 120 || menu.text.chars().count() > 1000 { return err("the menu needs a title (at most 120 letters), and its text can have at most 1000"); }
+            let mut seen = std::collections::HashSet::new();
+            menu.roles.retain(|r| seen.insert(*r));
+            if menu.roles.is_empty() || menu.roles.len() > 25 { return err("choose between 1 and 25 roles"); }
+            if let Err(reason) = crate::cards::may_offer(conn, member, is_owner, &menu.roles)? { return err(&reason); }
+            let (row, mut events) = match card_id {
+                None => {
+                    let (id, events) = crate::cards::post(conn, channel_id, "Farder", &crate::cards::Body::Roles(menu))?;
+                    (crate::cards::get(conn, id)?.ok_or_else(|| anyhow::anyhow!("the card is gone"))?, events)
+                }
+                Some(id) => {
+                    let Some(mut row) = visible_card(conn, member, is_owner, id)?.filter(|r| r.channel_id == channel_id && matches!(r.body, crate::cards::Body::Roles(_))) else { return err(CARD_NOT_FOUND) };
+                    row.body = crate::cards::Body::Roles(menu);
+                    let e = crate::cards::change(conn, &row)?;
+                    (row, vec![e])
+                }
+            };
+            events.extend(audit_emit(conn, member, None, "role_menu_posted", json!({ "channel_id": channel_id })));
+            ok_with(card_answer(conn, &row, member, None, None)?, events)
         }
 
         ServerRequest::GetChannelOverrides { channel_id } => {
@@ -3058,15 +3129,16 @@ fn handle_request_inner(
 
             let hash = crate::attachments::compute_sha256(&profile);
             members::set_member_profile(conn, member, &signed.data.display_name, &profile, &hash)?;
+            let greeting = crate::helpers::named(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] });
             ok_with(
                 ServerResponse::Ok,
-                vec![BroadcastEvent {
+                std::iter::once(BroadcastEvent {
                     target: EventTarget::All,
                     event: ServerEvent::MemberProfileUpdated {
                         public_key: member.clone(),
                         profile_hash: Some(hash),
                     },
-                }],
+                }).chain(greeting).collect(),
             )
         }
 
@@ -3841,6 +3913,14 @@ fn handle_request_inner(
                     event: ServerEvent::MembershipChanged { public_key: pk },
                 });
             }
+            // The server's own words about it. A failure here must not undo a membership that is already signed and stored.
+            let words = match &event.core.payload {
+                EventPayload::MemberJoined { member, .. } | EventPayload::MemberApproved { member } if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) =>
+                    crate::helpers::joined(conn, &state.server_name(), member),
+                EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } => crate::helpers::left(conn, &state.server_name(), member),
+                _ => Ok(vec![]),
+            };
+            match words { Ok(more) => events.extend(more), Err(e) => tracing::warn!("greeting failed: {e}") }
 
             if let Some((action, target, meta)) = garble_audit {
                 if let Some(ev) = audit_emit(conn, &event.core.author, Some(&target), action, meta) {
@@ -11958,6 +12038,11 @@ mod tests {
                 | ServerRequest::RunCommand { .. }
                 | ServerRequest::Search { .. }
                 | ServerRequest::SearchFor { .. }
+                | ServerRequest::GetHelpers
+                | ServerRequest::SetHelper { .. }
+                | ServerRequest::GetCard { .. }
+                | ServerRequest::PressCard { .. }
+                | ServerRequest::PostRoleMenu { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

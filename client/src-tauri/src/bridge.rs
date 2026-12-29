@@ -285,6 +285,8 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:report_created", serde_json::json!({ "server_id": sid, "channel_id": report.channel_id })),
         ServerEvent::PollUpdated { poll } =>
             app.emit("server:poll_updated", serde_json::json!({ "server_id": sid, "poll": poll })),
+        ServerEvent::CardUpdated { card } =>
+            app.emit("server:card_updated", serde_json::json!({ "server_id": sid, "card": card })),
         ServerEvent::GiveawayUpdated { giveaway } =>
             app.emit("server:giveaway_updated", serde_json::json!({ "server_id": sid, "giveaway": crate::commands::giveaway_json(&giveaway) })),
         // EventInfo needs no remapping: it has no optional PublicKey, so plain

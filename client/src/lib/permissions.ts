@@ -16,6 +16,14 @@ export const PERMISSIONS = {
   TIMEOUT_MEMBERS: 1n << 14n,
 } as const;
 
+/** What everybody can do on a new server: look, read, write, invite, and take part in calls (`DEFAULT_EVERYONE`). */
+const ORDINARY = 0b10000001110111n;
+
+/** A role that gives no power over others, so people may take it themselves. The server also looks at single channels (`cards.rs`). */
+export function isFreeRole(role: RoleInfo): boolean {
+  return role.name !== "@everyone" && (BigInt(role.permissions) & ~ORDINARY) === 0n;
+}
+
 /** Compute the bitwise OR of all role permissions for the given member. */
 export function resolveMemberPermissions(member: MemberInfo, roles: RoleInfo[]): bigint {
   if (member.role_ids.length === 0) return 0n;

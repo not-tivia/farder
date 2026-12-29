@@ -656,6 +656,8 @@ pub(crate) async fn authenticate(
     if (setup_token_used || auto_claimed) && auth_result.is_ok() {
         let mut owner = state.owner.write().await;
         *owner = Some(public_key.clone());
+        // Nobody greets the one whose server it is (`helpers.rs`).
+        state.db.lock().unwrap().execute("UPDATE members SET greeted = 1 WHERE public_key = ?1", [public_key.as_bytes().as_slice()])?;
 
         // Mesh Rung 1: a server's genesis fixes its identity + owner. Create it once,
         // when the owner is first established, then hold the derived LogState in memory.
@@ -795,6 +797,12 @@ pub(crate) async fn authenticate(
         },
     )
     .await;
+    // On a server with a signed history somebody is a member only once that says so (`SubmitEvent`); its owner is one from the start.
+    let greeting = if is_new_member && state.log_state.lock().unwrap().is_none() {
+        let conn = state.db.lock().unwrap();
+        crate::helpers::joined(&conn, &state.server_name(), &public_key).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] })
+    } else { vec![] };
+    for e in greeting { broadcast_event(state, e.target, e.event).await; }
     if left_over {
         // Others still see what the old connection said; nobody else will take it back.
         broadcast_event(state, EventTarget::All, ServerEvent::MemberPresenceUpdated { public_key: public_key.clone(), presence: None, availability: None }).await;

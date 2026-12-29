@@ -1,6 +1,6 @@
 import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
+import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
 
 export interface UploadOutcome {
@@ -686,6 +686,22 @@ export const listHiddenMessages = (serverId: string) => invoke<HiddenMessage[]>(
 export interface WordFilter { words: string[]; links: boolean; invites: boolean }
 export const getWordFilter = (serverId: string) => invoke<WordFilter>("get_word_filter", { serverId });
 export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<WordFilter>("set_word_filter", { serverId, filter });
+
+/** What the server does by itself (docs/modules/helpers.md). In the texts `{name}`, `{server}` and `{count}` are filled in. */
+export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
+export interface Helpers { welcome: Welcome }
+/** One helper at a time. */
+export type HelperChange = { Welcome: Welcome };
+export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
+export const setHelper = (serverId: string, change: HelperChange) => invoke<Helpers>("set_helper", { serverId, change });
+
+/** A message of the server with buttons. `mine`: the buttons that are on for us. */
+export interface CardAnswer { card: CardInfo; mine: number[]; said: string | null; go_to: number | null }
+export interface RoleMenu { title: string; text: string; roles: number[]; one_only: boolean }
+export const getCard = (serverId: string, cardId: number) => invoke<CardAnswer>("get_card", { serverId, cardId });
+export const pressCard = (serverId: string, cardId: number, button: number, answers: string[] = []) => invoke<CardAnswer>("press_card", { serverId, cardId, button, answers });
+/** Posts a menu where people pick roles themselves, or (`cardId`) changes one. */
+export const postRoleMenu = (serverId: string, channelId: number, menu: RoleMenu, cardId: number | null = null) => invoke<CardAnswer>("post_role_menu", { serverId, channelId, menu, cardId });
 
 export interface ChannelOverride { role_id: number; allow: number; deny: number }
 export async function getChannelOverrides(serverId: string, channelId: number): Promise<ChannelOverride[]> {

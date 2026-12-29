@@ -1,0 +1,67 @@
+import { useEffect, useState } from "react";
+import * as api from "../lib/tauri-bridge";
+import { useApp } from "../context/ServerContext";
+import RoleChecks from "./RoleChecks";
+import RoleMenuForm from "./RoleMenuForm";
+import { ServerChannelSelect } from "./ServerChannelSelect";
+
+/** What the server does by itself, so nobody has to add a bot for it (docs/modules/helpers.md). For who manages the server. */
+export default function HelpersTab({ serverId }: { serverId: string }) {
+  const roles = useApp().state.servers[serverId]?.roles ?? [];
+  const [welcome, setWelcome] = useState<api.Welcome | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [posted, setPosted] = useState(false);
+
+  useEffect(() => { api.getHelpers(serverId).then((h) => setWelcome(h.welcome)).catch((e) => setError(String(e))); }, [serverId]);
+  const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
+
+  async function save() {
+    if (!welcome) return;
+    setBusy(true); setSaveError(null); setSaved(false);
+    try { setWelcome((await api.setHelper(serverId, { Welcome: welcome })).welcome); setSaved(true); }
+    catch (e) { setSaveError(String(e)); }
+    finally { setBusy(false); }
+  }
+
+  if (error) return <div className="settings-tab-content"><div className="error-text">{error}</div></div>;
+  if (!welcome) return null;
+  return (
+    <div className="settings-tab-content">
+      <p className="settings-help">Things the server does by itself. No bot is needed, and nothing leaves your server.</p>
+
+      <h3 className="helper-title">When somebody joins or leaves</h3>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="welcome-channel">Channel for these messages</label>
+        <ServerChannelSelect id="welcome-channel" serverId={serverId} value={welcome.channel} onChange={(channel) => change({ channel })} none="None" />
+      </div>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="welcome-text">Message when somebody joins</label>
+        <textarea id="welcome-text" className="connect-input" rows={2} maxLength={1000} value={welcome.text} placeholder="Welcome {name}! You are number {count}." onChange={(e) => change({ text: e.target.value })} />
+      </div>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="welcome-goodbye">Message when somebody leaves</label>
+        <textarea id="welcome-goodbye" className="connect-input" rows={2} maxLength={1000} value={welcome.goodbye} placeholder="{name} has left." onChange={(e) => change({ goodbye: e.target.value })} />
+      </div>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="welcome-private">Private message to the new member</label>
+        <textarea id="welcome-private" className="connect-input" rows={3} maxLength={1000} value={welcome.private_text} placeholder="Hi {name}, good to have you at {server}. Please read the rules first." onChange={(e) => change({ private_text: e.target.value })} />
+        <p className="settings-help">{"{name}"} becomes the person&apos;s name, {"{server}"} the name of this server, and {"{count}"} the number of members. A message you leave empty is not sent.</p>
+      </div>
+      <div className="connect-section">
+        <label className="connect-label">Roles everybody gets when they join</label>
+        <RoleChecks roles={roles} chosen={welcome.roles} onChange={(ids) => change({ roles: ids })} />
+      </div>
+      <div className="connect-actions"><button className="xp-button" disabled={busy} onClick={() => void save()}>{busy ? "Saving..." : "Save"}</button></div>
+      {saveError && <div className="error-text">{saveError}</div>}
+      {saved && <div className="success-text">Saved!</div>}
+
+      <h3 className="helper-title">Roles people pick themselves</h3>
+      <p className="settings-help">Posts a message with a button for each role. People press a button to get the role, and again to give it back. To change the menu later, press the gear on it in the channel.</p>
+      <RoleMenuForm serverId={serverId} onDone={() => setPosted(true)} />
+      {posted && <div className="success-text">Posted!</div>}
+    </div>
+  );
+}

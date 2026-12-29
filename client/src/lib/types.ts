@@ -134,6 +134,18 @@ export interface MessageInfoV2 {
 /** Live poll state, broadcast whole on every change (`server:poll_updated`) and
  *  returned by `getPoll`. Shared state only — my own vote rides separately as
  *  `my_vote` in the `getPoll` response. */
+/** A message of the server with buttons (docs/modules/helpers.md). */
+export interface CardInfo {
+  id: number;
+  channel_id: number;
+  /** "roles", or "roles-one" when only one can be picked. */
+  kind: string;
+  title: string;
+  text: string;
+  status: string | null;
+  buttons: { id: number; label: string; count: number | null; colour: string | null; ask: string[]; staff: boolean }[];
+}
+
 export interface PollInfo {
   id: number;
   channel_id: number;

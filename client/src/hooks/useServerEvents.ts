@@ -4,7 +4,7 @@ import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useApp, type PerServerState } from "../context/ServerContext";
-import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
+import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, CardInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { amBusy, useMyStatus } from "../lib/myStatus";
@@ -982,6 +982,11 @@ export function useServerEvents(): void {
       const serverId = data.server_id;
       if (serverId !== activeRef.current) return;
       dispatch({ type: "POLL_UPDATED", serverId, payload: data.poll });
+    }).then(safePush);
+
+    listen("server:card_updated", (e) => {
+      const { server_id: serverId, card } = e.payload as { server_id: string; card: CardInfo };
+      if (serverId === activeRef.current) dispatch({ type: "CARD", serverId, payload: card });
     }).then(safePush);
 
     listen("server:giveaway_updated", (e) => {

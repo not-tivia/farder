@@ -127,6 +127,10 @@ pub fn sweep_once(conn: &mut rusqlite::Connection, now: u64) -> SweepOutcome {
         Err(e) => tracing::warn!("widget sweeper: reminder list_due failed: {e}"),
     }
     sweep_events(conn, now, &mut out);
+    match crate::helpers::take_outbox(conn) {
+        Ok(waiting) => out.dms.extend(waiting.into_iter().map(|(recipient, text)| PendingDm { recipient, text })),
+        Err(e) => tracing::warn!("widget sweeper: outbox failed: {e}"),
+    }
     out
 }
 
@@ -900,7 +904,13 @@ pub fn spawn_widget_sweeper(state: std::sync::Arc<crate::state::ServerState>) ->
         loop {
             let out: SweepOutcome = {
                 let mut conn = state.db.lock().unwrap();
-                sweep_once(&mut conn, crate::db::now())
+                let now = crate::db::now();
+                let mut out = sweep_once(&mut conn, now);
+                match crate::helpers::greet_the_nameless(&conn, &state.server_name(), now) {
+                    Ok(events) => out.broadcasts.extend(events.into_iter().map(|e| PendingBroadcast { target: e.target, event: e.event })),
+                    Err(e) => tracing::warn!("widget sweeper: greeting failed: {e}"),
+                }
+                out
             }; // MutexGuard dropped here — before any .await
             for pb in out.broadcasts {
                 crate::connection::broadcast_event(&state, pb.target, pb.event).await;

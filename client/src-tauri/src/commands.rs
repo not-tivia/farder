@@ -2818,6 +2818,55 @@ pub async fn set_word_filter(state: State<'_, Arc<AppState>>, server_id: String,
     word_filter(&state, &server_id, ServerRequest::SetWordFilter { filter }).await
 }
 
+async fn helpers_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_HELPERS)?;
+    match bridge::send_request(state, server_id, request).await.map_err(|e| e.to_string())? {
+        ServerResponse::Error { reason } => Err(reason),
+        other => Ok(other),
+    }
+}
+
+/// What the server does by itself, as set in Server Settings.
+#[tauri::command]
+pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> Result<farder_protocol::server::Helpers, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetHelpers).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Changes one helper; answers with all of them as they are stored.
+#[tauri::command]
+pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
+    match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// A card as the app sees it: what everybody sees, and what is only for this person.
+#[derive(serde::Serialize)]
+pub struct CardAnswer { card: farder_protocol::server::CardInfo, mine: Vec<u64>, said: Option<String>, go_to: Option<u64> }
+
+async fn card_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<CardAnswer, String> {
+    match helpers_request(state, server_id, request).await? {
+        ServerResponse::Card { card, mine, said, go_to } => Ok(CardAnswer { card, mine, said, go_to }),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// A card with buttons that the server posted.
+#[tauri::command]
+pub async fn get_card(state: State<'_, Arc<AppState>>, server_id: String, card_id: i64) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::GetCard { card_id }).await
+}
+
+/// Presses one of its buttons.
+#[tauri::command]
+pub async fn press_card(state: State<'_, Arc<AppState>>, server_id: String, card_id: i64, button: u64, answers: Vec<String>) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::PressCard { card_id, button, answers }).await
+}
+
+/// Posts a menu where people pick roles themselves, or changes one.
+#[tauri::command]
+pub async fn post_role_menu(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, menu: farder_protocol::server::RoleMenu, card_id: Option<i64>) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::PostRoleMenu { channel_id, menu, card_id }).await
+}
+
 /// What each role may or may not do in a channel, apart from the server's own rules.
 #[tauri::command]
 pub async fn get_channel_overrides(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<Vec<farder_protocol::server::OverrideInfo>, String> {

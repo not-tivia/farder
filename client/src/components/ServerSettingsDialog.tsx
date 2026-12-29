@@ -6,6 +6,7 @@ import ReportsTab from "./ReportsTab";
 import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
 import WordFilterTab from "./WordFilterTab";
+import HelpersTab from "./HelpersTab";
 import AuditLogTab from "./AuditLogTab";
 import BotsTab from "./BotsTab";
 import PowersTab from "./PowersTab";
@@ -20,9 +21,9 @@ let cachedOwnPk: string | null = null;
 
 interface Props { onClose: () => void; }
 
-type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup" | "filter";
+type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup" | "filter" | "helpers";
 const TABS: { name: string; tabs: { id: Tab; label: string }[] }[] = [
-  { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "bots", label: "Bots" }] },
+  { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "helpers", label: "Helpers" }, { id: "bots", label: "Bots" }] },
   { name: "People", tabs: [{ id: "powers", label: "Powers" }, { id: "reports", label: "Reports" }, { id: "banned", label: "Banned Members" }, { id: "audit", label: "Audit Log" }] },
   { name: "Safety", tabs: [{ id: "filter", label: "Word filter" }, { id: "recovery", label: "Recovery" }, { id: "backup", label: "Backup copy" }] },
 ];
@@ -303,6 +304,9 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           )}
           {activeTab === "reports" && serverId && (
             <ReportsTab serverId={serverId} />
+          )}
+          {activeTab === "helpers" && serverId && (
+            <HelpersTab serverId={serverId} />
           )}
           {activeTab === "filter" && serverId && (
             <WordFilterTab serverId={serverId} />
