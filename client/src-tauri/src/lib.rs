@@ -333,6 +333,8 @@ pub fn run() {
             commands::update_channel,
             commands::update_category,
             commands::set_channel_override,
+            commands::set_message_hidden,
+            commands::list_hidden_messages,
             commands::get_word_filter,
             commands::set_word_filter,
             commands::get_channel_overrides,

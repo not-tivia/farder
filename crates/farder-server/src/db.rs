@@ -543,6 +543,12 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         conn.execute("ALTER TABLE messages ADD COLUMN garble TEXT", [])?;
     }
 
+    // Taken out of sight by this person (`messages::set_hidden`). NULL = an ordinary message.
+    if !conn.prepare("SELECT hidden_by FROM messages LIMIT 0").is_ok() {
+        conn.execute("ALTER TABLE messages ADD COLUMN hidden_by BLOB", [])?;
+        conn.execute("ALTER TABLE messages ADD COLUMN hidden_at INTEGER", [])?;
+    }
+
     // Rung 2: the channel's content class, DERIVED from an accepted `ChannelCreated`
     // inside the same transaction that accepts the event. Legacy rows default to
     // 'plaintext' (Q8 carve-out: a channel the log never knew is permanently

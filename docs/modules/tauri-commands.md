@@ -673,6 +673,13 @@ The TypeScript wrapper (`updateChannel`) handles this automatically by setting
 
 ---
 
+### `set_message_hidden(state, server_id, message_id, hidden) -> Result<(), String>` / `list_hidden_messages(state, server_id) -> Result<Vec<HiddenMessage>, String>`
+
+Take a message out of sight or put it back, and what moderators hid (`{ message, hidden_by, hidden_at }`); `server-safety.md`. An older server
+answers with an error.
+**invoke names:** `"set_message_hidden"` → `setMessageHidden()` (`lib/deleteMessage.ts`, `Message.tsx`, `ReportsTab.tsx`), `"list_hidden_messages"` →
+`listHiddenMessages()` (`HiddenMessages.tsx`).
+
 ### `get_word_filter(state, server_id) -> Result<WordFilter, String>` / `set_word_filter(state, server_id, filter)`
 
 What members of this server may not write: `{ words, links, invites }` (`server-safety.md`). `set_word_filter` replaces all of it and answers with

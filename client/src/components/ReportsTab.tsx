@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import HiddenMessages from "./HiddenMessages";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
 
@@ -55,6 +56,16 @@ export default function ReportsTab({ serverId }: { serverId: string }) {
     }
   }
 
+  const remove = (channelId: number, messageId: number, eventHash: string | null) =>
+    api.deleteMessageAnywhere({ serverId, logServerId: state.servers[serverId]?.logServerId ?? null, channelId, messageId, eventHash, ownMessage: false });
+
+  /** Do something about the message; the report is handled once that worked. */
+  async function act(r: api.ReportInfo, what: () => Promise<void>) {
+    setBusy(r.id);
+    try { await what(); } catch (e) { setError(String(e)); setBusy(null); return; }
+    await resolve(r.id, "actioned");
+  }
+
   const open = (reports ?? []).filter((r) => !r.outcome);
   const closed = (reports ?? []).filter((r) => r.outcome);
 
@@ -98,6 +109,14 @@ export default function ReportsTab({ serverId }: { serverId: string }) {
 
         {!r.outcome && (
           <div style={{ display: "flex", gap: 6, marginTop: 8, flexWrap: "wrap" }}>
+            <button className="xp-button" disabled={busy === r.id} onClick={() => { void act(r, () => api.setMessageHidden(serverId, r.message_id, true)); }}>
+              Hide the message
+            </button>
+            <button className="xp-button" disabled={busy === r.id} onClick={() => {
+              if (window.confirm("Delete this message for everybody? This cannot be undone.")) void act(r, () => remove(r.channel_id, r.message_id, r.event_hash));
+            }}>
+              Delete the message
+            </button>
             <button className="xp-button" disabled={busy === r.id} onClick={() => { void resolve(r.id, "actioned"); }}>
               Mark actioned
             </button>
@@ -135,6 +154,9 @@ export default function ReportsTab({ serverId }: { serverId: string }) {
           {closed.map(row)}
         </>
       )}
+
+      <p className="settings-help">Whoever reported something gets a private message from the server when you have handled it. It does not say who did.</p>
+      <HiddenMessages serverId={serverId} channelName={channelName} changed={reports} remove={remove} />
     </div>
   );
 }

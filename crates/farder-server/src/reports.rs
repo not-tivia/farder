@@ -110,6 +110,19 @@ pub fn resolve(conn: &Connection, id: u64, outcome: &str, resolver: &PublicKey) 
     Ok(n > 0)
 }
 
+/// What whoever reported something is told once it was looked at. Never by whom. `None`: nobody has decided yet.
+pub fn answer(conn: &Connection, id: u64) -> Result<Option<(PublicKey, String)>> {
+    let Some(r) = get(conn, id)? else { return Ok(None) };
+    let what = match r.outcome.as_deref() {
+        None => return Ok(None),
+        Some("actioned") => "A moderator looked at it and did something about it.".to_string(),
+        Some("no action") => "A moderator looked at it and decided to leave it as it is.".to_string(),
+        Some(other) => format!("A moderator looked at it: {other}"),
+    };
+    let place = crate::channels::get_channel(conn, r.channel_id)?.map(|c| format!(" in #{}", c.name)).unwrap_or_default();
+    Ok(Some((r.reporter, format!("Thank you for your report about a message{place}. {what}"))))
+}
+
 fn row_to_report(row: &rusqlite::Row) -> rusqlite::Result<ReportInfo> {
     let reporter: Vec<u8> = row.get(1)?;
     let resolved_by: Option<Vec<u8>> = row.get(9)?;

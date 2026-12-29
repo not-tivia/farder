@@ -5144,6 +5144,115 @@ async function everyday() {
 
 // Moderation (ubuntu-suite.sh only moderation): the owner kicks, bans and unbans a member from the member list, the
 // way they would, and the member's own app shows what happened and what they can still do.
+// Slow mode, the word filter, the limit on floods, undoing a delete, hiding a message, and the answer to a report. A owns the server.
+async function safety() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const close = async (c) => { for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await close(c);
+    await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  A.page.on("dialog", (d) => { void d.accept(); });
+  const t = "sf" + Date.now().toString(36);
+  const box = (c) => c.page.getByPlaceholder(/Type a message/);
+  const line = (c, text) => c.page.locator(".message", { hasText: text });
+  const gone = (c, text) => line(c, text).first().waitFor({ state: "detached", timeout: 10000 });
+  const menu = async (c, text, item) => { await line(c, text).last().click({ button: "right" }); await c.page.getByText(item, { exact: true }).click(); };
+  // Written, not taken, told why, and the words are still there to change.
+  const refused = async (c, text, why) => {
+    await sendText(c, text);
+    await c.page.getByText(why).first().waitFor({ timeout: 8000 });
+    if ((await box(c).inputValue()) !== text) throw new Error("the words are gone from the box");
+    if (await line(A, text).count()) throw new Error("it was sent all the same");
+    await box(c).fill("");
+  };
+  const slow = async (label) => {
+    await A.page.locator(".channel-item", { hasText: "general" }).first().click({ button: "right" });
+    await A.page.getByText("Edit Channel", { exact: true }).click();
+    await A.page.locator("#slow-mode").selectOption({ label });
+    await A.page.getByRole("button", { name: "Save Changes" }).click();
+    await A.page.getByText("Saved!").waitFor({ timeout: 8000 });
+    await shot(A.page, "A-slow-mode"); await close(A);
+  };
+  const settings = async (tab) => { await A.page.locator("button[title='Server Settings']").click(); await A.page.locator(".settings-tab", { hasText: tab }).first().click(); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  await check("slow mode: B writes once and is then told to wait, with the words still in the box; A, the owner, can go on", async () => {
+    await slow("One message every 30 seconds");
+    await sendText(B, `${t} one`); await seesText(A, `${t} one`);
+    await refused(B, `${t} too soon`, /slow mode is on in this channel/);
+    for (const n of ["first", "second"]) { await sendText(A, `${t} owner ${n}`); await seesText(B, `${t} owner ${n}`); }
+    await slow("Off");
+    await sendText(B, `${t} off again`); await seesText(A, `${t} off again`);
+  });
+  await check("word filter: a word and links that A does not want are refused for B, also in an edit, and not for A; taken out, B can write them", async () => {
+    await settings("Word filter");
+    await A.page.locator("#filter-words").fill("zebra\nstripe*");
+    await A.page.getByLabel("Stop all links").check();
+    const save = async () => { await A.page.getByRole("button", { name: "Save", exact: true }).click(); await A.page.getByText("Saved!").waitFor({ timeout: 8000 }); };
+    await save(); await shot(A.page, "A-word-filter"); await close(A);
+    await refused(B, `${t} a ZEBRA!`, /not allowed on this server/);
+    await refused(B, `${t} see https://example.com`, /links are not allowed/);
+    await sendText(B, `${t} zebras are fine`); await seesText(A, `${t} zebras are fine`);
+    await sendText(A, `${t} my zebra`); await seesText(B, `${t} my zebra`);
+    await settings("Word filter");
+    if ((await A.page.locator("#filter-words").inputValue()) !== "zebra\nstripe*") throw new Error("the list was not kept");
+    await A.page.locator("#filter-words").fill(""); await A.page.getByLabel("Stop all links").uncheck(); await save(); await close(A);
+    await sendText(B, `${t} one zebra`); await seesText(A, `${t} one zebra`);
+  });
+  await check("a flood is stopped after ten messages and B can write again a little later", async () => {
+    await wait(10500);
+    let n = 0;
+    for (; n < 14; n++) { await sendText(B, `${t} flood ${n}`); if (await B.page.getByText(/slow down: that was/).first().waitFor({ timeout: 700 }).then(() => true, () => false)) break; }
+    if (n < 8 || n > 10) throw new Error(`stopped after ${n}`);
+    await wait(10500);
+    await box(B).press("Enter"); await seesText(A, `${t} flood ${n}`);
+    return `stopped after ${n}`;
+  });
+  await check("B deletes a line: gone for A at once; Undo brings it back in its old place; deleted again and left alone it is gone for good", async () => {
+    await wait(5000);
+    await sendText(B, `${t} oops`); await seesText(A, `${t} oops`);
+    await sendText(A, `${t} after it`); await seesText(B, `${t} after it`);
+    await menu(B, `${t} oops`, "Delete Message"); await gone(A, `${t} oops`);
+    await shot(B.page, "B-undo");
+    await B.page.locator(".toast-action", { hasText: "Undo" }).click();
+    await seesText(A, `${t} oops`); await seesText(B, `${t} oops`);
+    const order = await A.page.locator(".message").allInnerTexts();
+    if (order.findIndex((x) => x.includes(`${t} oops`)) > order.findIndex((x) => x.includes(`${t} after it`))) throw new Error("it is in another place now");
+    await menu(B, `${t} oops`, "Delete Message"); await gone(A, `${t} oops`);
+    await wait(10000);
+    const left = await B.page.evaluate(() => localStorage.getItem("farder:deleting"));
+    if (left && left !== "[]") throw new Error("still waiting to be deleted: " + left);
+    if (await line(A, `${t} oops`).count()) throw new Error("it came back");
+  });
+  await check("A hides B's line: gone for both, kept under Reports, and Show again puts it back", async () => {
+    await sendText(B, `${t} hide me`); await seesText(A, `${t} hide me`);
+    await menu(A, `${t} hide me`, "Hide Message"); await gone(B, `${t} hide me`); await gone(A, `${t} hide me`);
+    await settings("Reports");
+    const row = A.page.locator(".hidden-message", { hasText: `${t} hide me` }); await row.waitFor({ timeout: 8000 });
+    await shot(A.page, "A-hidden-messages");
+    await row.getByRole("button", { name: "Show again" }).click(); await row.waitFor({ state: "detached", timeout: 8000 }); await close(A);
+    await seesText(B, `${t} hide me`); await seesText(A, `${t} hide me`);
+  });
+  await check("B reports a line, A decides, and B gets the answer as a private message from the server", async () => {
+    await sendText(A, `${t} report me`); await seesText(B, `${t} report me`);
+    await menu(B, `${t} report me`, "Report Message");
+    await B.page.locator(".modal-dialog:visible textarea, .modal-dialog:visible input[type=text]").first().fill("self-test");
+    await B.page.locator(".modal-dialog:visible").getByRole("button", { name: /report/i }).last().click();
+    await settings("Reports"); await shot(A.page, "A-report");
+    await A.page.getByRole("button", { name: "No action needed" }).first().click(); await wait(1500); await close(A);
+    const sid = (await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_saved_servers"))).find((x) => x.name === (process.env.UBU_NAME || "SelfTest " + stamp)).id;
+    let dms = [];
+    for (let i = 0; i < 20; i++) { dms = await B.page.evaluate((s) => window.__TAURI_INTERNALS__.invoke("list_dms", { serverId: s }), sid); if (dms.some((d) => d.participant?.display_name === "Farder")) break; await wait(500); }
+    if (!dms.some((d) => d.participant?.display_name === "Farder")) throw new Error("no message from Farder: " + JSON.stringify(dms).slice(0, 200));
+    await shot(B.page, "B-after-report");
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 async function moderation() {
   const name = process.env.UBU_NAME || "Ubuntu Server";
   const A = await attach(PORT_A, "A");
@@ -5724,6 +5833,7 @@ try {
   else if (scenario === "reply") await reply();
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
+  else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
   else if (scenario === "offline") await offline();

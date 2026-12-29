@@ -1110,8 +1110,50 @@ fn handle_request_inner(
             ok_with(ServerResponse::Ok, vec![event])
         }
 
+        ServerRequest::SetMessageHidden { message_id, hidden } => {
+            // Whoever may not know of it hears the same as when there is none.
+            let Some((msg, hider)) = messages::get_even_hidden(conn, message_id)? else { return err("message not found") };
+            let hider = hider.map(|(by, _)| by);
+            let channel_id = msg.channel_id;
+            let moderates = permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::MANAGE_MESSAGES)
+                && channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type != ChannelType::Dm);
+            // Its author's own business: a delete that can still be undone.
+            let own = msg.author == *member && hider.as_ref().is_none_or(|h| h == member);
+            let theirs = moderates && hider.as_ref() != Some(&msg.author);
+            if !own && !theirs { return err("message not found"); }
+            if hidden == hider.is_some() { return ok(ServerResponse::Ok); }
+            if let Some(denied) = require_plaintext_channel(conn, state, member, channel_id) { return denied; }
+            if msg.widget.is_some() { return err("a poll, giveaway or event cannot be hidden, only deleted"); }
+            messages::set_hidden(conn, message_id, hidden.then_some(member))?;
+            let mut events = vec![BroadcastEvent {
+                target: EventTarget::Subscribers(channel_id),
+                event: match messages::get_message(conn, message_id, member)? {
+                    Some(message) => ServerEvent::MessageRestored { message },
+                    None => ServerEvent::MessageDeleted { message_id, channel_id },
+                },
+            }];
+            if msg.author != *member {
+                let what = if hidden { "message_hidden" } else { "message_restored" };
+                events.extend(audit_emit(conn, member, Some(&msg.author), what, json!({ "channel_id": channel_id, "message_id": message_id })));
+            }
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::ListHiddenMessages => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_MESSAGES, "MANAGE_MESSAGES")? { return Ok(denied); }
+            let mut out = Vec::new();
+            for (message, hidden_by, hidden_at) in messages::list_hidden(conn)? {
+                // Not from a channel this moderator may not read.
+                let perms = resolve_member_perms(conn, member, message.channel_id, is_owner)?;
+                if permissions::has(perms, permissions::MANAGE_MESSAGES) && permissions::has(perms, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) {
+                    out.push(farder_protocol::server::HiddenMessage { message, hidden_by, hidden_at });
+                }
+            }
+            ok(ServerResponse::HiddenMessages { messages: out })
+        }
+
         ServerRequest::DeleteMessage { message_id } => {
-            let msg = match messages::get_message(conn, message_id, member)? {
+            let msg = match messages::get_even_hidden(conn, message_id)?.map(|(m, _)| m) {
                 Some(m) => m,
                 None => return err("message not found"),
             };
@@ -3539,8 +3581,9 @@ fn handle_request_inner(
                 let author = &event.core.author;
                 if let Some(denied) = require_not_timed_out(conn, author)? { return Ok(denied); }
                 if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
-                // Not for what a copy hands over: that was written over a longer time while the host was off.
-                if author == member && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
+                // Not for what somebody who keeps a copy hands over: that was written over a longer time while the host was off.
+                // Anybody else carrying it changes nothing: it counts for who wrote it.
+                if !(author != member && (is_owner || members::is_replica(conn, member))) && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
                     leave = match crate::pace::may(conn, state, author, ls.is_owner(author), *channel_id, Some(event.core.timestamp))? { Ok(l) => l, Err(reason) => return err(&reason) };
                 }
                 // Whoever brings it: a copy may have had older rules.
@@ -5760,6 +5803,70 @@ mod tests {
         assert_eq!(after.len(), 2, "resolving is not deleting");
         assert_eq!(after[0].outcome.as_deref(), Some("no action"));
         assert_eq!(after[0].resolved_by.as_ref(), Some(&owner_pk));
+    }
+
+    /// Hidden is gone for everybody: every way to read, answer or fetch it says no. A moderator can bring it back as it was.
+    #[test]
+    fn a_hidden_message_is_nowhere_until_it_is_shown_again() {
+        let (conn, owner) = setup();
+        let (alice, bob, state) = (add_member(&conn, "Alice"), add_member(&conn, "Bob"), fake_state());
+        let ch = make_channel(&conn);
+        let ask = |who: &PublicKey, r| handle_request(&conn, who, *who == owner, r, "", &state).unwrap();
+        let no = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        let keep = messages::insert_message(&conn, ch, &alice, "stays", None).unwrap();
+        let id = messages::insert_message(&conn, ch, &alice, "needle in the hay", None).unwrap();
+        let last = messages::insert_message(&conn, ch, &alice, "last", None).unwrap();
+        conn.execute("INSERT INTO files (hash, size, mime_type, original_name, uploaded_by, uploaded_at) VALUES ('ab', 3, 'image/png', 'a.png', ?1, 1)", [alice.as_bytes().as_slice()]).unwrap();
+        let file = conn.last_insert_rowid() as u64;
+        crate::attachments::create_message_attachment(&conn, id, file, 0, "a.png", None, None, None).unwrap();
+        let hide = |hidden| ServerRequest::SetMessageHidden { message_id: id, hidden };
+        let seen = |who: &PublicKey| -> Vec<u64> {
+            let ServerResponse::History { messages } = ask(who, ServerRequest::FetchHistory { channel_id: ch, before_id: None, limit: 50 }).response else { panic!() };
+            let ServerResponse::HistoryV2 { messages: v2 } = ask(who, ServerRequest::FetchHistoryV2 { channel_id: ch, before_id: None, limit: 50 }).response else { panic!() };
+            assert_eq!(messages.iter().map(|m| m.id).collect::<Vec<_>>(), v2.iter().map(|m| m.base.id).collect::<Vec<_>>());
+            messages.iter().map(|m| m.id).collect()
+        };
+        let found = |who: &PublicKey| { let ServerResponse::SearchResults { messages } = ask(who, ServerRequest::Search { query: "needle".into(), channel_id: None, limit: 9 }).response else { panic!() }; messages.len() };
+        let all = vec![last, id, keep];
+        assert!(seen(&bob) == all && found(&bob) == 1 && crate::attachments::can_open(&conn, &bob, file).unwrap());
+        assert!(no(&ask(&bob, hide(true))), "Bob is no moderator");
+
+        let r = ask(&owner, hide(true));
+        assert!(matches!(r.events[0].event, ServerEvent::MessageDeleted { message_id, .. } if message_id == id));
+        for who in [&owner, &alice, &bob] {
+            assert!(seen(who) == [last, keep] && found(who) == 0 && !crate::attachments::can_open(&conn, who, file).unwrap());
+            for r in [ServerRequest::AddReaction { message_id: id, emoji: "x".into(), file_id: None }, ServerRequest::PinMessage { message_id: id }, ServerRequest::EditMessage { message_id: id, new_content: "x".into() }] {
+                assert!(handle_request(&conn, who, *who == owner, r, "", &state).map_or(true, |r| no(&r)));
+            }
+        }
+        assert!(no(&ask(&alice, hide(false))), "not hers to bring back");
+        assert!(no(&ask(&bob, ServerRequest::ListHiddenMessages)));
+        let hidden = || { let ServerResponse::HiddenMessages { messages } = ask(&owner, ServerRequest::ListHiddenMessages).response else { panic!() }; messages };
+        let h = hidden();
+        assert!(h.len() == 1 && h[0].message.content == "needle in the hay" && h[0].hidden_by == owner && h[0].message.attachments.len() == 1);
+        let r = ask(&owner, hide(false));
+        assert!(matches!(&r.events[0].event, ServerEvent::MessageRestored { message } if message.id == id && message.attachments.len() == 1));
+        assert!(seen(&bob) == all && found(&bob) == 1 && hidden().is_empty());
+
+        // Her own delete, undone. While it is out of sight it is nobody else's to see or bring back.
+        assert!(!no(&ask(&alice, hide(true))) && seen(&owner) == [last, keep] && hidden().is_empty() && no(&ask(&owner, hide(false))));
+        assert!(!no(&ask(&alice, hide(false))) && seen(&bob) == all);
+        assert!(!no(&ask(&alice, hide(true))) && !no(&ask(&alice, ServerRequest::DeleteMessage { message_id: id })));
+        assert!(messages::get_even_hidden(&conn, id).unwrap().is_none(), "gone for good");
+        let actions: Vec<_> = audit::list(&conn, None, 20).unwrap().into_iter().map(|e| e.action).collect();
+        assert_eq!(actions, ["message_restored", "message_hidden"], "her own are nobody's business");
+    }
+
+    #[test]
+    fn whoever_reported_something_gets_an_answer() {
+        let (conn, owner) = setup();
+        let alice = add_member(&conn, "Alice");
+        let ch = make_channel(&conn);
+        let r = reports::create(&conn, &alice, ch, 1, None, "rude", None).unwrap();
+        assert!(reports::answer(&conn, r.id).unwrap().is_none());
+        reports::resolve(&conn, r.id, "no action", &owner).unwrap();
+        let (who, text) = reports::answer(&conn, r.id).unwrap().unwrap();
+        assert!(who == alice && text.contains("leave it as it is") && !text.contains("rude"), "{text}");
     }
 
     /// Reading the queue is a moderator power; filing a report is not.
@@ -11669,6 +11776,8 @@ mod tests {
                 | ServerRequest::GetChannelOverrides { .. }
                 | ServerRequest::GetWordFilter
                 | ServerRequest::SetWordFilter { .. }
+                | ServerRequest::SetMessageHidden { .. }
+                | ServerRequest::ListHiddenMessages
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
@@ -12197,6 +12306,15 @@ mod tests {
         for _ in 0..2 { plain(&owner, slow, "the owner").unwrap(); }
         let r = (0..20).find_map(|_| plain(&a, open, "flood").err()).unwrap();
         assert!(r.starts_with(TOO_MANY) && say(now, open, "flood").unwrap_err().starts_with(TOO_MANY), "{r}");
+
+        // Somebody else carrying it does not help.
+        let carried = Event::next(&dev, a.clone(), sid.clone(), head.borrow().as_ref(), 5, now, EP::MessagePosted { channel_id: open, content: "carried".into(), reply_to: None, attachments: vec![] });
+        let friend = add_member(&conn, "Friend");
+        assert!(!matches!(ask(&friend, ServerRequest::SubmitEvent { event: carried.clone() }), ServerResponse::EventAccepted { .. }));
+        // What a copy brings does come in.
+        members::set_replica(&conn, &friend, true).unwrap();
+        assert!(matches!(ask(&friend, ServerRequest::SubmitEvent { event: carried.clone() }), ServerResponse::EventAccepted { .. }));
+        *head.borrow_mut() = Some(carried);
 
         // The filter. Somebody new, who has not written yet.
         let (bob, bobs) = (Keypair::generate(), Keypair::generate());

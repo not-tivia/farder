@@ -144,6 +144,8 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:message_edited", serde_json::json!({ "server_id": sid, "message_id": message_id, "channel_id": channel_id, "new_content": new_content, "edited_at": edited_at })),
         ServerEvent::MessageDeleted { message_id, channel_id } =>
             app.emit("server:message_deleted", serde_json::json!({ "server_id": sid, "message_id": message_id, "channel_id": channel_id })),
+        ServerEvent::MessageRestored { message } =>
+            app.emit("server:message_restored", serde_json::json!({ "server_id": sid, "message": message })),
         // Pin state changes were broadcast by the server and dropped on the
         // floor here: neither event reached the frontend, so a pin from another
         // client was invisible until a refetch.

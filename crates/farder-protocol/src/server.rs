@@ -285,12 +285,21 @@ pub struct WordFilter {
     pub invites: bool,
 }
 
+/// A message a moderator took out of sight.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HiddenMessage {
+    pub message: MessageInfo,
+    pub hidden_by: PublicKey,
+    /// Seconds.
+    pub hidden_at: u64,
+}
+
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
 pub const SERVER_PROTOCOL_VERSION: u32 = 9;
 
-/// The first version with a word filter (`GetWordFilter`, `SetWordFilter`).
-pub const MIN_VERSION_FOR_WORD_FILTER: u32 = 9;
+/// The first version with a word filter, and with messages that can be hidden and shown again.
+pub const MIN_VERSION_FOR_SAFETY: u32 = 9;
 
 /// The first version where open copies tell each other what they took (`FetchHeld`), and take from a holder what others wrote.
 pub const MIN_VERSION_FOR_SHARED_HELD: u32 = 8;
@@ -1032,11 +1041,17 @@ pub enum ServerRequest {
     /// To a copy that stands in for the host, from somebody who may keep a copy: the messages it took, from this place in its file on
     /// (0 = the start, then `HeldEvents.next`). MIN_VERSION_FOR_SHARED_HELD.
     FetchHeld { from: u64 },
-    // --- the word filter (MIN_VERSION_FOR_WORD_FILTER), needs MANAGE_SERVER ---
+    // --- the word filter (MIN_VERSION_FOR_SAFETY), needs MANAGE_SERVER ---
     /// Answer: `WordFilter`.
     GetWordFilter,
     /// Replaces the whole filter. Answer: `WordFilter`, as it is stored.
     SetWordFilter { filter: WordFilter },
+    /// Take a message out of sight without deleting it, or put it back. Its author may (to undo a delete), and whoever has
+    /// MANAGE_MESSAGES there; one that somebody else hid comes back only through the latter. Not in encrypted channels, and not for
+    /// a message with a poll, giveaway or event. The others get `MessageDeleted`, and `MessageRestored` when it comes back. Answer: `Ok`.
+    SetMessageHidden { message_id: u64, hidden: bool },
+    /// The messages moderators hid, newest first, where the caller has MANAGE_MESSAGES. Answer: `HiddenMessages`.
+    ListHiddenMessages,
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1261,6 +1276,8 @@ pub enum ServerResponse {
     HeldEvents { events: Vec<farder_crypto::event_log::Event>, next: u64 },
     /// Answer to `GetWordFilter` and `SetWordFilter`.
     WordFilter { filter: WordFilter },
+    /// Answer to `ListHiddenMessages`.
+    HiddenMessages { messages: Vec<HiddenMessage> },
 }
 
 /// Where a member lets the others read their copy while the host is off.
@@ -1463,6 +1480,8 @@ pub enum ServerEvent {
     CallLetter { channel_id: u64, from: PublicKey, sealed: Vec<u8> },
     /// The copies the members can read while the host is off: the whole list, after a change.
     CopyDoors { doors: Vec<CopyDoor> },
+    /// A hidden message is back, in its old place. MIN_VERSION_FOR_SAFETY.
+    MessageRestored { message: MessageInfo },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1484,6 +1503,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
         ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
+        ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }

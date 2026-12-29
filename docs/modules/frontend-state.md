@@ -217,6 +217,7 @@ Two module-level caches are populated at import time (not inside the effect): `n
 | `server:new_message` | none (DM decrypt path runs for all servers; unread increment runs for non-active) | `NEW_MESSAGE` (active server) or `INCREMENT_UNREAD` (background) | DM messages are decrypted via `api.dmDecrypt` before dispatch; on decryption failure the ciphertext is dispatched as-is. Triggers `api.showNotification` for background servers if `notifPrefs` allow it. |
 | `server:message_edited` | active only | `MESSAGE_EDITED` | |
 | `server:message_deleted` | active only | `MESSAGE_DELETED` | |
+| `server:message_restored` | all | `MESSAGE_RESTORED` | only when that part of the conversation is loaded |
 | `server:sealed_message` | active only | `ADD_OR_UPDATE_MESSAGE` | Flattens the `MessageInfoV2` payload (sealed row: `content` "", ciphertext in `sealed`, `is_e2ee` true) and upserts by id. No unread/notification — a sealed row has no plaintext to show (unread semantics are T5/T11's call) |
 | `server:sealed_message_edited` | active only | `ADD_OR_UPDATE_MESSAGE` | Whole-row replace (new ciphertext + `event_hash`); `MESSAGE_EDITED` cannot express a sealed edit |
 | `server:message_tombstoned` | active only | `MESSAGE_DELETED` | Content-blind delete in a sealed channel; same row-removal as the v1 delete |

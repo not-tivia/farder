@@ -1,3 +1,4 @@
+import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
@@ -355,6 +356,17 @@ export function useServerEvents(): void {
         .historyPurgeMessage(data.channel_id, data.message_id)
         .catch((err) => console.warn("[history] purge failed:", err));
     }).then(safePush);
+
+    listen("server:message_restored", (e) => {
+      const { server_id: serverId, message } = e.payload as { server_id: string; message: MessageInfo };
+      const dm = stateRef.current.servers[serverId]?.dms.find((d) => d.channel.id === message.channel_id);
+      void (dm ? readMessage(peerOf(dm), message) : Promise.resolve(message))
+        .then((payload) => dispatch({ type: "MESSAGE_RESTORED", serverId, payload }))
+        .catch((err) => console.error("[messages] could not show a restored message:", err));
+    }).then(safePush);
+    // Deletes that were still waiting for "Undo" when a window was closed.
+    const deletes = window.setInterval(() => void finishDeletes(), 20_000);
+    safePush(() => window.clearInterval(deletes));
 
     listen("server:sealed_message", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message: MessageInfoV2 };

@@ -14,14 +14,18 @@ export interface ToastEvent {
   id: number;
   message: string;
   variant: ToastVariant;
+  action?: ToastAction;
 }
+
+/** One button on the toast, for as long as it is there (`ms`). */
+export interface ToastAction { label: string; ms: number; run: () => void }
 
 let nextId = 1;
 
-function show(message: string, variant: ToastVariant) {
+function show(message: string, variant: ToastVariant, action?: ToastAction) {
   window.dispatchEvent(
     new CustomEvent<ToastEvent>("farder:toast", {
-      detail: { id: nextId++, message, variant },
+      detail: { id: nextId++, message, variant, action },
     }),
   );
 }
@@ -29,5 +33,5 @@ function show(message: string, variant: ToastVariant) {
 export const toast = {
   error: (message: string) => show(message, "error"),
   success: (message: string) => show(message, "success"),
-  info: (message: string) => show(message, "info"),
+  info: (message: string, action?: ToastAction) => show(message, "info", action),
 };

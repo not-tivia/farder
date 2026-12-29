@@ -1,6 +1,6 @@
-# Safety: pace and word filter
+# Safety: pace, word filter, hiding and undoing
 
-> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `client/src/components/WordFilterTab.tsx`, `client/src/lib/slowMode.ts`
+> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `crates/farder-server/src/messages.rs` (`set_hidden`), `client/src/components/{WordFilterTab,HiddenMessages,ReportsTab}.tsx`, `client/src/lib/{slowMode,deleteMessage}.ts`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
@@ -21,8 +21,10 @@ is in. A refused message costs nothing. Counted in memory by the server's own cl
 message, so encrypted channels and private chats are held to it as well.
 
 **What was written while the host was off** arrives all at once. A signed message whose own time is more than a minute old may go by the
-times it was written at instead, as long as those keep to the same limits. Such times are the author's word, so only 200 an hour may;
-after that the clock counts. The refusals start with `TOO_MANY` or `SLOW_MODE` (`farder-protocol`), and `wait_before_writing` reads the
+times it was written at instead, as long as those keep to the same limits and come after the last message this person wrote by the clock:
+nobody gets to write more than they could have in the time that passed. At most 200 an hour; after that the clock counts. It counts for who
+wrote the message, whoever sends it in; only the owner and people who may keep a copy hand over the messages of others without a limit.
+The refusals start with `TOO_MANY` or `SLOW_MODE` (`farder-protocol`), and `wait_before_writing` reads the
 seconds: the outbox of the app waits up to 15 seconds and sends the same message again, and only a longer wait is a refusal.
 
 Set in the channel's settings, General (`updateChannel(.., { slowModeSecs })`); the audit log says who changed it (`slow_mode_changed`).
@@ -45,7 +47,32 @@ author reads them) or webhooks (made by who manages the channel). The owner and 
 settings page says so. Names are not checked. The refusal never says which word it was. Somebody who may keep a full copy of the server has
 the list, like everything else in it.
 
+## Hiding a message, and undoing a delete
+
+`SetMessageHidden { message_id, hidden }` marks the message (`messages.hidden_by`, `hidden_at`) and sends the others `MessageDeleted`; showing it
+again sends `MessageRestored`. While it is hidden every way to read a message leaves it out (history, search, its files, counts), and nobody can
+edit, pin, answer or react to it, because `messages::get_message` does not find it. `get_even_hidden` does: only for hiding, restoring, deleting.
+
+| Who hid it | Who can bring it back | Who sees that it exists |
+|---|---|---|
+| a moderator (MANAGE_MESSAGES there) | a moderator | moderators, in server settings, Reports (`ListHiddenMessages`) |
+| its author: a delete that can be undone | the author | nobody |
+
+**Undo** (`deleteWithUndo`): the app hides the message, shows "Undo" for 8 seconds, then deletes it for real. What is waiting is noted in
+`localStorage` (`farder:deleting`); an app that was closed in between finishes it later (`finishDeletes`). Until then it is out of sight, but still
+on the server.
+
+Not in encrypted channels (somebody's app forgets the words when they are taken away, and could not show them again) and not for polls,
+giveaways and events: there a delete is final at once. A thread under a hidden message stays, with its name. Somebody who read the message before
+has read it, and a changed app can have kept it. A hidden message is in the server's files and in full copies of it until it is deleted.
+
+## The answer to a report
+
+When a report is decided for the first time, `reports::answer` writes who reported it a private message from the server ("Farder", like a
+reminder): the channel, and what came of it. Not who decided. The message itself is not repeated.
+
 ## Tests
 
-`pace::tests`, `word_filter::tests`, `handlers::tests::a_message_has_to_keep_to_the_pace_and_the_word_filter_on_every_way_in` and
+`pace::tests`, `word_filter::tests`, `handlers::tests::a_hidden_message_is_nowhere_until_it_is_shown_again`, `whoever_reported_something_gets_an_answer`,
+`a_message_has_to_keep_to_the_pace_and_the_word_filter_on_every_way_in` and
 `a_stand_in_takes_messages_and_the_host_ends_up_with_each_of_them_once`; with two real apps: self-test scenario `safety`.

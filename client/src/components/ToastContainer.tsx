@@ -19,7 +19,7 @@ export default function ToastContainer() {
       setToasts((prev) => [...prev, detail].slice(-MAX_VISIBLE));
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== detail.id));
-      }, AUTO_DISMISS_MS);
+      }, detail.action?.ms ?? AUTO_DISMISS_MS);
     };
     window.addEventListener("farder:toast", handler);
     return () => window.removeEventListener("farder:toast", handler);
@@ -34,6 +34,7 @@ export default function ToastContainer() {
       {toasts.map((t) => (
         <div key={t.id} className={`toast toast-${t.variant}`} role="status">
           <span className="toast-message">{t.message}</span>
+          {t.action && <button className="xp-button toast-action" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}
           <button className="toast-close" title="Dismiss" onClick={() => dismiss(t.id)}>
             &#10005;
           </button>

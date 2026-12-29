@@ -2746,10 +2746,36 @@ pub async fn update_category(
     }
 }
 
-async fn word_filter(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<farder_protocol::server::WordFilter, String> {
-    if state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed) < farder_protocol::server::MIN_VERSION_FOR_WORD_FILTER {
-        return Err("this server is older than the app and has to be updated first".into());
+fn needs_safety(state: &Arc<AppState>, server_id: &str) -> Result<(), String> {
+    let version = state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed);
+    if version < farder_protocol::server::MIN_VERSION_FOR_SAFETY { return Err("this server is older than the app and has to be updated first".into()); }
+    Ok(())
+}
+
+/// Take a message out of sight without deleting it, or put it back.
+#[tauri::command]
+pub async fn set_message_hidden(state: State<'_, Arc<AppState>>, server_id: String, message_id: u64, hidden: bool) -> Result<(), String> {
+    needs_safety(&state, &server_id)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::SetMessageHidden { message_id, hidden }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
     }
+}
+
+/// What moderators hid on this server, newest first.
+#[tauri::command]
+pub async fn list_hidden_messages(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::HiddenMessage>, String> {
+    needs_safety(&state, &server_id)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::ListHiddenMessages).await.map_err(|e| e.to_string())? {
+        ServerResponse::HiddenMessages { messages } => Ok(messages),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+async fn word_filter(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<farder_protocol::server::WordFilter, String> {
+    needs_safety(state, server_id)?;
     match bridge::send_request(state, server_id, request).await.map_err(|e| e.to_string())? {
         ServerResponse::WordFilter { filter } => Ok(filter),
         ServerResponse::Error { reason } => Err(reason),

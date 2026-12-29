@@ -482,3 +482,6 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .channel-rule .permission-check select { font-size: 12px; padding: 3px 4px; }
 .channel-rule .permission-role-name { font-size: 13px; }
 .refused-messages { margin: 6px 0; padding: 0; list-style: none; max-height: 84px; overflow: auto; overflow-wrap: anywhere; }
+
+/* "Undo" on a toast */
+.toast-action { flex: none; align-self: center; }

@@ -162,6 +162,7 @@ export type AppAction =
   | { type: "NEW_MESSAGE"; serverId: string; payload: MessageInfo }
   | { type: "MESSAGE_EDITED"; serverId: string; payload: { channelId: number; messageId: number; newContent: string; editedAt: number } }
   | { type: "MESSAGE_DELETED"; serverId: string; payload: { channelId: number; messageId: number } }
+  | { type: "MESSAGE_RESTORED"; serverId: string; payload: MessageInfo }
   | { type: "MESSAGE_PIN_CHANGED"; serverId: string; payload: { channelId: number; messageId: number; pinned: boolean } }
   | { type: "ATTACHMENT_REDACTED"; serverId: string; payload: { contentHash: string; byModerator: boolean } }
   | { type: "REACTION_ADDED"; serverId: string; payload: { channelId: number; messageId: number; emoji: string; me: boolean; fileId?: number } }
@@ -350,6 +351,13 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
         ...state,
         messages: { ...state.messages, [channelId]: msgs.filter((m) => m.id !== messageId) },
       };
+    }
+    case "MESSAGE_RESTORED": {
+      const msg = action.payload;
+      const msgs = state.messages[msg.channel_id];
+      // Older than what is loaded: it comes along when somebody scrolls up to it.
+      if (!msgs || (msgs.length > 0 && msg.id < msgs[0].id)) return state;
+      return { ...state, messages: { ...state.messages, [msg.channel_id]: [...msgs.filter((m) => m.id !== msg.id), msg].sort((a, b) => a.id - b.id) } };
     }
     case "MESSAGE_PIN_CHANGED": {
       const { channelId, messageId, pinned } = action.payload;

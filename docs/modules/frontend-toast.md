@@ -26,6 +26,8 @@ import { toast } from "../lib/toast";
 toast.error(`Couldn't save edit: ${e}`);
 ```
 
+`toast.info(message, { label, ms, run })` puts one button on it ("Undo") and keeps it for `ms` instead of 4.5 seconds.
+
 ### `<ToastContainer />`
 
 Mounted once in `App.tsx` (inside `AppProvider`, alongside `<AppInner>`).

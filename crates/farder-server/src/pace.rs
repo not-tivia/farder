@@ -5,7 +5,8 @@
 //!
 //! What somebody wrote on a copy while the host was off comes in all at once when the host is back (`outbox.rs` in the app). Such a
 //! message is late: its own time is well in the past. It may also go by the times it was written at, as long as those keep to the
-//! same limits. Those times are the author's word, so only so many an hour may (`LATE_MOST`).
+//! same limits and come after the last message this person wrote here by the clock. So nobody gets to write more than they could have
+//! in the time that passed. Not more than `LATE_MOST` an hour either.
 use crate::state::{RateLimiter, ServerState};
 use crate::{channels, messages, permissions};
 use farder_protocol::server::{SLOW_MODE, TOO_MANY};
@@ -28,10 +29,10 @@ const LATE_MOST: usize = 200;
 
 type Who = [u8; 32];
 
-pub struct Pace { start: Instant, by_clock: Mutex<Times>, as_written: Mutex<Times>, late: RateLimiter }
+pub struct Pace { start: Instant, by_clock: Mutex<Times>, as_written: Mutex<Times>, late: RateLimiter, wrote_here: Mutex<HashMap<Who, u64>> }
 
 impl Default for Pace {
-    fn default() -> Self { Pace { start: Instant::now(), by_clock: Default::default(), as_written: Default::default(), late: RateLimiter::new(LATE_MOST, 3600) } }
+    fn default() -> Self { Pace { start: Instant::now(), by_clock: Default::default(), as_written: Default::default(), late: RateLimiter::new(LATE_MOST, 3600), wrote_here: Default::default() } }
 }
 
 /// Times are in milliseconds, of one clock or the other.
@@ -73,19 +74,22 @@ impl Pace {
     fn check(&self, who: Who, channel: u64, slow: Option<u32>, written: Option<u64>, now: u64) -> Result<Leave, String> {
         let slow = slow.map(|s| (channel, s));
         if let Some(t) = written {
-            if self.as_written.lock().unwrap().check(who, slow, t).is_none() && self.late.allow(&who) {
+            let after = self.wrote_here.lock().unwrap().get(&who).is_none_or(|here| t > *here);
+            if after && self.as_written.lock().unwrap().check(who, slow, t).is_none() && self.late.allow(&who) {
                 return Ok(Leave { who, channel, as_written: written });
             }
         }
         match self.by_clock.lock().unwrap().check(who, slow, now) { Some(no) => Err(no), None => Ok(Leave { who, channel, as_written: None }) }
     }
 
-    fn record(&self, leave: Leave, now: u64) {
+    /// `today`: the time of day, in milliseconds.
+    fn record(&self, leave: Leave, now: u64, today: u64) {
+        if leave.as_written.is_none() { self.wrote_here.lock().unwrap().insert(leave.who, today); }
         let (times, at) = match leave.as_written { Some(t) => (&self.as_written, t), None => (&self.by_clock, now) };
         times.lock().unwrap().record(leave.who, leave.channel, at);
     }
 
-    pub fn wrote(&self, leave: Option<Leave>) { if let Some(l) = leave { self.record(l, self.now()); } }
+    pub fn wrote(&self, leave: Option<Leave>) { if let Some(l) = leave { self.record(l, self.now(), crate::db::now() * 1000); } }
 }
 
 /// The channel whose slow mode counts for this one: a thread belongs to the channel it was started in.
@@ -113,8 +117,10 @@ pub fn may(conn: &Connection, state: &ServerState, who: &PublicKey, is_owner: bo
 mod tests {
     use super::*;
 
+    const TODAY: u64 = 1_700_000_000_000;
+
     fn try_at(p: &Pace, who: u8, channel: u64, slow: Option<u32>, written: Option<u64>, now: u64) -> Result<(), String> {
-        p.check([who; 32], channel, slow, written, now).map(|l| p.record(l, now))
+        p.check([who; 32], channel, slow, written, now).map(|l| p.record(l, now, TODAY + now))
     }
 
     #[test]
@@ -147,6 +153,10 @@ mod tests {
         // Not kept to: the first goes by the clock, the next has to wait.
         try_at(&p, 1, 7, Some(30), Some(1_000_000 + 49 * 30_000 + 1000), 0).unwrap();
         assert!(try_at(&p, 1, 7, Some(30), Some(1_000_000 + 49 * 30_000 + 2000), 0).is_err());
+        // Made up, from before the last one written here by the clock: no way around it.
+        try_at(&p, 2, 7, Some(30), None, 0).unwrap();
+        assert!(try_at(&p, 2, 7, Some(30), Some(TODAY - 500_000), 0).is_err());
+        try_at(&p, 2, 7, Some(30), Some(TODAY + 31_000), 0).unwrap();
         // Made-up times: after so many it is the clock again.
         let mut taken = 0;
         for i in 0..1000 { if try_at(&p, 3, 7, None, Some(1_000_000 + i * 30_000), 0).is_ok() { taken += 1; } }

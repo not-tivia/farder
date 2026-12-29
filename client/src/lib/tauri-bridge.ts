@@ -674,6 +674,11 @@ export async function updateCategory(serverId: string, categoryId: number, opts:
   return invoke<void>("update_category", { serverId, categoryId, ...opts });
 }
 
+/** Out of sight without deleting it, or back again. Its author may, and moderators. Not in encrypted channels. */
+export const setMessageHidden = (serverId: string, messageId: number, hidden: boolean) => invoke<void>("set_message_hidden", { serverId, messageId, hidden });
+export interface HiddenMessage { message: MessageInfo; hidden_by: { bytes: number[] }; hidden_at: number }
+export const listHiddenMessages = (serverId: string) => invoke<HiddenMessage[]>("list_hidden_messages", { serverId });
+
 /** Words (whole, any case; `word*` = starts with), links and invitations the server does not take in channels it can read. */
 export interface WordFilter { words: string[]; links: boolean; invites: boolean }
 export const getWordFilter = (serverId: string) => invoke<WordFilter>("get_word_filter", { serverId });
