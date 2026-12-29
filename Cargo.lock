@@ -1154,6 +1154,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "quinn",
+ "quinn-proto",
  "rcgen",
  "rustls",
  "sha2 0.10.9",
