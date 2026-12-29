@@ -2746,6 +2746,29 @@ pub async fn update_category(
     }
 }
 
+async fn word_filter(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<farder_protocol::server::WordFilter, String> {
+    if state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed) < farder_protocol::server::MIN_VERSION_FOR_WORD_FILTER {
+        return Err("this server is older than the app and has to be updated first".into());
+    }
+    match bridge::send_request(state, server_id, request).await.map_err(|e| e.to_string())? {
+        ServerResponse::WordFilter { filter } => Ok(filter),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// What this server does not let its members write.
+#[tauri::command]
+pub async fn get_word_filter(state: State<'_, Arc<AppState>>, server_id: String) -> Result<farder_protocol::server::WordFilter, String> {
+    word_filter(&state, &server_id, ServerRequest::GetWordFilter).await
+}
+
+/// Replaces it; answers with how it is stored.
+#[tauri::command]
+pub async fn set_word_filter(state: State<'_, Arc<AppState>>, server_id: String, filter: farder_protocol::server::WordFilter) -> Result<farder_protocol::server::WordFilter, String> {
+    word_filter(&state, &server_id, ServerRequest::SetWordFilter { filter }).await
+}
+
 /// What each role may or may not do in a channel, apart from the server's own rules.
 #[tauri::command]
 pub async fn get_channel_overrides(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<Vec<farder_protocol::server::OverrideInfo>, String> {

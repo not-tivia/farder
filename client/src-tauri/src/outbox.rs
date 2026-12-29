@@ -10,11 +10,14 @@ use crate::state::{AppState, ServerConnection};
 use farder_crypto::event_log::{Event, EventCore, EventPayload};
 use farder_crypto::held;
 use farder_crypto::identity::Keypair;
-use farder_protocol::server::{ServerRequest, ServerResponse};
+use farder_protocol::server::{wait_before_writing, ServerRequest, ServerResponse};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{atomic::Ordering, Arc};
 use tauri::{AppHandle, Emitter};
+
+/// In seconds; nothing else can be sent to this server meanwhile.
+const LONGEST_WAIT: u64 = 15;
 
 fn folder(log: &str) -> Result<PathBuf, String> {
     DeviceState::validate_server_id(log)?;
@@ -88,6 +91,11 @@ async fn bring_up_to_date(state: &AppState, conn: &ServerConnection, server_id: 
     let (mut at, mut signed_again) = (0, None);
     while at < events.len() {
         let Some(reason) = send(events[at].clone()).await? else { at += 1; continue };
+        // Too many at once: the same one again in a moment. A long wait (slow mode) is a refusal; the person sees the words again.
+        if let Some(secs) = wait_before_writing(&reason).filter(|s| *s <= LONGEST_WAIT) {
+            tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+            continue;
+        }
         // The host's chain ends somewhere else: put this one and the rest behind its end. Once; after that it is a refusal.
         let chain = farder_e2ee_client::TransportError::rejected(&reason).is_chain_refused() && signed_again != Some(at);
         if !chain {

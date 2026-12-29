@@ -9,6 +9,7 @@ pub mod commands;
 pub mod copy_check;
 pub mod copy_reload;
 pub mod webhooks;
+pub mod word_filter;
 pub mod bots;
 pub mod event_ingest;
 pub mod audit;

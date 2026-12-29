@@ -248,6 +248,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `GetChannelOverrides` | `channel_id: u64` | What is set per role for one channel; answered with `ChannelOverrides { overrides: Vec<OverrideInfo> }`. Protocol version 6. |
 | `OfferCopy` | `door: Option<[u8; 32]>` | From somebody who may keep a copy: the others may use it at this relay id while the host is off (`copies.md`): read, and send `SubmitEvent` with an ordinary message (`stand-in.md`). Answered with `CopyStatus`, whose `doors` lists them all; a change is also sent to everybody as `CopyDoors`. Protocol version 7. |
 | `FetchHeld` | `from: u64` | To a copy that stands in for the host, from the owner or somebody who may keep a copy: the messages it took, from this place on (`stand-in.md`). Answered with `HeldEvents { events, next }`; no events = that was all for now. Protocol version 8. |
+| `GetWordFilter` / `SetWordFilter` | — / `filter: WordFilter { words, links, invites }` | What members may not write (`server-safety.md`). Needs `MANAGE_SERVER`. Answered with `WordFilter { filter }`, as it is stored. Protocol version 9. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
 ### File transfer

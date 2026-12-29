@@ -181,6 +181,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `UpdateCategory` | Rename/reposition a category | `MANAGE_SERVER` (base) | `channels::update_category` | `CategoryUpdated` → `All` |
 | `DeleteCategory` | Delete a category | `MANAGE_SERVER` (base) | `channels::delete_category` | `CategoryDeleted` → `All` |
 | `GetChannelOverrides` | What is set per role for a channel | `MANAGE_CHANNEL` (channel) | `channels::get_channel_overrides` | none |
+| `GetWordFilter` / `SetWordFilter` | What members may not write (`server-safety.md`) | `MANAGE_SERVER` | `word_filter::get` / `set` | `AuditEventCreated` on a change |
 | `SetChannelOverride` | Set per-role allow/deny bits for a channel | `MANAGE_CHANNEL` (channel) | `channels::set_channel_override` | `PermissionsChanged` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
 | `SetCategoryOverride` | Set per-role allow/deny bits for a category | `MANAGE_SERVER` (base) | `channels::set_category_override` | `PermissionsChanged` → `All` |
 | `CreateThread` | Create a thread channel from a parent message | `SEND_MESSAGES` (parent channel); not inside a thread, a direct message or an encrypted channel | `channels::create_thread` | `ChannelCreated` → `Subscribers(parent channel)`: its name is the start of the message |

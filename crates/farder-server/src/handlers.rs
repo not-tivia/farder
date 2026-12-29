@@ -1038,10 +1038,11 @@ fn handle_request_inner(
 
             if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
             if let Some(reason) = crate::groups::not_for_all(conn, channel_id, &content)? { return err(&reason); }
-            if let Some(reason) = crate::pace::too_fast(conn, state, member, is_owner, channel_id)? { return err(&reason); }
+            if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, &content)? { return err(&reason); }
+            let leave = match crate::pace::may(conn, state, member, is_owner, channel_id, None)? { Ok(l) => l, Err(reason) => return err(&reason) };
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
-            crate::pace::wrote(conn, state, member, channel_id)?;
+            state.pace.wrote(leave);
 
             // Create attachment records
             for (pos, file_id) in attachment_ids.iter().enumerate() {
@@ -1092,6 +1093,7 @@ fn handle_request_inner(
                 return denied;
             }
             if let Some(reason) = crate::groups::not_for_all(conn, msg.channel_id, &new_content)? { return err(&reason); }
+            if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, msg.channel_id, &new_content)? { return err(&reason); }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
             let edited_at = updated.edited_at.unwrap_or(0);
@@ -2104,6 +2106,18 @@ fn handle_request_inner(
             ok_with(ServerResponse::Ok, events)
         }
 
+        ServerRequest::GetWordFilter => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            ok(ServerResponse::WordFilter { filter: crate::word_filter::get(conn)? })
+        }
+
+        ServerRequest::SetWordFilter { filter } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            let filter = match crate::word_filter::set(conn, filter)? { Ok(f) => f, Err(reason) => return err(&reason) };
+            let events = audit_emit(conn, member, None, "word_filter_changed", json!({ "words": filter.words.len(), "links": filter.links, "invites": filter.invites }));
+            ok_with(ServerResponse::WordFilter { filter }, events.into_iter().collect())
+        }
+
         ServerRequest::GetChannelOverrides { channel_id } => {
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
             if !permissions::has(perms, permissions::MANAGE_CHANNEL) { return err("missing MANAGE_CHANNEL permission"); }
@@ -2142,6 +2156,7 @@ fn handle_request_inner(
             if !permissions::has(perms, permissions::SEND_MESSAGES) {
                 return err("missing SEND_MESSAGES permission");
             }
+            if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, msg.channel_id, name.as_deref().unwrap_or_default())? { return err(&reason); }
             // A thread off a sealed parent is created through the LEGACY path —
             // i.e. a plaintext channel hanging under a sealed message, whose
             // every post the host can read (spec Coexistence row 12). Refused
@@ -3516,6 +3531,7 @@ fn handle_request_inner(
                     return err("channel not found");
                 }
             }
+            let mut leave = None;
             // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
             if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
                 | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
@@ -3525,7 +3541,11 @@ fn handle_request_inner(
                 if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
                 // Not for what a copy hands over: that was written over a longer time while the host was off.
                 if author == member && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
-                    if let Some(reason) = crate::pace::too_fast(conn, state, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
+                    leave = match crate::pace::may(conn, state, author, ls.is_owner(author), *channel_id, Some(event.core.timestamp))? { Ok(l) => l, Err(reason) => return err(&reason) };
+                }
+                // Whoever brings it: a copy may have had older rules.
+                if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
+                    if let Some(reason) = crate::word_filter::not_allowed(conn, author, ls.is_owner(author), *channel_id, content)? { return err(&reason); }
                 }
             }
 
@@ -3601,9 +3621,7 @@ fn handle_request_inner(
                 (id, edited_id, created_class, tombstoned)
             };
 
-            if let (Some(_), Some(channel_id)) = (derived_id, payload_channel(&event.core.payload)) {
-                if event.core.author == *member { crate::pace::wrote(conn, state, member, channel_id)?; }
-            }
+            state.pace.wrote(leave);
 
             // 5. Commit the advanced authorization state in memory.
             let timestamp = event.core.timestamp;
@@ -4526,6 +4544,8 @@ fn handle_request_inner(
             if row.status != "upcoming" {
                 return err("only an upcoming event can be edited");
             }
+            let said = [title.as_str(), description.as_deref().unwrap_or_default(), location.as_deref().unwrap_or_default()].join("\n");
+            if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, row.channel_id as u64, &said)? { return err(&reason); }
             // Authz: creator OR MANAGE_SERVER (same expression as Cancel).
             if row.creator != *member {
                 if let Some(denied) = require_base_perm(
@@ -11647,6 +11667,8 @@ mod tests {
                 | ServerRequest::OfferCopy { .. }
                 | ServerRequest::FetchHeld { .. }
                 | ServerRequest::GetChannelOverrides { .. }
+                | ServerRequest::GetWordFilter
+                | ServerRequest::SetWordFilter { .. }
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
@@ -12020,6 +12042,10 @@ mod tests {
         let ServerResponse::OwnChainHead { event: Some(head) } = handle_request(&conn, &a, false, ServerRequest::GetOwnChainHead { device: four.core.device.clone() }, "", &st).unwrap().response else { panic!() };
         assert_eq!(head.hash(), four.hash());
 
+        // The limits hold here too; a refused message is not kept.
+        crate::word_filter::set(&conn, farder_protocol::server::WordFilter { words: vec!["darn".into()], ..Default::default() }).unwrap().unwrap();
+        assert!(refused(&say(&four, open, "darn")).contains("not allowed"));
+
         // Another copy asks for them: only who may keep one, and only as they were signed.
         let fetch = |who: &PublicKey, from: u64| match handle_request(&conn, who, false, ServerRequest::FetchHeld { from }, "", &st).unwrap().response {
             ServerResponse::HeldEvents { events, next } => Some((events, next)),
@@ -12049,6 +12075,12 @@ mod tests {
             for e in &got { give(&conn2, &st2, &bob, e).unwrap(); give(&conn2, &st2, &bob, e).unwrap(); }
             assert_eq!(texts(&conn2), is(&[("one", false), ("three", true), ("four", true)]));
             assert_eq!(farder_crypto::held::read(&kept2).unwrap().len(), 2);
+            // Slow mode holds here too: the times these carry are too close, so the clock counts.
+            conn2.execute("UPDATE channels SET slow_mode_secs = 30 WHERE id = ?1", [open as i64]).unwrap();
+            let e5 = say(&four, open, "5");
+            let e6 = say(&e5, open, "6");
+            let r = [&e5, &e6].into_iter().chain([&say(&e6, open, "7")]).find_map(|e| give(&conn2, &st2, &a, e).err()).unwrap();
+            assert!(r.contains(farder_protocol::server::SLOW_MODE), "{r}");
         }
 
         // The app that keeps the copy is closed and opened again.
@@ -12111,6 +12143,85 @@ mod tests {
         assert!(say(text(open)).is_err(), "while timed out");
         members::clear_timeout(&conn, &alice.public_key()).unwrap();
         say(text(open)).unwrap();
+    }
+
+    /// Slow mode, the limit on floods and the word filter, through both ways in, and what comes in late from a copy.
+    #[test]
+    fn a_message_has_to_keep_to_the_pace_and_the_word_filter_on_every_way_in() {
+        use farder_protocol::server::{wait_before_writing, WordFilter, SLOW_MODE, TOO_MANY};
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let owner = f.owner.public_key();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 9, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&conn, &invite);
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let (alice, dev) = (Keypair::generate(), Keypair::generate());
+        let a = alice.public_key();
+        members::register_member(&conn, &a, "Alice").unwrap();
+        members::assign_role(&conn, &a, everyone).unwrap();
+        let open = channels::create_channel(&conn, "open", ChannelType::Text, None, 0).unwrap();
+        let slow = channels::create_channel(&conn, "slow", ChannelType::Text, None, 1).unwrap();
+        let ask = |who: &PublicKey, request| handle_request(&conn, who, *who == owner, request, "", &state).unwrap().response;
+        let head: std::cell::RefCell<Option<Event>> = Default::default();
+        let sid = f.g.server_id();
+        let sign = |t: u64, payload: EP| -> std::result::Result<(), String> {
+            let e = Event::next(&dev, a.clone(), sid.clone(), head.borrow().as_ref(), 5, t, payload);
+            match ask(&a, ServerRequest::SubmitEvent { event: e.clone() }) {
+                ServerResponse::EventAccepted { .. } => { *head.borrow_mut() = Some(e); Ok(()) }
+                ServerResponse::Error { reason } => Err(reason),
+                other => panic!("{other:?}"),
+            }
+        };
+        let say = |t: u64, channel_id: u64, text: &str| sign(t, EP::MessagePosted { channel_id, content: text.into(), reply_to: None, attachments: vec![] });
+        let plain = |who: &PublicKey, channel_id: u64, text: &str| match ask(who, ServerRequest::SendMessage { channel_id, content: text.into(), reply_to: None, attachment_ids: vec![] }) {
+            ServerResponse::MessageSent { id, .. } => Ok(id),
+            ServerResponse::Error { reason } => Err(reason),
+            other => panic!("{other:?}"),
+        };
+        let now = now_ts();
+        sign(now - 5000, EP::DeviceAuthorized { cert: DeviceCert::create(&alice, &dev.public_key(), 1) }).unwrap();
+        sign(now - 5000, EP::MemberJoined { member: a.clone(), invite: invite.hash() }).unwrap();
+        let set_slow = |secs| ask(&owner, ServerRequest::UpdateChannel { channel_id: slow, name: None, topic: None, nsfw: None, slow_mode_secs: Some(secs), retention_secs: None, category_id: None, position: None });
+        assert!(matches!(set_slow(u32::MAX), ServerResponse::Ok));
+        assert_eq!(channels::get_channel(&conn, slow).unwrap().unwrap().slow_mode_secs, crate::pace::MAX_SLOW);
+        set_slow(30);
+
+        // Back from a copy: all at once, written at a pace that was fine then.
+        for i in 0..15 { say(now - 4000 + i, open, "while the host was off").unwrap_or_else(|e| assert!(wait_before_writing(&e).is_some_and(|s| s <= 10), "{e}")); }
+        for i in 0..3 { say(now - 3900 + i * 30, slow, "slowly").unwrap(); }
+        // Now, by the clock, signed and plain counted together; a refusal does not break the chain.
+        say(now, slow, "first").unwrap();
+        for r in [say(now, slow, "second"), plain(&a, slow, "second").map(|_| ())] { assert!(r.unwrap_err().starts_with(SLOW_MODE)); }
+        say(now, open, "elsewhere").unwrap();
+        for _ in 0..2 { plain(&owner, slow, "the owner").unwrap(); }
+        let r = (0..20).find_map(|_| plain(&a, open, "flood").err()).unwrap();
+        assert!(r.starts_with(TOO_MANY) && say(now, open, "flood").unwrap_err().starts_with(TOO_MANY), "{r}");
+
+        // The filter. Somebody new, who has not written yet.
+        let (bob, bobs) = (Keypair::generate(), Keypair::generate());
+        members::register_member(&conn, &bob.public_key(), "Bob").unwrap();
+        members::assign_role(&conn, &bob.public_key(), everyone).unwrap();
+        let cert = Event::next(&bobs, bob.public_key(), sid.clone(), None, 5, now, EP::DeviceAuthorized { cert: DeviceCert::create(&bob, &bobs.public_key(), 1) });
+        let joined = Event::next(&bobs, bob.public_key(), sid.clone(), Some(&cert), 5, now, EP::MemberJoined { member: bob.public_key(), invite: invite.hash() });
+        let bob = bob.public_key();
+        for event in [cert, joined] { assert!(matches!(ask(&bob, ServerRequest::SubmitEvent { event }), ServerResponse::EventAccepted { .. })); }
+        let mine = plain(&bob, open, "fine").unwrap();
+        let filter = WordFilter { words: vec![" Darn ".into(), "darn".into(), "...".into()], links: true, invites: false };
+        assert!(matches!(ask(&bob, ServerRequest::SetWordFilter { filter: filter.clone() }), ServerResponse::Error { .. }));
+        assert!(matches!(ask(&bob, ServerRequest::GetWordFilter), ServerResponse::Error { .. }), "nobody else may read the list");
+        let ServerResponse::WordFilter { filter } = ask(&owner, ServerRequest::SetWordFilter { filter }) else { panic!() };
+        assert_eq!(filter.words, ["darn"]);
+        for text in ["oh DARN it", "https://example.com"] {
+            assert!(!plain(&bob, open, text).unwrap_err().to_lowercase().contains("darn"));
+            assert!(matches!(ask(&bob, ServerRequest::EditMessage { message_id: mine, new_content: text.into() }), ServerResponse::Error { .. }), "nor by changing it afterwards");
+            assert!(say(now - 2000, open, text).unwrap_err().contains("not allowed"), "nor signed");
+            plain(&owner, open, text).unwrap();
+        }
+        assert!(matches!(ask(&bob, ServerRequest::CreateThread { message_id: mine, name: Some("darn".into()) }), ServerResponse::Error { .. }));
+        let ServerResponse::DmOpened { channel, .. } = ask(&bob, ServerRequest::OpenDm { target_key: owner.clone() }) else { panic!() };
+        plain(&bob, channel.id, "darn, in private").unwrap();
+        assert_eq!(audit::list(&conn, None, 20).unwrap().iter().filter(|e| e.action == "word_filter_changed").count(), 1);
     }
 
     fn event_is_stored(conn: &Connection, event: &Event) -> bool {

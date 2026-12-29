@@ -1273,6 +1273,12 @@ async fn request_loop(
                                     }
                                     Ok(Some(c)) => c,
                                 };
+                                // What a command posts carries what the person typed. A reminder is only for themselves.
+                                let refused = if cmd.kind == "reminder" { Ok(None) } else { crate::word_filter::not_allowed(&state.db.lock().unwrap(), &member_key, is_owner, channel_id, &args) };
+                                if let Some(reason) = refused.unwrap_or_else(|e| Some(format!("internal error: {e}"))) {
+                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: ServerResponse::Error { reason } }).await?;
+                                    continue;
+                                }
                                 // Interactive `poll` kind: parse (pure, no lock), then one
                                 // scoped lock + transaction posting the card + poll row +
                                 // widget cross-link atomically; broadcasts happen after the

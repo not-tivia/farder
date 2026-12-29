@@ -674,6 +674,11 @@ export async function updateCategory(serverId: string, categoryId: number, opts:
   return invoke<void>("update_category", { serverId, categoryId, ...opts });
 }
 
+/** Words (whole, any case; `word*` = starts with), links and invitations the server does not take in channels it can read. */
+export interface WordFilter { words: string[]; links: boolean; invites: boolean }
+export const getWordFilter = (serverId: string) => invoke<WordFilter>("get_word_filter", { serverId });
+export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<WordFilter>("set_word_filter", { serverId, filter });
+
 export interface ChannelOverride { role_id: number; allow: number; deny: number }
 export async function getChannelOverrides(serverId: string, channelId: number): Promise<ChannelOverride[]> {
   return invoke<ChannelOverride[]>("get_channel_overrides", { serverId, channelId });

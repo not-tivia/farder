@@ -262,9 +262,35 @@ pub const MAY_NOT_SPEAK: &str = "This server lets you listen here, but not talk.
 pub const MAY_NOT_SHOW_CAMERA: &str = "This server does not let you use your camera here.";
 pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen here.";
 
+/// How a refusal starts when somebody writes too fast; the seconds to wait follow. The app sends the message again after a short one.
+pub const TOO_MANY: &str = "slow down: that was a lot of messages at once. You can write again in ";
+/// The same for a channel in slow mode.
+pub const SLOW_MODE: &str = "slow mode is on in this channel: you can write again in ";
+
+/// How many seconds to wait, when that is why a message was refused.
+pub fn wait_before_writing(reason: &str) -> Option<u64> {
+    let rest = [TOO_MANY, SLOW_MODE].iter().find_map(|s| reason.split_once(s))?.1;
+    rest.split(' ').next()?.parse().ok()
+}
+
+/// What a server does not let its members write, in channels it can read. Whole words, in any case; `word*` also what starts with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordFilter {
+    #[serde(default)]
+    pub words: Vec<String>,
+    #[serde(default)]
+    pub links: bool,
+    /// Invitations to servers, of Farder and Discord. `links` stops them too.
+    #[serde(default)]
+    pub invites: bool,
+}
+
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 8;
+pub const SERVER_PROTOCOL_VERSION: u32 = 9;
+
+/// The first version with a word filter (`GetWordFilter`, `SetWordFilter`).
+pub const MIN_VERSION_FOR_WORD_FILTER: u32 = 9;
 
 /// The first version where open copies tell each other what they took (`FetchHeld`), and take from a holder what others wrote.
 pub const MIN_VERSION_FOR_SHARED_HELD: u32 = 8;
@@ -1006,6 +1032,11 @@ pub enum ServerRequest {
     /// To a copy that stands in for the host, from somebody who may keep a copy: the messages it took, from this place in its file on
     /// (0 = the start, then `HeldEvents.next`). MIN_VERSION_FOR_SHARED_HELD.
     FetchHeld { from: u64 },
+    // --- the word filter (MIN_VERSION_FOR_WORD_FILTER), needs MANAGE_SERVER ---
+    /// Answer: `WordFilter`.
+    GetWordFilter,
+    /// Replaces the whole filter. Answer: `WordFilter`, as it is stored.
+    SetWordFilter { filter: WordFilter },
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1228,6 +1259,8 @@ pub enum ServerResponse {
     ChannelOverrides { overrides: Vec<OverrideInfo> },
     /// Answer to `FetchHeld`: some of them, in the order they were taken. None: that was all for now.
     HeldEvents { events: Vec<farder_crypto::event_log::Event>, next: u64 },
+    /// Answer to `GetWordFilter` and `SetWordFilter`.
+    WordFilter { filter: WordFilter },
 }
 
 /// Where a member lets the others read their copy while the host is off.

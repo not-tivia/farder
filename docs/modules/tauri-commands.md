@@ -673,6 +673,12 @@ The TypeScript wrapper (`updateChannel`) handles this automatically by setting
 
 ---
 
+### `get_word_filter(state, server_id) -> Result<WordFilter, String>` / `set_word_filter(state, server_id, filter)`
+
+What members of this server may not write: `{ words, links, invites }` (`server-safety.md`). `set_word_filter` replaces all of it and answers with
+how it was stored (trimmed, no doubles). Needs MANAGE_SERVER; an older server answers with an error.
+**invoke names:** `"get_word_filter"` → `getWordFilter()`, `"set_word_filter"` → `setWordFilter()`. Used by `WordFilterTab.tsx`.
+
 ### `get_channel_overrides(state, server_id, channel_id) -> Result<Vec<OverrideInfo>, String>`
 
 What each role may or may not do in one channel (`{ role_id, allow, deny }`), as stored. Needs MANAGE_CHANNEL there; an older server
