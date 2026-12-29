@@ -1,3 +1,4 @@
+import { markFiles, toggleSpoiler } from "../lib/spoiler";
 import { peerOf, refOf, sendLocked } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
@@ -59,6 +60,10 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showStickerPicker, setShowStickerPicker] = useState(false);
+  /** The staged file is covered until somebody clicks it. */
+  const [spoiler, setSpoiler] = useState(false);
+  /** What is selected in the box, to make a spoiler of it. */
+  const [picked, setPicked] = useState<[number, number] | null>(null);
   const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
   const [showBook, setShowBook] = useState(false);
   const [showGifPicker, setShowGifPicker] = useState(false);
@@ -141,6 +146,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     // Whoever changes the conversation while it uploads does not want it in the next one.
     const mine = ++staging.current, gone = () => mine !== staging.current;
     setAttachedFileName(fileName);
+    setSpoiler(false);
     setUploading(true);
     try {
       if (isE2ee || privateWith) {
@@ -377,7 +383,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     }
   }
 
-  const imageUrlRegex = /https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?/gi;
+  const imageUrlRegex = /https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s|]*)?/gi;
 
   async function handleSend() {
     let text = content.trim();
@@ -416,6 +422,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
     // (sealed, direct, mesh) so all of them carry the same words.
     const g = getGarble();
     if (g.enabled) text = garbleText(text, makeTransform(g.mode, g.phrase));
+    text = markFiles(text, spoiler && !!attachedFileId, imageUrlRegex);
 
     // Sealed branch (T10): an E2EE channel routes to the seal-and-submit
     // command instead of the legacy submitEvent/sendMessage paths. The legacy
@@ -772,6 +779,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
             ) : (
               <>
                 <span className="attachment-preview-name">{attachedFileName}</span>
+                <label className="spoiler-tick" title="Covered until somebody clicks it"><input type="checkbox" checked={spoiler} onChange={(e) => setSpoiler(e.target.checked)} />Spoiler</label>
                 <button className="attachment-remove-btn" onClick={handleRemoveAttachment} title="Remove attachment">
                   x
                 </button>
@@ -853,12 +861,15 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent }: M
                   ))}
                 </div>
               )}
+              {picked && <button className="spoiler-make" onMouseDown={(e) => { e.preventDefault(); setContent(toggleSpoiler(content, picked[0], picked[1])); setPicked(null); }}><Icon name="eye" slot="spoiler" />Spoiler</button>}
               <textarea
                 ref={textareaRef}
                 className={`message-input${isE2ee ? " e2ee" : ""}`}
                 value={content}
                 onChange={handleChange}
                 onKeyDown={handleKeyDown}
+                onSelect={(e) => { const { selectionStart: a, selectionEnd: b, value } = e.currentTarget; setPicked(b > a && value.slice(a, b).trim() ? [a, b] : null); }}
+                onBlur={() => setPicked(null)}
                 title="Enter sends, Shift+Enter makes a new line"
                 placeholder={isE2ee ? "Encrypted message…" : "Type a message"}
                 rows={1}

@@ -1,3 +1,4 @@
+import { hideSpoilers } from "../lib/spoiler";
 import { NOT_FOR_YOU, chatName, peerOf, readPage } from "../lib/privateChat";
 import { showGroup } from "./GroupHost";
 import ServerText from "./ServerText";
@@ -336,7 +337,7 @@ export default function ChatPanel() {
       {replyTo && (
         <div className="reply-preview">
           <span>Replying to <strong>{memberNames[publicKeyToString(replyTo.author)] ?? "someone"}</strong></span>
-          <span className="reply-preview-text">{replyTo.content.slice(0, 80)}{replyTo.content.length > 80 ? "..." : ""}</span>
+          <span className="reply-preview-text">{hideSpoilers(replyTo.content).slice(0, 80)}{replyTo.content.length > 80 ? "..." : ""}</span>
           <button className="reply-cancel" onClick={() => setReplyTo(null)}>X</button>
         </div>
       )}

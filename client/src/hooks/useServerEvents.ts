@@ -13,6 +13,7 @@ import { dismiss as dismissTranslation, clearAll as clearTranslations } from "..
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
 import { getPrefs, onPrefs } from "../lib/channelMarks";
 import { isMuted, shouldNotify } from "../lib/notifyRules";
+import { hideSpoilers } from "../lib/spoiler";
 import { playNotifySound } from "../lib/notifySound";
 import { noteArrival } from "../lib/history";
 import { toast } from "../lib/toast";
@@ -83,8 +84,10 @@ export function getOwnPk(): Promise<string | null> {
  */
 function notifyIfWanted(serverId: string, message: MessageInfo, text: string): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
+  const said = text;
+  text = hideSpoilers(text) || "(spoiler)"; // a pop-up cannot be clicked open
   const isDm = !!serverLookup?.(serverId)?.dms.some((d) => d.channel.id === message.channel_id);
-  if (notifPrefs && !shouldNotify({ serverId, channelId: message.channel_id, author: publicKeyToString(message.author), content: text, isDm }, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/channel/user"); return; }
+  if (notifPrefs && !shouldNotify({ serverId, channelId: message.channel_id, author: publicKeyToString(message.author), content: said, isDm }, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/channel/user"); return; }
   void getOwnPk().then((own) => {
     const author = publicKeyToString(message.author);
     if (own && author === own) { console.log("[notify] skipped: message is from this identity"); return; }

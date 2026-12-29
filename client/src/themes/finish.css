@@ -507,3 +507,17 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .notify-sound { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .notify-sound > span:first-child { flex: 0 0 120px; }
 .notify-sound > select, .notify-sound > input { flex: 1; min-width: 0; }
+
+/* Spoilers, and one picture over everything. */
+.spoiler { border-radius: 4px; background: color-mix(in srgb, currentColor 75%, var(--f-box)); cursor: pointer; }
+.spoiler > span { visibility: hidden; }
+.spoiler.open { background: color-mix(in srgb, currentColor 12%, transparent); }
+.spoiler.open > span { visibility: visible; }
+.spoiler-files { display: flex; align-items: center; justify-content: center; gap: 8px; width: 260px; max-width: 100%; height: 110px; margin-top: 4px; border: 1px dashed var(--f-line); border-radius: var(--f-round); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.spoiler-files:hover { border-color: var(--xp-blue); }
+.spoiler-tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px; }
+.spoiler-make { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--f-line); border-radius: 999px; background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.spoiler-files .ico, .spoiler-make .ico { width: 15px; height: 15px; }
+.big-picture { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: rgba(0, 0, 0, 0.75); cursor: zoom-out; }
+.big-picture img { min-width: min(320px, 100%); max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--f-round); }
+.profile-face-big { display: block; width: 100%; height: 100%; padding: 0; border: none; border-radius: 50%; background: none; cursor: zoom-in; }

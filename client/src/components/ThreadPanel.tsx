@@ -1,3 +1,4 @@
+import { hideSpoilers } from "../lib/spoiler";
 import ChatNotices from "./ChatNotices";
 import { useEffect, useRef } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
@@ -39,7 +40,7 @@ export default function ThreadPanel() {
   const threadMessages = messages[threadChannelId] ?? [];
   // Threads made before the app was opened are not in `channels`: name them after their message, as the server does.
   const threadName = channels.find((c) => c.id === threadChannelId)?.name
-    ?? Object.values(messages).flat().find((m) => m.thread_id === threadChannelId)?.content.slice(0, 50);
+    ?? hideSpoilers(Object.values(messages).flat().find((m) => m.thread_id === threadChannelId)?.content ?? "").slice(0, 50);
 
   function handleBack() {
     if (serverId) dispatch({ type: "VIEW_THREAD", serverId, payload: null });

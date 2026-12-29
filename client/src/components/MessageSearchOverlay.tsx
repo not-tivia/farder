@@ -1,4 +1,5 @@
 // client/src/components/MessageSearchOverlay.tsx
+import { hideSpoilers } from "../lib/spoiler";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useActiveServer, useActiveServerId, useApp } from "../context/ServerContext";
@@ -378,7 +379,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {msg.content}
+                    {hideSpoilers(msg.content)}
                   </div>
                 </div>
               );

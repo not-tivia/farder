@@ -22,6 +22,9 @@ import TimedOutBadge from "./TimedOutBadge";
 import { getActorPermissions, isModerator, hasPermission, PERMISSIONS } from "../lib/permissions";
 import { renderUnicodeEmoji } from "../lib/unicodeEmoji";
 import { TranslatedRow } from "./TranslatedRow";
+import BigPicture from "./BigPicture";
+import { SpoilerFiles } from "./Spoiler";
+import { coversFiles, hideSpoilers, withoutFilesMark } from "../lib/spoiler";
 import { TranslationDownloadDialog } from "./TranslationDownloadDialog";
 import { translateMessage, subscribe as subscribeTranslation, dismiss as dismissTranslation } from "../lib/translation/store";
 import { getTranslationSettings } from "../lib/translation/api";
@@ -368,7 +371,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     if (!override || override === translationSettings.default_target) return;
     translateMessage({
       messageId: String(message.id),
-      content: message.content,
+      content: hideSpoilers(message.content),
       defaultTarget: translationSettings.default_target,
       authorPublicKeyHex: pkStr,
       confirmDownload: async (pair) =>
@@ -415,7 +418,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         if (!translationSettings) return;
         void translateMessage({
           messageId: String(message.id),
-          content: message.content,
+          content: hideSpoilers(message.content),
           defaultTarget: translationSettings.default_target,
           authorPublicKeyHex: pkStr,
           confirmDownload: async (pair) =>
@@ -585,7 +588,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     : decryptedContent !== null
       ? decryptedContent
       : message.attachments.length > 0
-        ? message.content.replace(/https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?/gi, "").trim()
+        ? message.content.replace(/https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s|]*)?/gi, "").trim()
         : message.content;
 
   // Speech garbling: when a garble rule covered this author as the message was
@@ -597,6 +600,10 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     ? displayGarble(displayContent, garbleMark, message.event_hash ?? `m${message.id}`)
     : displayContent;
   const forwardedWords = unmark(shownContent);
+  // From the words as they came: garbled ones may have lost the mark, and that must not uncover the pictures.
+  const filesCovered = coversFiles(displayContent);
+  // What the previews below may know of the words.
+  const openContent = hideSpoilers(message.content);
 
   async function handleReactionClick(emoji: string, alreadyMe: boolean, fileId?: number) {
     if (reacting) return;
@@ -737,7 +744,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === message.reply_to);
         if (!target) return <div className="message-reply-context">&#8618; Replying to an earlier message</div>;
         const who = memberNames[publicKeyToString(target.author)] ?? "someone";
-        const words = target.content ? target.content : target.sealed ? "an encrypted message" : "an attachment";
+        const words = target.content ? hideSpoilers(target.content) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
         return (
           <div
@@ -788,7 +795,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
             <>
             {forwardedWords !== null && <div className="forwarded"><Icon name="right" />Forwarded</div>}
             <RenderedMessageContent
-              text={forwardedWords ?? shownContent}
+              text={withoutFilesMark(forwardedWords ?? shownContent)}
               // A sealed row's blobs are ciphertext under a neutral name: the
               // plaintext renderer would show "attachment.bin" and try to
               // download bytes it cannot read. They render below instead.
@@ -804,7 +811,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
               )}
               renderRemainingAttachments={(remaining) =>
                 remaining.length > 0 ? (
-                  <div className="message-attachments">
+                  <SpoilerFiles covered={filesCovered && !isOwnMessage} count={remaining.length}><div className="message-attachments">
                     {remaining.map((att) => (
                       <AttachmentDisplay
                         key={att.id}
@@ -817,7 +824,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
                         canTakeDown={canTakeDown}
                       />
                     ))}
-                  </div>
+                  </div></SpoilerFiles>
                 ) : null
               }
             />
@@ -865,7 +872,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       )}
 
       {showSealedAttachments && (
-            <div className="message-attachments">
+            <SpoilerFiles covered={filesCovered && !isOwnMessage} count={message.attachments.length}><div className="message-attachments">
               {message.attachments.map((att, i) => (
                 <SealedAttachmentDisplay
                   key={att.id}
@@ -874,7 +881,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
                   sealedRef={sealedRefs[i]}
                 />
               ))}
-            </div>
+            </div></SpoilerFiles>
           )}
           {sealedAttachmentsUnpairable && (
             <div className="error-text">
@@ -888,7 +895,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       {showWidget && widgetNode}
 
       {!deleted && (() => {
-        const rawMatches = message.content.match(INVITE_REGEX) ?? [];
+        const rawMatches = openContent.match(INVITE_REGEX) ?? [];
         const seen = new Set<string>();
         const embeds: string[] = [];
         for (const m of rawMatches) {
@@ -912,7 +919,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
 
       {!deleted && (() => {
         // Linked widget cards: same dedupe + cap-3 discipline as invite embeds.
-        const rawMatches = message.content.match(WIDGET_LINK_REGEX) ?? [];
+        const rawMatches = openContent.match(WIDGET_LINK_REGEX) ?? [];
         const seen = new Set<string>();
         const links: WidgetLink[] = [];
         for (const m of rawMatches) {
@@ -939,7 +946,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       })()}
 
       {!deleted && (() => {
-        const urls = detectEmbedUrls(message.content);
+        const urls = detectEmbedUrls(openContent);
         return urls.length > 0 ? (
           <div className="link-embeds">
             {urls.map((u, i) => <LinkEmbed key={i} url={u} authorPk={pkStr} />)}
@@ -955,7 +962,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       {!deleted && !isSealed && !undecryptable && (
       <TranslatedRow
         messageId={String(message.id)}
-        content={message.content}
+        content={openContent}
         defaultTarget={translationSettings?.default_target ?? "en"}
         authorPublicKeyHex={pkStr}
         confirmDownload={async (pair) =>
@@ -1089,6 +1096,7 @@ function SealedAttachmentDisplay({
   const [state, setState] = useState<State>({ kind: "idle" });
   const { settings: ds } = useDataSaver();
   const cacheKey = `${attachment.file_id}:${sealedRef.keyHex}`;
+  const [big, setBig] = useState(false);
   // The CLAIM, used only to decide whether opening is safe to do unprompted.
   const claimsInlineMedia =
     sealedRef.mimeType.startsWith("image/") || sealedRef.mimeType.startsWith("audio/");
@@ -1196,7 +1204,8 @@ function SealedAttachmentDisplay({
   if (state.dataUrl) {
     return (
       <div className="attachment-image">
-        <img src={state.dataUrl} alt={state.fileName} />
+        <img src={state.dataUrl} alt={state.fileName} title="See it big" style={{ cursor: "zoom-in" }} onClick={() => setBig(true)} />
+        {big && <BigPicture src={state.dataUrl} name={state.fileName} onClose={() => setBig(false)} />}
         <div className="attachment-name"><Icon name="lock" /> {state.fileName}</div>
       </div>
     );
@@ -1232,6 +1241,7 @@ function AttachmentDisplay({
   const [refused, setRefused] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [big, setBig] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; isRightClick: boolean } | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
   const attachMenuPos = useClickAnchoredPosition(attachMenuRef, menu ?? { x: 0, y: 0 }, { anchor: "auto" });
@@ -1392,10 +1402,12 @@ function AttachmentDisplay({
           style={{ cursor: "pointer", maxWidth: 400, maxHeight: 300, borderRadius: 3 }}
         />
         <div className="attachment-name">{attachment.name} ({formatSize(attachment.size)})</div>
+        {big && <BigPicture src={imageUrl} name={attachment.name} onClose={() => setBig(false)} />}
         {menu && (
           <>
             <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setMenu(null)} />
             <div ref={attachMenuRef} className="context-menu" style={attachMenuPos}>
+              <div className="context-menu-item" onClick={() => { setMenu(null); setBig(true); }}>See it big</div>
               <div className="context-menu-item" onClick={handleCopyLink}>Copy Image Link</div>
               {/* "Favorite" was removed: it wrote to a legacy favorites store
                   nothing in the UI reads anymore — the book replaced it. */}

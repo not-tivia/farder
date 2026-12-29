@@ -5316,6 +5316,63 @@ async function marks() {
   }
 }
 
+// Spoilers and the big pictures (docs/modules/spoilers.md).
+async function spoiler() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  }
+  const { path, fileName } = await orangePng(t, "spoiler"), at = (c, text) => c.page.locator(".message", { hasText: text }).last();
+  const gone = (page) => page.locator(".big-picture").waitFor({ state: "detached", timeout: 5000 });
+  await check("words made a spoiler with the button: covered for B until a click, and covered again after another", async () => {
+    const box = A.page.locator("textarea.message-input");
+    await box.fill(`ending ${t} he wins`);
+    await box.evaluate((x, n) => { x.focus(); x.setSelectionRange(n, x.value.length); }, `ending ${t} `.length);
+    await A.page.locator(".spoiler-make").waitFor(); await shot(A.page, "A-spoiler-button"); await A.page.locator(".spoiler-make").click();
+    const typed = await box.inputValue(); if (typed !== `ending ${t} ||he wins||`) throw new Error("in the box: " + typed);
+    await box.press("Enter");
+    const words = at(B, `ending ${t}`).locator(".spoiler"), inside = words.locator("> span"), see = () => inside.evaluate((x) => getComputedStyle(x).visibility);
+    await words.waitFor({ timeout: 15000 }); await shot(B.page, "B-spoiler-covered");
+    if (await see() !== "hidden") throw new Error("not covered");
+    await words.click(); if (await see() !== "visible" || (await inside.innerText()) !== "he wins") throw new Error("a click does not show it");
+    await shot(B.page, "B-spoiler-open"); await words.click(); if (await see() !== "hidden") throw new Error("not covered again");
+  });
+  await check("a picture ticked as a spoiler: not on B's screen before the click, there after it; big with a click, closed with Escape", async () => {
+    await A.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
+    await A.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 });
+    await A.page.locator(".spoiler-tick input").check(); await shot(A.page, "A-spoiler-tick"); await sendText(A, `scene ${t}`);
+    const m = at(B, `scene ${t}`), cover = m.locator(".spoiler-files"), picture = m.locator(".attachment-image img");
+    await cover.waitFor({ timeout: 15000 }); await nap(1500); await shot(B.page, "B-spoiler-picture");
+    if (await picture.count()) throw new Error("the picture is there before the click");
+    if ((await m.innerText()).includes("||")) throw new Error("the mark shows as words");
+    await cover.click(); await picture.waitFor({ timeout: 30000 });
+    await picture.click(); await B.page.locator(".context-menu-item", { hasText: "See it big" }).click();
+    await B.page.locator(".big-picture img").waitFor(); await shot(B.page, "B-big-picture"); await B.page.keyboard.press("Escape"); await gone(B.page);
+  });
+  await check("B clicks A's profile picture in the profile: it shows big, and a click closes it", async () => {
+    const before = await call(A.page, "get_avatar"); await call(A.page, "set_avatar", { filePath: path });
+    try {
+      const face = B.page.locator(".profile-face-big");
+      for (let i = 0; ; i++) {
+        await at(B, `scene ${t}`).locator(".message-author").first().click();
+        if (await face.waitFor({ timeout: 4000 }).then(() => true, () => false)) break;
+        if (i > 6) throw new Error("the new picture never showed in the profile");
+        await B.page.mouse.click(5, 400); await nap(1500);
+      }
+      await face.click(); await B.page.locator(".big-picture img").waitFor(); await nap(300);
+      const w = await B.page.locator(".big-picture img").evaluate((x) => x.getBoundingClientRect().width); if (w < 200) throw new Error(`only ${w} wide`);
+      await shot(B.page, "B-big-face"); await B.page.locator(".big-picture").click({ position: { x: 5, y: 5 } }); await gone(B.page);
+      await B.page.mouse.click(5, 400);
+    } finally {
+      if (before) { const p = path + ".before"; fs.writeFileSync(p, Buffer.from(before.split(",")[1], "base64")); await call(A.page, "set_avatar", { filePath: p }); }
+    }
+  });
+}
+
 // An account that a program runs (docs/modules/programs.md): the real farder-program, invited by A, through the relay as anybody else.
 async function program() {
   const { spawn } = await import("node:child_process"), path = await import("node:path"), readline = await import("node:readline");
@@ -6106,6 +6163,7 @@ try {
   else if (scenario === "everyday") await everyday();
   else if (scenario === "program") await program();
   else if (scenario === "marks") await marks();
+  else if (scenario === "spoiler") await spoiler();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
