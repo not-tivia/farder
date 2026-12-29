@@ -1520,6 +1520,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         // they must be v2-only whatever they carry.
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
+        | ServerEvent::MessageRestored { .. }
         | ServerEvent::GarbleChanged { .. }
         | ServerEvent::GroupChanged { .. }
         | ServerEvent::GroupGone { .. }

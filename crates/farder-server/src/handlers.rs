@@ -3581,14 +3581,14 @@ fn handle_request_inner(
                 let author = &event.core.author;
                 if let Some(denied) = require_not_timed_out(conn, author)? { return Ok(denied); }
                 if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
+                // Whoever brings it: a copy may have had older rules.
+                if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
+                    if let Some(reason) = crate::word_filter::not_allowed(conn, author, ls.is_owner(author), *channel_id, content)? { return err(&reason); }
+                }
                 // Not for what somebody who keeps a copy hands over: that was written over a longer time while the host was off.
                 // Anybody else carrying it changes nothing: it counts for who wrote it.
                 if !(author != member && (is_owner || members::is_replica(conn, member))) && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
                     leave = match crate::pace::may(conn, state, author, ls.is_owner(author), *channel_id, Some(event.core.timestamp))? { Ok(l) => l, Err(reason) => return err(&reason) };
-                }
-                // Whoever brings it: a copy may have had older rules.
-                if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
-                    if let Some(reason) = crate::word_filter::not_allowed(conn, author, ls.is_owner(author), *channel_id, content)? { return err(&reason); }
                 }
             }
 
@@ -5822,7 +5822,7 @@ mod tests {
         let hide = |hidden| ServerRequest::SetMessageHidden { message_id: id, hidden };
         let seen = |who: &PublicKey| -> Vec<u64> {
             let ServerResponse::History { messages } = ask(who, ServerRequest::FetchHistory { channel_id: ch, before_id: None, limit: 50 }).response else { panic!() };
-            let ServerResponse::HistoryV2 { messages: v2 } = ask(who, ServerRequest::FetchHistoryV2 { channel_id: ch, before_id: None, limit: 50 }).response else { panic!() };
+            let v2 = messages::fetch_history_v2(&conn, ch, None, 50, who).unwrap();
             assert_eq!(messages.iter().map(|m| m.id).collect::<Vec<_>>(), v2.iter().map(|m| m.base.id).collect::<Vec<_>>());
             messages.iter().map(|m| m.id).collect()
         };
