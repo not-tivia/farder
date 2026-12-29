@@ -2929,7 +2929,10 @@ async function voice() {
       await join.waitFor(); const both = await loud();
       await A.page.getByRole("button", { name: "Turn the picture off and go on with the sound" }).click();
       await join.waitFor({ state: "detached" }); await badge.waitFor();
-      const without = await loud(); if (both < 80 || without < 80) throw new Error(`with the picture ${both}, without it ${without}`);
+      // Piece by piece, to tell a hole at the switch from a sound that is thin all over.
+      const steps = []; let was = (await call(B.page, "voice_get_state", {})).shared_heard;
+      for (let i = 0; i < 10; i++) { await nap(250); const n = (await call(B.page, "voice_get_state", {})).shared_heard; steps.push(n - was); was = n; }
+      const without = steps.reduce((a, b) => a + b, 0); if (both < 80 || without < 80) throw new Error(`with the picture ${both}, without it ${without}: every quarter second ${steps.join(" ")}`);
       stopGame(); await bar.getByTitle("Share your screen or a sound").waitFor({ timeout: 10000 }); await badge.waitFor({ state: "detached" });
       said.push(`pieces of the tone in 2.5 s: ${one}, after coming back ${later}, another program ${other}, with a picture ${both}, picture off ${without}`);
       return said.join("; ");
