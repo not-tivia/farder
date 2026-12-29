@@ -68,8 +68,8 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
           onClick={() => void voice.camera.toggle()}
         ><Icon name="camera" slot="call-camera" /></button>
         {voice.isSharing ? (
-          <button className="vcb-btn active vcb-live" title={voice.soundOnly ? "Stop sharing sound" : "Stop sharing your screen"} onClick={() => { void voice.stopShare(); }}>
-            <span className="vcb-live-dot" /> {voice.soundOnly ? "SOUND" : "LIVE"}
+          <button className={`vcb-btn active${voice.soundOnly ? "" : " vcb-live"}`} title={voice.soundOnly ? "Stop sharing sound" : "Stop sharing your screen"} onClick={() => { void voice.stopShare(); }}>
+            {voice.soundOnly ? <Icon name="voice-channel" slot="share-sound" /> : <><span className="vcb-live-dot" /> LIVE</>}
           </button>
         ) : (
           <button

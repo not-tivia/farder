@@ -380,6 +380,8 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .share-popover-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vcb-live { flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; font-size: 11px; font-weight: 700; line-height: 1; }
 
+.voice-live-badge, .voice-join-badge { flex: none; margin-right: 8px; }
+
 /* Who is talking, on top of a game. */
 .talk-stack { box-sizing: border-box; width: 100%; padding: 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .talk-stack.at-middle { align-items: center; }

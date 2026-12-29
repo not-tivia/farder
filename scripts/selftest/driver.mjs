@@ -2882,6 +2882,8 @@ async function voice() {
       if (pictures.some(Boolean)) throw new Error("something is filmed or shown: " + pictures);
       await badge.click(); const slider = B.page.getByLabel(/^Shared sound/);
       await slider.fill("40"); await B.page.getByText("Shared sound: 40%").waitFor();
+      const outside = await bar.evaluate((b) => [...b.querySelectorAll("button")].filter((x) => x.getBoundingClientRect().right > b.getBoundingClientRect().right).map((x) => x.title));
+      if (outside.length) throw new Error("buttons stick out of the voice bar: " + outside);
       await shot(A.page, "A-shares-sound"); await shot(B.page, "B-shared-sound"); await B.page.keyboard.press("Escape");
       // B leaves and comes back while it goes on.
       await call(B.page, "voice_leave", {}); await nap(1000); await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await nap(3000);

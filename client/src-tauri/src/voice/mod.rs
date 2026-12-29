@@ -590,6 +590,8 @@ struct ScreenAudioPeerEntry {
 struct VideoShareState {
     /// None: only the sound is shared.
     picture: Option<SharedPicture>,
+    /// The window whose program is heard, if it is the sound of one program.
+    heard: Option<String>,
     /// Screen-audio stream key (for late-joiner re-offer). None if capture failed.
     screen_audio_key: Option<[u8; 32]>,
     /// Stop flag for the screen-audio send loop.
@@ -1955,6 +1957,7 @@ impl VoiceController {
         // lock while `call` borrows it). `bail` carries the error for that path.
         let mut share = Some(VideoShareState {
             picture: Some(SharedPicture { stop, force_keyframe, backend, video_key, thread }),
+            heard,
             screen_audio_key,
             screen_audio_stop,
             screen_audio_capture,
@@ -2025,7 +2028,7 @@ impl VoiceController {
         if let Err(e) = told.await { capture.stop(); return Err(e); }
         let stop = Arc::new(AtomicBool::new(false));
         send_shared_sound(&server, my_session_id, my_pk_bytes, key, pcm_rx, stop.clone());
-        let mut share = Some(VideoShareState { picture: None, screen_audio_key: Some(key), screen_audio_stop: stop.clone(), screen_audio_capture: Some(capture) });
+        let mut share = Some(VideoShareState { picture: None, heard: heard.clone(), screen_audio_key: Some(key), screen_audio_stop: stop.clone(), screen_audio_capture: Some(capture) });
         let lost = {
             let mut inner = self.inner.lock().await;
             match inner.active.as_mut() {
@@ -2040,32 +2043,35 @@ impl VoiceController {
             if close { let _ = server.disable_track(TrackKind::ScreenAudio).await; }
             return Err(why.into());
         }
-        // Windows gives silence for a program that has ended, and with no picture nothing else would tell.
-        if let Some(window) = heard {
-            let emitter = self.emitter.clone();
-            std::thread::spawn(move || {
-                while !stop.load(Ordering::Relaxed) {
-                    if backend.program_of(&window).is_none() { emitter.emit("voice://share-ended", serde_json::json!({})); return; }
-                    std::thread::sleep(std::time::Duration::from_secs(1));
-                }
-            });
-        }
+        if let Some(window) = heard { self.end_with_program(backend, window, stop); }
         self.say_sharing().await;
         Ok(None)
     }
 
+    /// Windows gives silence for a program that has ended, and with no picture nothing else would tell.
+    fn end_with_program(&self, backend: Box<dyn crate::display::DisplayBackend>, window: String, stop: Arc<AtomicBool>) {
+        let emitter = self.emitter.clone();
+        std::thread::spawn(move || {
+            while !stop.load(Ordering::Relaxed) {
+                if backend.program_of(&window).is_none() { emitter.emit("voice://share-ended", serde_json::json!({})); return; }
+                std::thread::sleep(std::time::Duration::from_secs(1));
+            }
+        });
+    }
+
     /// Goes on with the sound and takes the picture away. Without sound there is nothing left to share, so that ends.
     pub async fn share_sound_only_now(&self) -> Result<(), String> {
-        let (picture, server) = {
+        let (picture, heard, stop, server) = {
             let mut inner = self.inner.lock().await;
             let Some(call) = inner.active.as_mut() else { return Ok(()) };
             let Some(share) = call.video_share.as_mut() else { return Ok(()) };
             if share.screen_audio_key.is_none() { return Err("There is no sound to go on with.".into()); }
-            (share.picture.take(), call.server.clone())
+            (share.picture.take(), share.heard.clone(), share.screen_audio_stop.clone(), call.server.clone())
         };
         if let Some(p) = picture {
             p.end();
             let _ = server.disable_track(TrackKind::Video).await;
+            if let Some(window) = heard { self.end_with_program(crate::display::make_display_backend(), window, stop); }
             self.say_sharing().await;
         }
         Ok(())
@@ -2586,6 +2592,22 @@ mod controller_tests {
         assert!(emitter.events().iter().any(|(e, p)| e == "voice://share-ended" && p["reason"] == MAY_NOT_SHARE));
         assert_eq!(ctrl.start_screen_share_with(false, 15, 320, 240, None, None).await.unwrap_err(), MAY_NOT_SHARE);
         assert!(!ctrl.state().await.sharing);
+        ctrl.leave().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn without_its_picture_a_share_still_ends_with_its_program() {
+        let _env = crate::test_env::lock();
+        std::env::set_var("FARDER_DISPLAY_BACKEND", "mock");
+        let (ctrl, emitter) = make_controller();
+        ctrl.join(7, FakeServerSession::new()).await.unwrap();
+        // The stand-in for the screen knows no programs: this one is gone already.
+        ctrl.start_screen_share(15, 320, 240, None, Some("window:5".into())).await.unwrap();
+        let ended = || emitter.events().iter().any(|(e, _)| e == "voice://share-ended");
+        assert!(!ended(), "with a picture the sharing goes on");
+        ctrl.share_sound_only_now().await.unwrap();
+        for _ in 0..40 { if ended() { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
+        assert!(ended());
         ctrl.leave().await.unwrap();
     }
 
