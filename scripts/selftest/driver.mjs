@@ -5320,7 +5320,7 @@ async function program() {
       if (a1 < 70 || b1 < 70) throw new Error(`pieces in 2 seconds: A ${a1}, B ${b1}`);
       await badge.click(); await B.page.getByLabel(/^Shared sound/).fill("30"); await B.page.getByText("Shared sound: 30%").waitFor();
       await shot(B.page, "B-program-plays"); await B.page.keyboard.press("Escape");
-      await call(A.page, "voice_leave", {}); await nap(700); await A.page.locator(".channel-item", { hasText: vname }).first().click(); await A.page.getByTitle("Disconnect").waitFor(); await nap(2000);
+      await A.page.getByTitle("Disconnect").click(); await A.page.getByTitle("Disconnect").waitFor({ state: "detached" }); await nap(700); await A.page.locator(".channel-item", { hasText: vname }).first().click(); await A.page.getByTitle("Disconnect").waitFor(); await nap(2000);
       const later = await heard(A); if (later < 70) throw new Error(`A came back and hears ${later}`);
       await until("played", undefined, 40000); await badge.waitFor({ state: "detached" });
       const after = await heard(B, 1000); if (after) throw new Error("still a sound afterwards: " + after);
