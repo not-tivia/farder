@@ -421,6 +421,17 @@ mod wire {
             }
         }
 
+        /// The first `cut` bytes of a request on the wire, and the rest for [`Client::send_rest`].
+        pub async fn send_start(&mut self, body: ServerRequest, cut: usize) -> Vec<u8> {
+            let data = codec::encode(&ClientFrame::Request { id: 0, body }).unwrap();
+            let mut all = (data.len() as u32).to_be_bytes().to_vec();
+            all.extend(data);
+            let rest = all.split_off(cut);
+            self.send.write_all(&all).await.unwrap();
+            rest
+        }
+        pub async fn send_rest(&mut self, rest: &[u8]) { self.send.write_all(rest).await.unwrap(); }
+
         /// Read until the SERVER closes the connection (or `secs` pass). Returns whether it closed.
         pub async fn read_until_closed(&mut self, secs: u64) -> bool {
             let deadline = tokio::time::Instant::now() + Duration::from_secs(secs);
@@ -474,6 +485,41 @@ mod wire {
 }
 
 use farder_protocol::codec;
+
+/// An event for somebody whose request is only half in: the server goes on reading where it was. It used to start over in the
+/// middle of the request, take what came next for the length of another one, and end the connection.
+#[tokio::test]
+async fn an_event_in_the_middle_of_a_request_does_not_end_the_connection() {
+    let st = state();
+    let (one, two) = (Keypair::generate(), Keypair::generate());
+    let general = {
+        let conn = st.db.lock().unwrap();
+        members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        let eid: u64 = conn.query_row("SELECT id FROM roles WHERE name='@everyone'", [], |r| Ok(r.get::<_, i64>(0)? as u64)).unwrap();
+        for k in [&one, &two] {
+            members::register_member(&conn, &k.public_key(), "Somebody").unwrap();
+            members::assign_role(&conn, &k.public_key(), eid).unwrap();
+        }
+        channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap()
+    };
+    let addr = wire::start(Arc::clone(&st)).await;
+    let (mut a, mut b) = (wire::Client::connect(addr, &one, None).await.unwrap(), wire::Client::connect(addr, &two, None).await.unwrap());
+    assert!(matches!(a.ask(ServerRequest::Subscribe { channel_ids: vec![general] }).await, ServerResponse::Ok));
+    let say = |text: String| ServerRequest::SendMessage { channel_id: general, content: text, reply_to: None, attachment_ids: vec![] };
+    // Broken off in the length, right after it, and in the request itself.
+    for cut in [2, 4, 9] {
+        let rest = a.send_start(say(format!("from a, cut at {cut}")), cut).await;
+        tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        assert!(matches!(b.ask(say(format!("from b, {cut}"))).await, ServerResponse::MessageSent { .. }));
+        let is = |e: &ServerEvent, text: &str| matches!(e, ServerEvent::NewMessage { message } if message.content == text);
+        a.read_until(5, |evs| evs.iter().any(|e| is(e, &format!("from b, {cut}")))).await;
+        assert!(a.events.iter().any(|e| is(e, &format!("from b, {cut}"))), "the event itself arrives");
+        a.send_rest(&rest).await;
+        a.read_until(5, |evs| evs.iter().any(|e| is(e, &format!("from a, cut at {cut}")))).await;
+        assert!(!a.connection_closed(), "cut at {cut}: the server ended the connection");
+        assert!(a.events.iter().any(|e| is(e, &format!("from a, cut at {cut}"))), "cut at {cut}: the request was carried out");
+    }
+}
 
 #[tokio::test]
 async fn over_real_connections_ending_a_session_tells_removes_and_closes_its_members() {
