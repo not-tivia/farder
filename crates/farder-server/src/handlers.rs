@@ -5687,7 +5687,8 @@ mod tests {
     fn people_come_and_go_in_a_group() {
         use farder_protocol::server::GroupChange::*;
         let (conn, _) = setup();
-        let p: Vec<PublicKey> = (0..12).map(|i| add_member(&conn, &format!("P{i}"))).collect();
+        let max = farder_crypto::group_message::GROUP_MAX;
+        let p: Vec<PublicKey> = (0..max + 2).map(|i| add_member(&conn, &format!("P{i}"))).collect();
         let group = new_group(&conn, &p[0], &[&p[1], &p[2], &p[1], &p[0]]);
         let who = |conn: &Connection| groups_of(conn, &p[1]).pop().map(|g| (g.owner, g.members.into_iter().map(|m| m.public_key).collect::<Vec<_>>()));
         assert_eq!(who(&conn).unwrap(), (p[0].clone(), p[..3].to_vec()));
@@ -5698,10 +5699,11 @@ mod tests {
         let r = change(&conn, &p[0], group, Remove(p[2].clone()));
         assert!(matches!(&r.events[1], BroadcastEvent { target: EventTarget::Members(m), event: ServerEvent::GroupGone { channel_id } } if m == &vec![p[2].clone()] && *channel_id == group));
         assert!(!channel_visible(&conn, &p[2], group, false).unwrap());
-        // Ten at most.
-        for pk in &p[4..11] { change(&conn, &p[1], group, Add(pk.clone())); }
-        assert_eq!(who(&conn).unwrap().1.len(), 10);
-        assert!(refused(change(&conn, &p[1], group, Add(p[11].clone()))).contains("at most 10"));
+        // Only so many.
+        for pk in &p[4..] { if who(&conn).unwrap().1.len() < max { change(&conn, &p[1], group, Add(pk.clone())); } }
+        assert_eq!(who(&conn).unwrap().1.len(), max);
+        assert!(refused(change(&conn, &p[1], group, Add(p[max + 1].clone()))).contains(&format!("at most {max}")));
+        for pk in &p[11..max + 1] { change(&conn, &p[0], group, Remove(pk.clone())); }
         // Its maker leaves: the one who has been in it the longest takes over. A kick or a ban from the server is leaving, too.
         change(&conn, &p[0], group, Remove(p[0].clone()));
         assert_eq!(who(&conn).unwrap().0, p[1]);
