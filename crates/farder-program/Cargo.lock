@@ -711,6 +711,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "quinn",
+ "quinn-proto",
  "rustls",
  "sha2",
 ]
