@@ -54,6 +54,12 @@ pub struct VoiceState {
     /// This person's camera is on.
     #[serde(default)]
     pub camera: bool,
+    /// 20 ms pieces of sound the microphone gave since Farder started, and how many went out (filled by `state()`). Next to a
+    /// listener's `frames_heard` they tell sound that got lost on the way from sound that was never made.
+    #[serde(default)]
+    pub frames_made: u64,
+    #[serde(default)]
+    pub frames_sent: u64,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -629,6 +635,8 @@ impl VoiceController {
                     sharing: false,
                     may_not_speak: false,
                     camera: false,
+                frames_made: 0,
+                frames_sent: 0,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
@@ -660,6 +668,7 @@ impl VoiceController {
     pub async fn state(&self) -> VoiceState {
         let inner = self.inner.lock().await;
         let mut st = inner.state.clone();
+        (st.frames_made, st.frames_sent) = crate::voice::send::frames();
         if let Some(call) = inner.active.as_ref() {
             for (sid, peer) in call.peers.iter() {
                 if let Some(p) = st.peers.iter_mut().find(|p| p.pubkey == peer.pubkey) {
@@ -951,6 +960,8 @@ impl VoiceController {
                     sharing: false,
                     may_not_speak: false,
                     camera: false,
+                frames_made: 0,
+                frames_sent: 0,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);

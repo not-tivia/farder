@@ -2885,7 +2885,7 @@ async function voice() {
     await call(p, "voice_set_mute", { muted: true });
     try {
       await new Promise((r) => setTimeout(r, 600));
-      const before = await heard(2000);
+      const out = async () => (await call(p, "voice_get_state", {})).frames_sent, sent = await out(), before = await heard(2000), left = (await out()) - sent;
       await p.getByTitle("Play a sound").first().click();
       await key("Sad trombone").click(); const trombone = await heard(3000);
       await shot(p, "B-sounds");
@@ -2901,8 +2901,8 @@ async function voice() {
       const mine = (await call(p, "list_sounds", {})).sounds.find((s) => s.name === "my beep");
       if (Math.abs(mine.ms - 2000) > 60) throw new Error("the file became " + mine.ms + " ms");
       await call(p, "change_sound", { id: mine.id, name: null });
-      const said = `frames A hears: muted ${before}, the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
-      if (before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
+      const said = `frames A hears: muted ${before} (B sent ${left}), the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
+      if (left > 0 || before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
       return said;
     } finally {
       await box.getByRole("button", { name: "Close" }).click().catch(() => {});
@@ -2911,9 +2911,12 @@ async function voice() {
   });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
+    const ways = [];
     const hears = async () => {
       const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
-      const n = await count(); await new Promise((r) => setTimeout(r, 3000)); return (await count()) - n;
+      const own = async () => { const s = await call(B.page, "voice_get_state", {}); return [s.frames_made, s.frames_sent]; };
+      const n = await count(), was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
+      ways.push(`${got} heard of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
     };
     // The test microphone reads its recording when a call starts.
     const again = async (sound) => {
@@ -2936,8 +2939,8 @@ async function voice() {
       await call(B.page, "set_sound_cleaning", { cleaning: before });
       await again(words);
       const talking = await hears();
-      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`);
-      return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`;
+      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`);
+      return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`;
     } finally {
       fs.writeFileSync(mic, words);
       await call(B.page, "set_sound_cleaning", { cleaning: before });

@@ -501,7 +501,7 @@ frames-heard check (`node scripts/selftest/driver.mjs voice`, `ubuntu-suite.sh s
    now re-offers it (and re-enables the Audio track) for a newcomer, as screen sharing already did for video.
 
 `VoicePeer.frames_heard` (filled by `state()` from `recv::HEARD`) counts each peer's frames that were decrypted and
-decoded: the observation that sound really arrives. Verified: A and B hear each other (about 280-295 frames in 6 s,
+decoded: the observation that sound really arrives. `VoiceState.frames_made` and `frames_sent` (`send::frames()`) count the own microphone's pieces and what went out. Verified: A and B hear each other (about 280-295 frames in 6 s,
 both directions), in a normal voice channel and in a temporary session's channel with a temporary member. Unit test:
 `on_peer_stream_joined_reoffers_the_audio_key_to_a_late_joiner` (fails without the re-offer). The selftest pair runs
 with `FARDER_AUDIO_BACKEND=mock` (a tone, no speakers), never the real microphone.
