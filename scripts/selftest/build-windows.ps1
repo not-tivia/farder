@@ -37,4 +37,10 @@ if ($LASTEXITCODE -ne 0) { throw "tauri build failed" }
 Write-Host "== 4/4 server beside the app =="
 Copy-Item "$root\target\debug\farder-server.exe" "$root\client\src-tauri\target\debug\farder-server-$triple.exe" -Force
 Copy-Item "$root\target\debug\farder-server.exe" "$root\client\src-tauri\target\debug\farder-server.exe" -Force
+
+Write-Host "== the program accounts (outside the workspace) =="
+Set-Location "$root\crates\farder-program"
+cargo build
+if ($LASTEXITCODE -ne 0) { throw "farder-program build failed" }
+Set-Location $root
 Write-Host "BUILD OK: $root\client\src-tauri\target\debug\farder-client.exe"

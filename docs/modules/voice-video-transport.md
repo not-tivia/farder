@@ -543,7 +543,7 @@ sharingPeers.size > 0`).
 The same for the `ScreenAudio` track, `{ pubkey, sharing }`. Shared sound plays without a click, so somebody must be able to see
 whose it is: `soundPeers` in `useVoice` gives the SOUND badge (when there is no picture) and the "Shared sound" slider in the
 menu of that person; in a private call the slider is in the call bar.
-`VoicePeer.shared_heard` counts the pieces of shared sound that arrived and were not silence.
+`VoiceState.shared_heard` counts the pieces of shared sound that arrived and were not silence.
 
 ### `voice_set_screen_audio_gain(pubkey_hex, gain)` — per-peer game-audio volume
 

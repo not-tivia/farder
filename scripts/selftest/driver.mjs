@@ -2869,7 +2869,7 @@ async function voice() {
     const pid = ps("-File", pathMod.join(import.meta.dirname, "stand-in-game.ps1"), "-Root", pathMod.join(process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "shop"), "-Name", "Sounding game", "-X", String(x + 60), "-Y", String(y + 60), "-Sound");
     const stopGame = () => ps("-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue; exit 0`);
     const own = () => call(A.page, "voice_get_state", {});
-    const loud = async (ms = 2500) => { const n = async () => (await call(B.page, "voice_get_state", {})).peers.reduce((k, p) => k + (p.shared_heard || 0), 0); const was = await n(); await nap(ms); return (await n()) - was; };
+    const loud = async (ms = 2500) => { const n = async () => (await call(B.page, "voice_get_state", {})).shared_heard; const was = await n(); await nap(ms); return (await n()) - was; };
     const bar = A.page.locator(".voice-control-bar"), choose = A.page.getByRole("dialog", { name: "Start sharing" });
     const open = async () => { await bar.getByTitle("Share your screen or a sound").click(); await choose.getByRole("button", { name: "Farder test game" }).waitFor(); };
     const badge = B.page.locator(".voice-participants").getByRole("button", { name: "SOUND" }), join = B.page.locator(".voice-participants").getByRole("button", { name: "JOIN" });
@@ -5256,6 +5256,84 @@ async function everyday() {
 // Moderation (ubuntu-suite.sh only moderation): the owner kicks, bans and unbans a member from the member list, the
 // way they would, and the member's own app shows what happened and what they can still do.
 // Slow mode, the word filter, the limit on floods, undoing a delete, hiding a message, and the answer to a report. A owns the server.
+// An account that a program runs (docs/modules/programs.md): the real farder-program, invited by A, through the relay as anybody else.
+async function program() {
+  const { spawn } = await import("node:child_process"), path = await import("node:path"), readline = await import("node:readline");
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const data = process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data", home = path.join(data, "program" + Date.now().toString(36));
+  const exe = process.env.PROGRAM || path.join(import.meta.dirname, "../../crates/farder-program/target/debug/farder-program.exe");
+  const vname = "Radio" + Date.now().toString(36).slice(-5), serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  await call(A.page, "create_channel", { serverId, name: vname, channelType: "Voice", categoryId: null });
+  const lines = []; let bot;
+  const until = async (event, test = () => true, ms = 30000) => {
+    for (const end = Date.now() + ms; Date.now() < end; await nap(50)) { const i = lines.findIndex((l) => l.event === event && test(l)); if (i >= 0) return lines.splice(0, i + 1).pop(); }
+    throw new Error(`no "${event}"; it said ${JSON.stringify(lines).slice(0, 400)}`);
+  };
+  const tell = async (v) => { const id = String(Math.random()); bot.stdin.write(JSON.stringify({ ...v, id }) + "\n"); const a = await until("answer", (l) => l.id === id); if (!a.ok) throw new Error(`${v.do}: ${a.why}`); return a; };
+  const start = (more) => {
+    bot = spawn(exe, ["--dir", home, "--name", "Jukebox", "--status", "plays the test tone", ...more], { stdio: ["pipe", "pipe", "inherit"], windowsHide: true });
+    bot.on("error", (e) => lines.push({ event: "offline", why: String(e) }));
+    readline.createInterface({ input: bot.stdout }).on("line", (l) => lines.push(JSON.parse(l)));
+  };
+  const member = (c) => c.page.locator(".member-item", { hasText: "Jukebox" }), row = (c) => c.page.locator(".voice-participant", { hasText: "Jukebox" });
+  try {
+    if (!(await check("a program joins with an invite link, and everybody sees its name with the mark BOT", async () => {
+      const link = await makeInvite(A); start(["--invite", link]);
+      const r = await until("ready", undefined, 60000);
+      if (r.server !== "SelfTest " + stamp || !r.channels.some((c) => c.name === "general" && c.kind === "text") || !r.channels.some((c) => c.name === vname && c.kind === "voice")) throw new Error(JSON.stringify(r).slice(0, 400));
+      for (const c of [A, B]) await member(c).getByText("BOT", { exact: true }).waitFor({ timeout: 15000 });
+      return `${r.channels.length} channels; ${link.slice(0, 32)}...`;
+    }))) return;
+    await check("B writes, the program is told who and what, and answers; its message has the mark too", async () => {
+      const word = "!hi " + Date.now().toString(36);
+      await sendText(B, word);
+      const m = await until("message", (l) => l.text === word);
+      if (m.from.name !== "Bob" || m.from.program) throw new Error(JSON.stringify(m));
+      await tell({ do: "say", channel: m.channel, text: `You wrote ${word}`, reply_to: m.message });
+      for (const c of [A, B]) { await seesText(c, `You wrote ${word}`); await c.page.locator(".message", { hasText: `You wrote ${word}` }).last().getByText("BOT", { exact: true }).waitFor(); }
+      await shot(A.page, "A-program"); await shot(B.page, "B-program");
+    });
+    await check("in a call the program plays a sound file: A and B hear it, see SOUND at its name and B turns it down; who comes later hears it; it ends by itself", async () => {
+      const wav = path.join(data, "program-tone.wav"), n = 48000 * 25, b = Buffer.alloc(44 + n * 2);
+      b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+      b.writeUInt32LE(48000, 24); b.writeUInt32LE(96000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+      for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i * 0.0576) * 900), 44 + i * 2);
+      fs.writeFileSync(wav, b);
+      const heard = async (c, ms = 2000) => { const k = async () => (await call(c.page, "voice_get_state", {})).shared_heard, was = await k(); await nap(ms); return (await k()) - was; };
+      for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: vname }).first().click(); await c.page.getByTitle("Disconnect").waitFor(); }
+      await tell({ do: "join", channel: vname }); await row(A).waitFor(); await row(B).waitFor();
+      if (await heard(B, 1000)) throw new Error("a sound before it plays any");
+      await tell({ do: "play", file: wav });
+      const badge = row(B).getByRole("button", { name: "SOUND" }); await badge.waitFor();
+      const [a1, b1] = await Promise.all([heard(A), heard(B)]);
+      if (a1 < 70 || b1 < 70) throw new Error(`pieces in 2 seconds: A ${a1}, B ${b1}`);
+      await badge.click(); await B.page.getByLabel(/^Shared sound/).fill("30"); await B.page.getByText("Shared sound: 30%").waitFor();
+      await shot(B.page, "B-program-plays"); await B.page.keyboard.press("Escape");
+      await call(A.page, "voice_leave", {}); await nap(700); await A.page.locator(".channel-item", { hasText: vname }).first().click(); await A.page.getByTitle("Disconnect").waitFor(); await nap(2000);
+      const later = await heard(A); if (later < 70) throw new Error(`A came back and hears ${later}`);
+      await until("played", undefined, 40000); await badge.waitFor({ state: "detached" });
+      const after = await heard(B, 1000); if (after) throw new Error("still a sound afterwards: " + after);
+      return `pieces in 2 seconds: A ${a1}, B ${b1}, A after coming back ${later}`;
+    });
+    await check("told to stop, the program leaves the call; started again without an invite it is back as the same member", async () => {
+      bot.stdin.write('{"do":"quit"}\n'); await row(A).waitFor({ state: "detached", timeout: 15000 });
+      for (let i = 0; i < 100 && bot.exitCode === null; i++) await nap(100);
+      if (bot.exitCode !== 0) throw new Error("it ended with " + bot.exitCode);
+      lines.length = 0; start([]); await until("ready", undefined, 60000);
+      if (await member(A).count() !== 1) throw new Error(`${await member(A).count()} of it in the list`);
+    });
+  } finally {
+    bot?.kill(); for (const c of [A, B]) await call(c.page, "voice_leave", {}).catch(() => {});
+  }
+}
+
 async function safety() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
@@ -5966,6 +6044,7 @@ try {
   else if (scenario === "reply") await reply();
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
+  else if (scenario === "program") await program();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
