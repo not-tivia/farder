@@ -17,6 +17,7 @@ module relevant to what you're touching. New docs use
 - [`stand-in.md`](stand-in.md) — writing on such a copy while the host is off, and how the host gets it all afterwards.
 - [`server-safety.md`](server-safety.md) — what the server does by itself: slow mode, the limit on floods, the word filter; hiding a message, undoing a delete, answering a report.
 - [`forums.md`](forums.md) — channels shown as a list of posts with a title, and the threads under messages.
+- [`server-setup.md`](server-setup.md) — a server's roles and channels as a file, for another server.
 - [`helpers.md`](helpers.md) — what the server does by itself instead of bots: greeting, roles on joining, menus where people pick roles; cards with buttons.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.

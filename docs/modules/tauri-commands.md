@@ -718,6 +718,12 @@ What the server does again and again: a private reminder, a message in a channel
 **invoke names:** `"make_plan"`, `"list_plans"`, `"stop_plan"` → `makePlan()`, `listPlans()`, `stopPlan()`. Used by `RepeatingPosts.tsx`, `PlanList.tsx`,
 `EventBuilderModal.tsx`, `ReminderBuilderModal.tsx`, `EventWidget.tsx`, `MyReminders.tsx`.
 
+### `get_setup(state, server_id) -> Result<String, String>` / `save_setup(state, server_id) -> Result<bool, String>` / `add_setup(state, server_id, setup, everybody, look) -> Result<AddedSetup, String>`
+
+A server's roles, channels and rights as text, for its owner (`server-setup.md`): read, written into a file the person picks (`false`: they did not), and added to
+another server. `look`: only say what would be added.
+**invoke names:** `"get_setup"`, `"save_setup"`, `"add_setup"` → `getSetup()`, `saveSetup()`, `addSetup()`. Used by `ServerSetup.tsx`.
+
 ### `list_forums(state, server_id) -> Result<Vec<u64>, String>` / `create_forum(state, server_id, name, category_id)` / `set_forum(state, server_id, channel_id, on)`
 
 Which channels are forums (`forums.md`; none on a server older than protocol 15), a new one, and switching a text channel to and fro. The last two need MANAGE_CHANNEL.

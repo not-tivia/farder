@@ -2958,6 +2958,38 @@ pub async fn set_post_closed(state: State<'_, Arc<AppState>>, server_id: String,
     forum_request(&state, &server_id, ServerRequest::SetPostClosed { thread_id, closed }).await.map(|_| ())
 }
 
+async fn setup_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_SETUP)?;
+    helpers_request(state, server_id, request).await
+}
+
+/// The roles, channels and rights of a server we own, as text.
+#[tauri::command]
+pub async fn get_setup(state: State<'_, Arc<AppState>>, server_id: String) -> Result<String, String> {
+    match setup_request(&state, &server_id, ServerRequest::GetSetup).await? { ServerResponse::Setup { setup } => Ok(setup), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// The same into a file the person picks. `false`: they changed their mind.
+#[tauri::command]
+pub async fn save_setup(state: State<'_, Arc<AppState>>, server_id: String) -> Result<bool, String> {
+    let ServerResponse::Setup { setup } = setup_request(&state, &server_id, ServerRequest::GetSetup).await? else { return Err("unexpected answer".into()) };
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    {
+        let path = tauri::async_runtime::spawn_blocking(|| rfd::FileDialog::new().set_file_name("server-setup.json").add_filter("Server setup", &["json"]).save_file()).await.map_err(|e| e.to_string())?;
+        let Some(path) = path else { return Ok(false) };
+        std::fs::write(&path, setup).map_err(|e| e.to_string())?;
+        Ok(true)
+    }
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    { let _ = setup; Err("saving a file is not available on this device yet".into()) }
+}
+
+/// Adds what a setup has and the server has not. `look`: only say what would happen.
+#[tauri::command]
+pub async fn add_setup(state: State<'_, Arc<AppState>>, server_id: String, setup: String, everybody: bool, look: bool) -> Result<farder_protocol::server::AddedSetup, String> {
+    match setup_request(&state, &server_id, ServerRequest::AddSetup { setup, everybody, look }).await? { ServerResponse::SetupAdded { added } => Ok(added), other => Err(format!("unexpected: {other:?}")) }
+}
+
 /// Which channels of YouTube and Twitch the server watches.
 #[tauri::command]
 pub async fn list_follows(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::ListFollows).await }

@@ -596,3 +596,5 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .post-row.fresh .post-name { font-weight: bold; }
 .post-rest { font-size: 12px; }
 .post-facts { display: flex; align-items: center; gap: 5px; color: var(--f-dim); font-size: 11px; }
+.setup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.setup-row .connect-input { width: auto; max-width: 100%; }

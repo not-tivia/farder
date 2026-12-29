@@ -5456,6 +5456,16 @@ async function forum() {
     await call(B.page, "set_forum", { serverId, channelId: id, on: false }).then(() => { throw new Error("B may change it"); }, () => {});
     for (const c of [A, B]) await chan(c, "general").click();
   });
+  await check("A adds a setup from a file: first told what comes, then both have the channels, and a second time there is nothing to add", async () => {
+    const setup = JSON.stringify({ farder_setup: 1, roles: [{ name: `Judge ${t}`, permissions: 1 << 10 }], categories: [{ name: `Court ${t}` }], channels: [{ name: `rules-${t}`, kind: "text", category: 0, topic: "Read me" }, { name: `cases-${t}`, kind: "forum", category: 0 }] });
+    const pick = async () => { await A.page.getByLabel("A setup file").setInputFiles({ name: "court.json", mimeType: "application/json", buffer: Buffer.from(setup) }); await A.page.getByText("Add the setup from court.json").waitFor(); };
+    await A.page.getByTitle(/server settings/i).first().click(); await pick();
+    const d = A.page.locator('[role="dialog"]', { hasText: "Add the setup from" }); await d.getByText(`rules-${t}, cases-${t}`).waitFor(); await d.getByText("Look at these roles").waitFor(); await skinShots(A, "A-setup");
+    if (await chan(B, `rules-${t}`).count()) throw new Error("added by only looking"); await d.getByRole("button", { name: "Add", exact: true }).click(); await A.page.getByText("Added.").waitFor();
+    for (const c of [A, B]) { await chan(c, `rules-${t}`).waitFor(); await c.page.locator(".channel-item", { hasText: `cases-${t}` }).locator('[data-icon="forum"]').waitFor(); }
+    await pick(); await A.page.getByText("This server has all of it already").waitFor(); await d.getByRole("button", { name: "Close" }).last().click(); await A.page.locator(".modal-close:visible").first().click();
+    if (!(await call(A.page, "get_setup", { serverId })).includes(`cases-${t}`)) throw new Error("not in A's own setup"); await call(B.page, "get_setup", { serverId }).then(() => { throw new Error("B may read it"); }, () => {});
+  });
 }
 
 async function helpers() {
