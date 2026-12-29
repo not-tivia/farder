@@ -890,6 +890,18 @@ fn payload_channel(payload: &EventPayload) -> Option<u64> {
     }
 }
 
+/// A thread's name is in everybody's list, so what the message covers (`||like this||`, `lib/spoiler.ts`) stays out of it.
+fn without_spoilers(text: &str) -> String {
+    let parts: Vec<&str> = text.split("||").collect();
+    // Without a partner the last bars are just bars.
+    let pairs = (parts.len() - 1) / 2 * 2;
+    parts.iter().enumerate().map(|(i, p)| match i {
+        i if i < pairs && i % 2 == 1 => "(spoiler)".to_string(),
+        i if i > pairs => format!("||{p}"),
+        _ => p.to_string(),
+    }).collect()
+}
+
 /// `Search` and `SearchFor`: only what the member may read, and never private conversations (the server cannot read those).
 fn search(conn: &Connection, member: &PublicKey, is_owner: bool, query: &str, channel_id: Option<u64>, filter: &farder_protocol::server::SearchFilter, limit: u32) -> Result<HandleResult> {
     let may = |cid: u64| resolve_member_perms(conn, member, cid, is_owner)
@@ -2227,7 +2239,7 @@ fn handle_request_inner(
                 return err("thread already exists for this message");
             }
             let thread_name = name.unwrap_or_else(|| {
-                let t: String = msg.content.chars().take(50).collect();
+                let t: String = without_spoilers(&msg.content).chars().take(50).collect();
                 if t.is_empty() { "Thread".to_string() } else { t }
             });
             let thread_id = channels::create_thread(conn, &thread_name, msg.channel_id, message_id)?;
@@ -6574,6 +6586,14 @@ mod tests {
         .unwrap();
         let events_after = audit::list(&conn, None, 10).unwrap();
         assert_eq!(events_after.len(), 1, "no-op rename must not emit audit");
+    }
+
+    #[test]
+    fn a_thread_is_not_named_after_a_spoiler() {
+        assert_eq!(without_spoilers("he ||dies|| and ||she|| lives"), "he (spoiler) and (spoiler) lives");
+        assert_eq!(without_spoilers("a || b"), "a || b");
+        assert_eq!(without_spoilers("||x|| a || b"), "(spoiler) a || b");
+        assert_eq!(without_spoilers("plain"), "plain");
     }
 
     #[test]

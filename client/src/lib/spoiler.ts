@@ -22,10 +22,11 @@ export function spoilerParts(text: string): Part[] {
 /** For places where nothing can be clicked open: pop-ups, replies, the search, link previews. */
 export const hideSpoilers = (text: string): string => spoilerParts(withoutFilesMark(text)).map((p) => (p.covered ? "(spoiler)" : p.text)).join("");
 
-export const coversFiles = (text: string): boolean => text.includes(FILES_MARK);
+/** Only as the last line: the same thing in the middle of a text is the word "picture", covered. */
+export const coversFiles = (text: string): boolean => text === FILES_MARK || text.endsWith(`\n${FILES_MARK}`);
 /** The words for the reader. Bars around nothing go too: there was the link of a picture that came along as a file. */
 export const withoutFilesMark = (text: string): string =>
-  (coversFiles(text) ? text.split(FILES_MARK).join("").replace(/(^|\s)\|\|\s*\|\|(?=\s|$)/g, "$1").trim() : text);
+  (coversFiles(text) ? text.slice(0, -FILES_MARK.length).replace(/(^|\s)\|\|\s*\|\|(?=\s|$)/g, "$1").trim() : text);
 
 /** Before sending: the mark for the files goes at the end. A link to a picture inside a spoiler becomes a picture of the message, which is then covered too. */
 export function markFiles(text: string, spoiler: boolean, pictureLink: RegExp): string {

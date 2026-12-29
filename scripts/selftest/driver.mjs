@@ -5354,7 +5354,8 @@ async function spoiler() {
     await B.page.locator(".big-picture img").waitFor(); await shot(B.page, "B-big-picture"); await B.page.keyboard.press("Escape"); await gone(B.page);
   });
   await check("B clicks A's profile picture in the profile: it shows big, and a click closes it", async () => {
-    const before = await call(A.page, "get_avatar"); await call(A.page, "set_avatar", { filePath: path });
+    const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+    await call(A.page, "set_server_avatar_override", { serverId, filePath: path });
     try {
       const face = B.page.locator(".profile-face-big");
       for (let i = 0; ; i++) {
@@ -5368,7 +5369,7 @@ async function spoiler() {
       await shot(B.page, "B-big-face"); await B.page.locator(".big-picture").click({ position: { x: 5, y: 5 } }); await gone(B.page);
       await B.page.mouse.click(5, 400);
     } finally {
-      if (before) { const p = path + ".before"; fs.writeFileSync(p, Buffer.from(before.split(",")[1], "base64")); await call(A.page, "set_avatar", { filePath: p }); }
+      await call(A.page, "clear_server_avatar_override", { serverId });
     }
   });
 }

@@ -23,6 +23,8 @@ test("a picture is covered when it was ticked, and when its link is in a spoiler
   for (let i = 0; i < 3; i++) assert.ok(s.coversFiles(s.markFiles("||https://a.example/x.png||", false, LINK)));
   assert.equal(s.markFiles("https://a.example/x.png ||no link||", false, LINK), "https://a.example/x.png ||no link||");
   assert.equal(s.withoutFilesMark("episode 5\n||picture||"), "episode 5");
+  assert.ok(!s.coversFiles("the ||picture|| is nice") && !s.coversFiles("the ||picture||"));
+  assert.equal(s.withoutFilesMark("the ||picture|| is nice"), "the ||picture|| is nice");
   assert.equal(s.withoutFilesMark("see ||||\n||picture||"), "see");
   assert.equal(s.withoutFilesMark("||a|| ||b||\n||picture||"), "||a|| ||b||");
 });
