@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 14;
+pub const SERVER_PROTOCOL_VERSION: u32 = 15;
+
+/// The first version with forum channels (`ListForums`).
+pub const MIN_VERSION_FOR_FORUMS: u32 = 15;
 
 /// The first version that tells a channel about new videos and streams (`AddFollow`).
 pub const MIN_VERSION_FOR_FOLLOWS: u32 = 14;
@@ -1125,6 +1128,27 @@ pub enum ServerRequest {
     RemoveFollow { id: i64 },
     /// From an app that whoever runs this server registered at Twitch. Two empty ones take it away. It is never sent back.
     SetTwitchKey { client_id: String, secret: Secret },
+    // --- MIN_VERSION_FOR_FORUMS ---
+    /// Which of the channels the caller sees are forums. In a forum every message is a post, with a thread for the answers. Answer: `Forums`.
+    ListForums,
+    /// A new forum channel. Needs MANAGE_CHANNEL. Answer: `Ok`.
+    CreateForum { name: String, category_id: Option<u64> },
+    /// Makes a forum of a text channel, or an ordinary channel again. Needs MANAGE_CHANNEL there. Nothing is lost either way. Answer: `Ok`.
+    SetForum { channel_id: u64, on: bool },
+    /// Pinned ones first, then where somebody wrote last, or (`newest`) the newest posts. At most 50. Answer: `Posts`.
+    ListPosts { channel_id: u64, newest: bool, skip: u32, limit: u32 },
+    /// No more answers, but from who has MANAGE_MESSAGES. For them and for whoever wrote the post; who wrote it cannot open what somebody
+    /// else closed. Answer: `Ok`.
+    SetPostClosed { thread_id: u64, closed: bool },
+}
+
+/// A post in a forum: the message that starts it (`thread_id`: where the answers are).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PostInfo {
+    pub message: MessageInfo,
+    /// Of the newest answer, or of the post itself. Seconds.
+    pub last_at: u64,
+    pub closed: bool,
 }
 
 /// A text that is not printed with the request it is in.
@@ -1634,6 +1658,10 @@ pub enum ServerResponse {
     /// Answer to `GetKept`. 0: edited and deleted messages are not kept.
     Kept { message_log_days: u32 },
     Follows { follows: Vec<FollowInfo>, twitch_ready: bool },
+    /// Answer to `ListForums`.
+    Forums { channels: Vec<u64> },
+    /// Answer to `ListPosts`.
+    Posts { posts: Vec<PostInfo> },
     /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {
@@ -1850,6 +1878,12 @@ pub enum ServerEvent {
     MessageRestored { message: MessageInfo },
     /// A card has changed. MIN_VERSION_FOR_HELPERS.
     CardUpdated { card: CardInfo },
+    /// A channel became a forum, or an ordinary channel again. This and the next two: MIN_VERSION_FOR_FORUMS.
+    ForumChanged { channel_id: u64, on: bool },
+    /// Something changed in this post, or (`thread_id` 0) in the list of posts: ask again.
+    PostChanged { channel_id: u64, thread_id: u64 },
+    /// A new answer in a post, to the people who wrote in it. `channel_id`: the forum.
+    PostAnswered { channel_id: u64, message: MessageInfo },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1873,6 +1907,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
         ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         ServerEvent::CardUpdated { .. } => MIN_VERSION_FOR_HELPERS,
+        ServerEvent::ForumChanged { .. } | ServerEvent::PostChanged { .. } | ServerEvent::PostAnswered { .. } => MIN_VERSION_FOR_FORUMS,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1891,6 +1926,9 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::ReportCreated { .. }
         | ServerEvent::MessageRestored { .. }
         | ServerEvent::CardUpdated { .. }
+        | ServerEvent::ForumChanged { .. }
+        | ServerEvent::PostChanged { .. }
+        | ServerEvent::PostAnswered { .. }
         | ServerEvent::GarbleChanged { .. }
         | ServerEvent::GroupChanged { .. }
         | ServerEvent::GroupGone { .. }

@@ -24,6 +24,7 @@ pub mod connection;
 pub mod db;
 pub mod events;
 pub mod follows;
+pub mod forums;
 pub mod giveaways;
 pub mod groups;
 pub mod handlers;

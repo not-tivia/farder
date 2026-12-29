@@ -1883,6 +1883,20 @@ fn session_allows(state: &ServerState, pk: &[u8; 32], event: &ServerEvent) -> bo
 }
 
 pub async fn broadcast_event(state: &ServerState, target: EventTarget, event: ServerEvent) {
+    let also = {
+        let conn = state.db.lock().unwrap();
+        crate::forums::also(&conn, &event).unwrap_or_else(|e| { tracing::warn!("forums: {e}"); Default::default() })
+    };
+    send_event(state, target, event).await;
+    for b in also.events { send_event(state, b.target, b.event).await; }
+    if let Some((forum, message, mut people)) = also.answer {
+        // Whoever is subscribed to the forum may read it; somebody who wrote there once may not any more.
+        { let subs = state.subscriptions.read().await; people.retain(|p| subs.get(&forum).is_some_and(|s| s.contains(p.as_bytes()))); }
+        if !people.is_empty() { send_event(state, EventTarget::Members(people), ServerEvent::PostAnswered { channel_id: forum, message }).await; }
+    }
+}
+
+async fn send_event(state: &ServerState, target: EventTarget, event: ServerEvent) {
     // Subscription revocation choke point. Filtering at Subscribe time only
     // covers admission; a member who subscribed legitimately and LATER lost
     // access (kick, ban, role change, permission overwrite, channel delete,

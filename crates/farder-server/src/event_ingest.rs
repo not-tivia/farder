@@ -723,6 +723,10 @@ pub fn reconcile_messages(conn: &Connection, log_state: Option<&LogState>) -> Re
         if is_tombstoned(&event.hash()) {
             continue;
         }
+        // Its thread went with the message it hung under.
+        if let EventPayload::MessagePosted { channel_id, .. } = &event.core.payload {
+            if conn.query_row("SELECT 1 FROM channels WHERE id = ?1 AND channel_type = 'thread' AND deleted = 1", [*channel_id as i64], |_| Ok(())).optional()?.is_some() { continue; }
+        }
         if derive_message_row(conn, &event)?.is_some() {
             repaired += 1;
             // A re-derived row must come back drawn the way the fold says it was.
