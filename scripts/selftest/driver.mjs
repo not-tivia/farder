@@ -67,7 +67,7 @@ async function attach1(port, who) {
   page.on("pageerror", (e) => console.log(`[${who}] page error: ${e.message.split("\n")[0]}`));
   // Keep the app's own [chat]/[buddy] log lines so a failure can show what it did.
   const logs = [];
-  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
+  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify|subscribe|reconnect)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
   return { browser, ctx, page, who, logs };
 }
 
@@ -407,6 +407,19 @@ async function dropped() {
     await seesText(A, "morning " + run);
     const n = await B.page.locator("[id^='msg-']", { hasText: "while you slept " + run }).count();
     if (n !== 1) throw new Error(`the missed message is shown ${n} times`);
+  });
+  await check("the same while B looks at another server: the one A wrote in shows an unread dot, and its channel has the line", async () => {
+    await general(B, second); connects = 0;
+    freeze(true);
+    try { await wait(40000); await sendText(A, "elsewhere " + run); await seesText(A, "elsewhere " + run); await wait(5000); } finally { freeze(false); }
+    const woke = Date.now();
+    await B.page.locator(`${first} .server-unread-dot`).waitFor({ timeout: 60000 });
+    if (connects === 0) throw new Error("B was never disconnected, so this proves nothing");
+    const s = Math.round((Date.now() - woke) / 1000);
+    if (await B.page.locator(`${second} .server-unread-dot`).count()) throw new Error("the server on screen has a dot too");
+    await general(B, first); await seesText(B, "elsewhere " + run);
+    await B.page.locator(`${first} .server-unread-dot`).waitFor({ state: "detached", timeout: 15000 });
+    return `${s} s after waking, ${connects} reconnect(s)`;
   });
   await check("B opens a game: A sees which one, by the name in the shop; not once B hides it, nor with the switch off", async () => {
     const inv = (cmd, args) => B.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
