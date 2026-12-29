@@ -2874,6 +2874,13 @@ async function voice() {
     const open = async () => { await bar.getByTitle("Share your screen or a sound").click(); await choose.getByRole("button", { name: "Farder test game" }).waitFor(); };
     const badge = B.page.locator(".voice-participants").getByRole("button", { name: "SOUND" }), join = B.page.locator(".voice-participants").getByRole("button", { name: "JOIN" });
     const said = [];
+    const skins = async (page, name) => {
+      const wear = (id) => page.evaluate(async (id) => {
+        document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id;
+      }, id);
+      const own = (await call(page, "get_active_theme")).id;
+      try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await nap(350); await shot(page, `${name}-${id}`); } } finally { await wear(own); }
+    };
     await call(A.page, "voice_set_mute", { muted: true });
     try {
       await nap(1500);
@@ -2881,6 +2888,14 @@ async function voice() {
       await open(); await choose.getByLabel("Only the sound, no picture").check();
       await choose.getByRole("button", { name: "Farder test game" }).click();
       await shot(A.page, "A-share-only-sound");
+      await skins(A.page, "A-share-only-sound");
+      const small = await A.page.context().newCDPSession(A.page);
+      try {
+        await small.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 560, deviceScaleFactor: 0, mobile: false }); await nap(500);
+        const lost = await choose.evaluate((d) => [d, ...d.querySelectorAll("button")].filter((x) => !x.closest(".share-popover-sources")).map((x) => x.getBoundingClientRect()).some((r) => r.top < 0 || r.bottom > innerHeight || r.right > innerWidth));
+        await shot(A.page, "A-share-only-sound-small");
+        if (lost) throw new Error("the sharing window does not fit in the smallest window");
+      } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); await nap(300); }
       await choose.getByRole("button", { name: "Share the sound" }).click();
       await bar.getByTitle("Stop sharing sound").waitFor({ timeout: 10000 }).catch(async () => { throw new Error("it did not start: " + JSON.stringify(await bar.allInnerTexts())); });
       await badge.waitFor();
@@ -2893,7 +2908,7 @@ async function voice() {
       await slider.fill("40"); await B.page.getByText("Shared sound: 40%").waitFor();
       const outside = await bar.evaluate((b) => [...b.querySelectorAll("button")].filter((x) => x.getBoundingClientRect().right > b.getBoundingClientRect().right).map((x) => x.title));
       if (outside.length) throw new Error("buttons stick out of the voice bar: " + outside);
-      await shot(A.page, "A-shares-sound"); await shot(B.page, "B-shared-sound"); await B.page.keyboard.press("Escape");
+      await shot(A.page, "A-shares-sound"); await shot(B.page, "B-shared-sound"); await skins(B.page, "B-shared-sound"); await B.page.keyboard.press("Escape");
       // B leaves and comes back while it goes on.
       await call(B.page, "voice_leave", {}); await nap(1000); await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await nap(3000);
       const later = await loud(); if (later < 80 || !(await badge.count())) throw new Error(`B came back and hears ${later}, badge ${await badge.count()}`);
