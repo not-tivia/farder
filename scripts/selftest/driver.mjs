@@ -268,13 +268,18 @@ async function offlineStart() {
     if (await lost.count()) throw new Error("B was not connected to begin with");
     const pid = fs.readFileSync(`${process.env.DATAROOT}/pids.txt`, "utf8").trim().split(/\s+/)[0];
     execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `. '${import.meta.dirname}/drop-tray-icon.ps1'; $null = Remove-TrayIcon ${pid}; Stop-Process -Id ${pid} -Force`]);
+    // Told to end is not yet ended: only from then on can B notice anything.
+    const alive = () => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === "EPERM"; } };
+    const asked = Date.now();
+    while (alive()) { if (Date.now() - asked > 60000) throw new Error(`A's Farder (${pid}) is still there a minute after it was ended`); await new Promise((r) => setTimeout(r, 200)); }
+    const ending = Date.now() - asked;
     const t0 = Date.now();
     for (const name of [`SelfTest ${stamp}`, `Direct ${stamp}`]) {
       await icon(name).click();
       await lost.waitFor({ timeout: 10000 });
       took.push(((Date.now() - t0) / 1000).toFixed(1));
     }
-    return `${took.join(" s and ")} s after`;
+    return `${took.join(" s and ")} s after; A took ${(ending / 1000).toFixed(1)} s to end`;
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
@@ -5153,8 +5158,12 @@ async function safety() {
     if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
     await close(c);
     await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
-    await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
+  // In a channel of its own: later scenarios look for the first lines of #general, and only its newest 50 are loaded.
+  const chan = "safety" + Date.now().toString(36);
+  const aSid = (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_saved_servers"))).find((x) => x.name === (process.env.UBU_NAME || "SelfTest " + stamp)).id;
+  await A.page.evaluate(([serverId, name]) => window.__TAURI_INTERNALS__.invoke("create_channel", { serverId, name, channelType: "Text", categoryId: null }), [aSid, chan]);
+  for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: chan }).first().click();
   A.page.on("dialog", (d) => { void d.accept(); });
   const t = "sf" + Date.now().toString(36);
   const box = (c) => c.page.getByPlaceholder(/Type a message/);
@@ -5170,7 +5179,7 @@ async function safety() {
     await box(c).fill("");
   };
   const slow = async (label) => {
-    await A.page.locator(".channel-item", { hasText: "general" }).first().click({ button: "right" });
+    await A.page.locator(".channel-item", { hasText: chan }).first().click({ button: "right" });
     await A.page.getByText("Edit Channel", { exact: true }).click();
     await A.page.locator("#slow-mode").selectOption({ label });
     await A.page.getByRole("button", { name: "Save Changes" }).click();
@@ -5181,7 +5190,6 @@ async function safety() {
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
   await check("slow mode: B writes once and is then told to wait, with the words still in the box; A, the owner, can go on", async () => {
-    await wait(30000); // what B wrote just before counts too
     await slow("One message every 30 seconds");
     try {
       await sendText(B, `${t} one`); await seesText(A, `${t} one`);
@@ -5261,6 +5269,12 @@ async function safety() {
     if (!dms.some((d) => d.participant?.display_name === "Farder")) throw new Error("no message from Farder: " + JSON.stringify(dms).slice(0, 200));
     await shot(B.page, "B-after-report");
   });
+  // Nothing of it stays in the way of the next scenario.
+  for (const c of [A, B]) { await close(c); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
+  await A.page.evaluate(async ([serverId, name]) => {
+    const inv = window.__TAURI_INTERNALS__.invoke, all = (await inv("get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c);
+    await inv("delete_channel", { serverId, channelId: all.find((c) => c.name === name).id });
+  }, [aSid, chan]);
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
