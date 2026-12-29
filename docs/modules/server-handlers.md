@@ -19,7 +19,9 @@ I/O of its own — network, file, and media-relay work are handled by the caller
 
 ## Public interface
 
-### `handle_request(conn, member, is_owner, request, storage_dir, state) -> Result<HandleResult>`
+### `handle_request_on(line, conn, member, is_owner, request, storage_dir, state) -> Result<HandleResult>`
+
+`line` is the connection that asks (`server-connection.md`, several devices). `handle_request` is the same without one, for tests.
 
 **What it does:** dispatches on the `ServerRequest` variant, runs the security
 checks appropriate to that request, reads/mutates the SQLite DB, and returns a
@@ -259,7 +261,7 @@ member panel). They do not start media streams; that is `JoinStream`.
 | `ServerRequest` variant | What it does | Permission checked | DB effect | Events broadcast (target) |
 |---|---|---|---|---|
 | `JoinChannelMedia` | Atomically leaves all other voice channels, then joins `channel_id` | `CONNECT` (channel); timeout gate; must be a `Voice` channel type | `channels::leave_all_voice`, `channels::join_voice` | `MediaLeft { channel_id }` → `All` for each prior channel; `MediaJoined` → `All` |
-| `LeaveChannelMedia` | Remove the caller from a voice channel's presence list | None | `channels::leave_voice` | `MediaLeft` → `All`; in a DM: `MediaLeft` → its two people, and always `StreamCallEnded` → the other one (see `calls.md`) |
+| `LeaveChannelMedia` | Remove the caller from a voice channel's presence list (nothing when they are in it with another device) | None | `channels::leave_voice` | `MediaLeft` → `All`; in a DM: `MediaLeft` → its two people, and always `StreamCallEnded` → the other one (see `calls.md`) |
 | `GetMediaState` | List current voice-channel participants with joined timestamps | None | Read only | None |
 
 ### Media stream — WebRTC session layer
@@ -270,7 +272,7 @@ WebRTC session.
 
 | `ServerRequest` variant | What it does | Permission checked | DB effect | Events broadcast (target) |
 |---|---|---|---|---|
-| `JoinStream` | Allocate a new `ServerSession` in `state.media`; returns a `session_id` | None | None | `StreamJoined { session_id, .. }` → `All` |
+| `JoinStream` | Allocate a new `ServerSession` in `state.media`; returns a `session_id`. Ends the sessions of their other devices (`StreamLeft`) | None | None | `StreamJoined { session_id, .. }` → `All` |
 | `LeaveStream` | Remove all of the caller's sessions from `state.media` | None | None | `StreamLeft { session_id }` → `All` per removed session |
 | `EnableTrack` | Mark a track kind (Audio, Video, ScreenAudio, Camera) as active for the caller's session | SPEAK for Audio, STREAM for the others (not in a private call; nobody who is timed out) | None | `TrackEnabled { session_id, kind }` → `All` |
 | `DisableTrack` | Mark a track kind as inactive | None | None | `TrackDisabled { session_id, kind }` → `All` |

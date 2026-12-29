@@ -1,4 +1,5 @@
 use crate::db;
+use crate::lines::{LineId, Lines};
 use crate::media_stream;
 use anyhow::Result;
 use farder_crypto::identity::PublicKey;
@@ -17,15 +18,6 @@ pub enum VoiceSink {
 }
 
 impl VoiceSink {
-    /// The same connection (and, through a relay, the same person's line on it)?
-    pub fn is_same(&self, other: &VoiceSink) -> bool {
-        match (self, other) {
-            (VoiceSink::Direct(a), VoiceSink::Direct(b)) => a.stable_id() == b.stable_id(),
-            (VoiceSink::Relayed { relay: a, handle: x }, VoiceSink::Relayed { relay: b, handle: y }) => x == y && a.stable_id() == b.stable_id(),
-            _ => false,
-        }
-    }
-
     /// Waits so much already that more pictures would hold up the voices?
     pub fn is_behind(&self) -> bool {
         match self { VoiceSink::Direct(c) | VoiceSink::Relayed { relay: c, .. } => farder_tls::waiting(c) > farder_tls::PICTURES_WAIT }
@@ -87,15 +79,24 @@ pub struct SessionInfo {
 
 pub type EventSender = mpsc::Sender<ServerEvent>;
 
+/// One open connection.
+pub struct Client {
+    pub member: [u8; 32],
+    pub sender: EventSender,
+}
+
 pub struct ServerState {
     pub db: Mutex<Connection>,
     pub sessions: RwLock<HashMap<[u8; 32], SessionInfo>>,
-    pub clients: RwLock<HashMap<[u8; 32], EventSender>>,
-    /// The keys of `clients`, for the request handlers: they are not async. Changed only while `clients` is locked for writing.
-    pub online: StdRwLock<HashSet<[u8; 32]>>,
-    pub voice_connections: RwLock<HashMap<[u8; 32], VoiceSink>>,
-    pub relay_voice_handles: RwLock<HashMap<(usize, u32), [u8; 32]>>,
-    pub subscriptions: RwLock<HashMap<u64, HashSet<[u8; 32]>>>,
+    /// Every open connection and whose it is: one person may have several (`lines.rs`).
+    pub clients: RwLock<HashMap<LineId, Client>>,
+    /// The lines of each person, for the request handlers: they are not async. Changed only while `clients` is locked for writing.
+    pub lines: StdRwLock<Lines>,
+    /// Where each line's sound goes.
+    pub voice_connections: RwLock<HashMap<LineId, VoiceSink>>,
+    pub relay_voice_handles: RwLock<HashMap<(usize, u32), LineId>>,
+    /// The channels each line watches.
+    pub subscriptions: RwLock<HashMap<u64, HashSet<LineId>>>,
     pub owner: RwLock<Option<PublicKey>>,
     pub setup_token: Mutex<Option<[u8; 32]>>,
     /// The name this server shows. A `Mutex` because a read-only copy re-reads it when it reloads (`copy_reload.rs`); read with [`ServerState::server_name`].
@@ -107,7 +108,7 @@ pub struct ServerState {
     pub upload_limiter: RateLimiter,    // 10/min per user
     pub reaction_limiter: RateLimiter,  // 60/min per user
     pub presences: StdRwLock<HashMap<[u8; 32], Presence>>,
-    /// "away" or "busy", for as long as they are connected. In memory only, like `presences`.
+    /// "away" or "busy", for as long as they are connected. In memory only, like `presences`. Both are what `lines.rs` makes of all their devices.
     pub availabilities: StdRwLock<HashMap<[u8; 32], String>>,
     pub presence_limiter: RateLimiter,  // 2/sec per user
     pub command_limiter: RateLimiter,   // 5/10s per user
@@ -122,15 +123,15 @@ pub struct ServerState {
     /// build webhook URLs. None for direct (non-relay) servers.
     pub relay_server_id: std::sync::Mutex<Option<String>>,
 
-    /// Per-connection negotiated protocol version, keyed by the AUTHENTICATED
-    /// connection key. **Absent means v1** — a connection that never sent
+    /// Per-connection negotiated protocol version, keyed by its line
+    /// (`lines.rs`). **Absent means v1** — a connection that never sent
     /// `NegotiateProtocol` is old until it proves otherwise, which is the only
     /// direction that fails closed (spec M2). Cleared when the connection drops
     /// so a reconnecting client must negotiate again.
     ///
     /// A `std` lock (like `presences`) rather than a `tokio` one because
     /// `handlers::handle_request` is synchronous and cannot await.
-    pub client_protocol: StdRwLock<HashMap<[u8; 32], u32>>,
+    pub client_protocol: StdRwLock<HashMap<LineId, u32>>,
 
     /// How long a recovery-key takeover must wait, in seconds, between the claim being
     /// recorded and the server accepting its completion (see docs/recovery-owner-design.md).
@@ -173,9 +174,9 @@ pub struct ServerState {
     /// it so an event for "everyone" is not handed to them (see `sessions::may_see_broadcast`).
     /// Filled when they sign in; cleared when their session ends or they are kept.
     pub session_scope: StdRwLock<HashMap<[u8; 32], u64>>,
-    /// Connections the server closes (an ended session's members): one signal channel per live
-    /// connection, listened to by `connection::main_loop`.
-    pub closers: Mutex<HashMap<[u8; 32], mpsc::UnboundedSender<()>>>,
+    /// Connections the server closes (an ended session's members): one signal channel per
+    /// line, listened to by `connection::main_loop`.
+    pub closers: Mutex<HashMap<LineId, mpsc::UnboundedSender<()>>>,
     /// People whose connection must close once the events already queued for them are sent. A
     /// handler (synchronous) adds them; `main_loop` signals them after it has broadcast.
     pub pending_closes: Mutex<Vec<[u8; 32]>>,
@@ -193,7 +194,7 @@ impl ServerState {
             db: Mutex::new(conn),
             sessions: RwLock::new(HashMap::new()),
             clients: RwLock::new(HashMap::new()),
-            online: StdRwLock::new(HashSet::new()),
+            lines: StdRwLock::new(Lines::default()),
             voice_connections: RwLock::new(HashMap::new()),
             relay_voice_handles: RwLock::new(HashMap::new()),
             subscriptions: RwLock::new(HashMap::new()),

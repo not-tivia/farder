@@ -1,6 +1,6 @@
 # Server connection / transport layer
 
-> **File(s):** `crates/farder-server/src/connection.rs`, `crates/farder-server/src/media_stream.rs`, `crates/farder-server/src/db.rs`
+> **File(s):** `crates/farder-server/src/connection.rs`, `crates/farder-server/src/lines.rs`, `crates/farder-server/src/media_stream.rs`, `crates/farder-server/src/db.rs`
 > **Layer:** Server crate
 > **Last reviewed:** 2026-06-04
 
@@ -51,8 +51,8 @@ length-prefixed (4-byte big-endian length, then payload), limited to 16 MB.
 ### Phase 3: register
 
 After auth the server:
-- Creates an `mpsc::channel::<ServerEvent>(64)` for the client. The sender half (`event_tx`) is inserted into `state.clients` keyed by the client's public-key bytes; the receiver half is held by the event branch of the main loop.
-- Registers the `quinn::Connection` in `state.voice_connections` (same key) so the datagram fan-out loop can write back to this connection.
+- Creates an `mpsc::channel::<ServerEvent>(64)` for the client. The sender half (`event_tx`) is inserted into `state.clients` under a random id of this connection (a LINE, see below); the receiver half is held by the event branch of the main loop. A ninth line of the same person closes their oldest.
+- Registers the `quinn::Connection` in `state.voice_connections` (same id) so the datagram fan-out loop can write back to this connection.
 - Broadcasts `ServerEvent::MemberJoined` to all connected clients.
 - Writes a `session_started` activity row (if activity logging is on), and —
   only when this handshake actually created the member row — a `member_joined`
@@ -81,7 +81,7 @@ already taken from the stream; `read_frame` would lose half a request whenever a
 `main_loop` runs a `tokio::select!` with two branches:
 
 **Client request branch** — reads `ClientFrame::Request { id, body }` from the stream.
-- `Subscribe { channel_ids }` is handled inline by `subscriptions::apply_subscribe`: the client's public-key bytes are removed from all existing subscription sets, then added to **the requested channels the caller can actually see**. `channel_ids` is client-supplied, so this filter is a **permission boundary**, not bookkeeping — see the invariant below. Ids the caller cannot see are dropped *silently* (no error, nothing named in the response) so the reply is never an existence oracle and a client with a stale channel list keeps its valid subscriptions. Replies `ServerResponse::Ok` regardless.
+- `Subscribe { channel_ids }` is handled inline by `subscriptions::apply_subscribe`: this line is removed from all existing subscription sets (the person's other devices keep theirs), then added to **the requested channels the caller can actually see**. `channel_ids` is client-supplied, so this filter is a **permission boundary**, not bookkeeping — see the invariant below. Ids the caller cannot see are dropped *silently* (no error, nothing named in the response) so the reply is never an existence oracle and a client with a stale channel list keeps its valid subscriptions. Replies `ServerResponse::Ok` regardless.
 - `FetchUrl { url, channel_id }` is handled inline with an async HTTP fetch (permission checked first, no DB lock held during the fetch).
 - All other `ServerRequest` variants are dispatched to `handlers::handle_request` which takes a short-lived `state.db` lock, does the work synchronously, and returns a `HandleResult { response, events, orphaned_file_ids }`. The lock is dropped before any `.await`. After sending the response the loop broadcasts each event in `result.events` and cleans up orphaned attachment files from disk.
 - Reactions are rate-limited to 60/min per user before being dispatched.
@@ -94,13 +94,30 @@ them to the client as `ServerFrame::Event(ev)`.
 
 When the main loop exits (clean EOF or error), `handle_connection`:
 1. Aborts the auxiliary stream acceptor and datagram tasks.
-2. Removes the client from `state.clients` only if the registered sender is still ours (guards against a reconnect from the same identity having already replaced it).
-3. Removes the connection from `state.voice_connections`.
-4. Removes the client from all channel subscription sets.
-5. Writes a `session_ended` activity row (if activity logging is on).
-6. Broadcasts `ServerEvent::MemberLeft` to all remaining clients.
+2. Removes this line from `state.clients`, `state.lines`, `state.client_protocol`, `state.voice_connections` and all subscription sets.
+3. If they were in a call or voice channel with this line, or it was their last: takes them out of it and tells the others.
+4. Writes a `session_ended` activity row (if activity logging is on).
+5. Only when it was their last line: broadcasts `ServerEvent::MemberLeft` to all remaining clients.
 
-When a newer connection of the same person has already taken over (a dropped line is often noticed only after the reconnect), steps 3, 4 and 6 are skipped: the voice route, the subscriptions and the online mark belong to the new one.
+### Several devices of one person (`lines.rs`)
+
+Somebody may be connected with a computer and a phone at once (`MIN_VERSION_FOR_DEVICES`; an older server sends events only to the
+newest connection). Every connection has a random `LineId`. A dropped connection that the server has not noticed yet is simply one more
+line for a while.
+
+| Belongs to the line | Belongs to the person |
+|---|---|
+| events, subscriptions, protocol version, sound and pictures, the call it joined | online or not, membership and powers, kicks and ended sessions (they close all lines), limits |
+
+- **One app, one line.** An app has to close its old connection to a server when it makes a new one, or it gets every event twice.
+- **A call belongs to the line that joined last.** `JoinStream` ends the media sessions of their other lines, wherever those are;
+  `LeaveChannelMedia`, `LeaveStream`, `SetMute` and the like from another line leave it alone.
+- **Status** is made of all lines (`Lines::say`): busy when one says so, away only when all do, the song of the newest that has one.
+- The app that loses its call to another device is not told so yet: it hears nothing more.
+
+`Lines` functions: `open(who, id) -> too many`, `close(who, id) -> (last, in_call)`, `of(who)`, `is_online(who)`, `people()`,
+`join_call`, `leave_call`, `in_call_elsewhere`, `say`. `lines::mood_changed(state, who) -> Option<ServerEvent>` after a line came or went;
+`lines::best_version(state, who)` for "can any device of theirs do this".
 
 ---
 
@@ -223,13 +240,14 @@ Schema migrations are applied inline in `init_schema` using `PRAGMA table_info` 
 
 | Field | Type | What it tracks |
 |---|---|---|
-| `state.clients` | `RwLock<HashMap<[u8;32], mpsc::Sender<ServerEvent>>>` | One entry per live connection, keyed by public-key bytes. The sender is the inbound end of that client's event channel. Inserted on auth, removed on disconnect. |
-| `state.voice_connections` | `RwLock<HashMap<[u8;32], quinn::Connection>>` | Same key as `clients`. Holds the raw QUIC connection for datagram fan-out. |
-| `state.subscriptions` | `RwLock<HashMap<u64, HashSet<[u8;32]>>>` | `channel_id → set of subscribed public-key bytes`. Written only by `subscriptions::apply_subscribe` (admission-filtered) and `subscriptions::revalidate` (revocation); the entire entry for a client is removed on disconnect. **Invariant: the subscription set never contains a member who cannot see the channel.** |
+| `state.lines` | `StdRwLock<Lines>` | The lines of each person, and which one their call is on. Changed only while `clients` is locked for writing. |
+| `state.clients` | `RwLock<HashMap<LineId, Client>>` | One entry per live connection: whose it is (`member`) and its `sender`. The sender is the inbound end of that client's event channel. Inserted on auth, removed on disconnect. |
+| `state.voice_connections` | `RwLock<HashMap<LineId, VoiceSink>>` | Same key as `clients`. Holds the raw QUIC connection for datagram fan-out. |
+| `state.subscriptions` | `RwLock<HashMap<u64, HashSet<LineId>>>` | `channel_id → set of subscribed lines`. Written only by `subscriptions::apply_subscribe` (admission-filtered) and `subscriptions::revalidate` (revocation); the entire entry for a client is removed on disconnect. **Invariant: the subscription set never contains a member who cannot see the channel.** |
 | `state.media.channels` | `StdRwLock<HashMap<u64, StreamState>>` | Per-channel media routing state. Managed by the voice/stream handler (not directly in this file). |
 | `state.owner` | `RwLock<Option<PublicKey>>` | The server's owner public key. Set on first-member auto-claim or when a `setup_token` is consumed. Never cleared. |
 | `state.setup_token` | `Mutex<Option<[u8;32]>>` | One-time bootstrap token. Cleared to `None` atomically when claimed. |
-| `state.client_protocol` | `StdRwLock<HashMap<[u8;32], u32>>` | Per-connection negotiated protocol version, same key as `clients`. **Absent means v1.** Written only by `NegotiateProtocol`, for the caller's own slot. Removed on disconnect, guarded by the same `still_ours` check as `clients` (see below). |
+| `state.client_protocol` | `StdRwLock<HashMap<LineId, u32>>` | Per-connection negotiated protocol version, same key as `clients`. **Absent means v1.** Written only by `NegotiateProtocol`, for the caller's own slot. Removed on disconnect. |
 
 ---
 
@@ -279,7 +297,7 @@ Two fail-closed details:
 - **`Subscribe` is a permission boundary, not bookkeeping.** The subscription set never contains a member who cannot see the channel. `EventTarget::Subscribers(channel_id)` fans out to that raw set with no further check, and it carries `NewMessage` (plaintext for normal channels, ciphertext plus full metadata for DMs), `MessageEdited`, `MessageDeleted`, `ReactionAdded/Removed` and the poll/giveaway/event widget events — so the privacy of every private channel and DM rests on the set being correct. Two mechanisms hold it: admission (`subscriptions::apply_subscribe`) and revocation (`subscriptions::revalidate`, driven from `broadcast_event`). **Never insert into `state.subscriptions` from anywhere else**, and never add a code path that removes someone's access without emitting one of the events in `subscriptions::event_changes_access` (or calling `revalidate` directly). See `crates/farder-server/src/subscriptions.rs` for the full statement and its documented residual gaps.
 - **`state.db` is a `std::sync::Mutex`** — the lock must never be held across an `.await`. All DB calls in `handle_connection` follow the pattern: acquire lock in a block, do the work, drop block, then `.await`. Violating this deadlocks the entire server because Tokio cannot yield across a sync mutex guard.
 - **`state.clients` event channel capacity is 64.** `try_send` is used (not `.await`-send), so a slow client that fills its inbox silently loses events. This is intentional to prevent one lagging client from blocking all broadcasts, but it means clients may miss events if they can't keep up.
-- **Same-identity reconnect race:** the disconnect cleanup only removes the client from `state.clients` if the stored sender still matches the disconnecting connection's sender (`same_channel` check). Without this, a fast reconnect from the same key would have its entry evicted by the old connection's cleanup.
+- **Never key anything of a connection by the member's public key.** That silenced one of two devices, and once took a reconnected person's messages away when the old connection was cleaned up. Unit tests use the key as the line id (`handlers::handle_request`).
 - **Media frame routing is sealed-sender.** The 28-byte frame header contains only a random `session_id` — no public key. The server cannot tell from the header who is speaking; identity is bound to the session inside the AEAD ciphertext. Any logging at the frame-routing layer is therefore privacy-safe.
 - **`MediaStreamJoin/Leave/TrackEnabled/Disabled/MediaSetDeafen` `EventTarget` variants are stubs** — they are matched as `=> {}` in `broadcast_event` and do nothing. Media lifecycle events (join/leave voice channel, track toggle) are dispatched via a separate path in `handlers.rs`, not through `broadcast_event`. Don't add event logic here expecting these targets to fire.
 - **Auxiliary stream concurrency cap is 10 per connection.** A client requesting an 11th concurrent upload/download will have that stream silently dropped (no error frame is sent for the over-limit case, only for streams that are accepted but fail).

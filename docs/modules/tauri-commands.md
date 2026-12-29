@@ -346,7 +346,8 @@ Commands that establish, query, and tear down connections to Farder servers.
 with the stored keypair (optionally with `invite_code` or `setup_token`),
 spawns the event-reader loop and the media-datagram loop, inserts the
 `ServerConnection` into `AppState::servers`, and sends `ServerRequest::GetServerInfo`
-to get initial channel/category/role data.
+to get initial channel/category/role data. A connection to the same server that was there before is closed
+(`ServerConnection::end`): a server serves every connection of a person, so two of them would make this app count everything twice.
 **Parameters:**
 - `address` — `"<ip>:<port>"` string, parsed to `SocketAddr`.
 - `invite_code` — required when joining for the first time; `null` if already a member.
@@ -365,8 +366,8 @@ to get initial channel/category/role data.
 ### `disconnect_server(state, server_id) -> Result<(), String>`
 
 **What it does:** removes the `ServerConnection` from `AppState::servers`,
-aborts the event-reader task, and removes the entry from `servers.json`.
-**Side effects:** aborts the event-reader `JoinHandle`; mutates `servers.json`.
+ends it (`ServerConnection::end`: stops the event reader, closes the connection, lets open requests fail now), and removes the entry from `servers.json`.
+**Side effects:** closes the connection; mutates `servers.json`.
 **invoke name:** `"disconnect_server"` → `disconnectServer()`.
 
 ---

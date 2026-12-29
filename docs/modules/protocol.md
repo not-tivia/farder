@@ -57,6 +57,9 @@ forms, so peers that still send positional bytes keep working. Consequences:
   `current_encoder_output_decodes_into_older_message_info`,
   `message_info_crosses_server_event_and_frame_both_ways` (`server.rs`).
 
+A version number can also mean only a different behaviour: 18 (`MIN_VERSION_FOR_DEVICES`) has no new message, it says the server serves every
+connection of a person and not only the newest (`server-connection.md`).
+
 ### Wire-compatibility rule: NEVER MUTATE A SHIPPED STRUCT OR VARIANT
 
 This is measured behaviour, pinned by

@@ -4,6 +4,7 @@ use crate::{
     invites, members, messages, permissions, reports,
     state::ServerState,
 };
+use crate::lines::LineId;
 use anyhow::Result;
 use farder_crypto::event_log::EventPayload;
 use farder_crypto::identity::PublicKey;
@@ -123,7 +124,7 @@ pub fn build_member_info(
         presence: state.presences.read().unwrap().get(pk.as_bytes()).cloned(),
         is_bot: record.is_bot,
         session_id: crate::sessions::open_session_id(conn, pk),
-        online: Some(record.is_bot || state.online.read().unwrap().contains(pk.as_bytes())),
+        online: Some(record.is_bot || state.lines.read().unwrap().is_online(pk.as_bytes())),
         availability: state.availabilities.read().unwrap().get(pk.as_bytes()).cloned(),
         program: members::is_program(conn, pk),
     })
@@ -548,6 +549,12 @@ fn out_of_calls(conn: &Connection, state: &ServerState, member: &PublicKey, only
     Ok(events)
 }
 
+/// The device somebody was in a call or voice channel with is gone.
+pub(crate) fn out_of_every_call(conn: &Connection, state: &ServerState, member: &PublicKey) -> Result<Vec<BroadcastEvent>> {
+    let was_in = channels::leave_all_voice(conn, member)?;
+    out_of_calls(conn, state, member, None, &was_in)
+}
+
 /// Removes somebody from the server with `remove`: out of every voice channel, call and group at once, and everybody there hears of it.
 pub(crate) fn out_of_the_server(conn: &Connection, state: &ServerState, member: &PublicKey, remove: impl FnOnce() -> Result<()>) -> Result<Vec<BroadcastEvent>> {
     let groups = crate::groups::of(conn, member)?;
@@ -852,21 +859,15 @@ fn is_waiting(state: &crate::state::ServerState, who: &PublicKey) -> bool {
     state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_pending(who))
 }
 
-/// The protocol version this connection negotiated. **Absent ⇒ v1**: the only
-/// fail-closed reading of "this client never told us what it speaks".
-pub fn connection_protocol_version(state: &crate::state::ServerState, member: &PublicKey) -> u32 {
-    state
-        .client_protocol
-        .read()
-        .unwrap()
-        .get(member.as_bytes())
-        .copied()
-        .unwrap_or(1)
+/// Whether this connection may be shown E2EE content or handed a v2-only frame. One that never said what it speaks is v1: the only
+/// fail-closed reading.
+pub fn line_speaks_v2(state: &crate::state::ServerState, line: &LineId) -> bool {
+    state.client_protocol.read().unwrap().get(line).copied().unwrap_or(1) >= farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE
 }
 
-/// Whether this connection may be shown E2EE content or handed a v2-only frame.
+/// Whether any device of theirs does. What is sent goes by the device itself (`connection::may_receive`).
 pub fn connection_speaks_v2(state: &crate::state::ServerState, member: &PublicKey) -> bool {
-    connection_protocol_version(state, member) >= farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE
+    crate::lines::best_version(state, member.as_bytes()) >= farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE
 }
 
 /// What someone is told when the host reset this server's owner and they are not in the new history.
@@ -962,7 +963,10 @@ fn search(conn: &Connection, member: &PublicKey, is_owner: bool, query: &str, ch
 /// `info` line for the server operator: payload type, author key prefix (8 hex chars),
 /// device id, channel id (if any) and the refusal reason. Never the event body,
 /// message content, sealed/MLS bytes or a full key. Accepted events log nothing.
-pub fn handle_request(
+///
+/// `line` is the connection that asks (`lines.rs`): somebody may have several devices.
+pub fn handle_request_on(
+    line: &LineId,
     conn: &Connection,
     member: &PublicKey,
     is_owner: bool,
@@ -979,7 +983,7 @@ pub fn handle_request(
         )),
         _ => None,
     };
-    let result = handle_request_dispatch(conn, member, is_owner, request, storage_dir, state)?;
+    let result = handle_request_dispatch(line, conn, member, is_owner, request, storage_dir, state)?;
     if let (Some((kind, author, device, channel)), ServerResponse::Error { reason }) = (meta, &result.response) {
         let channel = channel.map(|c| c.to_string()).unwrap_or_else(|| "-".into());
         tracing::info!("refused event: type={kind} author={author} device={device} channel={channel} reason={reason}");
@@ -987,7 +991,13 @@ pub fn handle_request(
     Ok(result)
 }
 
+/// The same without a connection, for tests: the member's own key stands for it.
+pub fn handle_request(conn: &Connection, member: &PublicKey, is_owner: bool, request: ServerRequest, storage_dir: &str, state: &Arc<ServerState>) -> Result<HandleResult> {
+    handle_request_on(member.as_bytes(), conn, member, is_owner, request, storage_dir, state)
+}
+
 fn handle_request_dispatch(
+    line: &LineId,
     conn: &Connection,
     member: &PublicKey,
     is_owner: bool,
@@ -1018,7 +1028,7 @@ fn handle_request_dispatch(
         };
     }
     if !is_destructive(&request) {
-        return handle_request_inner(conn, member, is_owner, request, storage_dir, state);
+        return handle_request_inner(line, conn, member, is_owner, request, storage_dir, state);
     }
     let now = crate::db::now();
     let who = *member.as_bytes();
@@ -1037,7 +1047,7 @@ fn handle_request_dispatch(
             orphaned_file_ids: vec![],
         });
     }
-    let result = handle_request_inner(conn, member, is_owner, request, storage_dir, state)?;
+    let result = handle_request_inner(line, conn, member, is_owner, request, storage_dir, state)?;
     // Only a change that actually happened uses up the budget (a refused request costs nothing).
     if !matches!(result.response, ServerResponse::Error { .. }) {
         state.brake.record(&who, now);
@@ -1046,6 +1056,7 @@ fn handle_request_dispatch(
 }
 
 fn handle_request_inner(
+    line: &LineId,
     conn: &Connection,
     member: &PublicKey,
     is_owner: bool,
@@ -1985,7 +1996,7 @@ fn handle_request_inner(
                 .client_protocol
                 .write()
                 .unwrap()
-                .insert(*member.as_bytes(), client_version);
+                .insert(*line, client_version);
             ok(ServerResponse::ProtocolVersion {
                 server_version: farder_protocol::server::SERVER_PROTOCOL_VERSION,
                 min_client_version_for_e2ee: farder_protocol::server::MIN_CLIENT_VERSION_FOR_E2EE,
@@ -1993,7 +2004,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::GetServerInfoV2 => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             let all_members = members::list_members(conn)?;
@@ -2038,7 +2049,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::FetchHistoryV2 { channel_id, before_id, limit } => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             // The SAME permission check as `FetchHistory` — the v2 surface is a
@@ -2053,7 +2064,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::FetchWelcomes { channel_id, since_accept_seq } => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             // `member` is the AUTHENTICATED connection key. The request's
@@ -2069,7 +2080,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::FetchKeyPackages { member: target, device } => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             // Membership-gated by the request gate at the top of `handle_request`
@@ -2081,7 +2092,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::FetchDeviceCerts { identity } => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             // Membership-gated by the request gate at the top of `handle_request`
@@ -2096,7 +2107,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::FetchMlsControl { channel_id, since_accept_seq } => {
-            if !connection_speaks_v2(state, member) {
+            if !line_speaks_v2(state, line) {
                 return err(UPGRADE_REQUIRED);
             }
             // Membership-gated by the request gate at the top of `handle_request`
@@ -2158,7 +2169,7 @@ fn handle_request_inner(
                 let profile_hash = m.profile_hash.clone();
                 let presence = presences.get(m.public_key.as_bytes()).cloned();
                 let is_bot = m.is_bot;
-                let online = Some(is_bot || state.online.read().unwrap().contains(m.public_key.as_bytes()));
+                let online = Some(is_bot || state.lines.read().unwrap().is_online(m.public_key.as_bytes()));
                 let session_id = crate::sessions::open_session_id(conn, &m.public_key);
                 let availability = state.availabilities.read().unwrap().get(m.public_key.as_bytes()).cloned();
                 let program = members::is_program(conn, &m.public_key);
@@ -2754,7 +2765,7 @@ fn handle_request_inner(
                     presence: state.presences.read().unwrap().get(other_key.as_bytes()).cloned(),
                     is_bot: other_record.is_bot,
                     session_id: None,
-                    online: Some(other_record.is_bot || state.online.read().unwrap().contains(other_key.as_bytes())),
+                    online: Some(other_record.is_bot || state.lines.read().unwrap().is_online(other_key.as_bytes())),
                     availability: state.availabilities.read().unwrap().get(other_key.as_bytes()).cloned(),
                     program: members::is_program(conn, &other_key),
                 };
@@ -3072,6 +3083,7 @@ fn handle_request_inner(
             }
             // Whoever comes second answers: only the first one makes it ring.
             let rings = callees.is_some() && channels::get_voice_participants(conn, channel_id)?.iter().all(|(pk, _)| pk == member);
+            state.lines.write().unwrap().join_call(member.as_bytes(), line);
             let left_channels = channels::leave_all_voice(conn, member)?;
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for left_ch in left_channels {
@@ -3119,8 +3131,7 @@ fn handle_request_inner(
             if let (true, Some(mut others)) = (rings, callees) {
                 // An app from before groups has nothing to show for it.
                 if crate::groups::is_group(conn, channel_id)? {
-                    let versions = state.client_protocol.read().unwrap();
-                    others.retain(|p| versions.get(p.as_bytes()).is_some_and(|v| *v >= farder_protocol::server::MIN_VERSION_FOR_GROUPS));
+                    others.retain(|p| crate::lines::best_version(state, p.as_bytes()) >= farder_protocol::server::MIN_VERSION_FOR_GROUPS);
                 }
                 events.push(BroadcastEvent {
                     target: EventTarget::Members(others),
@@ -3135,6 +3146,9 @@ fn handle_request_inner(
             if channel.as_ref().is_some_and(|c| c.channel_type == ChannelType::Dm) && !channels::is_dm_participant(conn, channel_id, member)? {
                 return err("not a participant in this DM");
             }
+            // They are in it with another device: this one closing, or not answering, does not hang up for that one.
+            if state.lines.read().unwrap().in_call_elsewhere(member.as_bytes(), line) { return ok(ServerResponse::Ok); }
+            state.lines.write().unwrap().leave_call(member.as_bytes(), line);
             // `was_in` gates the log row: the client calls leave defensively
             // (cleanup after a failed join), and a "left voice" for a channel
             // nobody was in is an event that did not happen.
@@ -3173,14 +3187,20 @@ fn handle_request_inner(
             if let Some(reason) = voice_refused(conn, member, channel_id, is_owner, TO_BE_IN_VOICE)? {
                 return err(reason);
             }
-            let member_bytes = *member.as_bytes();
             let display_name = members::get_member(conn, member)?
                 .map(|m| m.display_name).unwrap_or_default();
             let mut channels_map = state.media.channels.write().unwrap();
+            // The device that joins last has the call: also somebody who is back before their old connection was found dead.
+            // Wherever the other one was: it must not go on listening where nobody sees them any more.
+            let mut before = Vec::new();
+            for (ch, st) in channels_map.iter_mut() {
+                let theirs: Vec<_> = st.sessions.iter().filter(|(_, s)| &s.public_key == member && s.connection_pk != *line).map(|(sid, _)| *sid).collect();
+                for sid in theirs { st.sessions.remove(&sid); st.deafened.remove(&sid); st.muted.remove(&sid); before.push((*ch, sid)); }
+            }
             let stream_state = channels_map.entry(channel_id).or_default();
             let session_id = stream_state.allocate_session_id();
             stream_state.sessions.insert(session_id, ServerSession {
-                connection_pk: member_bytes,
+                connection_pk: *line,
                 channel_id,
                 public_key: member.clone(),
                 display_name: display_name.clone(),
@@ -3192,7 +3212,12 @@ fn handle_request_inner(
             });
             drop(channels_map);
 
-            let events = vec![BroadcastEvent {
+            let mut events = Vec::new();
+            for (ch, sid) in before {
+                if channels::get_channel(conn, ch)?.is_none() { continue; }
+                events.push(BroadcastEvent { target: voice_audience(conn, ch)?, event: ServerEvent::StreamLeft { channel_id: ch, session_id: sid } });
+            }
+            events.push(BroadcastEvent {
                 target: voice_audience(conn, channel_id)?,
                 event: ServerEvent::StreamJoined {
                     channel_id,
@@ -3203,17 +3228,16 @@ fn handle_request_inner(
                     muted: false,
                     deafened: false,
                 },
-            }];
+            });
             ok_with(ServerResponse::StreamSessionStarted { session_id }, events)
         }
 
         ServerRequest::LeaveStream => {
-            let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 let to_remove: Vec<_> = stream_state.sessions.iter()
-                    .filter(|(_, s)| s.connection_pk == member_bytes)
+                    .filter(|(_, s)| s.connection_pk == *line)
                     .map(|(sid, _)| *sid).collect();
                 for sid in to_remove {
                     stream_state.sessions.remove(&sid);
@@ -3230,13 +3254,12 @@ fn handle_request_inner(
         }
 
         ServerRequest::EnableTrack { kind } => {
-            let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
             let mut refused = None;
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 for (sid, session) in stream_state.sessions.iter_mut() {
-                    if session.connection_pk == member_bytes {
+                    if session.connection_pk == *line {
                         if let Some(reason) = track_refused(conn, member, *ch_id, is_owner, kind)? {
                             session.active_tracks.remove(&kind);
                             refused = Some(reason);
@@ -3260,12 +3283,11 @@ fn handle_request_inner(
         }
 
         ServerRequest::DisableTrack { kind } => {
-            let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 for (sid, session) in stream_state.sessions.iter_mut() {
-                    if session.connection_pk == member_bytes {
+                    if session.connection_pk == *line {
                         session.active_tracks.remove(&kind);
                         events.push(BroadcastEvent {
                             target: voice_audience(conn, *ch_id)?,
@@ -3281,12 +3303,11 @@ fn handle_request_inner(
         }
 
         ServerRequest::SetDeafen { deafened } => {
-            let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 let session_ids: Vec<_> = stream_state.sessions.iter()
-                    .filter(|(_, s)| s.connection_pk == member_bytes)
+                    .filter(|(_, s)| s.connection_pk == *line)
                     .map(|(sid, _)| *sid).collect();
                 for sid in session_ids {
                     if deafened { stream_state.deafened.insert(sid); }
@@ -3305,12 +3326,11 @@ fn handle_request_inner(
         }
 
         ServerRequest::SetMute { muted } => {
-            let member_bytes = *member.as_bytes();
             let mut channels_map = state.media.channels.write().unwrap();
             let mut events: Vec<BroadcastEvent> = Vec::new();
             for (ch_id, stream_state) in channels_map.iter_mut() {
                 let session_ids: Vec<_> = stream_state.sessions.iter()
-                    .filter(|(_, s)| s.connection_pk == member_bytes)
+                    .filter(|(_, s)| s.connection_pk == *line)
                     .map(|(sid, _)| *sid).collect();
                 for sid in session_ids {
                     if muted { stream_state.muted.insert(sid); }
@@ -3329,12 +3349,11 @@ fn handle_request_inner(
         }
 
         ServerRequest::OfferStreamKey { kind, wrapped_keys } => {
-            let member_bytes = *member.as_bytes();
             let channels_map = state.media.channels.read().unwrap();
             let mut sender_info: Option<(u64, [u8; 16])> = None;
             for (ch_id, stream_state) in channels_map.iter() {
                 if let Some((sid, _)) = stream_state.sessions.iter()
-                    .find(|(_, s)| s.connection_pk == member_bytes)
+                    .find(|(_, s)| s.connection_pk == *line)
                 {
                     sender_info = Some((*ch_id, *sid));
                     break;
@@ -3462,6 +3481,8 @@ fn handle_request_inner(
             if availability.as_deref().is_some_and(|a| a != "away" && a != "busy") {
                 return err("availability must be away, busy or nothing");
             }
+            // What others see is made of all their devices.
+            let (presence, availability) = state.lines.write().unwrap().say(&pk_bytes, line, presence, availability);
             {
                 let mut map = state.presences.write().unwrap();
                 match &presence {
@@ -7389,6 +7410,48 @@ mod tests {
         let actions: Vec<String> = audit::list_activity(&conn, None, 10)
             .unwrap().into_iter().map(|r| r.action).collect();
         assert_eq!(actions, vec!["voice_joined", "voice_joined"], "two joins, no phantom leave");
+    }
+
+    #[test]
+    fn a_second_device_neither_ends_a_call_nor_goes_on_listening_to_the_old_one() {
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let (pc, phone) = ([1; 32], [2; 32]);
+        for l in [pc, phone] { state.lines.write().unwrap().open(*owner.as_bytes(), l); }
+        let voice = |n| channels::create_channel(&conn, n, ChannelType::Voice, None, 0).unwrap();
+        let (a, b) = (voice("A"), voice("B"));
+        let go = |line: &LineId, req| {
+            let r = handle_request_on(line, &conn, &owner, true, req, "", &state).unwrap();
+            assert!(!matches!(r.response, ServerResponse::Error { .. }), "{:?}", r.response);
+            r.events
+        };
+        let listed = |ch| !channels::get_voice_participants(&conn, ch).unwrap().is_empty();
+        let sessions = |ch| state.media.channels.read().unwrap().get(&ch).map(|s| s.sessions.values().map(|s| s.connection_pk).collect::<Vec<_>>()).unwrap_or_default();
+        go(&pc, ServerRequest::JoinChannelMedia { channel_id: a });
+        go(&pc, ServerRequest::JoinStream { channel_id: a });
+
+        // The phone cleans up after itself, as it does when it comes back: that is not the computer's call.
+        assert!(go(&phone, ServerRequest::LeaveChannelMedia { channel_id: a }).is_empty());
+        assert!(go(&phone, ServerRequest::LeaveStream).is_empty());
+        assert!(go(&phone, ServerRequest::SetMute { muted: true }).is_empty(), "nor does it mute it");
+        assert!(listed(a));
+        assert_eq!(sessions(a), [pc]);
+
+        // It joins another channel: they are there now, and the computer hears nothing more of the first.
+        go(&phone, ServerRequest::JoinChannelMedia { channel_id: b });
+        let told = go(&phone, ServerRequest::JoinStream { channel_id: b });
+        assert!(told.iter().any(|e| matches!(e.event, ServerEvent::StreamLeft { channel_id, .. } if channel_id == a)));
+        assert!(!listed(a) && listed(b));
+        assert!(sessions(a).is_empty());
+        assert_eq!(sessions(b), [phone]);
+
+        // The computer's own cleaning up comes too late to matter; the phone's end counts.
+        go(&pc, ServerRequest::LeaveChannelMedia { channel_id: b });
+        assert!(listed(b));
+        assert_eq!(state.lines.write().unwrap().close(owner.as_bytes(), &phone), (false, true));
+        let told = out_of_every_call(&conn, &state, &owner).unwrap();
+        assert!(told.iter().any(|e| matches!(e.event, ServerEvent::MediaLeft { channel_id, .. } if channel_id == b)));
+        assert!(!listed(b) && sessions(b).is_empty());
     }
 
     #[test]
@@ -14900,6 +14963,10 @@ mod tests {
                 .with_ansi(false)
                 .with_max_level(tracing::Level::INFO)
                 .finish();
+            // Something listens from now on until all tests are done. Without it, a line first reached by another test at the wrong
+            // moment was remembered as "nobody wants this", and this test then saw nothing.
+            static ALWAYS: std::sync::Once = std::sync::Once::new();
+            ALWAYS.call_once(|| { let _ = tracing_subscriber::fmt().with_writer(std::io::sink).try_init(); });
             (buf, tracing::subscriber::set_default(sub))
         }
     }

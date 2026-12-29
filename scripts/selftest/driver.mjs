@@ -5157,12 +5157,17 @@ async function everyday() {
     await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
-  const t = "ev" + stamp;
+  const t = "ev" + Date.now().toString(36);
   const msgOf = (c, text) => c.page.locator(".message", { hasText: text }).last();
   const closeDialogs = async (c) => { for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
   await check("setup: B posts a line for A to react to and pin", async () => {
     await sendText(B, `${t} react to me`);
     await seesText(A, `${t} react to me`, 30000);
+  });
+  // The app then connects again; the connection it had before must not stay next to the new one, or B counts everything twice.
+  await check("setup: B's page loads anew", async () => {
+    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click(); await seesText(B, `${t} react to me`, 30000);
   });
   await check("A reacts with a thumbs up (hover, +, pick it); B sees the reaction with count 1", async () => {
     const m = msgOf(A, `${t} react to me`);

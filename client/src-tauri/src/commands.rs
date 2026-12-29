@@ -1427,8 +1427,8 @@ pub async fn connect_server(
     *server_conn.event_reader_handle.lock().unwrap() = Some(handle);
 
     {
-        let mut servers = state.servers.lock().unwrap();
-        servers.insert(address.clone(), Arc::clone(&server_conn));
+        let before = state.servers.lock().unwrap().insert(address.clone(), Arc::clone(&server_conn));
+        if let Some(old) = before { old.end(b"replaced"); }
     }
 
     if on_fallback.as_deref() != Some(OWN_COPY) { crate::copies::close_saved(&address); }
@@ -1903,9 +1903,7 @@ pub async fn disconnect_server(
         servers.remove(&server_id)
     };
     if let Some(c) = conn {
-        if let Some(handle) = c.event_reader_handle.lock().unwrap().take() {
-            handle.abort();
-        }
+        c.end(b"left");
     }
     remove_server_entry(&server_id);
     crate::account_backup::forget_server_id(&server_id);
@@ -5955,8 +5953,8 @@ pub async fn create_local_server(
     *server_conn.event_reader_handle.lock().unwrap() = Some(handle);
 
     {
-        let mut servers = state.servers.lock().unwrap();
-        servers.insert(address.clone(), Arc::clone(&server_conn));
+        let before = state.servers.lock().unwrap().insert(address.clone(), Arc::clone(&server_conn));
+        if let Some(old) = before { old.end(b"replaced"); }
     }
 
     // Save to server list (with local config so we can respawn on relaunch)

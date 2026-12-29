@@ -165,9 +165,9 @@ async fn connect_and_serve(endpoint: &Endpoint, relay_addr: SocketAddr, server_k
                     Ok(dg) => {
                         if dg.len() < 4 { continue; }
                         let handle = u32::from_be_bytes([dg[0], dg[1], dg[2], dg[3]]);
-                        let sender_pk = { dg_state.relay_voice_handles.read().await.get(&(dg_conn.stable_id(), handle)).copied() };
-                        if let Some(pk) = sender_pk {
-                            crate::connection::process_inbound_voice_frame(&dg_state, pk, dg.slice(4..), &media_config).await;
+                        let sender = { dg_state.relay_voice_handles.read().await.get(&(dg_conn.stable_id(), handle)).copied() };
+                        if let Some(line) = sender {
+                            crate::connection::process_inbound_voice_frame(&dg_state, line, dg.slice(4..), &media_config).await;
                         }
                     }
                     Err(_) => break, // relay connection closed
@@ -233,21 +233,20 @@ async fn run_relay_primary(state: Arc<ServerState>, server_id: [u8; 32], relay_c
     // registered before dropping the connection — otherwise the ghost entry
     // inflates the online count and the session token never expires.
     if handle == 0 {
-        cleanup_session(&state, &outcome.public_key, outcome.pk_bytes, &outcome.event_tx, &outcome.session_token).await;
+        cleanup_session(&state, &outcome.public_key, &outcome.line, &outcome.session_token).await;
         anyhow::bail!("reserved handle 0 cannot authenticate");
     }
-    let pk_bytes = outcome.pk_bytes;
+    let line = outcome.line;
     // Phase 5b: bind this relayed member to its routing handle for voice.
-    state.voice_connections.write().await.insert(pk_bytes, crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle });
-    state.relay_voice_handles.write().await.insert((relay_conn.stable_id(), handle), pk_bytes);
+    state.voice_connections.write().await.insert(line, crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle });
+    state.relay_voice_handles.write().await.insert((relay_conn.stable_id(), handle), line);
 
     let loop_result = main_loop(
-        Arc::clone(&state), outcome.public_key.clone(), outcome.is_owner, &mut send, &mut recv, outcome.event_rx,
+        Arc::clone(&state), line, outcome.public_key.clone(), outcome.is_owner, &mut send, &mut recv, outcome.event_rx,
     ).await;
 
-    crate::connection::forget_voice_sink(&state, &pk_bytes, &crate::state::VoiceSink::Relayed { relay: relay_conn.clone(), handle }).await;
     state.relay_voice_handles.write().await.remove(&(relay_conn.stable_id(), handle));
-    cleanup_session(&state, &outcome.public_key, outcome.pk_bytes, &outcome.event_tx, &outcome.session_token).await;
+    cleanup_session(&state, &outcome.public_key, &line, &outcome.session_token).await;
     loop_result
 }
 

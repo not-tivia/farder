@@ -296,7 +296,11 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 17;
+pub const SERVER_PROTOCOL_VERSION: u32 = 18;
+
+/// The first version where one account can be connected with several devices at once. Before it only the newest connection got events,
+/// so the computer went silent when the phone came on.
+pub const MIN_VERSION_FOR_DEVICES: u32 = 18;
 
 /// The first version with rules people make themselves (`SaveRule`).
 pub const MIN_VERSION_FOR_RULES: u32 = 17;

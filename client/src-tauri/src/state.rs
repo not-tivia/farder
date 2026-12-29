@@ -38,6 +38,15 @@ pub struct ServerConnection {
 }
 
 impl ServerConnection {
+    /// Ends this connection for good, without the notice that it was lost: it was replaced, or the person left. Only dropping it is not
+    /// enough, its reader keeps it alive, and a server serves every connection of a person: this app would get everything twice.
+    /// Questions still open end now, not a minute later on top of whatever is next.
+    pub fn end(&self, why: &[u8]) {
+        if let Some(reader) = self.event_reader_handle.lock().unwrap().take() { reader.abort(); }
+        self.connection.close(0u32.into(), why);
+        self.pending_requests.lock().unwrap().clear();
+    }
+
     /// Why nothing but reading may go over this line. Asked before anything is sent: what a person writes is not for a machine
     /// that cannot take it, least of all another member's.
     pub fn only_reads(&self) -> Option<String> {

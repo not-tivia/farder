@@ -1,9 +1,10 @@
-use crate::{attachments, auth, events::{BroadcastEvent, EventTarget}, handlers, invites, members, permissions, state::{EventSender, ServerState}};
+use crate::{attachments, auth, events::EventTarget, handlers, invites, lines::LineId, members, permissions, state::ServerState};
 use rusqlite::OptionalExtension;
 use anyhow::{Context, Result};
 use farder_crypto::{identity::PublicKey, login::LoginTo};
 use farder_protocol::{codec, server::*};
 use quinn::{RecvStream, SendStream};
+use std::collections::HashSet;
 use std::sync::Arc;
 use tokio::sync::{mpsc, Semaphore};
 use tokio::time::Duration;
@@ -501,11 +502,11 @@ pub(crate) async fn handle_auxiliary_stream(
 /// Result of a successful authentication handshake on a (send, recv) pair.
 pub(crate) struct AuthOutcome {
     pub public_key: PublicKey,
-    pub pk_bytes: [u8; 32],
+    /// This connection among theirs (`lines.rs`).
+    pub line: LineId,
     pub is_owner: bool,
     pub session_token: [u8; 32],
     pub event_rx: tokio::sync::mpsc::Receiver<ServerEvent>,
-    pub event_tx: EventSender,
 }
 
 /// Run the auth handshake (challenge → authenticate → register) over the given
@@ -547,7 +548,7 @@ pub(crate) async fn authenticate(
             };
             match valid_member_count {
                 Some(member_count) => {
-                    let online_count = state.clients.read().await.len() as u32;
+                    let online_count = state.lines.read().unwrap().people() as u32;
                     send_server_frame(send, &ServerFrame::InvitePreview {
                         server_name: state.server_name(),
                         member_count,
@@ -570,8 +571,8 @@ pub(crate) async fn authenticate(
             };
             let frame = match opened {
                 Some((member, blob, at)) => {
-                    if let Some(tx) = state.clients.read().await.get(member.as_bytes()) {
-                        if handlers::connection_speaks_v2(state, &member) { let _ = tx.try_send(ServerEvent::AccountBackupOpened { at }); }
+                    for (line, client) in state.clients.read().await.iter().filter(|(_, c)| &c.member == member.as_bytes()) {
+                        if handlers::line_speaks_v2(state, line) { let _ = client.sender.try_send(ServerEvent::AccountBackupOpened { at }); }
                     }
                     ServerFrame::AccountBackup { blob: farder_protocol::server::Hidden(blob), at }
                 }
@@ -735,16 +736,16 @@ pub(crate) async fn authenticate(
 
     // Step 6: Register client in state.clients
     let (event_tx, event_rx) = mpsc::channel::<ServerEvent>(64);
-    let our_event_tx = event_tx.clone();
-    let left_over;
-    {
+    let line = crate::lines::new_id();
+    let too_many = {
         let mut clients = state.clients.write().await;
-        clients.insert(pk_bytes, event_tx);
-        state.online.write().unwrap().insert(pk_bytes);
-        // What an older connection of theirs said ended with it; the app says it again on this one.
-        let song = state.presences.write().unwrap().remove(&pk_bytes).is_some();
-        left_over = state.availabilities.write().unwrap().remove(&pk_bytes).is_some() || song;
-    }
+        clients.insert(line, crate::state::Client { member: pk_bytes, sender: event_tx });
+        let too_many = state.lines.write().unwrap().open(pk_bytes, line);
+        too_many
+    };
+    close_lines(state, &too_many);
+    // This device has said nothing yet: if the others are away, their person no longer is.
+    let mood = crate::lines::mood_changed(state, &public_key);
 
     // A temporary member's broadcasts are filtered to their session (`sessions::may_see_broadcast`).
     {
@@ -826,18 +827,14 @@ pub(crate) async fn authenticate(
         crate::helpers::joined(&conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &public_key).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] })
     } else { vec![] };
     for e in greeting { broadcast_event(state, e.target, e.event).await; }
-    if left_over {
-        // Others still see what the old connection said; nobody else will take it back.
-        broadcast_event(state, EventTarget::All, ServerEvent::MemberPresenceUpdated { public_key: public_key.clone(), presence: None, availability: None }).await;
-    }
+    if let Some(event) = mood { broadcast_event(state, EventTarget::All, event).await; }
 
     Ok(AuthOutcome {
         public_key,
-        pk_bytes,
+        line,
         is_owner,
         session_token,
         event_rx,
-        event_tx: our_event_tx,
     })
 }
 
@@ -845,73 +842,44 @@ pub(crate) async fn authenticate(
 // Session cleanup (shared by direct + relay paths)
 // ---------------------------------------------------------------------------
 
-/// A connection ended: its voice route goes, unless a newer connection of the same person already put its own there.
-pub(crate) async fn forget_voice_sink(state: &Arc<ServerState>, pk_bytes: &[u8; 32], ended: &crate::state::VoiceSink) {
-    let mut routes = state.voice_connections.write().await;
-    if routes.get(pk_bytes).is_some_and(|now| now.is_same(ended)) {
-        routes.remove(pk_bytes);
-    }
-}
-
-/// Tear down per-client registry state when the primary session ends: remove the
-/// session token, evict from `state.clients` (only if still ours), drop all
-/// subscriptions, and broadcast `MemberLeft`. When a newer connection of the same
-/// person has taken over, only the token goes. Does NOT touch `voice_connections`
-/// (direct-mode only).
+/// A connection ended: takes away what belonged to this line (token, events, subscriptions, sound, version). With the last line of
+/// its person they left, and everybody hears that. While another one is open (a second device, or they were back before the old line
+/// was found dead) they are still here, and nothing of that line may be touched: taking its subscriptions away here once left people
+/// connected but without a single new message, and shown as offline to everybody.
 pub(crate) async fn cleanup_session(
     state: &Arc<ServerState>,
     public_key: &PublicKey,
-    pk_bytes: [u8; 32],
-    event_tx: &EventSender,
+    line: &LineId,
     session_token: &[u8; 32],
 ) {
+    let pk_bytes = *public_key.as_bytes();
     state.remove_session(session_token).await;
 
-    // Only remove from the clients map if WE'RE still the registered sender —
-    // otherwise a newer connection from the same identity has taken over and
-    // we'd evict its entry, killing the live session.
-    let (gone, replaced) = {
+    let (gone, in_call) = {
         let mut clients = state.clients.write().await;
-        let now = clients.get(&pk_bytes).map(|existing| existing.same_channel(event_tx));
-        let still_ours = now == Some(true);
-        if still_ours {
-            clients.remove(&pk_bytes);
-            state.online.write().unwrap().remove(&pk_bytes);
-            // Drop the negotiated version with the connection that negotiated it,
-            // so a reconnecting client must negotiate again (absent = v1 = fail
-            // closed). Guarded by `still_ours` for the opposite reason: if this
-            // is a STALE cleanup racing a fresh connection, clearing the live
-            // connection's version would silently downgrade it to v1 and it would
-            // stop receiving sealed messages with nothing to retry.
-            state.client_protocol.write().unwrap().remove(&pk_bytes);
-        }
-        (still_ours, now == Some(false))
+        clients.remove(line);
+        // The version goes with the connection that negotiated it: absent = v1 = fail closed.
+        state.client_protocol.write().unwrap().remove(line);
+        let left = state.lines.write().unwrap().close(&pk_bytes, line);
+        left
     };
-    // They are back on a newer connection (a line that dropped is only noticed after a while, often after the
-    // reconnect). All of this belongs to that one now: taking their subscriptions away here left them
-    // connected but without a single new message, and shown as offline to everybody.
-    if !replaced {
-        let mut subs = state.subscriptions.write().await;
-        for (_channel_id, subscribers) in subs.iter_mut() {
-            subscribers.remove(&pk_bytes);
-        }
+    state.voice_connections.write().await.remove(line);
+    for subscribers in state.subscriptions.write().await.values_mut() {
+        subscribers.remove(line);
+    }
+    let mood = if gone {
         state.presences.write().unwrap().remove(&pk_bytes);
         state.availabilities.write().unwrap().remove(&pk_bytes);
-    }
-    // Gone in the middle of a private call (or while it rang): the other one must not wait for ever.
-    let mut calls = Vec::new();
-    if gone {
+        None
+    } else {
+        crate::lines::mood_changed(state, public_key)
+    };
+    // Gone in the middle of a call (or while it rang), and it was with this device: the others must not wait for ever, nor go on
+    // seeing them in a voice channel.
+    let calls = if gone || in_call {
         let conn_db = state.db.lock().unwrap();
-        let direct = crate::channels::list_dm_channels(&conn_db, public_key).unwrap_or_default().into_iter().map(|(channel, _)| channel.id);
-        for id in direct.chain(crate::groups::of(&conn_db, public_key).unwrap_or_default()) {
-            if crate::channels::leave_voice(&conn_db, id, public_key).unwrap_or(false) {
-                // In a group the others may go on without them.
-                let people = crate::channels::dm_people(&conn_db, id).unwrap_or_default();
-                calls.push(BroadcastEvent { target: EventTarget::Members(people), event: ServerEvent::MediaLeft { channel_id: id, public_key: public_key.clone() } });
-                calls.extend(crate::handlers::call_over(&conn_db, public_key, id, true).unwrap_or_default());
-            }
-        }
-    }
+        crate::handlers::out_of_every_call(&conn_db, state, public_key).unwrap_or_else(|e| { warn!("leaving calls: {e}"); vec![] })
+    } else { vec![] };
     for e in calls {
         broadcast_event(state, e.target, e.event).await;
     }
@@ -928,7 +896,8 @@ pub(crate) async fn cleanup_session(
             }
         }
     }
-    if replaced {
+    if let Some(event) = mood { broadcast_event(state, EventTarget::All, event).await; }
+    if !gone {
         return; // still here, for everybody else too
     }
     broadcast_event(
@@ -969,17 +938,16 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection,
 
     let AuthOutcome {
         public_key,
-        pk_bytes,
+        line,
         is_owner,
         session_token,
         event_rx,
-        event_tx,
     } = authenticate(&state, LoginTo::Direct(cert_fp), &mut send, &mut recv).await?;
 
     // Direct-only: register the connection for voice.
     {
         let mut voice_conns = state.voice_connections.write().await;
-        voice_conns.insert(pk_bytes, crate::state::VoiceSink::Direct(conn.clone()));
+        voice_conns.insert(line, crate::state::VoiceSink::Direct(conn.clone()));
     }
 
     // Step 9: Spawn auxiliary stream acceptor
@@ -1031,7 +999,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection,
         loop {
             match conn_for_dg.read_datagram().await {
                 Ok(bytes) => {
-                    process_inbound_voice_frame(&state_for_dg, pk_bytes, bytes, &media_config).await;
+                    process_inbound_voice_frame(&state_for_dg, line, bytes, &media_config).await;
                 }
                 Err(quinn::ConnectionError::ApplicationClosed { .. })
                 | Err(quinn::ConnectionError::ConnectionClosed { .. })
@@ -1048,6 +1016,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection,
     // Step 10: Enter main loop
     let loop_result = main_loop(
         Arc::clone(&state),
+        line,
         public_key.clone(),
         is_owner,
         &mut send,
@@ -1061,9 +1030,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection,
     datagram_task.abort();
 
     // Step 11: Cleanup on disconnect.
-    // Direct-only: drop the voice connection registration.
-    forget_voice_sink(&state, &pk_bytes, &crate::state::VoiceSink::Direct(conn.clone())).await;
-    cleanup_session(&state, &public_key, pk_bytes, &event_tx, &session_token).await;
+    cleanup_session(&state, &public_key, &line, &session_token).await;
 
     // Close for real: the server ends a connection (an ended session's member) rather than leaving it to the app.
     conn.close(0u32.into(), b"closed by the server");
@@ -1083,6 +1050,7 @@ pub async fn handle_connection(state: Arc<ServerState>, conn: quinn::Connection,
 
 pub(crate) async fn main_loop(
     state: Arc<ServerState>,
+    line: LineId,
     member_key: PublicKey,
     is_owner_at_connect: bool,
     send: &mut SendStream,
@@ -1090,31 +1058,32 @@ pub(crate) async fn main_loop(
     event_rx: mpsc::Receiver<ServerEvent>,
 ) -> Result<()> {
     // The server can close this connection (`close_connection`): register how, for as long as the loop runs.
-    let key = *member_key.as_bytes();
     let (close_tx, close_rx) = mpsc::unbounded_channel::<()>();
-    state.closers.lock().unwrap().insert(key, close_tx.clone());
-    let result = request_loop(Arc::clone(&state), member_key, is_owner_at_connect, send, recv, event_rx, close_rx).await;
-    let mut closers = state.closers.lock().unwrap();
-    if closers.get(&key).is_some_and(|t| t.same_channel(&close_tx)) {
-        closers.remove(&key);
-    }
+    state.closers.lock().unwrap().insert(line, close_tx);
+    let result = request_loop(Arc::clone(&state), line, member_key, is_owner_at_connect, send, recv, event_rx, close_rx).await;
+    state.closers.lock().unwrap().remove(&line);
     result
 }
 
 /// Close the connections of people a handler queued in `pending_closes`, AFTER their events have been
-/// broadcast (so `SessionEnded` is in their queue before they hear the connection close).
+/// broadcast (so `SessionEnded` is in their queue before they hear the connection close). All their devices.
 pub(crate) fn close_queued_connections(state: &ServerState) {
     let queued: Vec<[u8; 32]> = std::mem::take(&mut *state.pending_closes.lock().unwrap());
-    let closers = state.closers.lock().unwrap();
     for pk in queued {
-        if let Some(tx) = closers.get(&pk) {
-            let _ = tx.send(());
-        }
+        let lines = state.lines.read().unwrap().of(&pk);
+        close_lines(state, &lines);
     }
 }
 
+fn close_lines(state: &ServerState, lines: &[LineId]) {
+    let closers = state.closers.lock().unwrap();
+    for tx in lines.iter().filter_map(|l| closers.get(l)) { let _ = tx.send(()); }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn request_loop(
     state: Arc<ServerState>,
+    line: LineId,
     member_key: PublicKey,
     is_owner_at_connect: bool,
     send: &mut SendStream,
@@ -1182,7 +1151,7 @@ async fn request_loop(
                                     // stale channel list still gets its valid subscriptions.
                                     // See `crate::subscriptions` for the full invariant.
                                     crate::subscriptions::apply_subscribe(
-                                        &state, &member_key, is_owner, channel_ids,
+                                        &state, &line, &member_key, is_owner, channel_ids,
                                     )
                                     .await;
                                     let response = ServerFrame::Response {
@@ -1732,7 +1701,7 @@ async fn request_loop(
                                     if let ServerRequest::ResolveReport { id, .. } = &request {
                                         resolves = crate::reports::get(&conn, *id).ok().flatten().filter(|r| r.outcome.is_none() && r.reporter != member_key).map(|r| r.id);
                                     }
-                                    handlers::handle_request(&conn, &member_key, is_owner, request, &state.storage_dir, &state)
+                                    handlers::handle_request_on(&line, &conn, &member_key, is_owner, request, &state.storage_dir, &state)
                                 };
 
                                 match handle_result {
@@ -1871,13 +1840,13 @@ async fn request_loop(
 ///
 /// Fail closed: a connection with no recorded version is v1, and a v1 client
 /// gets exactly the events it got before this rung existed.
-pub(crate) fn may_receive(state: &ServerState, pk: &[u8; 32], event: &ServerEvent) -> bool {
+pub(crate) fn may_receive(state: &ServerState, line: &LineId, event: &ServerEvent) -> bool {
     let needed = farder_protocol::server::event_min_version(event);
-    needed <= 1 || version_of(state, pk) >= needed
+    needed <= 1 || version_of(state, line) >= needed
 }
 
-fn version_of(state: &ServerState, pk: &[u8; 32]) -> u32 {
-    state.client_protocol.read().unwrap().get(pk).copied().unwrap_or(1)
+fn version_of(state: &ServerState, line: &LineId) -> u32 {
+    state.client_protocol.read().unwrap().get(line).copied().unwrap_or(1)
 }
 
 /// A temporary member is handed an event meant for everyone only when it is about their own session.
@@ -1897,7 +1866,12 @@ pub async fn broadcast_event(state: &ServerState, target: EventTarget, event: Se
     for b in also.events { send_event(state, b.target, b.event).await; }
     if let Some((forum, message, mut people)) = also.answer {
         // Whoever is subscribed to the forum may read it; somebody who wrote there once may not any more.
-        { let subs = state.subscriptions.read().await; people.retain(|p| subs.get(&forum).is_some_and(|s| s.contains(p.as_bytes()))); }
+        {
+            let clients = state.clients.read().await;
+            let subs = state.subscriptions.read().await;
+            let watching: HashSet<[u8; 32]> = subs.get(&forum).into_iter().flatten().filter_map(|l| clients.get(l).map(|c| c.member)).collect();
+            people.retain(|p| watching.contains(p.as_bytes()));
+        }
         if !people.is_empty() { send_event(state, EventTarget::Members(people), ServerEvent::PostAnswered { channel_id: forum, message }).await; }
     }
 }
@@ -1918,35 +1892,31 @@ async fn send_event(state: &ServerState, target: EventTarget, event: ServerEvent
     match target {
         EventTarget::All => {
             let clients = state.clients.read().await;
-            for (pk_bytes, sender) in clients.iter() {
-                if !may_receive(state, pk_bytes, &event) || !session_allows(state, pk_bytes, &event) {
+            for (line, client) in clients.iter() {
+                if !may_receive(state, line, &event) || !session_allows(state, &client.member, &event) {
                     continue;
                 }
-                let _ = sender.try_send(event.clone());
+                let _ = client.sender.try_send(event.clone());
             }
         }
         EventTarget::Subscribers(channel_id) => {
+            // `clients` first, as everywhere (`subscriptions::revalidate`).
+            let clients = state.clients.read().await;
             let subs = state.subscriptions.read().await;
-            if let Some(subscriber_keys) = subs.get(&channel_id) {
-                let clients = state.clients.read().await;
-                for pk_bytes in subscriber_keys {
-                    if !may_receive(state, pk_bytes, &event) {
-                        continue;
-                    }
-                    if let Some(sender) = clients.get(pk_bytes) {
-                        let _ = sender.try_send(event.clone());
-                    }
+            for line in subs.get(&channel_id).into_iter().flatten() {
+                if !may_receive(state, line, &event) {
+                    continue;
+                }
+                if let Some(client) = clients.get(line) {
+                    let _ = client.sender.try_send(event.clone());
                 }
             }
         }
         EventTarget::Members(pks) => {
             let clients = state.clients.read().await;
-            for pk in pks {
-                if !may_receive(state, pk.as_bytes(), &event) {
-                    continue;
-                }
-                if let Some(sender) = clients.get(pk.as_bytes()) {
-                    let _ = sender.try_send(event.clone());
+            for (line, client) in clients.iter() {
+                if pks.iter().any(|pk| pk.as_bytes() == &client.member) && may_receive(state, line, &event) {
+                    let _ = client.sender.try_send(event.clone());
                 }
             }
         }
@@ -1954,8 +1924,8 @@ async fn send_event(state: &ServerState, target: EventTarget, event: ServerEvent
             let clients = state.clients.read().await;
             let owner_pk = state.current_owner().await;
             let conn = state.db.lock().unwrap();
-            for (pk_bytes, sender) in clients.iter() {
-                let pk = farder_crypto::identity::PublicKey::from_bytes(*pk_bytes);
+            for (line, client) in clients.iter() {
+                let pk = farder_crypto::identity::PublicKey::from_bytes(client.member);
                 let is_owner = owner_pk
                     .as_ref()
                     .map(|o| o.as_bytes() == pk.as_bytes())
@@ -1964,10 +1934,10 @@ async fn send_event(state: &ServerState, target: EventTarget, event: ServerEvent
                     crate::handlers::resolve_member_server_perms(&conn, &pk, is_owner)
                 {
                     if crate::permissions::has(perms, perm_bit)
-                        && may_receive(state, pk_bytes, &event)
-                        && session_allows(state, pk_bytes, &event)
+                        && may_receive(state, line, &event)
+                        && session_allows(state, &client.member, &event)
                     {
-                        let _ = sender.try_send(event.clone());
+                        let _ = client.sender.try_send(event.clone());
                     }
                 }
             }
@@ -1983,12 +1953,12 @@ async fn send_event(state: &ServerState, target: EventTarget, event: ServerEvent
 
 /// Process one inbound voice frame: find its channel, run the ingress decision,
 /// and fan it out to each recipient's VoiceSink. Shared by the direct
-/// per-connection datagram loop and the relay-mode datagram loop. `sending_pk`
-/// is the authoritative sender (the direct connection's authed pk, or the relay
-/// source handle's bound pk).
+/// per-connection datagram loop and the relay-mode datagram loop. `sending_line`
+/// is the line it came over (the direct connection's, or the one bound to the relay
+/// source handle).
 pub(crate) async fn process_inbound_voice_frame(
     state: &Arc<ServerState>,
-    sending_pk: [u8; 32],
+    sending_line: LineId,
     bytes: bytes::Bytes,
     media_config: &crate::media_stream::MediaConfig,
 ) {
@@ -2014,7 +1984,7 @@ pub(crate) async fn process_inbound_voice_frame(
     let decision = {
         let mut channels = state.media.channels.write().unwrap();
         if let Some(stream_state) = channels.get_mut(&channel_id) {
-            crate::media_stream::on_frame_ingress(stream_state, media_config, &sending_pk, raw, now_ms)
+            crate::media_stream::on_frame_ingress(stream_state, media_config, &sending_line, raw, now_ms)
         } else {
             crate::media_stream::IngressDecision::Drop(crate::media_stream::DropReason::UnknownSession)
         }
@@ -2182,39 +2152,87 @@ mod voice_relay_tests {
         (client, server)
     }
 
+    /// A device of `pk`, as `authenticate` leaves it.
+    async fn device(state: &ServerState, pk: &PublicKey, id: LineId, version: u32) -> tokio::sync::mpsc::Receiver<ServerEvent> {
+        let (tx, rx) = tokio::sync::mpsc::channel(8);
+        state.clients.write().await.insert(id, crate::state::Client { member: *pk.as_bytes(), sender: tx });
+        state.lines.write().unwrap().open(*pk.as_bytes(), id);
+        state.client_protocol.write().unwrap().insert(id, version);
+        rx
+    }
+
     /// Found by the Windows self-test (2026-12-26): a line that dropped was noticed only after the person was back on a
     /// new one, and clearing up after the old one left them connected without messages and without sound.
     #[tokio::test]
     async fn the_end_of_an_old_connection_takes_nothing_from_the_new_one() {
-        use crate::state::{ServerState, VoiceSink};
+        use crate::state::VoiceSink;
         let state = Arc::new(ServerState::new_for_test().unwrap());
-        let (pk_bytes, token) = ([0xaa; 32], [7u8; 32]);
-        let pk = farder_crypto::identity::PublicKey::from_bytes(pk_bytes);
+        let pk = PublicKey::from_bytes([0xaa; 32]);
+        let (old, new, token) = ([1; 32], [2; 32], [7u8; 32]);
         let (relay, _keep) = loopback_pair().await;
-        let subscribed = || async { state.subscriptions.read().await.get(&5).is_some_and(|who| who.contains(&pk_bytes)) };
-        let line = |handle| VoiceSink::Relayed { relay: relay.clone(), handle };
-        let (old, _old_rx) = tokio::sync::mpsc::channel(8);
-        let (new, mut new_rx) = tokio::sync::mpsc::channel(8);
-        // They are back: the new connection has registered, subscribed, and has its own line for sound.
-        state.clients.write().await.insert(pk_bytes, new.clone());
-        state.online.write().unwrap().insert(pk_bytes);
-        state.subscriptions.write().await.entry(5).or_default().insert(pk_bytes);
-        state.voice_connections.write().await.insert(pk_bytes, line(2));
-
+        let mut seen = device(&state, &PublicKey::from_bytes([0xbb; 32]), [3; 32], 1).await;
+        let _old_rx = device(&state, &pk, old, 1).await;
+        let _new_rx = device(&state, &pk, new, 1).await;
+        for (line, handle) in [(old, 1), (new, 2)] {
+            state.subscriptions.write().await.entry(5).or_default().insert(line);
+            state.voice_connections.write().await.insert(line, VoiceSink::Relayed { relay: relay.clone(), handle });
+        }
         // Only now the server notices that the old one is dead.
-        forget_voice_sink(&state, &pk_bytes, &line(1)).await;
-        cleanup_session(&state, &pk, pk_bytes, &old, &token).await;
-        assert!(subscribed().await, "messages still arrive");
-        assert!(state.voice_connections.read().await.contains_key(&pk_bytes), "sound still arrives");
-        assert!(state.online.read().unwrap().contains(&pk_bytes));
-        assert!(new_rx.try_recv().is_err(), "nobody is told that they left");
+        cleanup_session(&state, &pk, &old, &token).await;
+        assert_eq!(state.subscriptions.read().await[&5], HashSet::from([new]), "messages still arrive, on the new one");
+        assert_eq!(state.voice_connections.read().await.keys().collect::<Vec<_>>(), [&new]);
+        assert!(state.lines.read().unwrap().is_online(pk.as_bytes()));
+        assert!(seen.try_recv().is_err(), "nobody is told that they left");
 
-        // The new one ends: now everything goes.
-        forget_voice_sink(&state, &pk_bytes, &line(2)).await;
-        cleanup_session(&state, &pk, pk_bytes, &new, &token).await;
-        assert!(!subscribed().await);
-        assert!(!state.voice_connections.read().await.contains_key(&pk_bytes));
-        assert!(!state.online.read().unwrap().contains(&pk_bytes));
+        cleanup_session(&state, &pk, &new, &token).await;
+        assert!(state.subscriptions.read().await.get(&5).is_none_or(|s| s.is_empty()) && state.voice_connections.read().await.is_empty());
+        assert!(!state.lines.read().unwrap().is_online(pk.as_bytes()));
+        let left = std::iter::from_fn(|| seen.try_recv().ok()).filter(|e| matches!(e, ServerEvent::MemberLeft { .. })).count();
+        assert_eq!(left, 1, "now they did, once");
+    }
+
+    #[tokio::test]
+    async fn every_device_of_somebody_gets_what_it_watches_and_can_read() {
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let pk = PublicKey::from_bytes([0xaa; 32]);
+        let (pc, phone) = ([1; 32], [2; 32]);
+        // A computer with an old app and a phone with a new one.
+        let mut on_pc = device(&state, &pk, pc, 1).await;
+        let mut on_phone = device(&state, &pk, phone, SERVER_PROTOCOL_VERSION).await;
+        state.subscriptions.write().await.insert(5, HashSet::from([pc, phone]));
+        state.subscriptions.write().await.insert(6, HashSet::from([phone]));
+        let typing = |channel_id| ServerEvent::ChannelDeleted { channel_id };
+        let count = |rx: &mut tokio::sync::mpsc::Receiver<ServerEvent>| std::iter::from_fn(|| rx.try_recv().ok()).count();
+        send_event(&state, EventTarget::Members(vec![pk.clone()]), typing(1)).await;
+        send_event(&state, EventTarget::All, ServerEvent::MemberLeft { public_key: PublicKey::from_bytes([9; 32]) }).await;
+        assert_eq!((count(&mut on_pc), count(&mut on_phone)), (2, 2));
+        // (`revalidate` ran above and dropped what a stranger to the database may not see.)
+        state.subscriptions.write().await.insert(5, HashSet::from([pc, phone]));
+        state.subscriptions.write().await.insert(6, HashSet::from([phone]));
+        let quiet = ServerEvent::StreamCallEnded { channel_id: 1 };
+        send_event(&state, EventTarget::Subscribers(5), quiet.clone()).await;
+        send_event(&state, EventTarget::Subscribers(6), quiet).await;
+        assert_eq!((count(&mut on_pc), count(&mut on_phone)), (1, 2));
+        let new = ServerEvent::AccountBackupOpened { at: 1 };
+        assert!(event_min_version(&new) > 1);
+        send_event(&state, EventTarget::Members(vec![pk]), new).await;
+        assert_eq!((count(&mut on_pc), count(&mut on_phone)), (0, 1), "the old app is not handed what it cannot read; the new one is");
+    }
+
+    #[tokio::test]
+    async fn closing_somebody_closes_every_device() {
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let pk = PublicKey::from_bytes([0xaa; 32]);
+        let mut ends = Vec::new();
+        for id in [[1; 32], [2; 32]] {
+            let _ = device(&state, &pk, id, 1).await;
+            let (tx, rx) = mpsc::unbounded_channel();
+            state.closers.lock().unwrap().insert(id, tx);
+            ends.push(rx);
+        }
+        state.pending_closes.lock().unwrap().push(*pk.as_bytes());
+        close_queued_connections(&state);
+        assert!(ends.iter_mut().all(|rx| rx.try_recv().is_ok()));
     }
 
     #[tokio::test]
