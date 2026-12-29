@@ -74,6 +74,7 @@ fn capture_loop(sound: Sound, tx: &mpsc::Sender<PcmChunk>, stop: &AtomicBool, be
     initialize_mta().ok().map_err(|e| format!("COM init: {e}"))?;
     let (mut client, channels, mask) = match &sound {
         Sound::Program(0) => return Err("Farder could not tell which program that window belongs to".into()),
+        Sound::Program(pid) if *pid == std::process::id() => return Err("that is Farder itself, and your friends would hear their own voices".into()),
         Sound::Nothing => return Err("no sound chosen".into()),
         Sound::Program(pid) => (AudioClient::new_application_loopback_client(*pid, true).map_err(e)?, 8, Some(SURROUND)),
         // Farder with all it started: its calls, its pages, and the chat windows of other services.

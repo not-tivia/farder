@@ -323,6 +323,10 @@ old behavior instead of wedging the channel shut.
 | `displaySources` | `api.DisplaySource[]` | Available capture sources, hydrated from `api.listDisplaySources()`; now a mix of `kind: "Screen"` (monitors) and `kind: "Window"` (single windows). Backs the grouped Screens/Windows list in `ShareSetupPopover` |
 | `sourceId` / `setSourceId(id)` | `string \| null` / `(string \| null) => void` | Selected source id passed to `startShare` (`screen:{i}` or `window:{i}`); defaults to the first source. `null` = capture the first source |
 | `refreshDisplaySources()` | `() => Promise<void>` | Re-fetches `api.listDisplaySources()` into `displaySources` and keeps `sourceId` valid (resets to the first source if the current selection vanished). Called by `ShareSetupPopover` when it opens so the source list is fresh |
+| `shareSoundOnly` / `setShareSoundOnly(on)` | `boolean` / `(boolean) => void` | Share only sound; whose is `shareSound` (`null`: everything except Farder, or the id of a window) |
+| `soundOnly` / `dropPicture()` | `boolean` / `() => Promise<void>` | What you share is only sound; take the picture away and go on with the sound |
+| `soundPeers` | `Set<string>` | Who shares sound, with a picture or without (`voice://peer-sound-sharing`) |
+| `sharedVolume(pubkey)` | `(string) => number` | How loud that sound is here (0-2). Back to 1 with every new share |
 | `sharingPeers` | `Set<string>` | Pubkeys of peers currently sharing video (Phase E), driven by the `voice://peer-video-sharing` event; backs the LIVE badge + JOIN button. Never contains the local client |
 | `someoneElseSharing` | `boolean` | `sharingPeers.size > 0` — true when another peer is sharing; used to disable the local Share button (one sharer per channel) |
 | `watching` / `toggleWatch(pubkey)` | `Set<string>` / `(string) => void` | **Single-watch** gating set: at most one peer at a time. `toggleWatch(pubkey)` watches that peer (clearing any other) or, if already watching them, stops. `ScreenShareStage` renders/decodes the watched peer's video. Backs the sidebar JOIN/WATCHING button |
@@ -344,6 +348,7 @@ the share lifecycle + viewer.)
 | `voice://peer-speaking` | `api.VoicePeerSpeakingPayload` | Patches `speaking` on the matching peer in `peers` by `pubkey`; no-op if the peer isn't in the list yet (next `state-changed` will fill it) |
 | `voice://connection-quality` | `api.ConnectionQualityPayload` | Sets `connectionQuality` |
 | `voice://peer-video-sharing` | `{ pubkey: string, sharing: boolean }` | Adds/removes the peer's pubkey in `sharingPeers` (Phase E); drives the LIVE badge and `someoneElseSharing` |
+| `voice://peer-sound-sharing` | `{ pubkey: string, sharing: boolean }` | Adds/removes the peer in `soundPeers` |
 
 (The `voice://peer-video-frame` and `voice://self-video-frame` frame events are consumed by `ScreenShareStage` directly, not by `useVoice` — see the viewer note above.)
 

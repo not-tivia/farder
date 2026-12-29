@@ -119,6 +119,7 @@ and consumed by frontend components rather than `useServerEvents.ts`.
 | `"voice://peer-video-frame"` | Video recv task inside `on_peer_video_track_enabled` (`voice/mod.rs`) | `{ session: string, pubkey: string, data: string, key: boolean, seq: number }` | `ScreenShareStage` viewer → WebCodecs `VideoDecoder` (gated on `watching`) |
 | `"voice://self-video-frame"` | `start_screen_share` encode loop / `run_encode_loop` sink (`voice/mod.rs`) | `{ data: string, key: boolean, seq: number }` | `ScreenShareStage` self-preview (the sharer's own stream) |
 | `"voice://peer-video-sharing"` | `on_peer_track_enabled` / `on_peer_track_disabled` (Video) (`voice/mod.rs`) | `{ pubkey: string, sharing: boolean }` | Phase E `useVoice` → `sharingPeers` set → LIVE badge in `ChannelSidebar` |
+| `"voice://peer-sound-sharing"` | `on_peer_screen_audio_track_enabled` / `on_peer_track_disabled` (ScreenAudio) (`voice/mod.rs`) | `{ pubkey: string, sharing: boolean }` | `useVoice` → `soundPeers` set → SOUND badge and "Shared sound" slider |
 
 **`screenshare:frame` payload fields:**
 - `data` — Base64-encoded Annex-B H.264 frame. Annex-B means start-code-prefixed NALs (`0x00 0x00 0x00 0x01`), with SPS/PPS inline before each IDR. The WebCodecs `VideoDecoder` must be configured WITHOUT a `description` to accept Annex-B input.

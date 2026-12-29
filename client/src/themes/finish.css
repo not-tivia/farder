@@ -315,6 +315,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .call-btn.yes { background: #23783f; border-color: transparent; color: #f7f7f7; }
 .call-btn.no { background: #b3363f; border-color: transparent; color: #f7f7f7; }
 .call-btn .ico { width: 14px; height: 14px; }
+.call-sound { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.call-sound .ico { width: 14px; height: 14px; }
+.call-sound input { width: 90px; accent-color: var(--xp-blue); }
 
 /* the buddy list's tabs, and what can be done with somebody */
 .buddy-tabs { flex: none; display: flex; gap: 2px; padding: 2px 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }

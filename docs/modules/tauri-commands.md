@@ -1438,10 +1438,10 @@ feeds `voice_start_screen_share`'s `source_id`.
 
 ---
 
-### `voice_start_screen_share(voice, fps, max_width, max_height, source_id, sound) -> Result<Option<String>, String>`
+### `voice_start_screen_share(voice, fps, max_width, max_height, source_id, sound, picture) -> Result<Option<String>, String>`
 
 **What it does:** starts capturing the screen and transmitting it as a video
-track in the active call. Delegates to `VoiceController::start_screen_share`,
+track in the active call. Delegates to `VoiceController::start_screen_share_with`,
 which opens the capture source, spawns the H.264 encode loop at the given `fps`
 (downscaled to fit `max_width`/`max_height`), and offers the video stream key to
 peers. The chosen `sound` goes along as a separate `ScreenAudio` track (own key,
@@ -1453,20 +1453,33 @@ on; another sound never takes its place). The voice bar shows that line.
   `list_display_sources`, or `null`/omitted to capture the first source.
 - `sound` — `Option<String>`: `null`/omitted is the usual (a window: only the
   sound of its program; a screen: everything except Farder, so nobody in the call
-  hears themselves), `"others"` everything except Farder, `"none"`, or the `id` of
+  hears themselves), `"others"` everything except Farder, `"none"`, the `id` of a
+  window (only the sound of its program), or the `id` of
   an output device from `list_audio_output_devices` (all that plays there, with
   the call). See [voice-video-transport.md](voice-video-transport.md).
+- `picture` — `Option<bool>`, `true` when omitted. `false` shares **only the sound**:
+  nothing is filmed, no video track is made, and without a sound it is an error.
 
 **Side effects:** spawns capture + encode tasks (and, when audio capture
 succeeds, a WASAPI-loopback capture thread + screen-audio send loop); mutates
 `VoiceController` state; causes peers to receive `voice://peer-video-frame`
 events (tagged with the sharer's `pubkey`) and, with screen audio, an extra
 mixed-in `ScreenAudio` stream.
-**Connects to:** `VoiceController::start_screen_share`.
+**Connects to:** `VoiceController::start_screen_share_with`.
 **invoke name:** `"voice_start_screen_share"` →
-`voiceStartScreenShare(fps, maxWidth, maxHeight, sourceId, sound)` (args
-`{ fps, maxWidth, maxHeight, sourceId, sound }`; Tauri maps snake_case
+`voiceStartScreenShare(fps, maxWidth, maxHeight, sourceId, sound, picture = true)` (args
+`{ fps, maxWidth, maxHeight, sourceId, sound, picture }`; Tauri maps snake_case
 Rust params to camelCase JS keys).
+
+---
+
+### `voice_share_sound_only(voice) -> Result<(), String>`
+
+**What it does:** takes the picture away from what is being shared and goes on with its sound. The video track closes, so
+friends' pictures go; the sound does not stop in between. An error when it is shared without sound; nothing happens when
+nothing is shared.
+**Connects to:** `VoiceController::share_sound_only_now`; the button is in `ScreenShareStage`.
+**invoke name:** `"voice_share_sound_only"` → `voiceShareSoundOnly()`.
 
 ---
 

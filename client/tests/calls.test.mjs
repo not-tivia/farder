@@ -11,6 +11,13 @@ test("a request from another window is checked", () => {
   for (const bad of [null, {}, { action: "listen", server_id: "a", channel_id: 3 }, { action: "call", server_id: "", channel_id: 3 }, { action: "call", server_id: "a", channel_id: 0 }, { action: "call", server_id: "a", channel_id: 1.5 }]) assert.equal(c.parseCallRequest(bad), null);
 });
 
+test("how loud a shared sound is to be is checked too", () => {
+  const ask = (volume) => c.parseCallRequest({ action: "volume", server_id: "a", channel_id: 3, name: "Mara", volume });
+  assert.equal(ask(0).volume, 0);
+  assert.equal(ask(1.5).volume, 1.5);
+  for (const bad of [undefined, -1, 2.1, "1", NaN]) assert.equal(ask(bad), null);
+});
+
 test("busy while it rings and while talking, not when only the last word is left", () => {
   assert.deepEqual(["out", "in", "on", "over"].map((p) => c.isBusy(call(p))), [true, true, true, false]);
   assert.equal(c.isBusy(null), false);

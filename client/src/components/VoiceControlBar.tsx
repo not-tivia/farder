@@ -68,13 +68,13 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
           onClick={() => void voice.camera.toggle()}
         ><Icon name="camera" slot="call-camera" /></button>
         {voice.isSharing ? (
-          <button className="vcb-btn active vcb-live" title="Stop sharing your screen" onClick={() => { void voice.stopShare(); }}>
-            <span className="vcb-live-dot" /> LIVE
+          <button className="vcb-btn active vcb-live" title={voice.soundOnly ? "Stop sharing sound" : "Stop sharing your screen"} onClick={() => { void voice.stopShare(); }}>
+            <span className="vcb-live-dot" /> {voice.soundOnly ? "SOUND" : "LIVE"}
           </button>
         ) : (
           <button
             className="vcb-btn"
-            title={voice.someoneElseSharing ? "Someone else is already sharing" : "Share your screen"}
+            title={voice.someoneElseSharing ? "Someone else is already sharing" : "Share your screen or a sound"}
             disabled={voice.someoneElseSharing}
             onClick={() => setSharePopover((v) => !v)}
           ><Icon name="screen" /></button>
@@ -84,7 +84,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
       </div>
       {voice.camera.note && <p className="hold-talk-note" role="status">{voice.camera.note}</p>}
       {voice.shareNote && <p className="hold-talk-note" role="status">{voice.shareNote}</p>}
-      {voice.isSharing && voice.shareByProcessor && <p className="hold-talk-note" role="status">Your graphics card can't do the sharing, so the processor does. A game may run slower.</p>}
+      {voice.isSharing && !voice.soundOnly && voice.shareByProcessor && <p className="hold-talk-note" role="status">Your graphics card can't do the sharing, so the processor does. A game may run slower.</p>}
       <div className="vcb-e2e"><Icon name="lock" slot="call-lock" /> End-to-end encrypted</div>
       {sharePopover && !voice.isSharing && (
         <ShareSetupPopover voice={voice} onClose={() => setSharePopover(false)} />

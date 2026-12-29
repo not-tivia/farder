@@ -31,6 +31,9 @@ pub struct VoicePeer {
     /// their sound actually arrives, which the roster alone does not show.
     #[serde(default)]
     pub frames_heard: u64,
+    /// How many of them were shared sound, and not silence.
+    #[serde(default)]
+    pub shared_heard: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -51,6 +54,9 @@ pub struct VoiceState {
     /// The server lets this person listen in this channel, not talk: they stay muted.
     #[serde(default)]
     pub may_not_speak: bool,
+    /// What is shared is only sound: there is no picture to look at.
+    #[serde(default)]
+    pub sound_only: bool,
     /// This person's camera is on.
     #[serde(default)]
     pub camera: bool,
@@ -582,15 +588,8 @@ struct ScreenAudioPeerEntry {
 }
 
 struct VideoShareState {
-    stop: Arc<AtomicBool>,
-    #[allow(dead_code)]
-    force_keyframe: Arc<AtomicBool>,
-    backend: Box<dyn crate::display::DisplayBackend>,
-    /// The video stream key (for re-offering to late joiners).
-    #[allow(dead_code)]
-    video_key: [u8; 32],
-    #[allow(dead_code)]
-    thread: std::thread::JoinHandle<()>,
+    /// None: only the sound is shared.
+    picture: Option<SharedPicture>,
     /// Screen-audio stream key (for late-joiner re-offer). None if capture failed.
     screen_audio_key: Option<[u8; 32]>,
     /// Stop flag for the screen-audio send loop.
@@ -598,6 +597,24 @@ struct VideoShareState {
     /// Running WASAPI loopback capture (dropping/stopping it ends the capture thread).
     #[allow(dead_code)]
     screen_audio_capture: Option<Box<dyn crate::screen_audio::ScreenAudioCapture>>,
+}
+
+struct SharedPicture {
+    stop: Arc<AtomicBool>,
+    force_keyframe: Arc<AtomicBool>,
+    backend: Box<dyn crate::display::DisplayBackend>,
+    /// The video stream key (for re-offering to late joiners).
+    video_key: [u8; 32],
+    #[allow(dead_code)]
+    thread: std::thread::JoinHandle<()>,
+}
+
+impl SharedPicture {
+    /// Both are needed: dropping it stops nothing on its own (see `shutdown_video_share`).
+    fn end(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        let _ = self.backend.stop_capture();
+    }
 }
 
 /// Map a u64 channel_id (server-side identifier) into the controller's
@@ -633,6 +650,7 @@ impl VoiceController {
                     push_to_talk: false,
                     keys_blocked: None,
                     sharing: false,
+                    sound_only: false,
                     may_not_speak: false,
                     camera: false,
                 frames_made: 0,
@@ -673,6 +691,7 @@ impl VoiceController {
             for (sid, peer) in call.peers.iter() {
                 if let Some(p) = st.peers.iter_mut().find(|p| p.pubkey == peer.pubkey) {
                     p.frames_heard = crate::voice::recv::frames_heard(sid);
+                    p.shared_heard = crate::voice::recv::shared_heard(sid);
                 }
             }
         }
@@ -958,6 +977,7 @@ impl VoiceController {
                 push_to_talk: false,
                 keys_blocked: None,
                     sharing: false,
+                    sound_only: false,
                     may_not_speak: false,
                     camera: false,
                 frames_made: 0,
@@ -1017,7 +1037,7 @@ impl VoiceController {
         match kind {
             TrackKind::Audio => if !self.ask_to_speak().await { self.only_listens().await },
             TrackKind::Video => {
-                let server = self.inner.lock().await.active.as_ref().filter(|c| c.video_share.is_some()).map(|c| c.server.clone());
+                let server = self.inner.lock().await.active.as_ref().filter(|c| c.video_share.as_ref().is_some_and(|s| s.picture.is_some())).map(|c| c.server.clone());
                 let Some(server) = server else { return };
                 if server.enable_track(TrackKind::Video).await.is_err_and(|e| e == MAY_NOT_SHARE) {
                     let _ = self.stop_screen_share().await;
@@ -1032,7 +1052,15 @@ impl VoiceController {
                     self.emitter.emit("voice://camera-ended", serde_json::json!({ "reason": MAY_NOT_SHOW_CAMERA }));
                 }
             }
-            TrackKind::ScreenAudio => {}
+            // With a picture, the picture's track says the same.
+            TrackKind::ScreenAudio => {
+                let server = self.inner.lock().await.active.as_ref().filter(|c| c.video_share.as_ref().is_some_and(|s| s.picture.is_none())).map(|c| c.server.clone());
+                let Some(server) = server else { return };
+                if server.enable_track(TrackKind::ScreenAudio).await.is_err_and(|e| e == MAY_NOT_SHARE) {
+                    let _ = self.stop_screen_share().await;
+                    self.emitter.emit("voice://share-ended", serde_json::json!({ "reason": MAY_NOT_SHARE }));
+                }
+            }
         }
     }
 
@@ -1405,6 +1433,7 @@ impl VoiceController {
                 muted: m,
                 deafened: d,
                 frames_heard: 0,
+                shared_heard: 0,
             });
         }
         let snap = inner.state.clone();
@@ -1477,7 +1506,7 @@ impl VoiceController {
     /// register a dispatcher route so inbound ScreenAudio datagrams reach this
     /// task. Mirrors `on_peer_audio_track_enabled` minus the VoicePeer /
     /// peer_status / peer_volumes / UI-state plumbing.
-    async fn on_peer_screen_audio_track_enabled(&self, session_id: SessionId, _peer_pubkey: PublicKey) {
+    async fn on_peer_screen_audio_track_enabled(&self, session_id: SessionId, peer_pubkey: PublicKey) {
         let mut inner = self.inner.lock().await;
         let deafened_flag = inner.deafened.clone();
         let call = match inner.active.as_mut() {
@@ -1525,6 +1554,8 @@ impl VoiceController {
 
         call.screen_audio_peers
             .insert(session_id, ScreenAudioPeerEntry { recv_handle, datagram_tx: tx });
+        drop(inner);
+        self.emitter.emit("voice://peer-sound-sharing", serde_json::json!({ "pubkey": peer_pubkey.to_string(), "sharing": true }));
     }
 
     /// Peer disabled a track. For Video: tears down the video recv task +
@@ -1564,9 +1595,11 @@ impl VoiceController {
             return;
         }
         if matches!(kind, TrackKind::ScreenAudio) {
+            let mut who: Option<String> = None;
             let mut inner = self.inner.lock().await;
             if let Some(call) = inner.active.as_mut() {
                 if let Some(entry) = call.screen_audio_peers.remove(&session_id) {
+                    who = call.peer_pubkeys.get(&session_id).map(|p| p.to_string());
                     entry.recv_handle.abort();
                     call.screen_audio_rings
                         .lock()
@@ -1578,6 +1611,8 @@ impl VoiceController {
                     });
                 }
             }
+            drop(inner);
+            if let Some(pubkey) = who { self.emitter.emit("voice://peer-sound-sharing", serde_json::json!({ "pubkey": pubkey, "sharing": false })); }
             return;
         }
         // Audio teardown: remove peer, ring, dispatcher route, and re-emit state.
@@ -1686,8 +1721,8 @@ impl VoiceController {
                     // to offer AFTER releasing the lock (don't hold the inner lock
                     // across the offer_track_key await).
                     if let Some(s) = call.video_share.as_ref() {
-                        s.force_keyframe.store(true, Ordering::Relaxed);
-                        Some((call.server.clone(), call.channel_id, s.video_key, s.screen_audio_key))
+                        if let Some(p) = &s.picture { p.force_keyframe.store(true, Ordering::Relaxed); }
+                        Some((call.server.clone(), call.channel_id, s.picture.as_ref().map(|p| p.video_key), s.screen_audio_key))
                     } else {
                         None
                     }
@@ -1696,17 +1731,19 @@ impl VoiceController {
             }
         };
         if let Some((server, channel_id, video_key, screen_audio_key)) = reoffer {
-            if let Err(e) = offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await {
-                eprintln!("[voice] re-offer of video key on peer join failed: {e}");
-            }
-            // Re-enable the Video track so the server re-broadcasts TrackEnabled
-            // to the new joiner (the server doesn't replay existing tracks on
-            // join). The key offer above is sent first on this ordered stream, so
-            // the joiner's on_peer_video_track_enabled finds it and spins up the
-            // recv route. Existing viewers get a duplicate TrackEnabled, which is
-            // a no-op (their video_peers route already exists).
-            if let Err(e) = server.enable_track(TrackKind::Video).await {
-                eprintln!("[voice] re-enable Video on peer join failed: {e}");
+            if let Some(video_key) = video_key {
+                if let Err(e) = offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await {
+                    eprintln!("[voice] re-offer of video key on peer join failed: {e}");
+                }
+                // Re-enable the Video track so the server re-broadcasts TrackEnabled
+                // to the new joiner (the server doesn't replay existing tracks on
+                // join). The key offer above is sent first on this ordered stream, so
+                // the joiner's on_peer_video_track_enabled finds it and spins up the
+                // recv route. Existing viewers get a duplicate TrackEnabled, which is
+                // a no-op (their video_peers route already exists).
+                if let Err(e) = server.enable_track(TrackKind::Video).await {
+                    eprintln!("[voice] re-enable Video on peer join failed: {e}");
+                }
             }
             // If we're ALSO sharing screen/game audio, re-offer its key + re-enable
             // the ScreenAudio track so the late joiner can decrypt + receive it too.
@@ -1806,7 +1843,8 @@ impl VoiceController {
     /// it to current members, enable the Video track, and drive the Phase B
     /// capture->encode loop into the C1 VideoSender over this call's connection.
     /// `sound`: see `screen_audio::choose`. Ok(Some(why)): it is shared, but without its sound.
-    pub async fn start_screen_share(&self, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, sound: Option<String>) -> Result<Option<String>, String> {
+    /// `picture` false: only the sound. Nothing is filmed then, and no sound is an error.
+    pub async fn start_screen_share_with(&self, picture: bool, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, sound: Option<String>) -> Result<Option<String>, String> {
         let (server, my_session_id, channel_id, my_pk_bytes, already) = {
             let inner = self.inner.lock().await;
             match inner.active.as_ref() {
@@ -1821,11 +1859,6 @@ impl VoiceController {
             return Err("already sharing your screen".into());
         }
 
-        // Derive + offer the video key to current members.
-        let video_key = farder_crypto::media::derive_stream_key();
-        offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await?;
-
-        // Start capture.
         let backend = crate::display::make_display_backend();
         let source_id = match source_id {
             Some(id) => id,
@@ -1834,7 +1867,16 @@ impl VoiceController {
                 sources.first().map(|s| s.id.clone()).ok_or("no capture source")?
             }
         };
-        let sound = crate::screen_audio::choose(sound.as_deref(), source_id.starts_with("window:"), backend.program_of(&source_id));
+        // The window whose program is heard: the shared one, or one chosen for its sound.
+        let heard = sound.as_deref().filter(|s| s.starts_with("window:")).or(Some(source_id.as_str()).filter(|s| sound.is_none() && s.starts_with("window:"))).map(str::to_string);
+        let sound = crate::screen_audio::choose(sound.as_deref(), source_id.starts_with("window:"), heard.as_deref().and_then(|w| backend.program_of(w)));
+        if !picture { return self.share_only_sound(server, my_session_id, channel_id, my_pk_bytes, backend, heard, sound).await; }
+
+        // Derive + offer the video key to current members.
+        let video_key = farder_crypto::media::derive_stream_key();
+        offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await?;
+
+        // Start capture.
         let rx = backend.start_capture(&source_id, crate::display::DisplayFormat { fps, max_width, max_height, gpu: crate::screenshare::choice() == crate::video_encoder::Choice::Gpu })?;
 
         let stop = Arc::new(AtomicBool::new(false));
@@ -1897,20 +1939,7 @@ impl VoiceController {
                 if let Err(e) = offer_track_key(&server, channel_id, TrackKind::ScreenAudio, &sa_key).await {
                     eprintln!("[voice] offer screen-audio key failed: {e}");
                 }
-                let sa_stop_t = screen_audio_stop.clone();
-                let server_sa = server.clone();
-                std::thread::spawn(move || {
-                    crate::voice::send_screen_audio::run(
-                        crate::voice::send_screen_audio::ScreenAudioSendConfig {
-                            pcm_rx,
-                            session_id: my_session_id,
-                            stream_key: sa_key,
-                            speaker_pk: my_pk_bytes,
-                            datagram_sink: Box::new(move |b| { let _ = server_sa.send_datagram(b); }),
-                        },
-                        sa_stop_t,
-                    );
-                });
+                send_shared_sound(&server, my_session_id, my_pk_bytes, sa_key, pcm_rx, screen_audio_stop.clone());
                 screen_audio_key = Some(sa_key);
                 screen_audio_capture = Some(cap);
                 let _ = server.enable_track(TrackKind::ScreenAudio).await;
@@ -1925,11 +1954,7 @@ impl VoiceController {
         // share so we can tear it down after releasing the lock (we can't drop the
         // lock while `call` borrows it). `bail` carries the error for that path.
         let mut share = Some(VideoShareState {
-            stop,
-            force_keyframe,
-            backend,
-            video_key,
-            thread,
+            picture: Some(SharedPicture { stop, force_keyframe, backend, video_key, thread }),
             screen_audio_key,
             screen_audio_stop,
             screen_audio_capture,
@@ -1986,11 +2011,78 @@ impl VoiceController {
         Ok(silent)
     }
 
+    /// The sound of a program, or of everything but Farder, without filming anything.
+    #[allow(clippy::too_many_arguments)]
+    async fn share_only_sound(&self, server: Arc<dyn ServerSession>, my_session_id: SessionId, channel_id: u64, my_pk_bytes: [u8; 32],
+        backend: Box<dyn crate::display::DisplayBackend>, heard: Option<String>, sound: crate::screen_audio::Sound) -> Result<Option<String>, String> {
+        if sound == crate::screen_audio::Sound::Nothing { return Err("Neither picture nor sound was chosen.".into()); }
+        let (capture, pcm_rx) = tokio::task::spawn_blocking(move || crate::screen_audio::start_capture(sound)).await.unwrap_or_else(|e| Err(e.to_string()))?;
+        let key = farder_crypto::media::derive_stream_key();
+        let told = async {
+            offer_track_key(&server, channel_id, TrackKind::ScreenAudio, &key).await?;
+            server.enable_track(TrackKind::ScreenAudio).await
+        };
+        if let Err(e) = told.await { capture.stop(); return Err(e); }
+        let stop = Arc::new(AtomicBool::new(false));
+        send_shared_sound(&server, my_session_id, my_pk_bytes, key, pcm_rx, stop.clone());
+        let mut share = Some(VideoShareState { picture: None, screen_audio_key: Some(key), screen_audio_stop: stop.clone(), screen_audio_capture: Some(capture) });
+        let lost = {
+            let mut inner = self.inner.lock().await;
+            match inner.active.as_mut() {
+                // Another start was faster, and the track is its own now.
+                Some(call) if call.video_share.is_some() => Some(("already sharing your screen", false)),
+                Some(call) if call.my_session_id == my_session_id => { call.video_share = share.take(); None }
+                _ => Some(("not in a voice channel", true)),
+            }
+        };
+        if let Some((why, close)) = lost {
+            if let Some(s) = share.take() { shutdown_video_share(s); }
+            if close { let _ = server.disable_track(TrackKind::ScreenAudio).await; }
+            return Err(why.into());
+        }
+        // Windows gives silence for a program that has ended, and with no picture nothing else would tell.
+        if let Some(window) = heard {
+            let emitter = self.emitter.clone();
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    if backend.program_of(&window).is_none() { emitter.emit("voice://share-ended", serde_json::json!({})); return; }
+                    std::thread::sleep(std::time::Duration::from_secs(1));
+                }
+            });
+        }
+        self.say_sharing().await;
+        Ok(None)
+    }
+
+    /// Goes on with the sound and takes the picture away. Without sound there is nothing left to share, so that ends.
+    pub async fn share_sound_only_now(&self) -> Result<(), String> {
+        let (picture, server) = {
+            let mut inner = self.inner.lock().await;
+            let Some(call) = inner.active.as_mut() else { return Ok(()) };
+            let Some(share) = call.video_share.as_mut() else { return Ok(()) };
+            if share.screen_audio_key.is_none() { return Err("There is no sound to go on with.".into()); }
+            (share.picture.take(), call.server.clone())
+        };
+        if let Some(p) = picture {
+            p.end();
+            let _ = server.disable_track(TrackKind::Video).await;
+            self.say_sharing().await;
+        }
+        Ok(())
+    }
+
+    /// With a picture; see [`start_screen_share_with`](Self::start_screen_share_with).
+    #[cfg(test)]
+    pub async fn start_screen_share(&self, fps: u32, max_width: u32, max_height: u32, source_id: Option<String>, sound: Option<String>) -> Result<Option<String>, String> {
+        self.start_screen_share_with(true, fps, max_width, max_height, source_id, sound).await
+    }
+
     /// Tells every window whether something is shared, and whether the camera is on, now.
     async fn say_sharing(&self) {
         let snap = {
             let mut inner = self.inner.lock().await;
             inner.state.sharing = inner.active.as_ref().is_some_and(|c| c.video_share.is_some());
+            inner.state.sound_only = inner.active.as_ref().is_some_and(|c| c.video_share.as_ref().is_some_and(|s| s.picture.is_none()));
             inner.state.camera = inner.active.as_ref().is_some_and(|c| c.camera.is_some());
             inner.state.clone()
         };
@@ -2010,10 +2102,10 @@ impl VoiceController {
             // Remember whether this share also carried screen audio before the
             // share is consumed, so we only disable the ScreenAudio track when it
             // was actually enabled (capture may have failed at start).
-            let had_screen_audio = s.screen_audio_key.is_some();
+            let (had_screen_audio, had_picture) = (s.screen_audio_key.is_some(), s.picture.is_some());
             shutdown_video_share(s);
             if let Some(server) = server {
-                let _ = server.disable_track(TrackKind::Video).await;
+                if had_picture { let _ = server.disable_track(TrackKind::Video).await; }
                 if had_screen_audio {
                     let _ = server.disable_track(TrackKind::ScreenAudio).await;
                 }
@@ -2029,8 +2121,8 @@ impl VoiceController {
     pub async fn request_keyframe(&self) {
         let inner = self.inner.lock().await;
         if let Some(call) = inner.active.as_ref() {
-            if let Some(s) = call.video_share.as_ref() {
-                s.force_keyframe.store(true, Ordering::Relaxed);
+            if let Some(p) = call.video_share.as_ref().and_then(|s| s.picture.as_ref()) {
+                p.force_keyframe.store(true, Ordering::Relaxed);
             }
         }
     }
@@ -2043,14 +2135,24 @@ impl VoiceController {
 /// (Video track disable is handled by the caller where it has the server; on a
 /// full call teardown the whole stream is going away so the track dies with it.)
 fn shutdown_video_share(s: VideoShareState) {
-    s.stop.store(true, Ordering::Relaxed);
-    let _ = s.backend.stop_capture();
+    if let Some(p) = &s.picture { p.end(); }
     // Best-effort screen-audio teardown: stop the send loop + the loopback
     // capture thread. No-ops when screen audio never started (capture None).
     s.screen_audio_stop.store(true, Ordering::Relaxed);
     if let Some(cap) = s.screen_audio_capture.as_ref() {
         cap.stop();
     }
+}
+
+/// Sends what was captured to the call, until `stop`.
+fn send_shared_sound(server: &Arc<dyn ServerSession>, session_id: SessionId, speaker_pk: [u8; 32], stream_key: [u8; 32], pcm_rx: std::sync::mpsc::Receiver<crate::audio::PcmChunk>, stop: Arc<AtomicBool>) {
+    let server = server.clone();
+    std::thread::spawn(move || {
+        crate::voice::send_screen_audio::run(
+            crate::voice::send_screen_audio::ScreenAudioSendConfig { pcm_rx, session_id, stream_key, speaker_pk, datagram_sink: Box::new(move |b| { let _ = server.send_datagram(b); }) },
+            stop,
+        );
+    });
 }
 
 /// Wrap `key` for every current channel member (except self) and offer it for
@@ -2453,6 +2555,62 @@ mod controller_tests {
         assert!(!ctrl.state().await.sharing);
         assert!(emitter.events().iter().any(|(e, p)| e == "voice://share-ended" && p["reason"] == MAY_NOT_SHARE));
         assert_eq!(ctrl.start_screen_share(15, 320, 240, None, None).await.unwrap_err(), MAY_NOT_SHARE);
+        ctrl.leave().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn only_the_sound_is_shared_without_any_picture_and_newcomers_get_it_too() {
+        let _env = crate::test_env::lock();
+        std::env::set_var("FARDER_DISPLAY_BACKEND", "mock");
+        let (ctrl, emitter) = make_controller();
+        let server = FakeServerSession::new_with_members(vec![VoiceMember { public_key: Keypair::generate().public_key(), display_name: "peer".into(), joined_at: 0 }]);
+        ctrl.join(7, server.clone()).await.unwrap();
+        let kinds = |v: &std::sync::Mutex<Vec<TrackKind>>, k: TrackKind| v.lock().unwrap().iter().filter(|x| **x == k).count();
+
+        assert!(ctrl.start_screen_share_with(false, 15, 320, 240, None, Some("none".into())).await.is_err(), "nothing at all is not a share");
+        assert_eq!(ctrl.start_screen_share_with(false, 15, 320, 240, None, None).await.unwrap(), None);
+        let st = ctrl.state().await;
+        assert!(st.sharing && st.sound_only);
+        assert!(ctrl.start_screen_share(15, 320, 240, None, None).await.is_err(), "one share at a time");
+        ctrl.on_peer_stream_joined([42u8; 16], false, false).await;
+        assert_eq!(kinds(&server.offered_kinds, TrackKind::ScreenAudio), 2);
+        assert_eq!(kinds(&server.enabled_kinds, TrackKind::ScreenAudio), 2);
+        assert_eq!(kinds(&server.offered_kinds, TrackKind::Video) + kinds(&server.enabled_kinds, TrackKind::Video), 0, "nobody is told of a picture");
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        assert!(!emitter.events().iter().any(|(e, _)| e == "voice://self-video-frame"), "nothing is filmed");
+
+        // Sharing taken away: the sound ends as well, and the person hears why.
+        server.refuses.lock().unwrap().push(TrackKind::ScreenAudio);
+        ctrl.on_peer_track_disabled([9u8; 16], TrackKind::ScreenAudio).await;
+        assert!(!ctrl.state().await.sharing);
+        assert!(emitter.events().iter().any(|(e, p)| e == "voice://share-ended" && p["reason"] == MAY_NOT_SHARE));
+        assert_eq!(ctrl.start_screen_share_with(false, 15, 320, 240, None, None).await.unwrap_err(), MAY_NOT_SHARE);
+        assert!(!ctrl.state().await.sharing);
+        ctrl.leave().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn the_picture_can_go_while_the_sound_goes_on() {
+        let _env = crate::test_env::lock();
+        std::env::set_var("FARDER_DISPLAY_BACKEND", "mock");
+        let (ctrl, emitter) = make_controller();
+        let server = FakeServerSession::new();
+        ctrl.join(7, server.clone()).await.unwrap();
+        ctrl.start_screen_share(15, 320, 240, None, Some("none".into())).await.unwrap();
+        assert!(ctrl.share_sound_only_now().await.is_err(), "there is no sound");
+        assert!(ctrl.state().await.sharing, "and the picture stays");
+        ctrl.stop_screen_share().await.unwrap();
+        ctrl.start_screen_share(15, 320, 240, None, None).await.unwrap();
+        ctrl.share_sound_only_now().await.unwrap();
+        assert!(ctrl.state().await.sharing && ctrl.state().await.sound_only);
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let frames = || emitter.events().iter().filter(|(e, _)| e == "voice://self-video-frame").count();
+        let n = frames();
+        tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+        assert_eq!(frames(), n, "nothing is filmed any more");
+        assert!(!emitter.events().iter().any(|(e, _)| e == "voice://share-ended"));
+        ctrl.stop_screen_share().await.unwrap();
+        assert!(!ctrl.state().await.sharing && !ctrl.state().await.sound_only);
         ctrl.leave().await.unwrap();
     }
 
@@ -2883,7 +3041,7 @@ mod controller_tests {
             );
             let share = call.video_share.as_ref().expect("sharing");
             assert!(
-                share.force_keyframe.load(Ordering::Relaxed),
+                share.picture.as_ref().expect("a picture").force_keyframe.load(Ordering::Relaxed),
                 "force_keyframe must be set when a viewer joins mid-share"
             );
         }

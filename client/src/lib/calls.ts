@@ -28,6 +28,10 @@ export interface CallView {
   /** You share your screen; they share theirs; you look at it. */
   sharing?: boolean;
   shared?: boolean;
+  /** What you share is only sound. */
+  soundOnly?: boolean;
+  /** Somebody shares sound without a picture: how loud it is here (1: as it comes). */
+  sharedVolume?: number;
   watching?: boolean;
   /** Your camera is on; theirs is. */
   camera?: boolean;
@@ -40,18 +44,20 @@ export interface CallView {
   words?: string;
 }
 
-export type CallAction = "call" | "answer" | "hangup" | "mute" | "watch" | "camera" | "cameras";
-/** `camera` turns yours on or off, `cameras` shows them. `apart`: asked in a small window, so the picture gets a window of its own. `channel_id` 0 with a `key`: somebody without a conversation yet. */
-export interface CallRequest { action: CallAction; server_id: string; channel_id: number; key?: string; name: string; apart?: boolean }
+export type CallAction = "call" | "answer" | "hangup" | "mute" | "watch" | "camera" | "cameras" | "volume";
+/** `camera` turns yours on or off, `cameras` shows them. `apart`: asked in a small window, so the picture gets a window of its own. `volume`: how loud their shared sound is to be (0 to 2). `channel_id` 0 with a `key`: somebody without a conversation yet. */
+export interface CallRequest { action: CallAction; server_id: string; channel_id: number; key?: string; name: string; apart?: boolean; volume?: number }
 
 /** Requests come from other windows: check them. */
 export function parseCallRequest(v: unknown): CallRequest | null {
   const o = v as Record<string, unknown> | null;
   if (!o || typeof o.server_id !== "string" || !o.server_id || o.server_id.length > 1024) return null;
   if (typeof o.channel_id !== "number" || !Number.isInteger(o.channel_id) || o.channel_id < 0) return null;
-  const action = (["call", "answer", "hangup", "mute", "watch", "camera", "cameras"] as const).find((a) => a === o.action);
+  const action = (["call", "answer", "hangup", "mute", "watch", "camera", "cameras", "volume"] as const).find((a) => a === o.action);
   if (!action || (o.channel_id === 0 && typeof o.key !== "string")) return null;
-  return { action, server_id: o.server_id, channel_id: o.channel_id, name: typeof o.name === "string" ? o.name.slice(0, 80) : "", ...(typeof o.key === "string" ? { key: o.key } : {}), ...(o.apart === true ? { apart: true } : {}) };
+  const volume = typeof o.volume === "number" && o.volume >= 0 && o.volume <= 2 ? o.volume : undefined;
+  if (action === "volume" && volume === undefined) return null;
+  return { ...(volume !== undefined ? { volume } : {}), action, server_id: o.server_id, channel_id: o.channel_id, name: typeof o.name === "string" ? o.name.slice(0, 80) : "", ...(typeof o.key === "string" ? { key: o.key } : {}), ...(o.apart === true ? { apart: true } : {}) };
 }
 
 export const sameCall = (c: CallView | null | undefined, server_id: string, channel_id: number): boolean => !!c && c.server_id === server_id && c.channel_id === channel_id;

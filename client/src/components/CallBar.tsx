@@ -15,7 +15,7 @@ export default function CallBar({ call }: { call: CallView }) {
     const t = window.setInterval(() => tick((n) => n + 1), 1000);
     return () => window.clearInterval(t);
   }, [call.phase]);
-  const ask = (action: CallAction) => void emit(CALL_DO_EVENT, { action, server_id: call.server_id, channel_id: call.channel_id, name: call.name, apart: getCurrentWebviewWindow().label !== "main" });
+  const ask = (action: CallAction, volume?: number) => void emit(CALL_DO_EVENT, { action, volume, server_id: call.server_id, channel_id: call.channel_id, name: call.name, apart: getCurrentWebviewWindow().label !== "main" });
   return (
     <div className={`call-bar ${call.phase}`} role="status">
       <Icon name="phone" slot="call-bar" />
@@ -34,7 +34,7 @@ export default function CallBar({ call }: { call: CallView }) {
       {call.phase === "on" && <SoundsButton className="call-btn" />}
       {call.phase === "on" && call.cameras && getCurrentWebviewWindow().label !== "main" && <button className="call-btn yes wide" onClick={() => ask("cameras")}><Icon name="camera" slot="call-camera" />Show their camera</button>}
       {call.phase === "on" && call.cameraNote && <p className="hold-talk-note" role="status">{call.cameraNote}</p>}
-      {call.phase === "on" && <CallShare call={call} onWatch={() => ask("watch")} />}
+      {call.phase === "on" && <CallShare call={call} onWatch={() => ask("watch")} onVolume={(v) => ask("volume", v)} />}
       {(call.phase === "on" || call.phase === "out") && <button className="call-btn no" onClick={() => ask("hangup")}>Hang up</button>}
     </div>
   );

@@ -2851,6 +2851,64 @@ async function voice() {
     }
     return said.join("; ");
   });
+  // A program of the test plays a quiet tone; A's microphone is off, so all that B hears of A is what A shares.
+  await check("only the sound: A shares one program's sound without a picture; B hears it, sees who shares and can turn it down; another program's sound is not in it; the picture can go while the sound stays; it ends with the program", async () => {
+    const pathMod = await import("node:path"), { execFileSync } = await import("node:child_process");
+    const ps = (...a) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", ...a], { encoding: "utf8" }).trim();
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms));
+    const [x, y] = await A.page.evaluate(() => [Math.round(window.screenX * devicePixelRatio), Math.round(window.screenY * devicePixelRatio)]);
+    const pid = ps("-File", pathMod.join(import.meta.dirname, "stand-in-game.ps1"), "-Root", pathMod.join(process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "shop"), "-Name", "Sounding game", "-X", String(x + 60), "-Y", String(y + 60), "-Sound");
+    const stopGame = () => ps("-Command", `Stop-Process -Id ${pid} -Force -EA SilentlyContinue; exit 0`);
+    const own = () => call(A.page, "voice_get_state", {});
+    const loud = async (ms = 2500) => { const n = async () => (await call(B.page, "voice_get_state", {})).peers.reduce((k, p) => k + (p.shared_heard || 0), 0); const was = await n(); await nap(ms); return (await n()) - was; };
+    const bar = A.page.locator(".voice-control-bar"), choose = A.page.getByRole("dialog", { name: "Start sharing" });
+    const open = async () => { await bar.getByTitle("Share your screen or a sound").click(); await choose.getByRole("button", { name: "Farder test game" }).waitFor(); };
+    const badge = B.page.locator(".voice-participants").getByRole("button", { name: "SOUND" }), join = B.page.locator(".voice-participants").getByRole("button", { name: "JOIN" });
+    const said = [];
+    await call(A.page, "voice_set_mute", { muted: true });
+    try {
+      await nap(1500);
+      await B.page.evaluate(() => window.__watch()); await A.page.evaluate(() => { window.__sent = []; });
+      await open(); await choose.getByLabel("Only the sound, no picture").check();
+      await choose.getByRole("button", { name: "Farder test game" }).click();
+      await shot(A.page, "A-share-only-sound");
+      await choose.getByRole("button", { name: "Share the sound" }).click();
+      await bar.getByTitle("Stop sharing sound").waitFor({ timeout: 10000 }).catch(async () => { throw new Error("it did not start: " + JSON.stringify(await bar.allInnerTexts())); });
+      await badge.waitFor();
+      const st = await own(); if (!st.sharing || !st.sound_only) throw new Error("A's state: " + JSON.stringify(st).slice(0, 200));
+      const mic = (await own()).frames_sent, one = await loud(); if ((await own()).frames_sent !== mic) throw new Error("A's microphone sends too");
+      if (one < 80) throw new Error(`B hears ${one} pieces of the tone in 2.5 seconds`);
+      const pictures = [(await A.page.evaluate(() => window.__sent.length)), await B.page.evaluate(() => window.__seen.came), await join.count(), await A.page.locator(".screen-stage").count()];
+      if (pictures.some(Boolean)) throw new Error("something is filmed or shown: " + pictures);
+      await badge.click(); const slider = B.page.getByLabel(/^Shared sound/);
+      await slider.fill("40"); await B.page.getByText("Shared sound: 40%").waitFor();
+      await shot(A.page, "A-shares-sound"); await shot(B.page, "B-shared-sound"); await B.page.keyboard.press("Escape");
+      // B leaves and comes back while it goes on.
+      await call(B.page, "voice_leave", {}); await nap(1000); await call(B.page, "voice_join", { serverId: bSid, channelId: chB }); await nap(3000);
+      const later = await loud(); if (later < 80 || !(await badge.count())) throw new Error(`B came back and hears ${later}, badge ${await badge.count()}`);
+      await bar.getByTitle("Stop sharing sound").click(); await badge.waitFor({ state: "detached" });
+      await nap(500); const stopped = await loud(1500); if (stopped) throw new Error("after Stop B still hears " + stopped);
+      // Another program, while the tone plays on.
+      const [quiet] = (await call(A.page, "list_display_sources", {})).filter((s) => s.kind === "Window" && s.label === "Farder");
+      await call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId: null, sound: quiet.id, picture: false });
+      await nap(1000); const other = await loud(); if (other) throw new Error(`the sound of another program came along: ${other}`);
+      await call(A.page, "voice_stop_screen_share", {}); await nap(700);
+      // A picture of one window with the sound of the game; then the picture goes and the sound stays.
+      await open(); await choose.getByLabel("Only the sound, no picture").uncheck();
+      await choose.getByRole("button", { name: "Farder test game" }).click(); await choose.getByRole("button", { name: "Go Live" }).click();
+      await join.waitFor(); const both = await loud();
+      await A.page.getByRole("button", { name: "Turn the picture off and go on with the sound" }).click();
+      await join.waitFor({ state: "detached" }); await badge.waitFor();
+      const without = await loud(); if (both < 80 || without < 80) throw new Error(`with the picture ${both}, without it ${without}`);
+      stopGame(); await bar.getByTitle("Share your screen or a sound").waitFor({ timeout: 10000 }); await badge.waitFor({ state: "detached" });
+      said.push(`pieces of the tone in 2.5 s: ${one}, after coming back ${later}, another program ${other}, with a picture ${both}, picture off ${without}`);
+      return said.join("; ");
+    } finally {
+      stopGame(); await call(A.page, "voice_stop_screen_share", {}).catch(() => {});
+      if (await choose.count()) await choose.getByRole("button", { name: "Cancel" }).click().catch(() => {});
+      await call(A.page, "voice_set_mute", { muted: false }).catch(() => {});
+    }
+  });
   await check("A and B turn their cameras on while A shares a window: each sees both cameras move, B gets the shared picture apart from it, and off is off", async () => {
     // The pretend camera is green with a clock: count how many different pictures a tile shows.
     const moves = (page, who) => page.evaluate(async (who) => {

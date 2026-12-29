@@ -488,13 +488,19 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     ? <span className="voice-participant-status" title="Muted">&#x1F507;</span>
                     : null}
                   {isSelf && voice.isSharing ? (
-                    <span className="voice-live-badge" title="You're sharing">LIVE</span>
+                    <span className="voice-live-badge" title={voice.soundOnly ? "You're sharing sound" : "You're sharing"}>{voice.soundOnly ? "SOUND" : "LIVE"}</span>
                   ) : (!isSelf && voice.sharingPeers.has(p.publicKey)) ? (
                     <button
                       className={`voice-join-badge${voice.watching.has(p.publicKey) ? " watching" : ""}`}
                       title={voice.watching.has(p.publicKey) ? "Stop watching" : "Join screen share"}
                       onClick={() => voice.toggleWatch(p.publicKey)}
                     >{voice.watching.has(p.publicKey) ? "WATCHING" : "JOIN"}</button>
+                  ) : (!isSelf && voice.soundPeers.has(p.publicKey)) ? (
+                    <button
+                      className="voice-join-badge"
+                      title="Shares sound. Click to change how loud it is."
+                      onClick={(e) => setVoiceMenu({ x: e.clientX, y: e.clientY, pubkeyHex: p.publicKey, displayName: p.displayName })}
+                    >SOUND</button>
                   ) : null}
                 </div>
               );
@@ -772,6 +778,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           position={{ x: voiceMenu.x, y: voiceMenu.y }}
           currentVolume={voice.peerVolume(voiceMenu.pubkeyHex)}
           onSetVolume={(v) => { void voice.setPeerVolume(voiceMenu.pubkeyHex, v); }}
+          sharedVolume={voice.soundPeers.has(voiceMenu.pubkeyHex) ? voice.sharedVolume(voiceMenu.pubkeyHex) : undefined}
+          onSetSharedVolume={(v) => voice.setGameAudioVolume(voiceMenu.pubkeyHex, v)}
           onClose={() => setVoiceMenu(null)}
         />
       )}

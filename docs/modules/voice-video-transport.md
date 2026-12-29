@@ -304,6 +304,18 @@ The local share entry point on `VoiceController`. One sharer per call.
   stop, so `on_own_track_disabled` asks once before believing it. A refused share stops, with the reason in
   `voice://share-ended` (`reason`; without one, what was shared was closed).
 
+### Only the sound (`start_screen_share_with(picture: false, …)`)
+
+- `VideoShareState.picture` is `None` then: no capture, no encoder, no `Video` key or track. Only the `ScreenAudio` track, with
+  its own key, goes out. `VoiceState.sharing` and `VoiceState.sound_only` are both true.
+- Unlike with a picture, no sound is an error, and nothing is left behind.
+- When its program ends, Windows gives silence instead of an error, so a watcher looks once a second whether the window is still
+  there and says `voice://share-ended`.
+- A refused `ScreenAudio` track ends it, as `Video` does for a picture.
+- `share_sound_only_now()` drops the picture of a running share and keeps the sound.
+- A program may not be this Farder itself: friends would hear their own voices.
+- It does not count as "someone is sharing": others can still share a picture.
+
 ### `stop_screen_share() -> Result<(), String>`
 
 Takes `call.video_share` (if any), calls `shutdown_video_share` on it (sets the
@@ -525,6 +537,13 @@ UI know **who is live** without waiting for the first decoded `voice://peer-vide
 `useVoice` maintains a `sharingPeers` set from it. The backend never emits it for the local
 client, so the set only ever contains *other* peers (hence `someoneElseSharing =
 sharingPeers.size > 0`).
+
+### `voice://peer-sound-sharing` event
+
+The same for the `ScreenAudio` track, `{ pubkey, sharing }`. Shared sound plays without a click, so somebody must be able to see
+whose it is: `soundPeers` in `useVoice` gives the SOUND badge (when there is no picture) and the "Shared sound" slider in the
+menu of that person; in a private call the slider is in the call bar.
+`VoicePeer.shared_heard` counts the pieces of shared sound that arrived and were not silence.
 
 ### `voice_set_screen_audio_gain(pubkey_hex, gain)` — per-peer game-audio volume
 

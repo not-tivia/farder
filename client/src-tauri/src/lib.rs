@@ -485,6 +485,7 @@ pub fn run() {
             commands::voice_leave,
             commands::voice_start_screen_share,
             commands::voice_stop_screen_share,
+            commands::voice_share_sound_only,
             commands::allow_own_camera,
             commands::voice_start_camera,
             commands::voice_send_camera,

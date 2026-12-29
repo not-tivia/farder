@@ -5365,8 +5365,15 @@ pub async fn voice_start_screen_share(
     max_height: u32,
     source_id: Option<String>,
     sound: Option<String>,
+    picture: Option<bool>,
 ) -> Result<Option<String>, String> {
-    voice.start_screen_share(fps, max_width, max_height, source_id, sound).await
+    voice.start_screen_share_with(picture.unwrap_or(true), fps, max_width, max_height, source_id, sound).await
+}
+
+/// Takes the picture away from what is shared and goes on with its sound.
+#[tauri::command]
+pub async fn voice_share_sound_only(voice: State<'_, Arc<crate::voice::VoiceController>>) -> Result<(), String> {
+    voice.share_sound_only_now().await
 }
 
 #[tauri::command]

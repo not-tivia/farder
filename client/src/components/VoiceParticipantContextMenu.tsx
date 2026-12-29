@@ -10,6 +10,9 @@ interface Props {
   currentVolume?: number;
   /** Persist + apply a new gain for this peer. */
   onSetVolume?: (volume: number) => void;
+  /** How loud what they share is here; not there when they share no sound. */
+  sharedVolume?: number;
+  onSetSharedVolume?: (volume: number) => void;
   onClose: () => void;
 }
 
@@ -40,6 +43,8 @@ export default function VoiceParticipantContextMenu({
   position,
   currentVolume,
   onSetVolume,
+  sharedVolume,
+  onSetSharedVolume,
   onClose,
 }: Props) {
   const ref = useRef<HTMLDivElement | null>(null);
@@ -86,6 +91,12 @@ export default function VoiceParticipantContextMenu({
               onSetVolume(next / 100);
             }}
           />
+        </div>
+      )}
+      {sharedVolume !== undefined && onSetSharedVolume && (
+        <div className="voice-volume-slider">
+          <label htmlFor="shared-volume">Shared sound: {Math.round(sharedVolume * 100)}%</label>
+          <input id="shared-volume" type="range" min={0} max={200} step={5} value={Math.round(sharedVolume * 100)} onChange={(e) => onSetSharedVolume(Number(e.target.value) / 100)} />
         </div>
       )}
     </div>

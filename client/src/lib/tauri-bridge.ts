@@ -1329,6 +1329,8 @@ export interface VoiceState {
   camera: boolean;
   /** You share your screen, from whichever window it was started. */
   sharing: boolean;
+  /** And it is only sound, no picture. */
+  sound_only: boolean;
   peers: VoicePeer[];
 }
 
@@ -1356,10 +1358,15 @@ export async function listDisplaySources(): Promise<DisplaySource[]> {
   return invoke<DisplaySource[]>("list_display_sources");
 }
 
-/** `sound`: null (a window's own sound; with a screen all but Farder), "others", "none", or the id of an output. The answer: null, or why
- *  it is shared without sound. */
-export async function voiceStartScreenShare(fps: number, maxWidth: number, maxHeight: number, sourceId: string | null, sound: string | null): Promise<string | null> {
-  return invoke<string | null>("voice_start_screen_share", { fps, maxWidth, maxHeight, sourceId, sound });
+/** `sound`: null (a window's own sound; with a screen all but Farder), "others", "none", the id of a window (only that program), or the id
+ *  of an output. `picture` false: only the sound is shared. The answer: null, or why it is shared without sound. */
+export async function voiceStartScreenShare(fps: number, maxWidth: number, maxHeight: number, sourceId: string | null, sound: string | null, picture = true): Promise<string | null> {
+  return invoke<string | null>("voice_start_screen_share", { fps, maxWidth, maxHeight, sourceId, sound, picture });
+}
+
+/** Takes the picture away from what is shared; the sound goes on. */
+export async function voiceShareSoundOnly(): Promise<void> {
+  return invoke<void>("voice_share_sound_only");
 }
 
 export async function voiceStopScreenShare(): Promise<void> {
