@@ -2,7 +2,8 @@ import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
-import { catchUp, threadChannel } from "../lib/history";
+import { catchUp, missedElsewhere, newestArrival, threadChannel, type KnownUntil } from "../lib/history";
+import { HELD_IDS } from "../lib/heldMessages";
 import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
 
 /**
@@ -17,11 +18,14 @@ import { WATCHED_CHANGED_EVENT, subscriptionIds } from "../lib/watchedChannels";
  * caller may not see (`subscriptions::apply_subscribe`), so listing them all is safe.
  *
  * A message sent before the server had the list is pushed to nobody, so once a new
- * list is confirmed the conversations on screen are checked for what they missed.
+ * list is confirmed the conversations on screen are checked for what they missed. After a lost connection the others are too: what
+ * was written meanwhile makes them, and the server, unread.
  */
 export function useSubscriptions(): void {
   const { state, dispatch } = useApp();
   const last = useRef(new Map<string, string>());
+  /** Since when each server has been telling us everything, and what was known when it stopped (until that is made up for). */
+  const since = useRef(new Map<string, number>()), lostAt = useRef(new Map<string, KnownUntil>());
   const latest = useRef(state);
   latest.current = state;
   const [tick, setTick] = useState(0);
@@ -37,7 +41,16 @@ export function useSubscriptions(): void {
       const sv = state.servers[sid];
       // While the connection is down the server forgot us: forget what we sent,
       // so the list goes out again once we are back.
-      if (!sv || !sv.connected || sv.connectionLost) { last.current.delete(sid); continue; }
+      if (!sv || !sv.connected || sv.connectionLost) {
+        const from = since.current.get(sid);
+        if (sv && from !== undefined) {
+          const id = Object.values(sv.messages).flat().reduce((n, m) => Math.max(n, m.id), newestArrival(sid));
+          // On somebody's copy, messages have numbers of their own, which say nothing about the host's.
+          if (id < HELD_IDS && !lostAt.current.has(sid)) lostAt.current.set(sid, { id, since: from });
+        }
+        since.current.delete(sid); last.current.delete(sid);
+        continue;
+      }
       const ids = subscriptionIds(
         [
           sv.currentChannelId, sv.dmPanelChannelId, sv.threadChannelId,
@@ -52,6 +65,9 @@ export function useSubscriptions(): void {
       const before: number[] = JSON.parse(last.current.get(sid) ?? "[]");
       last.current.set(sid, key);
       api.subscribeChannels(sid, ids).then(async () => {
+        if (!since.current.has(sid)) since.current.set(sid, Date.now());
+        const known = lostAt.current.get(sid);
+        lostAt.current.delete(sid);
         // What is on screen NOW, not when the list went out: at start it goes out before any channel is open.
         const at = latest.current.servers[sid];
         if (!at) return;
@@ -63,6 +79,13 @@ export function useSubscriptions(): void {
           await catchUp(dispatch, sid, channel, dm ? peerOf(dm) : null)
             .catch((e) => console.warn("[subscribe] could not check for missed messages:", e));
         }
+        if (!known) return;
+        const seen = sid === latest.current.activeServerId ? onScreen : []; // of a server that is not on screen, nothing is
+        const rest = [...at.channels.filter((c) => c.channel_type !== "Voice").map((channel) => ({ channel, peerPk: null as string | null })),
+          ...at.dms.map((d) => ({ channel: d.channel, peerPk: peerOf(d) }))].filter(({ channel }) => ids.includes(channel.id) && !seen.includes(channel.id));
+        const missed = await missedElsewhere(dispatch, sid, rest, known);
+        console.log(`[subscribe] back after a lost connection: something new in ${missed} channel(s)`);
+        if (missed && sid !== latest.current.activeServerId) dispatch({ type: "INCREMENT_UNREAD", serverId: sid });
       }, (e) => {
         last.current.delete(sid); // try again on the next change
         console.error("[subscribe] failed; channels may stop receiving messages:", e);

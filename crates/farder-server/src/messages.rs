@@ -300,8 +300,41 @@ pub fn channel_of(conn: &Connection, id: u64) -> Result<Option<u64>> {
     Ok(conn.query_row("SELECT channel_id FROM messages WHERE id = ?1", params![id as i64], |r| r.get::<_, i64>(0)).optional()?.map(|c| c as u64))
 }
 
+/// Everything that reads messages for people leaves hidden ones out; this is for whoever hides, restores or deletes one. With who hid it.
+pub fn get_even_hidden(conn: &Connection, id: u64) -> Result<Option<(MessageInfo, Option<(PublicKey, u64)>)>> {
+    let row = conn.query_row(&format!("SELECT {MSG_SELECT}, hidden_by, hidden_at FROM messages WHERE id = ?1"), params![id as i64], with_hider).optional()?;
+    let Some((mut msg, by)) = row else { return Ok(None) };
+    msg.attachments = crate::attachments::get_attachments_for_message(conn, msg.id)?;
+    Ok(Some((msg, by)))
+}
+
+fn with_hider(row: &rusqlite::Row) -> rusqlite::Result<(MessageInfo, Option<(PublicKey, u64)>)> {
+    let (by, at): (Option<Vec<u8>>, Option<i64>) = (row.get(13)?, row.get(14)?);
+    let by = by.and_then(|b| <[u8; 32]>::try_from(b).ok()).map(|b| (PublicKey::from_bytes(b), at.unwrap_or(0) as u64));
+    Ok((row_to_message_info(row)?, by))
+}
+
+/// Out of sight (`Some`: by whom), or back.
+pub fn set_hidden(conn: &Connection, id: u64, by: Option<&PublicKey>) -> Result<()> {
+    conn.execute("UPDATE messages SET hidden_by = ?2, hidden_at = ?3 WHERE id = ?1", params![id as i64, by.map(|b| b.as_bytes().to_vec()), by.map(|_| crate::db::now() as i64)])?;
+    Ok(())
+}
+
+/// What somebody else than its author hid, newest first.
+pub fn list_hidden(conn: &Connection) -> Result<Vec<(MessageInfo, PublicKey, u64)>> {
+    let mut stmt = conn.prepare(&format!("SELECT {MSG_SELECT}, hidden_by, hidden_at FROM messages WHERE hidden_by IS NOT NULL AND hidden_by != author ORDER BY hidden_at DESC, id DESC LIMIT 500"))?;
+    let rows = stmt.query_map([], with_hider)?.collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut out = Vec::new();
+    for (mut msg, by) in rows {
+        let Some((by, at)) = by else { continue };
+        msg.attachments = crate::attachments::get_attachments_for_message(conn, msg.id)?;
+        out.push((msg, by, at));
+    }
+    Ok(out)
+}
+
 pub fn get_message(conn: &Connection, id: u64, requester: &PublicKey) -> Result<Option<MessageInfo>> {
-    let sql = format!("SELECT {} FROM messages WHERE id = ?1", MSG_SELECT);
+    let sql = format!("SELECT {} FROM messages WHERE id = ?1 AND hidden_by IS NULL", MSG_SELECT);
     let mut msg = match conn.query_row(&sql, params![id as i64], row_to_message_info).optional()? {
         Some(m) => m,
         None => return Ok(None),
@@ -311,7 +344,7 @@ pub fn get_message(conn: &Connection, id: u64, requester: &PublicKey) -> Result<
     if let Some(thread) = crate::channels::get_thread_for_message(conn, msg.id)? {
         msg.thread_id = Some(thread.id);
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
+            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL",
             rusqlite::params![thread.id as i64],
             |row| row.get(0),
         )?;
@@ -333,7 +366,7 @@ pub fn get_message_v2(
     let select = format!("{}, is_e2ee, sealed, event_hash", MSG_SELECT);
     let mut msg = match conn
         .query_row(
-            &format!("SELECT {} FROM messages WHERE id = ?1", select),
+            &format!("SELECT {} FROM messages WHERE id = ?1 AND hidden_by IS NULL", select),
             params![id as i64],
             |row| {
                 let base = row_to_message_info(row)?;
@@ -357,7 +390,7 @@ pub fn get_message_v2(
     if let Some(thread) = crate::channels::get_thread_for_message(conn, msg.base.id)? {
         msg.base.thread_id = Some(thread.id);
         let count: i64 = conn.query_row(
-            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
+            "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL",
             rusqlite::params![thread.id as i64],
             |row| row.get(0),
         )?;
@@ -379,12 +412,12 @@ pub fn fetch_history(
     // silently wrong. A v2 client reads sealed rows through `fetch_history_v2`.
     let sql = match before_id {
         Some(_) => format!(
-            "SELECT {} FROM messages WHERE channel_id = ?1 AND is_e2ee = 0 AND id < ?2 \
+            "SELECT {} FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL AND is_e2ee = 0 AND id < ?2 \
              ORDER BY id DESC LIMIT ?3",
             MSG_SELECT
         ),
         None => format!(
-            "SELECT {} FROM messages WHERE channel_id = ?1 AND is_e2ee = 0 \
+            "SELECT {} FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL AND is_e2ee = 0 \
              ORDER BY id DESC LIMIT ?2",
             MSG_SELECT
         ),
@@ -432,7 +465,7 @@ pub fn fetch_history(
             if let Some(thread) = crate::channels::get_thread_for_message(conn, msg.id)? {
                 msg.thread_id = Some(thread.id);
                 let count: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
+                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL",
                     rusqlite::params![thread.id as i64],
                     |row| row.get(0),
                 )?;
@@ -547,12 +580,12 @@ pub fn fetch_history_v2(
     let select = format!("{}, is_e2ee, sealed, event_hash", MSG_SELECT);
     let sql = match before_id {
         Some(_) => format!(
-            "SELECT {} FROM messages WHERE channel_id = ?1 AND id < ?2 \
+            "SELECT {} FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL AND id < ?2 \
              ORDER BY id DESC LIMIT ?3",
             select
         ),
         None => format!(
-            "SELECT {} FROM messages WHERE channel_id = ?1 \
+            "SELECT {} FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL \
              ORDER BY id DESC LIMIT ?2",
             select
         ),
@@ -604,7 +637,7 @@ pub fn fetch_history_v2(
             if let Some(thread) = crate::channels::get_thread_for_message(conn, m.base.id)? {
                 m.base.thread_id = Some(thread.id);
                 let count: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
+                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL",
                     params![thread.id as i64],
                     |row| row.get(0),
                 )?;
@@ -632,7 +665,7 @@ pub fn search_messages(
     if let Some(cid) = channel_id {
         let sql = format!(
             "SELECT {} FROM messages \
-             WHERE channel_id = ?2 AND is_e2ee = 0 \
+             WHERE channel_id = ?2 AND is_e2ee = 0 AND hidden_by IS NULL \
                AND id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1) \
              ORDER BY id DESC LIMIT ?3",
             MSG_SELECT
@@ -648,7 +681,7 @@ pub fn search_messages(
     } else {
         let sql = format!(
             "SELECT {} FROM messages \
-             WHERE is_e2ee = 0 \
+             WHERE is_e2ee = 0 AND hidden_by IS NULL \
                AND id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1) \
              ORDER BY id DESC LIMIT ?2",
             MSG_SELECT
@@ -680,7 +713,7 @@ pub fn search_messages(
             if let Some(thread) = crate::channels::get_thread_for_message(conn, msg.id)? {
                 msg.thread_id = Some(thread.id);
                 let count: i64 = conn.query_row(
-                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1",
+                    "SELECT COUNT(*) FROM messages WHERE channel_id = ?1 AND hidden_by IS NULL",
                     rusqlite::params![thread.id as i64],
                     |row| row.get(0),
                 )?;

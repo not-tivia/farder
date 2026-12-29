@@ -5,6 +5,7 @@ import { useDensity } from "../hooks/useDensity";
 import { foldsRepeatedAuthors, shortClock } from "../lib/density";
 import type { MessageInfo, AttachmentInfo, SealedDecryptEntry, SealedAttachmentRef } from "../lib/types";
 import { publicKeyToString, isDeletedUser, memberDisplayName, isSealedBeforeJoined } from "../lib/types";
+import { deleteWithUndo } from "../lib/deleteMessage";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
 import { forwardOf, unmark } from "../lib/forward";
@@ -401,6 +402,8 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   // so AttachmentDisplay can append them to the merged image right-click menu.
   // NOTE: these are intentionally plain onClick callbacks, not async -- the async
   // bodies are handled inside the callbacks via void/catch patterns matching above.
+  const inDm = !!activeServer?.dms.some((d) => d.channel.id === message.channel_id);
+  const canHide = !message.is_e2ee && !message.widget;
   const messageActions: { label: string; onClick: () => void }[] = [
     ...(onReply ? [{ label: "Reply", onClick: () => { if (onReply) onReply(message); } }] : []),
     ...(forward ? [{ label: "Forward", onClick: () => showForward({ forward }) }] : []),
@@ -453,20 +456,28 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         }
       },
     }] : []),
-    ...(isOwnMessage ? [{
+    ...(canManageMessages && !isOwnMessage && canHide ? [{
+      label: "Hide Message",
+      onClick: () => {
+        api.setMessageHidden(serverId, message.id, true)
+          .then(() => toast.success("Hidden. You find it in the server settings, under Reports."))
+          .catch((e) => { toast.error(`Couldn't hide the message: ${e}`); });
+      },
+    }] : []),
+    ...(isOwnMessage || (canManageMessages && !inDm) ? [{
       label: "Delete Message",
       onClick: () => {
         // Log-sourced messages need a tombstone EVENT, or the next server
         // start re-derives them from the still-stored event and the message
         // comes back. `deleteMessageAnywhere` picks the right path.
-        void api.deleteMessageAnywhere({
+        void deleteWithUndo({
           serverId,
           logServerId: activeServer?.logServerId ?? null,
           channelId: message.channel_id,
           messageId: message.id,
           eventHash: message.event_hash ?? null,
           ownMessage: isOwnMessage,
-        }).catch((e) => { toast.error(`Couldn't delete message: ${e}`); });
+        }, canHide);
       },
     }] : []),
   ];

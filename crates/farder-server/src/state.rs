@@ -97,6 +97,8 @@ pub struct ServerState {
     pub server_name: Mutex<String>,
     pub storage_dir: String,
     pub max_file_size: u64,
+    /// Floods and slow mode.
+    pub pace: crate::pace::Pace,
     pub upload_limiter: RateLimiter,    // 10/min per user
     pub reaction_limiter: RateLimiter,  // 60/min per user
     pub presences: StdRwLock<HashMap<[u8; 32], Presence>>,
@@ -193,6 +195,7 @@ impl ServerState {
             server_name: Mutex::new(server_name),
             storage_dir,
             max_file_size,
+            pace: Default::default(),
             upload_limiter: RateLimiter::new(10, 60),
             reaction_limiter: RateLimiter::new(60, 60),
             presences: StdRwLock::new(HashMap::new()),

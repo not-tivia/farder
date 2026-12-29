@@ -18,7 +18,7 @@ use farder_crypto::media::seal_audio_packet_to_wire;
 use farder_protocol::media_datagram::{fragment, DEFAULT_MAX_DGRAM_PAYLOAD};
 use farder_protocol::server::TrackKind;
 use std::collections::VecDeque;
-use std::sync::{atomic::{AtomicBool, AtomicU32, Ordering}, mpsc, Arc};
+use std::sync::{atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering}, mpsc, Arc};
 use tokio::sync::watch;
 
 pub struct SendTaskConfig {
@@ -43,6 +43,11 @@ pub struct SendTaskConfig {
     /// `quinn::Connection::send_datagram` or a test-friendly sink for unit tests.
     pub datagram_sink: Box<dyn Fn(Bytes) + Send + Sync + 'static>,
 }
+
+static MADE: AtomicU64 = AtomicU64::new(0);
+static SENT: AtomicU64 = AtomicU64::new(0);
+/// Pieces of sound from the microphone, and pieces sent, since Farder started (`VoiceState::frames_made`, `frames_sent`).
+pub fn frames() -> (u64, u64) { (MADE.load(Ordering::Relaxed), SENT.load(Ordering::Relaxed)) }
 
 /// Run the send task. Blocks until the PcmChunk channel is closed.
 pub fn run(
@@ -74,6 +79,7 @@ pub fn run(
             continue;
         }
 
+        MADE.fetch_add(1, Ordering::Relaxed);
         let now = (cfg.cleaning)();
         let heard = cleaner.process(&mut frame, &cfg.played.take(), now);
 
@@ -131,6 +137,7 @@ pub fn run(
                 (cfg.datagram_sink)(Bytes::from(dgram));
             }
             frame_id = frame_id.wrapping_add(1);
+            SENT.fetch_add(1, Ordering::Relaxed);
         }
     }
 }

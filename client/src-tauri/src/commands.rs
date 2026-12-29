@@ -2746,6 +2746,55 @@ pub async fn update_category(
     }
 }
 
+fn needs_safety(state: &Arc<AppState>, server_id: &str) -> Result<(), String> {
+    let version = state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed);
+    if version < farder_protocol::server::MIN_VERSION_FOR_SAFETY { return Err("this server is older than the app and has to be updated first".into()); }
+    Ok(())
+}
+
+/// Take a message out of sight without deleting it, or put it back.
+#[tauri::command]
+pub async fn set_message_hidden(state: State<'_, Arc<AppState>>, server_id: String, message_id: u64, hidden: bool) -> Result<(), String> {
+    needs_safety(&state, &server_id)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::SetMessageHidden { message_id, hidden }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// What moderators hid on this server, newest first.
+#[tauri::command]
+pub async fn list_hidden_messages(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::HiddenMessage>, String> {
+    needs_safety(&state, &server_id)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::ListHiddenMessages).await.map_err(|e| e.to_string())? {
+        ServerResponse::HiddenMessages { messages } => Ok(messages),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+async fn word_filter(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<farder_protocol::server::WordFilter, String> {
+    needs_safety(state, server_id)?;
+    match bridge::send_request(state, server_id, request).await.map_err(|e| e.to_string())? {
+        ServerResponse::WordFilter { filter } => Ok(filter),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// What this server does not let its members write.
+#[tauri::command]
+pub async fn get_word_filter(state: State<'_, Arc<AppState>>, server_id: String) -> Result<farder_protocol::server::WordFilter, String> {
+    word_filter(&state, &server_id, ServerRequest::GetWordFilter).await
+}
+
+/// Replaces it; answers with how it is stored.
+#[tauri::command]
+pub async fn set_word_filter(state: State<'_, Arc<AppState>>, server_id: String, filter: farder_protocol::server::WordFilter) -> Result<farder_protocol::server::WordFilter, String> {
+    word_filter(&state, &server_id, ServerRequest::SetWordFilter { filter }).await
+}
+
 /// What each role may or may not do in a channel, apart from the server's own rules.
 #[tauri::command]
 pub async fn get_channel_overrides(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<Vec<farder_protocol::server::OverrideInfo>, String> {

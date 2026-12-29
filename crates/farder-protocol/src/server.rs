@@ -262,9 +262,44 @@ pub const MAY_NOT_SPEAK: &str = "This server lets you listen here, but not talk.
 pub const MAY_NOT_SHOW_CAMERA: &str = "This server does not let you use your camera here.";
 pub const MAY_NOT_SHARE: &str = "This server does not let you share your screen here.";
 
+/// How a refusal starts when somebody writes too fast; the seconds to wait follow. The app sends the message again after a short one.
+pub const TOO_MANY: &str = "slow down: that was a lot of messages at once. You can write again in ";
+/// The same for a channel in slow mode.
+pub const SLOW_MODE: &str = "slow mode is on in this channel: you can write again in ";
+
+/// How many seconds to wait, when that is why a message was refused.
+pub fn wait_before_writing(reason: &str) -> Option<u64> {
+    let rest = [TOO_MANY, SLOW_MODE].iter().find_map(|s| reason.split_once(s))?.1;
+    rest.split(' ').next()?.parse().ok()
+}
+
+/// What a server does not let its members write, in channels it can read. Whole words, in any case; `word*` also what starts with it.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordFilter {
+    #[serde(default)]
+    pub words: Vec<String>,
+    #[serde(default)]
+    pub links: bool,
+    /// Invitations to servers, of Farder and Discord. `links` stops them too.
+    #[serde(default)]
+    pub invites: bool,
+}
+
+/// A message a moderator took out of sight.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct HiddenMessage {
+    pub message: MessageInfo,
+    pub hidden_by: PublicKey,
+    /// Seconds.
+    pub hidden_at: u64,
+}
+
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 8;
+pub const SERVER_PROTOCOL_VERSION: u32 = 9;
+
+/// The first version with a word filter, and with messages that can be hidden and shown again.
+pub const MIN_VERSION_FOR_SAFETY: u32 = 9;
 
 /// The first version where open copies tell each other what they took (`FetchHeld`), and take from a holder what others wrote.
 pub const MIN_VERSION_FOR_SHARED_HELD: u32 = 8;
@@ -1006,6 +1041,17 @@ pub enum ServerRequest {
     /// To a copy that stands in for the host, from somebody who may keep a copy: the messages it took, from this place in its file on
     /// (0 = the start, then `HeldEvents.next`). MIN_VERSION_FOR_SHARED_HELD.
     FetchHeld { from: u64 },
+    // --- the word filter (MIN_VERSION_FOR_SAFETY), needs MANAGE_SERVER ---
+    /// Answer: `WordFilter`.
+    GetWordFilter,
+    /// Replaces the whole filter. Answer: `WordFilter`, as it is stored.
+    SetWordFilter { filter: WordFilter },
+    /// Take a message out of sight without deleting it, or put it back. Its author may (to undo a delete), and whoever has
+    /// MANAGE_MESSAGES there; one that somebody else hid comes back only through the latter. Not in encrypted channels, and not for
+    /// a message with a poll, giveaway or event. The others get `MessageDeleted`, and `MessageRestored` when it comes back. Answer: `Ok`.
+    SetMessageHidden { message_id: u64, hidden: bool },
+    /// The messages moderators hid, newest first, where the caller has MANAGE_MESSAGES. Answer: `HiddenMessages`.
+    ListHiddenMessages,
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1228,6 +1274,10 @@ pub enum ServerResponse {
     ChannelOverrides { overrides: Vec<OverrideInfo> },
     /// Answer to `FetchHeld`: some of them, in the order they were taken. None: that was all for now.
     HeldEvents { events: Vec<farder_crypto::event_log::Event>, next: u64 },
+    /// Answer to `GetWordFilter` and `SetWordFilter`.
+    WordFilter { filter: WordFilter },
+    /// Answer to `ListHiddenMessages`.
+    HiddenMessages { messages: Vec<HiddenMessage> },
 }
 
 /// Where a member lets the others read their copy while the host is off.
@@ -1430,6 +1480,8 @@ pub enum ServerEvent {
     CallLetter { channel_id: u64, from: PublicKey, sealed: Vec<u8> },
     /// The copies the members can read while the host is off: the whole list, after a change.
     CopyDoors { doors: Vec<CopyDoor> },
+    /// A hidden message is back, in its old place. MIN_VERSION_FOR_SAFETY.
+    MessageRestored { message: MessageInfo },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1451,6 +1503,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
         ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
+        ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1467,6 +1520,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         // they must be v2-only whatever they carry.
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
+        | ServerEvent::MessageRestored { .. }
         | ServerEvent::GarbleChanged { .. }
         | ServerEvent::GroupChanged { .. }
         | ServerEvent::GroupGone { .. }

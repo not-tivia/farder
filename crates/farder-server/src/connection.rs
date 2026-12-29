@@ -1273,6 +1273,12 @@ async fn request_loop(
                                     }
                                     Ok(Some(c)) => c,
                                 };
+                                // What a command posts carries what the person typed. A reminder is only for themselves.
+                                let refused = if cmd.kind == "reminder" { Ok(None) } else { crate::word_filter::not_allowed(&state.db.lock().unwrap(), &member_key, is_owner, channel_id, &args) };
+                                if let Some(reason) = refused.unwrap_or_else(|e| Some(format!("internal error: {e}"))) {
+                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: ServerResponse::Error { reason } }).await?;
+                                    continue;
+                                }
                                 // Interactive `poll` kind: parse (pure, no lock), then one
                                 // scoped lock + transaction posting the card + poll row +
                                 // widget cross-link atomically; broadcasts happen after the
@@ -1681,8 +1687,13 @@ async fn request_loop(
                                 }
 
                                 // Lock db, call handler, drop lock before await
+                                let mut resolves = None;
                                 let handle_result = {
                                     let conn = state.db.lock().unwrap();
+                                    // Only the first answer to a report is news.
+                                    if let ServerRequest::ResolveReport { id, .. } = &request {
+                                        resolves = crate::reports::get(&conn, *id).ok().flatten().filter(|r| r.outcome.is_none() && r.reporter != member_key).map(|r| r.id);
+                                    }
                                     handlers::handle_request(&conn, &member_key, is_owner, request, &state.storage_dir, &state)
                                 };
 
@@ -1736,11 +1747,21 @@ async fn request_loop(
                                             }
                                         }
 
+                                        let went_well = matches!(result.response, ServerResponse::Ok);
                                         let response = ServerFrame::Response {
                                             request_id: id,
                                             body: result.response,
                                         };
                                         send_server_frame(send, &response).await?;
+
+                                        if let Some(report) = resolves.filter(|_| went_well) {
+                                            let answer = crate::reports::answer(&state.db.lock().unwrap(), report);
+                                            let told = match answer {
+                                                Ok(Some((who, text))) => crate::bots::send_system_dm(&state, &who, &text).await,
+                                                other => other.map(|_| ()),
+                                            };
+                                            if let Err(e) = told { tracing::warn!("the reporter was not told: {e:#}"); }
+                                        }
 
                                         // Broadcast events
                                         for broadcast in result.events {

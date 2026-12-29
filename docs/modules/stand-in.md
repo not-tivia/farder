@@ -62,6 +62,7 @@ Everything the app signs goes through `bridge::send_request` -> `outbox::submit`
 - **At the host:** first the whole outbox, in order, then the new event. Signing on without that would give two events the same number.
   An event the host has already is answered with yes (`event_ingest::is_stored`); a host before version 7 says that the chain is broken, and the
   app then goes on after the host's last one (`outbox::after`).
+- **Too fast** (`server-safety.md`): the app waits up to 15 seconds and sends the same one again. A longer wait counts as a refusal.
 - **The host refuses one** (somebody lost their leave to write meanwhile): it goes to `refused.json`, `held:refused` is sent and
   `RefusedMessagesBanner` shows the words until they are dismissed. What came after is signed again behind the host's end of the chain, with the
   same words and times (`sign_again`). A message being sent at that moment is signed again too (`commands::chain_recover_once`).

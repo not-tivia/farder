@@ -84,6 +84,7 @@ impl StandIn {
             log.check_message_out_of_turn(event)?;
             if let Some((until, _)) = crate::members::is_timed_out(conn, author, crate::handlers::current_unix_ms())? { anyhow::bail!("timed out until {until}"); }
             if let Some(why) = handlers::may_write(conn, author, log.is_owner(author), *channel_id)? { anyhow::bail!(why); }
+            if let Some(why) = crate::word_filter::not_allowed(conn, author, log.is_owner(author), *channel_id, content)? { anyhow::bail!(why); }
         }
         // The copy may lack this device's newest events, so its first one here may leave a gap. After that there is none.
         let device = (author.clone(), event.core.device.to_string());
@@ -120,11 +121,17 @@ impl StandIn {
     pub fn take(&self, conn: &Connection, state: &ServerState, member: &PublicKey, holder: bool, event: &Event) -> Result<Option<MessageInfo>> {
         anyhow::ensure!(holder || event.core.author == *member, "somebody else's messages wait for the host");
         if !self.check(conn, state, event)? { return Ok(None); }
+        let mut leave = None;
+        if let (true, EventPayload::MessagePosted { channel_id, .. }) = (event.core.author == *member, &event.core.payload) {
+            let owner = state.log_state.lock().unwrap().as_ref().is_some_and(|l| l.is_owner(member));
+            leave = crate::pace::may(conn, state, member, owner, *channel_id, Some(event.core.timestamp))?.map_err(|why| anyhow::anyhow!(why))?;
+        }
         {
             let mut kept = self.kept.lock().unwrap();
             kept.end = held::append_at(&self.path, kept.end, event).context("could not keep the message (is the disk full?)")?;
         }
         self.keep(conn, event)?;
+        state.pace.wrote(leave);
         let id: i64 = conn.query_row("SELECT id FROM messages WHERE event_hash = ?1", [event.hash()], |r| r.get(0))?;
         messages::get_message(conn, id as u64, member)
     }

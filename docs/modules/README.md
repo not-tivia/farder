@@ -15,6 +15,7 @@ module relevant to what you're touching. New docs use
 - [`camera.md`](camera.md) — cameras in calls.
 - [`copies.md`](copies.md) — "Keep a copy of this server on my computer", for when the host is off.
 - [`stand-in.md`](stand-in.md) — writing on such a copy while the host is off, and how the host gets it all afterwards.
+- [`server-safety.md`](server-safety.md) — what the server does by itself: slow mode, the limit on floods, the word filter; hiding a message, undoing a delete, answering a report.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
 - [`forwarding.md`](forwarding.md) — passing a message on to another conversation.

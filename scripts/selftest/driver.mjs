@@ -67,7 +67,7 @@ async function attach1(port, who) {
   page.on("pageerror", (e) => console.log(`[${who}] page error: ${e.message.split("\n")[0]}`));
   // Keep the app's own [chat]/[buddy] log lines so a failure can show what it did.
   const logs = [];
-  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
+  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify|subscribe|reconnect)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
   return { browser, ctx, page, who, logs };
 }
 
@@ -128,6 +128,9 @@ async function joinWithLink(c, link) {
   await skipTranslation(c);
 }
 
+/** Asking Windows something (`execFileSync`) stops this whole program, also what the browser reports meanwhile: without a moment to read that,
+ *  the next question goes to a page that is already gone ("Execution context was destroyed"). */
+const settle = () => new Promise((r) => setTimeout(r, 50));
 async function sendText(c, text) {
   const p = c.page;
   const box = p.getByPlaceholder(/Type a message/);
@@ -268,13 +271,18 @@ async function offlineStart() {
     if (await lost.count()) throw new Error("B was not connected to begin with");
     const pid = fs.readFileSync(`${process.env.DATAROOT}/pids.txt`, "utf8").trim().split(/\s+/)[0];
     execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", `. '${import.meta.dirname}/drop-tray-icon.ps1'; $null = Remove-TrayIcon ${pid}; Stop-Process -Id ${pid} -Force`]);
+    // Told to end is not yet ended: only from then on can B notice anything.
+    const alive = () => { try { process.kill(Number(pid), 0); return true; } catch (e) { return e.code === "EPERM"; } };
+    const asked = Date.now();
+    while (alive()) { if (Date.now() - asked > 60000) throw new Error(`A's Farder (${pid}) is still there a minute after it was ended`); await new Promise((r) => setTimeout(r, 200)); }
+    const ending = Date.now() - asked;
     const t0 = Date.now();
     for (const name of [`SelfTest ${stamp}`, `Direct ${stamp}`]) {
       await icon(name).click();
       await lost.waitFor({ timeout: 10000 });
       took.push(((Date.now() - t0) / 1000).toFixed(1));
     }
-    return `${took.join(" s and ")} s after`;
+    return `${took.join(" s and ")} s after; A took ${(ending / 1000).toFixed(1)} s to end`;
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
@@ -399,6 +407,19 @@ async function dropped() {
     await seesText(A, "morning " + run);
     const n = await B.page.locator("[id^='msg-']", { hasText: "while you slept " + run }).count();
     if (n !== 1) throw new Error(`the missed message is shown ${n} times`);
+  });
+  await check("the same while B looks at another server: the one A wrote in shows an unread dot, and its channel has the line", async () => {
+    await general(B, second); connects = 0;
+    freeze(true);
+    try { await wait(40000); await sendText(A, "elsewhere " + run); await seesText(A, "elsewhere " + run); await wait(5000); } finally { freeze(false); }
+    const woke = Date.now();
+    await B.page.locator(`${first} .server-unread-dot`).waitFor({ timeout: 60000 });
+    if (connects === 0) throw new Error("B was never disconnected, so this proves nothing");
+    const s = Math.round((Date.now() - woke) / 1000);
+    if (await B.page.locator(`${second} .server-unread-dot`).count()) throw new Error("the server on screen has a dot too");
+    await general(B, first); await seesText(B, "elsewhere " + run);
+    await B.page.locator(`${first} .server-unread-dot`).waitFor({ state: "detached", timeout: 15000 });
+    return `${s} s after waking, ${connects} reconnect(s)`;
   });
   await check("B opens a game: A sees which one, by the name in the shop; not once B hides it, nor with the switch off", async () => {
     const inv = (cmd, args) => B.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
@@ -669,8 +690,11 @@ async function accounts() {
     const before = await invoke(A, "get_buddy_settings");
     await invoke(A, "set_buddy_settings", { settings: { ...before, open_at_start: true, messenger: false } });
     const lists = () => A.browser.contexts().flatMap((c) => c.pages()).filter((p) => /[?&]buddy=1/.test(p.url()));
+    // Chosen before the accounts were read, as on a busy PC: the click has to count all the same.
+    await A.page.evaluate(() => { const real = window.fetch; window.fetch = async (url, ...rest) => { if (String(url && url.url || url).endsWith("/list_accounts")) await new Promise((r) => setTimeout(r, 1500)); return real(url, ...rest); }; });
     await menu("Log out");
-    await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click());
+    try { await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click()); }
+    catch (e) { await invoke(A, "set_buddy_settings", { settings: before }).catch(() => {}); throw e; } // later scenarios count on it
     await new Promise((r) => setTimeout(r, 3000));
     if (lists().length) throw new Error("a buddy list at the PIN screen");
     await unlock(A);
@@ -1239,7 +1263,7 @@ async function webChat() {
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click, item = 0) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
     "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : []), "-Item", String(item)], { encoding: "utf8" }).trim();
-  const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
+  const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) { await settle(); return v; } await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
   const A = await attach(PORT_A, "A");
   try {
     if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
@@ -2880,7 +2904,7 @@ async function voice() {
     await call(p, "voice_set_mute", { muted: true });
     try {
       await new Promise((r) => setTimeout(r, 600));
-      const before = await heard(2000);
+      const out = async () => (await call(p, "voice_get_state", {})).frames_sent, sent = await out(), before = await heard(2000), left = (await out()) - sent;
       await p.getByTitle("Play a sound").first().click();
       await key("Sad trombone").click(); const trombone = await heard(3000);
       await shot(p, "B-sounds");
@@ -2896,8 +2920,8 @@ async function voice() {
       const mine = (await call(p, "list_sounds", {})).sounds.find((s) => s.name === "my beep");
       if (Math.abs(mine.ms - 2000) > 60) throw new Error("the file became " + mine.ms + " ms");
       await call(p, "change_sound", { id: mine.id, name: null });
-      const said = `frames A hears: muted ${before}, the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
-      if (before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
+      const said = `frames A hears: muted ${before} (B sent ${left}), the sound ${trombone}, after Stop ${stopped}, from a file ${own}`;
+      if (left > 0 || before > 3 || trombone < 85 || stopped > 5 || own < 70) throw new Error(said);
       return said;
     } finally {
       await box.getByRole("button", { name: "Close" }).click().catch(() => {});
@@ -2906,9 +2930,12 @@ async function voice() {
   });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
+    const ways = [];
     const hears = async () => {
       const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
-      const n = await count(); await new Promise((r) => setTimeout(r, 3000)); return (await count()) - n;
+      const own = async () => { const s = await call(B.page, "voice_get_state", {}); return [s.frames_made, s.frames_sent]; };
+      const n = await count(), was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
+      ways.push(`${got} heard of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
     };
     // The test microphone reads its recording when a call starts.
     const again = async (sound) => {
@@ -2931,8 +2958,8 @@ async function voice() {
       await call(B.page, "set_sound_cleaning", { cleaning: before });
       await again(words);
       const talking = await hears();
-      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`);
-      return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking}`;
+      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`);
+      return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`;
     } finally {
       fs.writeFileSync(mic, words);
       await call(B.page, "set_sound_cleaning", { cleaning: before });
@@ -5144,6 +5171,137 @@ async function everyday() {
 
 // Moderation (ubuntu-suite.sh only moderation): the owner kicks, bans and unbans a member from the member list, the
 // way they would, and the member's own app shows what happened and what they can still do.
+// Slow mode, the word filter, the limit on floods, undoing a delete, hiding a message, and the answer to a report. A owns the server.
+async function safety() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const close = async (c) => { for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await close(c);
+    await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
+  }
+  // In a channel of its own: later scenarios look for the first lines of #general, and only its newest 50 are loaded.
+  const chan = "safety" + Date.now().toString(36);
+  const aSid = (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_saved_servers"))).find((x) => x.name === (process.env.UBU_NAME || "SelfTest " + stamp)).id;
+  await A.page.evaluate(([serverId, name]) => window.__TAURI_INTERNALS__.invoke("create_channel", { serverId, name, channelType: "Text", categoryId: null }), [aSid, chan]);
+  for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: chan }).first().click();
+  A.page.on("dialog", (d) => { void d.accept(); });
+  const t = "sf" + Date.now().toString(36);
+  const box = (c) => c.page.getByPlaceholder(/Type a message/);
+  const line = (c, text) => c.page.locator(".message", { hasText: text });
+  const gone = (c, text) => line(c, text).first().waitFor({ state: "detached", timeout: 10000 });
+  const menu = async (c, text, item) => { await line(c, text).last().click({ button: "right" }); await c.page.getByText(item, { exact: true }).click(); };
+  // Written, not taken, told why, and the words are still there to change.
+  const refused = async (c, text, why) => {
+    await sendText(c, text);
+    await c.page.getByText(why).first().waitFor({ timeout: 8000 });
+    if ((await box(c).inputValue()) !== text) throw new Error("the words are gone from the box");
+    if (await line(A, text).count()) throw new Error("it was sent all the same");
+    await box(c).fill("");
+  };
+  const slow = async (label) => {
+    await A.page.locator(".channel-item", { hasText: chan }).first().click({ button: "right" });
+    await A.page.getByText("Edit Channel", { exact: true }).click();
+    await A.page.locator("#slow-mode").selectOption({ label });
+    await A.page.getByRole("button", { name: "Save Changes" }).click();
+    await A.page.getByText("Saved!").waitFor({ timeout: 8000 });
+    await shot(A.page, "A-slow-mode"); await close(A);
+  };
+  const settings = async (tab) => { await A.page.locator("button[title='Server Settings']").click(); await A.page.locator(".settings-tab", { hasText: tab }).first().click(); };
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  await check("slow mode: B writes once and is then told to wait, with the words still in the box; A, the owner, can go on", async () => {
+    await slow("One message every 30 seconds");
+    try {
+      await sendText(B, `${t} one`); await seesText(A, `${t} one`);
+      await refused(B, `${t} too soon`, /slow mode is on in this channel/);
+      for (const n of ["first", "second"]) { await sendText(A, `${t} owner ${n}`); await seesText(B, `${t} owner ${n}`); }
+    } finally { await close(A); await slow("Off"); }
+    await sendText(B, `${t} off again`); await seesText(A, `${t} off again`);
+  });
+  await check("word filter: a word and links that A does not want are refused for B, also in an edit, and not for A; taken out, B can write them", async () => {
+    await settings("Word filter");
+    await A.page.locator("#filter-words").fill("zebra\nstripe*");
+    await A.page.getByLabel("Stop all links").check();
+    const save = async () => { await A.page.getByRole("button", { name: "Save", exact: true }).click(); await A.page.getByText("Saved!").waitFor({ timeout: 8000 }); };
+    await save(); await shot(A.page, "A-word-filter");
+    // The same page in every skin, with the kind of toast that has a button.
+    const skin = (id) => A.page.evaluate(async (id) => {
+      document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id });
+      document.documentElement.dataset.theme = id;
+      window.dispatchEvent(new CustomEvent("farder:toast", { detail: { id: 1e6 + Math.random(), message: "Message deleted", variant: "info", action: { label: "Undo", ms: 900, run() {} } } }));
+    }, id);
+    const [skins, now] = await A.page.evaluate(() => Promise.all([window.__TAURI_INTERNALS__.invoke("list_themes"), window.__TAURI_INTERNALS__.invoke("get_active_theme")]));
+    for (const { id } of skins) { await skin(id); await wait(600); await shot(A.page, "A-word-filter-" + id); await wait(500); }
+    await skin(now.id); await close(A);
+    await refused(B, `${t} a ZEBRA!`, /not allowed on this server/);
+    await refused(B, `${t} see https://example.com`, /links are not allowed/);
+    await sendText(B, `${t} zebras are fine`); await seesText(A, `${t} zebras are fine`);
+    await sendText(A, `${t} my zebra`); await seesText(B, `${t} my zebra`);
+    await settings("Word filter");
+    if ((await A.page.locator("#filter-words").inputValue()) !== "zebra\nstripe*") throw new Error("the list was not kept");
+    await A.page.locator("#filter-words").fill(""); await A.page.getByLabel("Stop all links").uncheck(); await save(); await close(A);
+    await sendText(B, `${t} one zebra`); await seesText(A, `${t} one zebra`);
+  });
+  await check("a flood is stopped after ten messages and B can write again a little later", async () => {
+    await wait(10500);
+    let n = 0;
+    // The limit is ten in ten seconds, so the first ones have to be quick: on a busy PC a wait after each let the first run out.
+    const t0 = Date.now();
+    for (; n < 14; n++) { await sendText(B, `${t} flood ${n}`); if (await B.page.getByText(/slow down: that was/).first().waitFor({ timeout: n < 9 ? 150 : 1500 }).then(() => true, () => false)) break; }
+    if (n < 8 || n > 10) throw new Error(`stopped after ${n}, in ${Date.now() - t0} ms`);
+    await wait(10500);
+    await box(B).press("Enter"); await seesText(A, `${t} flood ${n}`);
+    return `stopped after ${n}`;
+  });
+  await check("B deletes a line: gone for A at once; Undo brings it back in its old place; deleted again and left alone it is gone for good", async () => {
+    await wait(5000);
+    await sendText(B, `${t} oops`); await seesText(A, `${t} oops`);
+    await sendText(A, `${t} after it`); await seesText(B, `${t} after it`);
+    await menu(B, `${t} oops`, "Delete Message"); await gone(A, `${t} oops`);
+    await shot(B.page, "B-undo");
+    await B.page.locator(".toast-action", { hasText: "Undo" }).click();
+    await seesText(A, `${t} oops`); await seesText(B, `${t} oops`);
+    const order = await A.page.locator(".message").allInnerTexts();
+    if (order.findIndex((x) => x.includes(`${t} oops`)) > order.findIndex((x) => x.includes(`${t} after it`))) throw new Error("it is in another place now");
+    await menu(B, `${t} oops`, "Delete Message"); await gone(A, `${t} oops`);
+    await wait(10000);
+    const left = await B.page.evaluate(() => localStorage.getItem("farder:deleting"));
+    if (left && left !== "[]") throw new Error("still waiting to be deleted: " + left);
+    if (await line(A, `${t} oops`).count()) throw new Error("it came back");
+  });
+  await check("A hides B's line: gone for both, kept under Reports, and Show again puts it back", async () => {
+    await sendText(B, `${t} hide me`); await seesText(A, `${t} hide me`);
+    await menu(A, `${t} hide me`, "Hide Message"); await gone(B, `${t} hide me`); await gone(A, `${t} hide me`);
+    await settings("Reports");
+    const row = A.page.locator(".hidden-message", { hasText: `${t} hide me` }); await row.waitFor({ timeout: 8000 });
+    await shot(A.page, "A-hidden-messages");
+    await row.getByRole("button", { name: "Show again" }).click(); await row.waitFor({ state: "detached", timeout: 8000 }); await close(A);
+    await seesText(B, `${t} hide me`); await seesText(A, `${t} hide me`);
+  });
+  await check("B reports a line, A decides, and B gets the answer as a private message from the server", async () => {
+    await sendText(A, `${t} report me`); await seesText(B, `${t} report me`);
+    await menu(B, `${t} report me`, "Report Message");
+    await B.page.locator(".modal-dialog:visible textarea, .modal-dialog:visible input[type=text]").first().fill("self-test");
+    await B.page.locator(".modal-dialog:visible").getByRole("button", { name: /report/i }).last().click();
+    await settings("Reports"); await shot(A.page, "A-report");
+    await A.page.getByRole("button", { name: "No action needed" }).first().click(); await wait(1500); await close(A);
+    const sid = (await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_saved_servers"))).find((x) => x.name === (process.env.UBU_NAME || "SelfTest " + stamp)).id;
+    let dms = [];
+    for (let i = 0; i < 20; i++) { dms = await B.page.evaluate((s) => window.__TAURI_INTERNALS__.invoke("list_dms", { serverId: s }), sid); if (dms.some((d) => d.participant?.display_name === "Farder")) break; await wait(500); }
+    if (!dms.some((d) => d.participant?.display_name === "Farder")) throw new Error("no message from Farder: " + JSON.stringify(dms).slice(0, 200));
+    await shot(B.page, "B-after-report");
+  });
+  // Nothing of it stays in the way of the next scenario.
+  for (const c of [A, B]) { await close(c); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); }
+  await A.page.evaluate(async ([serverId, name]) => {
+    const inv = window.__TAURI_INTERNALS__.invoke, all = (await inv("get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c);
+    await inv("delete_channel", { serverId, channelId: all.find((c) => c.name === name).id });
+  }, [aSid, chan]);
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 async function moderation() {
   const name = process.env.UBU_NAME || "Ubuntu Server";
   const A = await attach(PORT_A, "A");
@@ -5724,6 +5882,7 @@ try {
   else if (scenario === "reply") await reply();
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
+  else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
   else if (scenario === "offline") await offline();

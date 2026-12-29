@@ -38,6 +38,9 @@ export default function AccountMenu({ position, onProfile, onClose }: {
   /** Servers hosted here stop with the account, which other people notice: say so first. */
   const start = (id: string | null, out = false) => { if (all?.hosting) setAsk({ id, out }); else go(id); };
   const current = all?.accounts.find((a) => a.current);
+  /** "Log out" chosen before the accounts were read: it waits for them, else the click would do nothing. */
+  const [leaving, setLeaving] = useState(false);
+  useEffect(() => { if (leaving && current) { setLeaving(false); start(current.id, true); } }, [leaving, current]);
 
   if (ask) return createPortal(
     <ConfirmDialog
@@ -67,6 +70,6 @@ export default function AccountMenu({ position, onProfile, onClose }: {
       )}
       <div className="context-menu-item" role="menuitem" onClick={() => { onClose(); editIcons(); }}>Change icons</div>
       <div className="context-menu-separator" />
-      <div className="context-menu-item" role="menuitem" onClick={() => current && start(current.id, true)}>Log out</div>
+      <div className="context-menu-item" role="menuitem" onClick={() => setLeaving(true)}>Log out</div>
     </div>, document.body);
 }

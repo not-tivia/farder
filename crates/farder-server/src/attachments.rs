@@ -224,7 +224,7 @@ pub fn is_uploader(conn: &Connection, file: &FileRecord, member: &PublicKey) -> 
 
 /// Is the file attached to a message in a channel `member` may read?
 pub fn can_open(conn: &Connection, member: &PublicKey, file_id: u64) -> Result<bool> {
-    let mut stmt = conn.prepare("SELECT DISTINCT m.channel_id FROM message_attachments ma JOIN messages m ON m.id = ma.message_id WHERE ma.file_id = ?1")?;
+    let mut stmt = conn.prepare("SELECT DISTINCT m.channel_id FROM message_attachments ma JOIN messages m ON m.id = ma.message_id WHERE ma.file_id = ?1 AND m.hidden_by IS NULL")?;
     let channels: Vec<i64> = stmt.query_map(params![file_id as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     Ok(channels.into_iter().any(|ch| {
         crate::handlers::resolve_member_perms_pub(conn, member, ch as u64, false)

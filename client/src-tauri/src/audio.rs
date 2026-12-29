@@ -189,8 +189,8 @@ impl AudioBackend for MockAudioBackend {
         let started = Instant::now();
         let handle = std::thread::spawn(move || {
             let mut frame_index: u64 = 0;
+            let mut due = Instant::now();
             while !stop_clone.load(Ordering::Relaxed) {
-                let chunk_start = Instant::now();
                 let mut samples = Vec::with_capacity(samples_per_chunk);
                 for f in 0..frames_per_chunk {
                     let t = (frame_index + f as u64) as f32 / sample_rate;
@@ -212,10 +212,13 @@ impl AudioBackend for MockAudioBackend {
                 }
                 frame_index += frames_per_chunk as u64;
 
-                // Sleep until next chunk boundary.
-                let elapsed = chunk_start.elapsed();
-                if elapsed < chunk_period {
-                    std::thread::sleep(chunk_period - elapsed);
+                // By the clock, as a real microphone: a sleep that took too long (a busy computer) is made good, up to what a
+                // sound card would hold back; longer than that is lost there too.
+                due += chunk_period;
+                match due.checked_duration_since(Instant::now()) {
+                    Some(wait) => std::thread::sleep(wait),
+                    None if due.elapsed() > chunk_period * 8 => due = Instant::now(),
+                    None => {}
                 }
             }
         });

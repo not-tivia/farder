@@ -673,6 +673,19 @@ The TypeScript wrapper (`updateChannel`) handles this automatically by setting
 
 ---
 
+### `set_message_hidden(state, server_id, message_id, hidden) -> Result<(), String>` / `list_hidden_messages(state, server_id) -> Result<Vec<HiddenMessage>, String>`
+
+Take a message out of sight or put it back, and what moderators hid (`{ message, hidden_by, hidden_at }`); `server-safety.md`. An older server
+answers with an error.
+**invoke names:** `"set_message_hidden"` → `setMessageHidden()` (`lib/deleteMessage.ts`, `Message.tsx`, `ReportsTab.tsx`), `"list_hidden_messages"` →
+`listHiddenMessages()` (`HiddenMessages.tsx`).
+
+### `get_word_filter(state, server_id) -> Result<WordFilter, String>` / `set_word_filter(state, server_id, filter)`
+
+What members of this server may not write: `{ words, links, invites }` (`server-safety.md`). `set_word_filter` replaces all of it and answers with
+how it was stored (trimmed, no doubles). Needs MANAGE_SERVER; an older server answers with an error.
+**invoke names:** `"get_word_filter"` → `getWordFilter()`, `"set_word_filter"` → `setWordFilter()`. Used by `WordFilterTab.tsx`.
+
 ### `get_channel_overrides(state, server_id, channel_id) -> Result<Vec<OverrideInfo>, String>`
 
 What each role may or may not do in one channel (`{ role_id, allow, deny }`), as stored. Needs MANAGE_CHANNEL there; an older server

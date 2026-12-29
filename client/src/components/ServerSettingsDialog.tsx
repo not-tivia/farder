@@ -5,6 +5,7 @@ import { ConfirmDialog, E2eeConfirmDialog } from "./ConfirmDialog";
 import ReportsTab from "./ReportsTab";
 import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
+import WordFilterTab from "./WordFilterTab";
 import AuditLogTab from "./AuditLogTab";
 import BotsTab from "./BotsTab";
 import PowersTab from "./PowersTab";
@@ -19,11 +20,11 @@ let cachedOwnPk: string | null = null;
 
 interface Props { onClose: () => void; }
 
-type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup";
+type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup" | "filter";
 const TABS: { name: string; tabs: { id: Tab; label: string }[] }[] = [
   { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "bots", label: "Bots" }] },
   { name: "People", tabs: [{ id: "powers", label: "Powers" }, { id: "reports", label: "Reports" }, { id: "banned", label: "Banned Members" }, { id: "audit", label: "Audit Log" }] },
-  { name: "Safety", tabs: [{ id: "recovery", label: "Recovery" }, { id: "backup", label: "Backup copy" }] },
+  { name: "Safety", tabs: [{ id: "filter", label: "Word filter" }, { id: "recovery", label: "Recovery" }, { id: "backup", label: "Backup copy" }] },
 ];
 
 export default function ServerSettingsDialog({ onClose }: Props) {
@@ -236,7 +237,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
 
   const isOwner = !!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null);
   const shown: Partial<Record<Tab, boolean>> = {
-    banned: canBan, reports: canManageMessages, audit: canManageServer, bots: canManageServer, powers: !!logServerId && isOwner, recovery: !!logServerId,
+    banned: canBan, reports: canManageMessages, audit: canManageServer, bots: canManageServer, filter: canManageServer, powers: !!logServerId && isOwner, recovery: !!logServerId,
   };
 
   return (
@@ -302,6 +303,9 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           )}
           {activeTab === "reports" && serverId && (
             <ReportsTab serverId={serverId} />
+          )}
+          {activeTab === "filter" && serverId && (
+            <WordFilterTab serverId={serverId} />
           )}
           {activeTab === "audit" && serverId && (
             <AuditLogTab serverId={serverId} />

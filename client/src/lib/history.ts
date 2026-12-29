@@ -14,9 +14,13 @@ import { flattenMessageInfoV2, isE2eeChannel } from "./types";
 /** The latest live arrivals, in order. Only the ones during a load (well under a second) are ever looked up. */
 const arrivals: { serverId: string; channelId: number; id: number; n: number }[] = [];
 let count = 0;
+/** The newest message the server pushed, per server. */
+const newest = new Map<string, number>();
+export const newestArrival = (serverId: string) => newest.get(serverId) ?? 0;
 
 /** Called for every message the server pushes (useServerEvents), before it is put in the state. */
 export function noteArrival(serverId: string, channelId: number, id: number): void {
+  newest.set(serverId, Math.max(newest.get(serverId) ?? 0, id));
   arrivals.push({ serverId, channelId, id, n: ++count });
   if (arrivals.length > 1000) arrivals.splice(0, 500);
 }
@@ -34,10 +38,10 @@ export function threadChannel(server: Pick<PerServerState, "channels">, id: numb
 }
 
 /** The newest page of a channel, oldest first, readable (`peerPk`: a private conversation's `Peer`). */
-async function fetchLatest(serverId: string, channel: Loadable, peerPk?: string | null): Promise<MessageInfo[]> {
+async function fetchLatest(serverId: string, channel: Loadable, peerPk?: string | null, limit?: number): Promise<MessageInfo[]> {
   const msgs = isE2eeChannel(channel)
-    ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, channel.id))
-    : await api.fetchHistory(serverId, channel.id);
+    ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, channel.id, undefined, limit))
+    : await api.fetchHistory(serverId, channel.id, undefined, limit);
   // A private conversation is stored encrypted.
   const readable = peerPk ? await readPage(peerPk, msgs) : msgs;
   return readable.reverse();
@@ -61,4 +65,26 @@ export async function catchUp(
   // A load that started earlier may still be on its way with an older answer: it must keep these.
   for (const m of messages) noteArrival(serverId, channel.id, m.id);
   dispatch({ type: "CATCH_UP_MESSAGES", serverId, payload: { channelId: channel.id, messages } });
+}
+
+/** What was known of a server when its connection was lost: the newest message, and since when it had told us everything (ms). */
+export interface KnownUntil { id: number; since: number }
+
+/**
+ * After a lost connection: which of these channels, none of them on screen, got a message meanwhile? Nobody pushed it, so it is added
+ * here, and the channel and the server show as unread like after a live one. Asks for one message per channel, one channel at a time.
+ */
+export async function missedElsewhere(
+  dispatch: Dispatch<AppAction>, serverId: string, channels: { channel: Loadable; peerPk?: string | null }[], known: KnownUntil,
+): Promise<number> {
+  let found = 0;
+  for (const { channel, peerPk } of channels) {
+    try {
+      const [last] = await fetchLatest(serverId, channel, null, 1);
+      if (!last || last.id <= known.id || last.timestamp * 1000 < known.since - 60_000 /* two clocks */) continue;
+      await catchUp(dispatch, serverId, channel, peerPk);
+      found++;
+    } catch (e) { console.warn("[subscribe] could not check a channel for missed messages:", e); }
+  }
+  return found;
 }

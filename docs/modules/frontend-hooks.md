@@ -150,6 +150,11 @@ pushed to nobody. After a reconnect this also brings in what was sent meanwhile.
 `loadHistory` there, which keeps messages that arrive during the load. Pinned by the selftest `livegap`.
 An open thread is caught up the same way (`threadChannel` in `lib/history.ts` stands in for threads the server does not list; selftest `threads`).
 
+After a lost connection the channels that are not on screen are checked as well (`missedElsewhere`): one request per channel for its newest
+message, one channel at a time. A message newer than everything known when the connection went, and written since the server last had our
+list, was missed: it is loaded (`CATCH_UP_MESSAGES`), which makes the channel unread, and a server that is not on screen gets its dot
+(`INCREMENT_UNREAD`). No pop-ups for these. Skipped after somebody's saved copy, where messages have other numbers. Pinned by the selftest `dropped`.
+
 ## `useReconnect` (mounted in `AppShell.tsx`)
 
 Reconnects every server whose connection dropped (`connectionLost`), not only the one on screen, then reloads its info,

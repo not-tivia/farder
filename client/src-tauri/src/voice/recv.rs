@@ -131,26 +131,29 @@ pub async fn run(cfg: RecvTaskConfig) {
                 continue;
             }
         };
-        // Insert into jitter; pop one slot per inbound frame for simple v1
-        // pacing (the mixer's own cadence smooths out timing).
+        // One slot is played per frame that comes; the mixer's own cadence smooths out timing. What `seq` pushes out goes first.
         // Twice, or too late to be played: taking a slot for it would run ahead of the sender, and everything after it would be too late as well.
+        let mut due = jitter.make_room(seq);
         if !jitter.insert(seq, opus_pkt) { continue; }
-        match jitter.pop() {
-            Some(pkt) => match decoder.decode(&pkt) {
-                Ok(mut pcm) => {
-                    tidy(&mut pcm);
-                    if cfg.voice && crate::voice::apm::rms(&pcm) >= TALKING {
-                        TALKED.lock().unwrap().insert(cfg.session_id, Instant::now());
+        due.push(jitter.pop());
+        for pkt in due {
+            match pkt {
+                Some(pkt) => match decoder.decode(&pkt) {
+                    Ok(mut pcm) => {
+                        tidy(&mut pcm);
+                        if cfg.voice && crate::voice::apm::rms(&pcm) >= TALKING {
+                            TALKED.lock().unwrap().insert(cfg.session_id, Instant::now());
+                        }
+                        cfg.pcm_ring.push_frame(&pcm);
+                        *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;
                     }
-                    cfg.pcm_ring.push_frame(&pcm);
-                    *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;
-                }
-                Err(e) => eprintln!("[voice::recv] decode: {e}"),
-            },
-            None => {
-                if let Ok(mut pcm) = decoder.decode_plc() {
-                    tidy(&mut pcm);
-                    cfg.pcm_ring.push_frame(&pcm);
+                    Err(e) => eprintln!("[voice::recv] decode: {e}"),
+                },
+                None => {
+                    if let Ok(mut pcm) = decoder.decode_plc() {
+                        tidy(&mut pcm);
+                        cfg.pcm_ring.push_frame(&pcm);
+                    }
                 }
             }
         }
