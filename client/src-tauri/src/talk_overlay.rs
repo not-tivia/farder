@@ -122,7 +122,10 @@ mod desktop {
             .build().map_err(|e| e.to_string())?;
         #[cfg(windows)]
         notify_popup::hide_system_border(&win);
-        win.set_ignore_cursor_events(true).map_err(|e| e.to_string())
+        // On Linux only once it shows (`show_through`).
+        #[cfg(not(target_os = "linux"))]
+        win.set_ignore_cursor_events(true).map_err(|e| e.to_string())?;
+        Ok(())
     }
 
     /// The screen to show it on, or none while it has to stay away.
@@ -147,8 +150,7 @@ mod desktop {
         let stays = win.outer_position().is_ok_and(|p| p == PhysicalPosition::new(x, y)) && win.outer_size().is_ok_and(|z| (z.width, z.height) == (w, h));
         if !stays { notify_popup::place_window(win, x, y, WIDTH, height, mon.scale_factor())?; }
         if visible { return Ok(()); }
-        win.set_ignore_cursor_events(!choosing).map_err(e)?;
-        win.show().map_err(e)
+        notify_popup::show_through(win, !choosing)
     }
 
     pub fn place_start(app: &AppHandle) {
@@ -174,6 +176,7 @@ mod desktop {
         CHOOSING.store(false, Relaxed);
         empty();
         let _ = win.set_focusable(false);
+        #[cfg(not(target_os = "linux"))]
         let _ = win.set_ignore_cursor_events(true);
         let _ = win.hide();
         let r = place.map_or(Ok(()), |p| save(&Saved { place: Some(p?), ..load() }));

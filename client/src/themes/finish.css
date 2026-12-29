@@ -457,6 +457,8 @@ button.context-menu-item { display: block; width: 100%; background: none; border
 .group-list { display: flex; flex-direction: column; max-height: 230px; overflow-y: auto; }
 .group-person { display: flex; align-items: center; gap: 9px; min-height: 34px; padding: 2px 6px; border-radius: calc(6px * var(--f-soft, 1)); }
 label.group-person { cursor: pointer; }
+/* Here the switch comes last by itself; the rule for switches would turn the row around. */
+.modal-body label.group-person:has(> input[type="checkbox"]) { flex-direction: row; justify-content: flex-start; gap: 9px; padding: 2px 6px; margin: 0 !important; }
 label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, transparent); }
 .group-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .group-foot { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
@@ -589,7 +591,7 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .forum-list > * { flex: none; }
 .post-row { display: flex; align-items: flex-start; gap: 10px; width: 100%; padding: 9px 10px; border: 1px solid var(--xp-border); border-radius: calc(9px * var(--f-soft, 1)); background: var(--xp-panel-bg); color: var(--xp-text); font: inherit; text-align: left; cursor: pointer; }
 .post-row:hover { background: var(--f-hover); }
-.post-face { width: 28px; height: 28px; flex: none; }
+.post-face { width: 28px; height: 28px; flex: none; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-size: 12px; font-weight: bold; }
 .post-what { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
 .post-title { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 13px; }
 .post-name, .post-rest { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

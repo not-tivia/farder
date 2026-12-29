@@ -2383,7 +2383,7 @@ async function attach_file() {
     const p = A.page, icon = p.locator('.composer-btn [data-icon="sticker"]');
     await p.getByRole("button", { name: "Your account" }).click();
     await p.getByRole("menuitem", { name: "Change icons" }).click();
-    await p.locator(".icon-editor").waitFor();
+    await p.locator(".icon-editor").waitFor(); await new Promise((r) => setTimeout(r, 800)); // it still has to start listening for drops
     const at = await icon.evaluate((e) => { const b = e.getBoundingClientRect(); return { x: (b.left + b.width / 2) * devicePixelRatio, y: (b.top + b.height / 2) * devicePixelRatio }; });
     await p.evaluate(([path, position]) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [path], position } }), [path, at]);
     await icon.locator("img").waitFor({ timeout: 10000 });
@@ -5311,8 +5311,8 @@ async function marks() {
       await menu(loud, "Unpin from the top"); await menu("Alice", "Unpin from the top"); await B.page.locator(".channel-category", { hasText: "Pinned" }).waitFor({ state: "detached" });
     });
     await check("B chooses a sound for channels: a message plays it; a muted channel stays silent", async () => {
-      await B.page.locator(".user-footer").getByTitle(/Settings/).first().click(); await B.page.getByText("Notifications", { exact: true }).first().click();
-      const pick = B.page.getByLabel("Sound for channels"); await pick.selectOption("chime");
+      await B.page.locator(".user-footer").getByTitle(/settings/i).first().click(); await B.page.getByText("Notifications", { exact: true }).first().click();
+      const pick = B.page.getByLabel("Sound for channels", { exact: true }); await pick.selectOption("chime");
       for (let i = 0; i < 40 && await notes() < 2; i++) await nap(50);
       if (await notes() < 2) throw new Error("choosing it does not play it");
       await B.page.getByText("Sounds", { exact: true }).scrollIntoViewIfNeeded(); await shot(B.page, "B-sounds");
@@ -5344,7 +5344,7 @@ async function spoiler() {
   await check("words made a spoiler with the button: covered for B until a click, and covered again after another", async () => {
     const box = A.page.locator("textarea.message-input");
     await box.fill(`ending ${t} he wins`);
-    await box.evaluate((x, n) => { x.focus(); x.setSelectionRange(n, x.value.length); }, `ending ${t} `.length);
+    await box.press("End"); for (let i = 0; i < "he wins".length; i++) await box.press("Shift+ArrowLeft");
     await A.page.locator(".spoiler-make").waitFor(); await shot(A.page, "A-spoiler-button"); await A.page.locator(".spoiler-make").click();
     const typed = await box.inputValue(); if (typed !== `ending ${t} ||he wins||`) throw new Error("in the box: " + typed);
     await box.press("Enter");
@@ -5372,15 +5372,15 @@ async function spoiler() {
     try {
       const face = B.page.locator(".profile-face-big");
       for (let i = 0; ; i++) {
-        await at(B, `scene ${t}`).locator(".message-author").first().click();
+        await B.page.locator(".message-author:visible", { hasText: "Alice" }).first().click(); // a line right after another has no name of its own
         if (await face.waitFor({ timeout: 4000 }).then(() => true, () => false)) break;
         if (i > 6) throw new Error("the new picture never showed in the profile");
-        await B.page.mouse.click(5, 400); await nap(1500);
+        await B.page.mouse.click(150, 600); await nap(1500);
       }
       await face.click(); await B.page.locator(".big-picture img").waitFor(); await nap(300);
       const w = await B.page.locator(".big-picture img").evaluate((x) => x.getBoundingClientRect().width); if (w < 200) throw new Error(`only ${w} wide`);
-      await shot(B.page, "B-big-face"); await B.page.locator(".big-picture").click({ position: { x: 5, y: 5 } }); await gone(B.page);
-      await B.page.mouse.click(5, 400);
+      await shot(B.page, "B-big-face"); await B.page.locator(".big-picture").click({ position: { x: 150, y: 600 } }); await gone(B.page);
+      await B.page.mouse.click(150, 600);
     } finally {
       await call(A.page, "clear_server_avatar_override", { serverId });
     }
@@ -5483,16 +5483,16 @@ async function helpers() {
   const roleId = async (name) => (await call(A.page, "get_server_info", { serverId })).roles.find((r) => r.name === name + t).id;
   const settings = async (c, tab) => { await c.page.getByTitle(/server settings/i).first().click(); await c.page.locator(".settings-modal").getByText(tab, { exact: true }).first().click(); if (tab === "Helpers") { await c.page.locator("details.helper").first().waitFor(); await c.page.evaluate(() => document.querySelectorAll("details.helper").forEach((d) => { d.open = true; })); } };
   const close = (c) => c.page.locator(".modal-close:visible").first().click();
-  const bobsRoles = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob")?.role_ids ?? null;
+  const bobsRoles = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob")?.role_ids.filter((id) => id !== 1) ?? null; // 1: everybody
   const is = async (what, get, want) => { let r; for (let i = 0; i < 50; i++) { r = JSON.stringify(await get()); if (r === JSON.stringify(want)) return; await nap(200); } throw new Error(`${what}: ${r} and not ${JSON.stringify(want)}`); };
-  const said = (c, text) => c.page.locator(".message-content", { hasText: text }).count();
+  const said = (c, text) => c.page.locator(".message", { hasText: text }).count();
   await check("A writes a welcome, a goodbye and a private message, and picks a role for newcomers; a role with power is not offered", async () => {
     await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
     await p.getByLabel("Channel for these messages").selectOption({ label: "#general" });
     await p.getByLabel("Message when somebody joins").fill(`Hello-${t} {name}, welcome to {server}`); await p.getByLabel("Message when somebody leaves").fill(`Bye-${t} {name}`);
     await p.getByLabel("Private message to the new member").fill(`Psst-${t} {name}`);
-    if (await p.getByLabel("Boss" + t).count()) throw new Error("the role with power is offered");
-    await p.getByLabel("New" + t).first().check(); await p.getByRole("button", { name: "Save", exact: true }).click(); await p.getByText("Saved!").waitFor(); await shot(A.page, "A-helpers");
+    if (await p.locator("details.helper", { hasText: "When somebody joins or leaves" }).getByLabel("Boss" + t).count()) throw new Error("the role with power is offered");
+    await p.getByLabel("New" + t).first().check(); await p.locator("details.helper", { hasText: "When somebody joins or leaves" }).getByRole("button", { name: "Save", exact: true }).click(); await p.getByText("Saved!").waitFor(); await shot(A.page, "A-helpers");
     await close(A); await settings(A, "Helpers"); if (await p.getByLabel("Message when somebody leaves").inputValue() !== `Bye-${t} {name}`) throw new Error("not kept"); await close(A);
     await call(B.page, "get_helpers", { serverId }).then(() => { throw new Error("Bob may read the settings"); }, () => {});
   });
@@ -5623,13 +5623,14 @@ async function helpers() {
     } finally { site.closeAllConnections?.(); site.close(); }
   });
   await check("edited and deleted messages: off at first, told to everybody when on, seen by moderators only", async () => {
-    await is("kept at first", () => call(B.page, "get_kept_days", { serverId }), 0);
+    const atB = (await call(B.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; // left and came back: another number than before
+    await is("kept at first", () => call(B.page, "get_kept_days", { serverId: atB }), 0);
     await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "Keep edited and deleted messages" }); await f.getByLabel("Keep them for").selectOption("7"); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor(); await close(A);
-    await is("kept, says B's app", () => call(B.page, "get_kept_days", { serverId }), 7); await nap(1100);
+    await is("kept, says B's app", () => call(B.page, "get_kept_days", { serverId: atB }), 7); await nap(1100);
     await sendText(B, `rude words ${t}`); await seesText(A, `rude words ${t}`); await B.page.locator(".message", { hasText: `rude words ${t}` }).last().click({ button: "right" }); await B.page.getByText("Delete Message", { exact: true }).last().click(); await B.page.getByText("This server keeps a copy for its moderators for 7 days").waitFor(); await shot(B.page, "B-kept");
     await nap(10000); await settings(A, "Reports"); await A.page.locator(".logged-message", { hasText: `rude words ${t}` }).locator(".logged-message-head", { hasText: "deleted" }).waitFor(); await skinShots(A, "A-message-log"); await close(A);
-    const no = await call(B.page, "get_message_log", { serverId, before: null }).then(() => "allowed", (e) => String(e)); if (!/MANAGE_MESSAGES/.test(no)) throw new Error(no);
-    await call(A.page, "set_helper", { serverId, change: { MessageLog: { days: 0 } } }); await is("kept after switching off", () => call(B.page, "get_kept_days", { serverId }), 0);
+    const no = await call(B.page, "get_message_log", { serverId: atB, before: null }).then(() => "allowed", (e) => String(e)); if (!/MANAGE_MESSAGES/.test(no)) throw new Error(no);
+    await call(A.page, "set_helper", { serverId, change: { MessageLog: { days: 0 } } }); await is("kept after switching off", () => call(B.page, "get_kept_days", { serverId: atB }), 0);
   });
   await check("the settings page fits in the smallest window", async () => {
     const small = await A.page.context().newCDPSession(A.page);
@@ -5678,7 +5679,7 @@ async function find() {
   await check("A copies a role with a click: the copy is in the list, with the same colour", async () => {
     const name = "Role" + t; await call(A.page, "create_role", { serverId, name, permissions: 0x2007, color: "#3366cc" });
     await A.page.getByTitle(/server settings/i).first().click(); await A.page.locator(".settings-modal").getByText("Roles", { exact: true }).first().click();
-    const row = (n) => A.page.locator(".organizer-row", { has: A.page.getByText(n, { exact: true }) });
+    const row = (n) => A.page.locator(".organizer-row", { has: A.page.getByText(n, { exact: true }) }).filter({ has: A.page.getByTitle("Copy this role") });
     await row(name).getByTitle("Copy this role").click(); await row(`${name} (copy)`).waitFor({ timeout: 10000 }); await shot(A.page, "A-role-copied");
     const c = (n) => row(n).locator(".organizer-name").evaluate((x) => x.style.color); if (!(await c(name)) || await c(name) !== await c(`${name} (copy)`)) throw new Error("another colour");
     await A.page.locator(".modal-close:visible").first().click();

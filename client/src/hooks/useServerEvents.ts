@@ -82,7 +82,7 @@ export function getOwnPk(): Promise<string | null> {
  * our own messages (another device of ours can echo one back). Prefs not loaded
  * yet fall back to notifying, as before.
  */
-function notifyIfWanted(serverId: string, message: MessageInfo, text: string, answerIn: number | null = null): void {
+function notifyIfWanted(serverId: string, message: MessageInfo, text: string, answerIn: number | null = null, onlySound = false): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
   const said = text;
   text = hideSpoilers(text) || "(spoiler)"; // a pop-up cannot be clicked open
@@ -93,6 +93,7 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string, an
     if (own && author === own) { console.log("[notify] skipped: message is from this identity"); return; }
     // Also without pop-ups: some only want to hear it.
     if (!amBusy()) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
+    if (onlySound) return;
     // "Off" means off: do not even build the text.
     if (notifPrefs?.popupStyle === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
 
@@ -161,6 +162,13 @@ export function announceCall(serverId: string, channelId: number, caller: string
     publishStrip();
   } else api.showNotification(shown.title, shown.body, null, null).catch((e) => console.warn("[notify] pop-up failed:", e));
   return !amBusy();
+}
+
+/** On the server that is on screen: a pop-up when Farder is behind something; in front, only the sound, and only for a chat that is not open. */
+function notifyHere(serverId: string, message: MessageInfo, text: string): void {
+  if (appIsInBackground()) { notifyIfWanted(serverId, message, text); return; }
+  const at = serverLookup?.(serverId);
+  if (at?.currentChannelId !== message.channel_id && at?.threadChannelId !== message.channel_id) notifyIfWanted(serverId, message, text, null, true);
 }
 
 /** True when Farder is minimised, behind another program, or on another desktop. */
@@ -274,7 +282,7 @@ export function useServerEvents(): void {
               dispatch({ type: "NEW_MESSAGE", serverId, payload: decryptedMsg });
               // Reading it right now needs no pop-up; reading it from behind
               // another program does.
-              if (appIsInBackground()) notifyIfWanted(serverId, decryptedMsg, plaintext);
+              notifyHere(serverId, decryptedMsg, plaintext);
             } else {
               if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
               keepLoaded(serverId, decryptedMsg);
@@ -287,7 +295,7 @@ export function useServerEvents(): void {
 
       if (serverId === activeRef.current) {
         dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
-        if (appIsInBackground()) notifyIfWanted(serverId, message, message.content);
+        notifyHere(serverId, message, message.content);
       } else {
         if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
         keepLoaded(serverId, message);
@@ -1005,7 +1013,7 @@ export function useServerEvents(): void {
       if (serverId !== activeRef.current && !isMuted(notifPrefs, serverId, channelId)) dispatch({ type: "INCREMENT_UNREAD", serverId });
       // A thread that is open on some screen brings the message itself, and that one has been told about.
       if (here?.threadChannelId === message.channel_id) return;
-      if (serverId !== activeRef.current || appIsInBackground()) notifyIfWanted(serverId, { ...message, channel_id: channelId }, message.content, message.channel_id);
+      notifyIfWanted(serverId, { ...message, channel_id: channelId }, message.content, message.channel_id, serverId === activeRef.current && !appIsInBackground());
     }).then(safePush);
 
     listen("server:card_updated", (e) => {
