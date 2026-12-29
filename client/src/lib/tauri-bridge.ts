@@ -721,6 +721,15 @@ export interface PlanInfo { id: number; by: { bytes: number[] }; channel_id: num
 export const makePlan = (serverId: string, channelId: number, what: PlanWhat, every: Every, times: number[]) => invoke<PlanInfo[]>("make_plan", { serverId, channelId, what, every, times });
 export const listPlans = (serverId: string) => invoke<PlanInfo[]>("list_plans", { serverId });
 export const stopPlan = (serverId: string, id: number) => invoke<PlanInfo[]>("stop_plan", { serverId, id });
+export type FollowService = "YouTube" | "Twitch";
+export interface FollowInfo { id: number; service: FollowService; account: string; name: string; channel_id: number; text: string; shorts: boolean; looked_at: number | null; trouble: string | null }
+export interface Follows { follows: FollowInfo[]; twitch_ready: boolean }
+/** Alerts for new videos and live streams. Each of these answers with how it is now. */
+export const listFollows = (serverId: string) => invoke<Follows>("list_follows", { serverId });
+export const addFollow = (serverId: string, follow: { service: FollowService; account: string; channel_id: number; text: string; shorts: boolean }) => invoke<Follows>("add_follow", { serverId, follow });
+export const removeFollow = (serverId: string, id: number) => invoke<Follows>("remove_follow", { serverId, id });
+/** Two empty ones take the key away. */
+export const setTwitchKey = (serverId: string, clientId: string, secret: string) => invoke<Follows>("set_twitch_key", { serverId, clientId, secret });
 export interface LoggedMessage { id: number; message_id: number; channel_id: number; author: { bytes: number[] }; by: { bytes: number[] }; deleted: boolean; text: string; files: number; written: number; at: number }
 /** Edited and deleted messages, newest first, for moderators. `before`: the id of the last one we have. */
 export const getMessageLog = (serverId: string, before: number | null = null) => invoke<{ days: number; entries: LoggedMessage[] }>("get_message_log", { serverId, before });

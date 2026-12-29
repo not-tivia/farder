@@ -351,6 +351,7 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `getJoinAnswers(serverId)` | `get_join_answers` | For who decides about them. |
 | `postCard(serverId, channelId, card, cardId?)` | `post_card` | Posts a menu of roles, a suggestion box or a ticket desk; changes a menu. |
 | `makePlan(serverId, channelId, what, every, times)` / `listPlans(serverId)` / `stopPlan(serverId, id)` | `make_plan` / `list_plans` / `stop_plan` | What the server does again and again; `times` from `timesFor` (`lib/repeat.ts`). |
+| `listFollows(serverId)` / `addFollow(serverId, follow)` / `removeFollow(serverId, id)` / `setTwitchKey(serverId, clientId, secret)` | `list_follows` / `add_follow` / `remove_follow` / `set_twitch_key` | Alerts for new videos and live streams. |
 | `getMessageLog(serverId, before?)` / `getKeptDays(serverId)` | `get_message_log` / `get_kept_days` | Edited and deleted messages, for moderators; for how many days they are kept (0: not). |
 | `listTickets(serverId)` / `setTicket(serverId, channelId, open)` | `list_tickets` / `set_ticket` | Group chats with those who help; closing one and opening it again. |
 | `createRole(serverId, name, permissions, color?)` | `create_role` | Creates a new role. `permissions` is an integer bitmask. |

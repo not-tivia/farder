@@ -2916,6 +2916,30 @@ pub async fn stop_plan(state: State<'_, Arc<AppState>>, server_id: String, id: i
 }
 
 #[derive(serde::Serialize)]
+pub struct Follows { follows: Vec<farder_protocol::server::FollowInfo>, twitch_ready: bool }
+
+async fn follows(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<Follows, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_FOLLOWS)?;
+    match helpers_request(state, server_id, request).await? { ServerResponse::Follows { follows, twitch_ready } => Ok(Follows { follows, twitch_ready }), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Which channels of YouTube and Twitch the server watches.
+#[tauri::command]
+pub async fn list_follows(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::ListFollows).await }
+
+#[tauri::command]
+pub async fn add_follow(state: State<'_, Arc<AppState>>, server_id: String, follow: farder_protocol::server::NewFollow) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::AddFollow { follow }).await }
+
+#[tauri::command]
+pub async fn remove_follow(state: State<'_, Arc<AppState>>, server_id: String, id: i64) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::RemoveFollow { id }).await }
+
+/// The server's own key for Twitch. Two empty ones take it away.
+#[tauri::command]
+pub async fn set_twitch_key(state: State<'_, Arc<AppState>>, server_id: String, client_id: String, secret: String) -> Result<Follows, String> {
+    follows(&state, &server_id, ServerRequest::SetTwitchKey { client_id, secret: farder_protocol::server::Secret(secret) }).await
+}
+
+#[derive(serde::Serialize)]
 pub struct MessageLogPage { days: u32, entries: Vec<farder_protocol::server::LoggedMessage> }
 
 /// Edited and deleted messages, for moderators.

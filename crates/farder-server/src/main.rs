@@ -348,6 +348,7 @@ async fn main() -> Result<()> {
         _retention = Some(retention::spawn_retention_task(Arc::clone(&state), args.retention_interval));
         _bot_poller = Some(farder_server::bots::spawn_bot_poll_task(Arc::clone(&state)));
         _widget_sweeper = Some(farder_server::widgets::spawn_widget_sweeper(Arc::clone(&state)));
+        farder_server::follows::spawn(Arc::clone(&state));
         // Only a writable host ends sessions (a read-only copy never does; promotion starts it).
         _session_sweeper = Some(farder_server::sessions::spawn_sweeper(Arc::clone(&state), farder_server::sessions::SweepClock::default()));
     }

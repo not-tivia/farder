@@ -78,6 +78,7 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     # "Discord" is a page of the driver on this computer (scenario web-chat), never the real site.
     $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:8391/"
     $env:FARDER_TEST_WEB_MESSENGER = "http://127.0.0.1:8392/"
+    $env:FARDER_TEST_SERVICES = "http://127.0.0.1:47991"
     $env:FARDER_TEST_WEB_TELEGRAM = "http://127.0.0.1:8393/"
     $env:FARDER_TEST_WEB_TWITTER = "http://127.0.0.1:8394/"
     $env:FARDER_TEST_WEB_SNAPCHAT = "http://127.0.0.1:8395/"

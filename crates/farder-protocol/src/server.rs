@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 13;
+pub const SERVER_PROTOCOL_VERSION: u32 = 14;
+
+/// The first version that tells a channel about new videos and streams (`AddFollow`).
+pub const MIN_VERSION_FOR_FOLLOWS: u32 = 14;
 
 /// The first version with things that repeat (`MakePlan`) and with a log of edited and deleted messages.
 pub const MIN_VERSION_FOR_PLANS: u32 = 13;
@@ -1116,6 +1119,55 @@ pub enum ServerRequest {
     GetMessageLog { before: Option<i64> },
     /// What the server keeps that people would not expect. For every member. Answer: `Kept`.
     GetKept,
+    // --- MIN_VERSION_FOR_FOLLOWS. All need MANAGE_SERVER, and are answered with `Follows`. ---
+    ListFollows,
+    AddFollow { follow: NewFollow },
+    RemoveFollow { id: i64 },
+    /// From an app that whoever runs this server registered at Twitch. Two empty ones take it away. It is never sent back.
+    SetTwitchKey { client_id: String, secret: Secret },
+}
+
+/// A text that is not printed with the request it is in.
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Secret(pub String);
+
+impl std::fmt::Debug for Secret { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("(secret)") } }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FollowService { YouTube, Twitch }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct NewFollow {
+    pub service: FollowService,
+    /// What somebody pasted: a channel ID or address of YouTube, a name or address of Twitch.
+    pub account: String,
+    pub channel_id: u64,
+    /// `{name}`, `{title}`, `{game}` and `{link}` are filled in. Empty: the usual words.
+    #[serde(default)]
+    pub text: String,
+    /// Also the short videos of YouTube.
+    #[serde(default)]
+    pub shorts: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct FollowInfo {
+    pub id: i64,
+    pub service: FollowService,
+    pub account: String,
+    /// The same as `account` until the service has said how they call themselves.
+    pub name: String,
+    pub channel_id: u64,
+    pub text: String,
+    #[serde(default)]
+    pub shorts: bool,
+    /// When it last worked.
+    #[serde(default)]
+    pub looked_at: Option<u64>,
+    /// What went wrong the last time.
+    #[serde(default)]
+    pub trouble: Option<String>,
 }
 
 /// Something the server does again and again.
@@ -1581,6 +1633,7 @@ pub enum ServerResponse {
     MessageLog { days: u32, entries: Vec<LoggedMessage> },
     /// Answer to `GetKept`. 0: edited and deleted messages are not kept.
     Kept { message_log_days: u32 },
+    Follows { follows: Vec<FollowInfo>, twitch_ready: bool },
     /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {
