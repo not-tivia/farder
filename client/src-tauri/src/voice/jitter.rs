@@ -64,6 +64,16 @@ impl JitterBuffer {
         }
     }
 
+    /// What has to be played NOW because `seq` is further ahead than the buffer reaches: call it before `insert`. Without it `insert`
+    /// throws those out, and each piece lost on the way would cost a good one as well. After a long jump no filler for its end.
+    pub fn make_room(&mut self, seq: u64) -> Vec<Option<Vec<u8>>> {
+        let over = (seq.saturating_sub(self.head_seq) as usize).saturating_sub(JITTER_DEPTH - 1);
+        if !self.initialized || over == 0 { return Vec::new(); }
+        let mut out: Vec<_> = (0..over.min(JITTER_DEPTH)).map(|_| self.pop()).collect();
+        if over > JITTER_DEPTH { while matches!(out.last(), Some(None)) { out.pop(); } }
+        out
+    }
+
     /// Pop the head slot. Advances the window. Returns None for "loss → PLC".
     pub fn pop(&mut self) -> Option<Vec<u8>> {
         if !self.initialized {
@@ -161,6 +171,32 @@ mod tests {
         assert_eq!(jb.pop(), None);
         assert_eq!(jb.pop(), None);
         assert_eq!(jb.pop(), Some(vec![100]));
+    }
+
+    #[test]
+    fn a_lost_piece_costs_only_itself() {
+        let mut jb = JitterBuffer::new();
+        let (mut heard, mut filler, mut came) = (Vec::new(), 0, 0);
+        for seq in (0u64..300).filter(|s| s % 10 != 7) {
+            came += 1;
+            let mut out = jb.make_room(seq);
+            assert!(jb.insert(seq, seq.to_be_bytes().to_vec()));
+            out.push(jb.pop());
+            for o in out { match o { Some(p) => heard.push(u64::from_be_bytes(p.try_into().unwrap())), None => filler += 1 } }
+        }
+        assert!(heard.windows(2).all(|w| w[0] < w[1]), "in order");
+        assert!(heard.len() >= came - 2, "heard {} of the {came} that came", heard.len());
+        assert_eq!(filler, 30, "one filler for each lost piece, so the sound keeps its length");
+    }
+
+    #[test]
+    fn after_a_long_jump_what_was_waiting_is_played_without_a_row_of_filler() {
+        let mut jb = JitterBuffer::new();
+        assert!(jb.insert(10, vec![1]) && jb.insert(11, vec![2]));
+        assert_eq!(jb.make_room(1000), vec![Some(vec![1]), Some(vec![2])]);
+        assert!(jb.insert(1000, vec![3]));
+        assert_eq!([jb.pop(), jb.pop(), jb.pop()], [None, None, Some(vec![3])]);
+        assert!(jb.make_room(1001).is_empty());
     }
 
     #[test]
