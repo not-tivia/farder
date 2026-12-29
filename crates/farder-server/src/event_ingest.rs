@@ -560,6 +560,7 @@ pub fn apply_tombstone(conn: &Connection, event: &Event) -> Result<Option<Tombst
             "an author-reason delete must be authored by the message's author"
         );
     }
+    crate::message_log::note(conn, id as u64, &event.core.author, true)?;
     let orphaned_file_ids = crate::messages::delete_message(conn, id as u64)?;
     Ok(Some(TombstoneApplied {
         message_id: id as u64,

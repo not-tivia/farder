@@ -407,6 +407,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS cards (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS card_votes (card_id INTEGER NOT NULL, member_key BLOB NOT NULL, button INTEGER NOT NULL, PRIMARY KEY (card_id, member_key));
          CREATE TABLE IF NOT EXISTS tickets (channel_id INTEGER PRIMARY KEY, number INTEGER NOT NULL, card_id INTEGER NOT NULL, opener BLOB NOT NULL, opened_at INTEGER NOT NULL, closed_at INTEGER);
+         CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, owner BLOB NOT NULL, private INTEGER NOT NULL, channel_id INTEGER NOT NULL, what TEXT NOT NULL, every TEXT NOT NULL, times TEXT NOT NULL, next INTEGER NOT NULL, event_id INTEGER);
+         CREATE INDEX IF NOT EXISTS plans_next ON plans (next);
+         CREATE TABLE IF NOT EXISTS message_log (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL, channel_id INTEGER NOT NULL, author BLOB NOT NULL, by_whom BLOB NOT NULL, deleted INTEGER NOT NULL, text TEXT NOT NULL, files INTEGER NOT NULL, written INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_cards_message ON cards(message_id);
          CREATE TABLE IF NOT EXISTS join_answers (public_key BLOB PRIMARY KEY, answers TEXT NOT NULL, at INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient BLOB NOT NULL, text TEXT NOT NULL);",

@@ -2835,6 +2835,7 @@ pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> 
 /// Changes one helper; answers with all of them as they are stored.
 #[tauri::command]
 pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
+    if matches!(change, farder_protocol::server::HelperChange::MessageLog { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?; }
     match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
 }
 
@@ -2886,6 +2887,48 @@ pub async fn press_card(state: State<'_, Arc<AppState>>, server_id: String, card
 #[tauri::command]
 pub async fn post_card(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, card: farder_protocol::server::NewCard, card_id: Option<i64>) -> Result<CardAnswer, String> {
     card_request(&state, &server_id, ServerRequest::PostCard { channel_id, card, card_id }).await
+}
+
+async fn plans_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?;
+    helpers_request(state, server_id, request).await
+}
+
+async fn plans(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<Vec<farder_protocol::server::PlanInfo>, String> {
+    match plans_request(state, server_id, request).await? { ServerResponse::Plans { plans } => Ok(plans), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Something the server does at each of `times` (seconds).
+#[tauri::command]
+pub async fn make_plan(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, what: farder_protocol::server::PlanWhat, every: farder_protocol::server::Every, times: Vec<u64>) -> Result<Vec<farder_protocol::server::PlanInfo>, String> {
+    plans(&state, &server_id, ServerRequest::MakePlan { channel_id, what, every, times }).await
+}
+
+/// What repeats: our own, and what we may stop as somebody who manages the server.
+#[tauri::command]
+pub async fn list_plans(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::PlanInfo>, String> {
+    plans(&state, &server_id, ServerRequest::ListPlans).await
+}
+
+#[tauri::command]
+pub async fn stop_plan(state: State<'_, Arc<AppState>>, server_id: String, id: i64) -> Result<Vec<farder_protocol::server::PlanInfo>, String> {
+    plans(&state, &server_id, ServerRequest::StopPlan { id }).await
+}
+
+#[derive(serde::Serialize)]
+pub struct MessageLogPage { days: u32, entries: Vec<farder_protocol::server::LoggedMessage> }
+
+/// Edited and deleted messages, for moderators.
+#[tauri::command]
+pub async fn get_message_log(state: State<'_, Arc<AppState>>, server_id: String, before: Option<i64>) -> Result<MessageLogPage, String> {
+    match plans_request(&state, &server_id, ServerRequest::GetMessageLog { before }).await? { ServerResponse::MessageLog { days, entries } => Ok(MessageLogPage { days, entries }), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// For how many days this server keeps edited and deleted messages. 0: it does not, or is too old to.
+#[tauri::command]
+pub async fn get_kept_days(state: State<'_, Arc<AppState>>, server_id: String) -> Result<u32, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS).is_err() { return Ok(0); }
+    match plans_request(&state, &server_id, ServerRequest::GetKept).await? { ServerResponse::Kept { message_log_days } => Ok(message_log_days), other => Err(format!("unexpected: {other:?}")) }
 }
 
 /// The tickets we are in.

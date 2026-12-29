@@ -694,9 +694,9 @@ export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<Wo
 export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
 /** Asked of people who come with an invite that needs approval. */
 export interface JoinQuestions { text: string; questions: string[] }
-export interface Helpers { welcome: Welcome; questions: JoinQuestions }
+export interface Helpers { welcome: Welcome; questions: JoinQuestions; /** Not from an older server. */ message_log?: { days: number; since: number } }
 /** One helper at a time. */
-export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions };
+export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions } | { MessageLog: { days: number } };
 export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
 /** For somebody who waits to be let in. `answered` is empty until they have sent their answers. */
 export const getJoinQuestions = (serverId: string) => invoke<JoinQuestions & { answered: string[] }>("get_join_questions", { serverId });
@@ -714,6 +714,18 @@ export const pressCard = (serverId: string, cardId: number, button: number, answ
 export type NewCard = { Roles: RoleMenu } | { Suggestions: { title: string; text: string; to: number | null } } | { Tickets: { title: string; text: string; roles: number[] } };
 /** Posts a card that members press buttons on, or (`cardId`) changes one: only a menu of roles can be changed. */
 export const postCard = (serverId: string, channelId: number, card: NewCard, cardId: number | null = null) => invoke<CardAnswer>("post_card", { serverId, channelId, card, cardId });
+export type Every = "Day" | "Weekday" | "Week" | "TwoWeeks" | "Month";
+export type PlanWhat = { Reminder: { text: string } } | { Post: { text: string } } | { Event: { title: string; description: string | null; location: string | null; remind_lead: number | null } };
+export interface PlanInfo { id: number; by: { bytes: number[] }; channel_id: number; what: PlanWhat; every: Every; next: number; last: number; event_id: number | null }
+/** Something the server does at each of `times` (`lib/repeat.ts`). These three answer with what repeats now. */
+export const makePlan = (serverId: string, channelId: number, what: PlanWhat, every: Every, times: number[]) => invoke<PlanInfo[]>("make_plan", { serverId, channelId, what, every, times });
+export const listPlans = (serverId: string) => invoke<PlanInfo[]>("list_plans", { serverId });
+export const stopPlan = (serverId: string, id: number) => invoke<PlanInfo[]>("stop_plan", { serverId, id });
+export interface LoggedMessage { id: number; message_id: number; channel_id: number; author: { bytes: number[] }; by: { bytes: number[] }; deleted: boolean; text: string; files: number; written: number; at: number }
+/** Edited and deleted messages, newest first, for moderators. `before`: the id of the last one we have. */
+export const getMessageLog = (serverId: string, before: number | null = null) => invoke<{ days: number; entries: LoggedMessage[] }>("get_message_log", { serverId, before });
+/** For how many days this server keeps edited and deleted messages; 0 when it does not. */
+export const getKeptDays = (serverId: string) => invoke<number>("get_kept_days", { serverId });
 export interface TicketInfo { channel_id: number; number: number; by: { bytes: number[] }; closed_at: number | null }
 /** The tickets we are in: group chats with those who help. */
 export const listTickets = (serverId: string) => invoke<TicketInfo[]>("list_tickets", { serverId });

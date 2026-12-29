@@ -908,6 +908,7 @@ pub fn spawn_widget_sweeper(state: std::sync::Arc<crate::state::ServerState>) ->
     tokio::spawn(async move {
         tracing::info!("widget sweeper started");
         loop {
+            let owner = state.current_owner().await;
             let out: SweepOutcome = {
                 let mut conn = state.db.lock().unwrap();
                 let now = crate::db::now();
@@ -915,6 +916,13 @@ pub fn spawn_widget_sweeper(state: std::sync::Arc<crate::state::ServerState>) ->
                 match crate::helpers::greet_the_nameless(&conn, &state.server_name(), now) {
                     Ok(events) => out.broadcasts.extend(events.into_iter().map(|e| PendingBroadcast { target: e.target, event: e.event })),
                     Err(e) => tracing::warn!("widget sweeper: greeting failed: {e}"),
+                }
+                match crate::plans::run_due(&conn, owner.as_ref(), now) {
+                    Ok(all) => for done in all {
+                        out.broadcasts.extend(done.events.into_iter().map(|e| PendingBroadcast { target: e.target, event: e.event }));
+                        out.dms.extend(done.dm.map(|(recipient, text)| PendingDm { recipient, text }));
+                    },
+                    Err(e) => tracing::warn!("widget sweeper: plans failed: {e}"),
                 }
                 out
             }; // MutexGuard dropped here — before any .await
