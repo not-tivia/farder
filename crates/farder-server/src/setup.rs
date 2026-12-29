@@ -211,6 +211,28 @@ mod tests {
     }
 
     #[test]
+    fn nothing_private_gets_into_a_setup() {
+        use farder_crypto::identity::Keypair;
+        let c = full();
+        let (a, b) = (Keypair::generate().public_key(), Keypair::generate().public_key());
+        for (k, n) in [(&a, "Ann-secret"), (&b, "Ben-secret")] { members::register_member(&c, k, n).unwrap(); }
+        let talk = |channel: u64, words: &str| crate::messages::insert_message(&c, channel, &a, words, None).unwrap();
+        let of = |name: &str| channels::list_channels(&c).unwrap().into_iter().find(|x| x.name == name).unwrap().id;
+        let m = talk(of("desk"), "root-secret");
+        let thread = channels::create_thread(&c, "root-secret", of("desk"), m).unwrap();
+        talk(thread, "answer-secret");
+        talk(of("help"), "post-secret");
+        let group = crate::groups::create(&c, &a, "group-secret", &[b.clone()]).unwrap().unwrap();
+        talk(group, "said-secret");
+        let gone = channels::create_channel(&c, "gone-secret", ChannelType::Text, None, 9).unwrap();
+        channels::soft_delete_channel(&c, gone).unwrap();
+        crate::db::set_setting(&c, "something", "key-secret").unwrap();
+        let s = text(&c);
+        assert!(!s.contains("secret"), "{s}");
+        assert_eq!(read(&c).unwrap().channels.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["desk", "help", "talk"]);
+    }
+
+    #[test]
     fn what_is_there_stays_and_nobody_who_is_there_gets_power() {
         let to = server();
         let all = everybody(&to).unwrap().unwrap().0;
