@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import HiddenMessages from "./HiddenMessages";
+import MessageLog from "./MessageLog";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
 
@@ -157,6 +158,7 @@ export default function ReportsTab({ serverId }: { serverId: string }) {
 
       <p className="settings-help">Whoever reported something gets a private message from the server when you have handled it. It does not say who did.</p>
       <HiddenMessages serverId={serverId} channelName={channelName} changed={reports} remove={remove} />
+      <MessageLog serverId={serverId} channelName={channelName} />
     </div>
   );
 }

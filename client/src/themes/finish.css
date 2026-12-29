@@ -557,6 +557,16 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .helper-title { margin: 6px 0; font-size: 14px; font-weight: 600; cursor: pointer; }
 .helper { border-top: 1px solid var(--f-line); }
 .helper[open] { padding-bottom: 14px; }
+.plan-row { align-items: flex-start; gap: 10px; }
+.plan-what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.plan-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.repeat-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.repeat-row > label { flex: 1; min-width: 130px; }
+.event-series { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; font-size: 12px; }
+.message-log { margin-top: 18px; }
+.logged-message { padding: 8px 0; border-top: 1px solid var(--f-line); font-size: 13px; }
+.logged-message-head { font-size: 12px; margin-bottom: 3px; }
+.logged-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .server-card-ask { display: flex; flex-direction: column; gap: 8px; }
 .server-card-ask label { display: flex; flex-direction: column; gap: 4px; font-size: 0.9em; }
 .ticket-bar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 6px 12px; border-bottom: 1px solid var(--f-line); background: var(--f-hover); font-size: 12px; }

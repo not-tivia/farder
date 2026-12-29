@@ -14,6 +14,7 @@ import {
   listBlocked,
   unblockUser,
   getDeletionStatus,
+  getKeptDays,
   requestDeletion,
   cancelDeletion,
 } from "../lib/tauri-bridge";
@@ -58,6 +59,8 @@ export default function PrivacyDataSettings() {
   // request, 72-hour grace period, cancel, and a sweep that anonymizes the
   // messages and removes the membership -- with no way to reach any of it.
   const [deletion, setDeletion] = useState<DeletionStatus | null>(null);
+  /** For how many days the server keeps edited and deleted messages. */
+  const [kept, setKept] = useState<number | null>(null);
   const [deletionError, setDeletionError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -69,6 +72,8 @@ export default function PrivacyDataSettings() {
     getDeletionStatus(activeServerId)
       .then((s) => { if (!cancelled) { setDeletion(s); setDeletionError(null); } })
       .catch((e) => { if (!cancelled) setDeletionError(String(e)); });
+    setKept(null);
+    getKeptDays(activeServerId).then((d) => { if (!cancelled) setKept(d); }).catch(() => {});
     return () => { cancelled = true; };
   }, [activeServerId]);
 
@@ -366,6 +371,16 @@ export default function PrivacyDataSettings() {
           and this list is only ever your own.
         </More>
       </SettingsSection>
+
+      {activeServerId && kept !== null && (
+        <SettingsSection label="Messages You Edit or Delete">
+          <p className="settings-help">
+            {kept
+              ? <><strong>This server keeps what they said for {kept === 1 ? "a day" : `${kept} days`}</strong>, for its moderators. Private messages, group chats and encrypted channels are never kept.</>
+              : "Moderators here cannot look up what they said. Whoever runs a server has its files, though, so for something really private use an encrypted channel or a private message."}
+          </p>
+        </SettingsSection>
+      )}
 
       <SettingsSection label="Delete My Data">
         {!activeServerId && (

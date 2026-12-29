@@ -712,6 +712,17 @@ A message of the server with buttons, and pressing one. `CardAnswer`: `{ card, m
 Posts a card with buttons (`{ Roles: ... }`, `{ Suggestions: ... }` or `{ Tickets: ... }`), or changes the menu of roles with `card_id`.
 **invoke name:** `"post_card"` → `postCard()`. Used by `CardForm.tsx`.
 
+### `make_plan(state, server_id, channel_id, what, every, times)` / `list_plans(state, server_id)` / `stop_plan(state, server_id, id)` `-> Result<Vec<PlanInfo>, String>`
+
+What the server does again and again: a private reminder, a message in a channel, an event. All three answer with what repeats now.
+**invoke names:** `"make_plan"`, `"list_plans"`, `"stop_plan"` → `makePlan()`, `listPlans()`, `stopPlan()`. Used by `RepeatingPosts.tsx`, `PlanList.tsx`,
+`EventBuilderModal.tsx`, `ReminderBuilderModal.tsx`, `EventWidget.tsx`, `MyReminders.tsx`.
+
+### `get_message_log(state, server_id, before) -> Result<MessageLogPage, String>` / `get_kept_days(state, server_id) -> Result<u32, String>`
+
+Edited and deleted messages as they were, for moderators; and for how many days this server keeps them, for everybody (0: it does not, or it is too old to).
+**invoke names:** `"get_message_log"` → `getMessageLog()`, `"get_kept_days"` → `getKeptDays()`. Used by `MessageLog.tsx`, `PrivacyDataSettings.tsx`, `lib/deleteMessage.ts`.
+
 ### `list_tickets(state, server_id) -> Result<Vec<TicketInfo>, String>` / `set_ticket(state, server_id, channel_id, open)`
 
 The tickets we are in, and closing one or opening it again.

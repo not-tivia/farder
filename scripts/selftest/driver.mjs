@@ -5501,6 +5501,34 @@ async function helpers() {
     await bar(B).getByRole("button", { name: "Open it again" }).click(); await bar(A).getByText("Only the 2 people").waitFor(); await general(B); await go(); await bar(B).waitFor(); await is("still one ticket", async () => (await call(A.page, "list_tickets", { serverId })).length, 1);
     await general(A); await general(B);
   });
+  let hall = 0;
+  await check("a message that repeats: made in settings, really posted when its time comes, listed for the next day, and stopped", async () => {
+    await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "Messages that repeat" });
+    // The form has whole minutes: the next one that is more than a minute away.
+    const at = new Date(Math.ceil((Date.now() + 65000) / 60000) * 60000), two = (n) => String(n).padStart(2, "0");
+    await f.getByLabel("Channel").selectOption({ label: "#general" }); await f.getByLabel("Message").fill(`Good morning ${t}`);
+    await f.getByLabel("First day").fill(`${at.getFullYear()}-${two(at.getMonth() + 1)}-${two(at.getDate())}`); await f.getByLabel(/^Time/).fill(`${two(at.getHours())}:${two(at.getMinutes())}`); await f.getByLabel("How often").selectOption("Day");
+    await f.getByRole("button", { name: "Start" }).click(); const row = f.locator(".plan-row", { hasText: `Good morning ${t}` }); await row.waitFor(); await skinShots(A, "A-repeat"); await close(A); await general(B);
+    await seesText(B, `Good morning ${t}`, at.getTime() - Date.now() + 40000);
+    const plan = (await call(A.page, "list_plans", { serverId })).find((p) => p.what.Post?.text === `Good morning ${t}`), tomorrow = new Date(at); hall = plan.channel_id;
+    tomorrow.setDate(tomorrow.getDate() + 1); if (plan.next !== tomorrow.getTime() / 1000) throw new Error(`next is ${new Date(plan.next * 1000)}`);
+    await settings(A, "Helpers"); await row.getByRole("button", { name: "Stop" }).click(); await row.waitFor({ state: "detached" }); await close(A);
+  });
+  await check("an event that repeats: cancelling asks whether it is about this one or all of them", async () => {
+    const all = await call(A.page, "make_plan", { serverId, channelId: hall, what: { Event: { title: `Film ${t}`, description: null, location: null, remind_lead: null } }, every: "Week", times: [7, 14, 21].map((n) => Math.floor(Date.now() / 1000) + n * 86400) });
+    if (!all.some((p) => p.event_id)) throw new Error("no event"); await general(A); const card = A.page.locator(".event-widget", { hasText: `Film ${t}` });
+    await card.getByRole("button", { name: "Cancel" }).click(); await card.getByText("This event repeats.").waitFor(); await skinShots(A, "A-event-series"); await card.getByRole("button", { name: "All of them" }).click(); await card.getByText("Event cancelled").waitFor();
+    await is("plans left", async () => (await call(A.page, "list_plans", { serverId })).filter((p) => p.what.Event).length, 0);
+  });
+  await check("edited and deleted messages: off at first, told to everybody when on, seen by moderators only", async () => {
+    await is("kept at first", () => call(B.page, "get_kept_days", { serverId }), 0);
+    await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "Keep edited and deleted messages" }); await f.getByLabel("Keep them for").selectOption("7"); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor(); await close(A);
+    await is("kept, says B's app", () => call(B.page, "get_kept_days", { serverId }), 7); await nap(1100);
+    await sendText(B, `rude words ${t}`); await seesText(A, `rude words ${t}`); await B.page.locator(".message", { hasText: `rude words ${t}` }).last().click({ button: "right" }); await B.page.getByText("Delete Message", { exact: true }).last().click(); await B.page.getByText("This server keeps a copy for its moderators for 7 days").waitFor(); await shot(B.page, "B-kept");
+    await nap(10000); await settings(A, "Reports"); await A.page.locator(".logged-message", { hasText: `rude words ${t}` }).locator(".logged-message-head", { hasText: "deleted" }).waitFor(); await skinShots(A, "A-message-log"); await close(A);
+    const no = await call(B.page, "get_message_log", { serverId, before: null }).then(() => "allowed", (e) => String(e)); if (!/MANAGE_MESSAGES/.test(no)) throw new Error(no);
+    await call(A.page, "set_helper", { serverId, change: { MessageLog: { days: 0 } } }); await is("kept after switching off", () => call(B.page, "get_kept_days", { serverId }), 0);
+  });
   await check("the settings page fits in the smallest window", async () => {
     const small = await A.page.context().newCDPSession(A.page);
     try {
