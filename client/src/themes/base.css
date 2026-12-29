@@ -1288,7 +1288,7 @@ body {
 
 /* ── Success Text ───────────────────────────────────────── */
 .success-text {
-  color: #007700;
+  color: color-mix(in srgb, var(--xp-green, #2ea043) 65%, var(--xp-text-normal, #1b1b1b));
   font-size: 11px;
 }
 /*@ .settings-tabs */
