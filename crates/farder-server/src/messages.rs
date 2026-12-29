@@ -1207,6 +1207,8 @@ mod tests {
     fn a_search_by_person_date_and_files_shows_only_what_may_be_read() {
         let (conn, ch, pk) = setup();
         let other = farder_crypto::identity::Keypair::generate().public_key();
+        register_member(&conn, &other, "Other").unwrap();
+        conn.execute("INSERT INTO files (id, hash, size, mime_type, original_name, uploaded_by, uploaded_at) VALUES (7, 'h', 1, 'image/png', 'x.png', x'00', 0)", []).unwrap();
         let secret = create_channel(&conn, "secret", ChannelType::Text, None, 1).unwrap();
         let dm = create_channel(&conn, "", ChannelType::Dm, None, 0).unwrap();
         let a = insert_message_with_ts(&conn, ch, &pk, "don't use c++ here", None, 1_000).unwrap();
