@@ -75,8 +75,8 @@ export default function ReportMessageDialog({
           {sent ? (
             <>
               <p className="settings-help">
-                Sent. The server's moderators can see it now. You will not be told
-                what they decide — a report is not a conversation.
+                Sent. The server's moderators can see it now. When they have
+                decided, the server tells you in a private message (an older server does not).
               </p>
               <button className="xp-button quiet" onClick={onClose}>Close</button>
             </>
