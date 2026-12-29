@@ -383,6 +383,16 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     if !has_is_bot {
         conn.execute("ALTER TABLE members ADD COLUMN is_bot INTEGER NOT NULL DEFAULT 0", [])?;
     }
+
+    // Accounts that a program runs (`SayProgram`).
+    let has_program: bool = {
+        let mut stmt = conn.prepare("PRAGMA table_info(members)")?;
+        let cols: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1))?.filter_map(|r| r.ok()).collect();
+        cols.iter().any(|c| c == "program")
+    };
+    if !has_program {
+        conn.execute("ALTER TABLE members ADD COLUMN program INTEGER NOT NULL DEFAULT 0", [])?;
+    }
     conn.execute(
         "CREATE TABLE IF NOT EXISTS bots (
             public_key BLOB PRIMARY KEY,
