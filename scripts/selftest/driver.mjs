@@ -128,6 +128,9 @@ async function joinWithLink(c, link) {
   await skipTranslation(c);
 }
 
+/** Asking Windows something (`execFileSync`) stops this whole program, also what the browser reports meanwhile: without a moment to read that,
+ *  the next question goes to a page that is already gone ("Execution context was destroyed"). */
+const settle = () => new Promise((r) => setTimeout(r, 50));
 async function sendText(c, text) {
   const p = c.page;
   const box = p.getByPlaceholder(/Type a message/);
@@ -1244,7 +1247,7 @@ async function webChat() {
   await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
   const menu = (title, click, item = 0) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
     "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : []), "-Item", String(item)], { encoding: "utf8" }).trim();
-  const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) return v; await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
+  const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) { await settle(); return v; } await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
   const A = await attach(PORT_A, "A");
   try {
     if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
