@@ -8,7 +8,7 @@ start. Either way the other end must prove that it holds the certificate's key: 
 
 | Item | What it does |
 |---|---|
-| `client_config(pin: Option<Vec<u8>>) -> Result<quinn::ClientConfig>` | Settings for calling out. With `pin`, only the certificate with that SHA-256 is accepted; without, any whose key the other end holds. Set a transport on it as needed. |
+| `client_config(pin: Option<Vec<u8>>) -> Result<quinn::ClientConfig>` | Settings for calling out. With `pin`, only the certificate with that SHA-256 is accepted; without, any whose key the other end holds. It has `transport()`; set another one made from that where it needs more. |
 | `peer_fingerprint(&Connection) -> Result<Fingerprint>` | The SHA-256 of the certificate the other end showed. `LoginTo::Direct` and relay registrations name it. |
 | `fingerprint(cert_der) -> Fingerprint` | SHA-256 of a certificate. |
 | `transport() -> quinn::TransportConfig` | What every connection starts from, at both ends: datagrams on, 1 MB of them may wait, and the pace of a call (below). |
