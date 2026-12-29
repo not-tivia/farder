@@ -2990,6 +2990,25 @@ pub async fn add_setup(state: State<'_, Arc<AppState>>, server_id: String, setup
     match setup_request(&state, &server_id, ServerRequest::AddSetup { setup, everybody, look }).await? { ServerResponse::SetupAdded { added } => Ok(added), other => Err(format!("unexpected: {other:?}")) }
 }
 
+async fn rules(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<Vec<farder_protocol::server::RuleInfo>, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_RULES)?;
+    match helpers_request(state, server_id, request).await? { ServerResponse::Rules { rules } => Ok(rules), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// The rules of a server: when this happens, do that. Each of these four answers with how they are now.
+#[tauri::command]
+pub async fn list_rules(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::RuleInfo>, String> { rules(&state, &server_id, ServerRequest::ListRules).await }
+
+/// Makes a rule, or (`id`) puts this one in its place.
+#[tauri::command]
+pub async fn save_rule(state: State<'_, Arc<AppState>>, server_id: String, id: Option<i64>, rule: farder_protocol::server::Rule) -> Result<Vec<farder_protocol::server::RuleInfo>, String> { rules(&state, &server_id, ServerRequest::SaveRule { id, rule }).await }
+
+#[tauri::command]
+pub async fn switch_rule(state: State<'_, Arc<AppState>>, server_id: String, id: i64, on: bool) -> Result<Vec<farder_protocol::server::RuleInfo>, String> { rules(&state, &server_id, ServerRequest::SwitchRule { id, on }).await }
+
+#[tauri::command]
+pub async fn remove_rule(state: State<'_, Arc<AppState>>, server_id: String, id: i64) -> Result<Vec<farder_protocol::server::RuleInfo>, String> { rules(&state, &server_id, ServerRequest::RemoveRule { id }).await }
+
 /// Which channels of YouTube and Twitch the server watches.
 #[tauri::command]
 pub async fn list_follows(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Follows, String> { follows(&state, &server_id, ServerRequest::ListFollows).await }

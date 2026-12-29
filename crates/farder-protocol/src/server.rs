@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 16;
+pub const SERVER_PROTOCOL_VERSION: u32 = 17;
+
+/// The first version with rules people make themselves (`SaveRule`).
+pub const MIN_VERSION_FOR_RULES: u32 = 17;
 
 /// The first version that hands out its setup and takes one (`GetSetup`).
 pub const MIN_VERSION_FOR_SETUP: u32 = 16;
@@ -1143,6 +1146,12 @@ pub enum ServerRequest {
     /// No more answers, but from who has MANAGE_MESSAGES. For them and for whoever wrote the post; who wrote it cannot open what somebody
     /// else closed. Answer: `Ok`.
     SetPostClosed { thread_id: u64, closed: bool },
+    // --- MIN_VERSION_FOR_RULES. All need MANAGE_SERVER, and are answered with `Rules`. ---
+    ListRules,
+    /// Makes a rule, or (`id`) puts this one in its place. It may do no more than the caller.
+    SaveRule { id: Option<i64>, rule: Rule },
+    SwitchRule { id: i64, on: bool },
+    RemoveRule { id: i64 },
     // --- MIN_VERSION_FOR_SETUP. Both for the owner only. ---
     /// Roles, categories, channels and their rights as text (`setup.rs`). Answer: `Setup`.
     GetSetup,
@@ -1175,6 +1184,43 @@ pub struct PostInfo {
     /// Of the newest answer, or of the post itself. Seconds.
     pub last_at: u64,
     pub closed: bool,
+}
+
+/// What sets a rule off, or one thing it does. `kind` says which, and the rest is there for the kinds that need it, so new kinds need no
+/// new form. An app that does not know a kind shows the rule but does not change it.
+///
+/// Sets it off: `joins`, `leaves`, `says` (`words`, `channels`; none: every channel), `gets_role`, `loses_role` (`role`).
+/// Does: `say` (`text`, `channels`: one, or none for where it was written), `tell` (`text`), `give_role`, `take_role` (`role`),
+/// `stop_message`, `timeout` (`minutes`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RulePart {
+    pub kind: String,
+    #[serde(default)]
+    pub channels: Vec<u64>,
+    #[serde(default)]
+    pub role: Option<u64>,
+    #[serde(default)]
+    pub words: Vec<String>,
+    /// `{name}`, `{server}`, `{count}` and `{channel}` are filled in.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub minutes: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Rule { pub name: String, pub when: RulePart, pub steps: Vec<RulePart> }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct RuleInfo {
+    pub id: i64,
+    pub rule: Rule,
+    /// Who answers for it. `None`: somebody whose data is gone.
+    pub by: Option<PublicKey>,
+    pub on: bool,
+    /// Why it does nothing at the moment.
+    #[serde(default)]
+    pub trouble: Option<String>,
 }
 
 /// A text that is not printed with the request it is in.
@@ -1688,6 +1734,7 @@ pub enum ServerResponse {
     Forums { channels: Vec<u64> },
     /// Answer to `ListPosts`.
     Posts { posts: Vec<PostInfo> },
+    Rules { rules: Vec<RuleInfo> },
     /// Answer to `GetSetup`.
     Setup { setup: String },
     /// Answer to `AddSetup`.

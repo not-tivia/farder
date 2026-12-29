@@ -84,6 +84,7 @@ pub fn execute_pending_deletions(conn: &Connection, state: &ServerState) -> Resu
         // ... and what they said before they changed or deleted it, and what the server does for them again and again.
         crate::message_log::forget_author(conn, &req.member_key)?;
         crate::plans::forget_owner(conn, &req.member_key)?;
+        crate::rules::forget_maker(conn, &req.member_key)?;
         // 3. Delete reactions by user
         let reaction_count = reactions::delete_reactions_by_user(conn, &req.member_key)?;
         info!(member = %req.member_key, reactions = reaction_count, "removed reactions");

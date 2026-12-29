@@ -195,6 +195,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `ListPosts` | The posts of one | reading that channel | `forums::posts` | — |
 | `SetPostClosed` | No more answers | having written it, or `MANAGE_MESSAGES` | `forums::set_closed` | `PostChanged` |
 | `ListFollows` / `AddFollow` / `RemoveFollow` / `SetTwitchKey` | Alerts for videos and streams | `MANAGE_SERVER` | `follows::list` / `add` / `remove` / `set_twitch_key` | `AuditEventCreated` when something changed |
+| `ListRules` / `SaveRule` / `SwitchRule` / `RemoveRule` | Rules: when this happens, do that (`rules.md`) | `MANAGE_SERVER`, and what the rule does | `rules::list` / `save` / `switch` / `remove` | `AuditEventCreated` on a change |
 | `GetMessageLog` | Edited and deleted messages | `MANAGE_MESSAGES`, also in each channel | `message_log::list` | — |
 | `GetKept` | Whether those are kept | being a member | `helpers::get` | — |
 | `ListTickets` / `SetTicket` | Tickets | being in it | `tickets::list` / `set` | `GroupChanged` |

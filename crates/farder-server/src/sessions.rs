@@ -467,7 +467,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::NotifyHostTerm { .. } | R::AnnounceCopy { .. } | R::AskForCopy { .. } | R::GetCopyStatus | R::OfferCopy { .. } | R::FetchHeld { .. } | R::CallLetter { .. } | R::GetWordFilter | R::SetWordFilter { .. }
         | R::SetMessageHidden { .. } | R::ListHiddenMessages | R::SayProgram | R::SearchFor { .. } | R::CopyRole { .. }
         | R::LeaveServer | R::GetJoinQuestions | R::AnswerJoinQuestions { .. } | R::GetJoinAnswers | R::GetHelpers | R::SetHelper { .. } | R::GetCard { .. } | R::PressCard { .. } | R::PostCard { .. } | R::ListTickets | R::SetTicket { .. } | R::MakePlan { .. } | R::ListPlans | R::StopPlan { .. } | R::GetMessageLog { .. } | R::GetKept | R::ListFollows | R::AddFollow { .. } | R::RemoveFollow { .. } | R::SetTwitchKey { .. }
-        | R::ListForums | R::CreateForum { .. } | R::SetForum { .. } | R::ListPosts { .. } | R::SetPostClosed { .. } | R::GetSetup | R::AddSetup { .. }
+        | R::ListForums | R::CreateForum { .. } | R::SetForum { .. } | R::ListPosts { .. } | R::SetPostClosed { .. } | R::GetSetup | R::AddSetup { .. } | R::ListRules | R::SaveRule { .. } | R::SwitchRule { .. } | R::RemoveRule { .. }
         // Sessions: a temporary member never makes, ends or keeps sessions.
         | R::CreateSession { .. } | R::EndSession { .. } | R::KeepSessionMember { .. } => Scope::Deny,
     }

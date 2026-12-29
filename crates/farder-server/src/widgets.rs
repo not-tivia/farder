@@ -913,7 +913,7 @@ pub fn spawn_widget_sweeper(state: std::sync::Arc<crate::state::ServerState>) ->
                 let mut conn = state.db.lock().unwrap();
                 let now = crate::db::now();
                 let mut out = sweep_once(&mut conn, now);
-                match crate::helpers::greet_the_nameless(&conn, &state.server_name(), now) {
+                match crate::helpers::greet_the_nameless(&conn, crate::rules::Here { server: &state.server_name(), owner: owner.as_ref() }, now) {
                     Ok(events) => out.broadcasts.extend(events.into_iter().map(|e| PendingBroadcast { target: e.target, event: e.event })),
                     Err(e) => tracing::warn!("widget sweeper: greeting failed: {e}"),
                 }

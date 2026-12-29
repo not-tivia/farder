@@ -6,6 +6,7 @@ import RoleChecks from "./RoleChecks";
 import CardForm from "./CardForm";
 import RepeatingPosts from "./RepeatingPosts";
 import Follows from "./Follows";
+import Rules from "./Rules";
 import { ServerChannelSelect } from "./ServerChannelSelect";
 
 /** What the server does by itself, so nobody has to add a bot for it (docs/modules/helpers.md). For who manages the server. */
@@ -123,6 +124,8 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       <CardForm kind="tickets" serverId={serverId} onDone={() => setPosted("tickets")} />
       {posted === "tickets" && <div className="success-text">Posted!</div>}
       </details>
+
+      <details className="helper"><summary className="helper-title">When this happens, do that</summary><Rules serverId={serverId} /></details>
 
       <details className="helper"><summary className="helper-title">Messages that repeat</summary><RepeatingPosts serverId={serverId} /></details>
 

@@ -45,6 +45,7 @@ pub mod relay;
 pub mod reminders;
 pub mod reset_owner;
 pub mod retention;
+pub mod rules;
 pub mod shutdown;
 pub mod ssrf;
 pub mod stand_in;

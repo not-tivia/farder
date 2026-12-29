@@ -4,7 +4,7 @@ use farder_crypto::identity::PublicKey;
 use farder_protocol::server::{HelperChange, Helpers, JoinAnswer, ServerEvent, Welcome};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::{cards::{self, Answer}, db, events::{BroadcastEvent, EventTarget}, members};
+use crate::{cards::{self, Answer}, db, events::{BroadcastEvent, EventTarget}, members, rules::{self, Here}};
 
 const KEY: &str = "helpers";
 const LONGEST: usize = 1000;
@@ -79,47 +79,49 @@ const NOBODYS: &str = "vk_";
 
 /// Somebody has just become a member: joined, or was let in. Each person once, and never a bot, a guest from a link, or somebody who
 /// is here for one session. They get their roles at once, and the words when their name is known.
-pub fn joined(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
+pub fn joined(conn: &Connection, here: Here, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
     if members::guest_expiry(conn, who).is_some() || crate::sessions::has_mark(conn, who) || members::is_program(conn, who) { return Ok(vec![]); }
     let new = conn.execute("UPDATE members SET greeted = ?2 WHERE public_key = ?1 AND greeted = 0 AND is_bot = 0 AND banned = 0", params![who.as_bytes().as_slice(), db::now() as i64])?;
     if new == 0 { return Ok(vec![]); }
     let mut events = Vec::new();
     for r in get(conn)?.welcome.roles { if cards::free_role(conn, r)?.is_some() { members::assign_role(conn, who, r)?; events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::PermissionsChanged }]; } }
-    events.extend(named(conn, server, who)?);
+    events.extend(named(conn, here, who)?);
     Ok(events)
 }
 
 /// Their name may be known now.
-pub fn named(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
+pub fn named(conn: &Connection, here: Here, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
     let known: bool = conn.query_row("SELECT greeted > 1 AND display_name NOT GLOB 'vk_*' FROM members WHERE public_key = ?1", params![who.as_bytes().as_slice()], |r| r.get(0)).optional()?.unwrap_or(false);
-    if known { greet(conn, server, who) } else { Ok(vec![]) }
+    if known { greet(conn, here, who) } else { Ok(vec![]) }
 }
 
 /// Those whose name never came.
-pub fn greet_the_nameless(conn: &Connection, server: &str, now: u64) -> Result<Vec<BroadcastEvent>> {
+pub fn greet_the_nameless(conn: &Connection, here: Here, now: u64) -> Result<Vec<BroadcastEvent>> {
     let mut stmt = conn.prepare("SELECT public_key FROM members WHERE greeted > 1 AND greeted <= ?1 AND banned = 0 LIMIT 50")?;
     let keys = stmt.query_map([now.saturating_sub(WAIT_FOR_NAME) as i64], |r| r.get::<_, Vec<u8>>(0))?.collect::<rusqlite::Result<Vec<_>>>()?;
     let mut events = Vec::new();
-    for k in keys { if let Ok(k) = k.try_into() { events.extend(greet(conn, server, &PublicKey::from_bytes(k))?); } }
+    for k in keys { if let Ok(k) = k.try_into() { events.extend(greet(conn, here, &PublicKey::from_bytes(k))?); } }
     Ok(events)
 }
 
-fn greet(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
+fn greet(conn: &Connection, here: Here, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
     conn.execute("UPDATE members SET greeted = ?2 WHERE public_key = ?1", params![who.as_bytes().as_slice(), GREETED])?;
     // It turned out to be a program.
     if members::is_program(conn, who) { return Ok(vec![]); }
     let Welcome { channel, text, private_text, .. } = get(conn)?.welcome;
     let (name, count) = (name_of(conn, who, channel)?, how_many(conn)?);
-    if !private_text.is_empty() { tell(conn, who, &filled_in(&private_text, &name, server, count))?; }
-    write(conn, channel, &filled_in(&text, &name, server, count))
+    if !private_text.is_empty() { tell(conn, who, &filled_in(&private_text, &name, here.server, count))?; }
+    let mut events = write(conn, channel, &filled_in(&text, &name, here.server, count))?;
+    events.extend(rules::happened(conn, here, who, rules::Happened::Joined));
+    Ok(events)
 }
 
-fn how_many(conn: &Connection) -> Result<i64> {
+pub fn how_many(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM members WHERE greeted > 0 AND banned = 0 AND revoked = 0", [], |r| r.get(0))?)
 }
 
 /// Somebody is not a member any more. Asked BEFORE their row goes, because it has the name.
-pub fn left(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
+pub fn left(conn: &Connection, here: Here, who: &PublicKey) -> Result<Vec<BroadcastEvent>> {
     let was: i64 = conn.query_row("SELECT greeted FROM members WHERE public_key = ?1", params![who.as_bytes().as_slice()], |r| r.get(0)).optional()?.unwrap_or(0);
     if was == 0 { return Ok(vec![]); }
     let w = get(conn)?.welcome;
@@ -127,7 +129,9 @@ pub fn left(conn: &Connection, server: &str, who: &PublicKey) -> Result<Vec<Broa
     conn.execute("UPDATE members SET greeted = 0 WHERE public_key = ?1", params![who.as_bytes().as_slice()])?;
     // Gone before anybody was told they came.
     if was != GREETED { return Ok(vec![]); }
-    write(conn, w.channel, &filled_in(&w.goodbye, &name, server, how_many(conn)?))
+    let mut events = write(conn, w.channel, &filled_in(&w.goodbye, &name, here.server, how_many(conn)?))?;
+    events.extend(rules::happened(conn, here, who, rules::Happened::Left));
+    Ok(events)
 }
 
 /// A name nobody chose, or one the word filter would not let its owner write, is not said out loud by the server either.
@@ -157,7 +161,7 @@ pub fn forget_answers(conn: &Connection, who: &PublicKey) -> Result<()> {
     Ok(())
 }
 
-fn name_of(conn: &Connection, who: &PublicKey, channel: Option<u64>) -> Result<String> {
+pub fn name_of(conn: &Connection, who: &PublicKey, channel: Option<u64>) -> Result<String> {
     let name: Option<String> = conn.query_row("SELECT display_name FROM members WHERE public_key = ?1", params![who.as_bytes().as_slice()], |r| r.get(0)).optional()?;
     let name = name.unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
     if name.is_empty() || name.starts_with(NOBODYS) { return Ok("Somebody".into()); }
@@ -194,6 +198,7 @@ mod tests {
     use farder_crypto::identity::Keypair;
     use farder_protocol::server::{ChannelType, RoleMenu};
 
+    const HOME: Here = Here { server: "Home", owner: None };
     fn person(conn: &Connection, name: &str) -> PublicKey { let k = Keypair::generate().public_key(); members::register_member(conn, &k, name).unwrap(); k }
     fn said(events: &[BroadcastEvent]) -> Vec<String> { events.iter().filter_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.content.clone()), _ => None }).collect() }
 
@@ -210,17 +215,17 @@ mod tests {
         let w = Welcome { channel: Some(ch), text: " Hi {name}! ".into(), private_text: "Read the rules, {name}".into(), goodbye: "{name} is gone".into(), roles: vec![role, role] };
         assert_eq!(set(&conn, &owner, true, HelperChange::Welcome(w)).unwrap().unwrap().welcome.roles, [role]);
         let ann = person(&conn, "Ann");
-        let events = joined(&conn, "Home", &ann).unwrap();
+        let events = joined(&conn, HOME, &ann).unwrap();
         assert_eq!(said(&events), ["Hi Ann!"]);
         assert!(members::get_member_role_ids(&conn, &ann).unwrap().contains(&role));
         assert_eq!(take_outbox(&conn).unwrap(), [(ann.clone(), "Read the rules, Ann".to_string())]);
         assert!(take_outbox(&conn).unwrap().is_empty());
-        assert!(joined(&conn, "Home", &ann).unwrap().is_empty(), "once");
-        assert_eq!(said(&left(&conn, "Home", &ann).unwrap()), ["Ann is gone"]);
-        assert!(left(&conn, "Home", &ann).unwrap().is_empty());
+        assert!(joined(&conn, HOME, &ann).unwrap().is_empty(), "once");
+        assert_eq!(said(&left(&conn, HOME, &ann).unwrap()), ["Ann is gone"]);
+        assert!(left(&conn, HOME, &ann).unwrap().is_empty());
         // The channel goes: nobody is kept out by that.
         channels::soft_delete_channel(&conn, ch).unwrap();
-        assert!(said(&joined(&conn, "Home", &person(&conn, "Ben")).unwrap()).is_empty());
+        assert!(said(&joined(&conn, HOME, &person(&conn, "Ben")).unwrap()).is_empty());
     }
 
     #[test]
@@ -229,14 +234,14 @@ mod tests {
         let (owner, ch) = (person(&conn, "Owner"), channels::create_channel(&conn, "hello", ChannelType::Text, None, 0).unwrap());
         set(&conn, &owner, true, HelperChange::Welcome(Welcome { channel: Some(ch), text: "Hi {name}".into(), goodbye: "Bye {name}".into(), ..Default::default() })).unwrap().unwrap();
         let (ann, ben, cat) = (person(&conn, "vk_12345678"), person(&conn, "vk_87654321"), person(&conn, "vk_00000000"));
-        for p in [&ann, &ben, &cat] { assert!(joined(&conn, "Home", p).unwrap().is_empty()); }
+        for p in [&ann, &ben, &cat] { assert!(joined(&conn, HOME, p).unwrap().is_empty()); }
         members::set_member_profile(&conn, &ann, "Ann", b"x", "h").unwrap();
-        assert_eq!(said(&named(&conn, "Home", &ann).unwrap()), ["Hi Ann"]);
-        assert!(named(&conn, "Home", &ann).unwrap().is_empty(), "a new name later is no new member");
-        assert!(left(&conn, "Home", &cat).unwrap().is_empty(), "nobody was told that they came");
-        assert!(greet_the_nameless(&conn, "Home", db::now()).unwrap().is_empty());
-        assert_eq!(said(&greet_the_nameless(&conn, "Home", db::now() + 61).unwrap()), ["Hi Somebody"]);
-        assert!(greet_the_nameless(&conn, "Home", db::now() + 61).unwrap().is_empty());
+        assert_eq!(said(&named(&conn, HOME, &ann).unwrap()), ["Hi Ann"]);
+        assert!(named(&conn, HOME, &ann).unwrap().is_empty(), "a new name later is no new member");
+        assert!(left(&conn, HOME, &cat).unwrap().is_empty(), "nobody was told that they came");
+        assert!(greet_the_nameless(&conn, HOME, db::now()).unwrap().is_empty());
+        assert_eq!(said(&greet_the_nameless(&conn, HOME, db::now() + 61).unwrap()), ["Hi Somebody"]);
+        assert!(greet_the_nameless(&conn, HOME, db::now() + 61).unwrap().is_empty());
     }
 
     #[test]

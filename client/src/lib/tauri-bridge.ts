@@ -737,6 +737,16 @@ export const setForum = (serverId: string, channelId: number, on: boolean) => in
 export const listPosts = (serverId: string, channelId: number, newest: boolean, skip: number, limit: number) => invoke<PostInfo[]>("list_posts", { serverId, channelId, newest, skip, limit });
 export const setPostClosed = (serverId: string, threadId: number, closed: boolean) => invoke<void>("set_post_closed", { serverId, threadId, closed });
 
+/** What sets a rule off, or one thing it does (`server.rs` `RulePart` says which kinds there are and what each needs). */
+export interface RulePart { kind: string; channels: number[]; role: number | null; words: string[]; text: string; minutes: number }
+export interface Rule { name: string; when: RulePart; steps: RulePart[] }
+export interface RuleInfo { id: number; rule: Rule; by: { bytes: number[] } | null; on: boolean; trouble: string | null }
+/** The rules of a server. Each of these answers with how they are now. */
+export const listRules = (serverId: string) => invoke<RuleInfo[]>("list_rules", { serverId });
+export const saveRule = (serverId: string, id: number | null, rule: Rule) => invoke<RuleInfo[]>("save_rule", { serverId, id, rule });
+export const switchRule = (serverId: string, id: number, on: boolean) => invoke<RuleInfo[]>("switch_rule", { serverId, id, on });
+export const removeRule = (serverId: string, id: number) => invoke<RuleInfo[]>("remove_rule", { serverId, id });
+
 export const listFollows = (serverId: string) => invoke<Follows>("list_follows", { serverId });
 export const addFollow = (serverId: string, follow: { service: FollowService; account: string; channel_id: number; text: string; shorts: boolean }) => invoke<Follows>("add_follow", { serverId, follow });
 export const removeFollow = (serverId: string, id: number) => invoke<Follows>("remove_follow", { serverId, id });

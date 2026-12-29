@@ -356,7 +356,7 @@ fn resolve_member_perms(
     Ok(cap_session(conn, member, Some(channel_id), cap_guest(conn, member, permissions::resolve(ctx))))
 }
 
-fn resolve_base_perms(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<u64> {
+pub(crate) fn resolve_base_perms(conn: &Connection, member: &PublicKey, is_owner: bool) -> Result<u64> {
     if is_owner {
         return Ok(permissions::ALL_PERMISSIONS);
     }
@@ -422,7 +422,7 @@ fn require_role_hierarchy(
 /// Insert an audit row and return a `BroadcastEvent` envelope (PermissionHolders(MANAGE_SERVER))
 /// for the matching `AuditEventCreated` event. Returns `None` (and logs) on insert failure so the
 /// caller's primary mutation still completes.
-fn audit_emit(
+pub(crate) fn audit_emit(
     conn: &Connection,
     actor: &PublicKey,
     target: Option<&PublicKey>,
@@ -439,6 +439,27 @@ fn audit_emit(
             None
         }
     }
+}
+
+/// Words that get into a channel in another way than as a message (a poll, an event, a suggestion, the name of a thread): a rule that
+/// stops messages stops them too, and then does all it does. Rules that only answer do not listen here.
+pub(crate) fn stopped_by_rule(conn: &Connection, state: &Arc<ServerState>, who: &PublicKey, channel_id: u64, text: &str) -> Option<HandleResult> {
+    let (server, owner) = (state.server_name(), state.owner_now());
+    let here = crate::rules::Here { server: &server, owner: owner.as_ref() };
+    let heard = crate::rules::heard(conn, here, who, channel_id, text, None);
+    let reason = heard.stops()?;
+    Some(HandleResult { response: ServerResponse::Error { reason }, events: heard.run(conn, here, who, channel_id, None), orphaned_file_ids: vec![] })
+}
+
+/// What rules (`rules.rs`) do about roles that somebody lost or got. Not when a program changed them.
+fn role_rules(conn: &Connection, state: &Arc<ServerState>, by: &PublicKey, who: &PublicKey, before: &[u64], after: &[u64]) -> Vec<BroadcastEvent> {
+    use crate::rules::{happened, Happened, Here};
+    if members::is_program(conn, by) { return vec![]; }
+    let (server, owner) = (state.server_name(), state.owner_now());
+    let here = Here { server: &server, owner: owner.as_ref() };
+    let lost = before.iter().filter(|r| !after.contains(r)).map(|r| Happened::LostRole(*r));
+    let got = after.iter().filter(|r| !before.contains(r)).map(|r| Happened::GotRole(*r));
+    lost.chain(got).flat_map(|what| happened(conn, here, who, what)).collect()
 }
 
 /// Record a join or a leave, if this server records them at all.
@@ -1088,6 +1109,10 @@ fn handle_request_inner(
             if let Some(reason) = crate::groups::not_for_all(conn, channel_id, &content)? { return err(&reason); }
             if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, &content)? { return err(&reason); }
             let leave = match crate::pace::may(conn, state, member, is_owner, channel_id, None)? { Ok(l) => l, Err(reason) => return err(&reason) };
+            let (server, owner) = (state.server_name(), state.owner_now());
+            let here = crate::rules::Here { server: &server, owner: owner.as_ref() };
+            let rules = crate::rules::heard(conn, here, member, channel_id, &content, None);
+            if let Some(reason) = rules.stops() { return Ok(HandleResult { response: ServerResponse::Error { reason }, events: rules.run(conn, here, member, channel_id, None), orphaned_file_ids: vec![] }); }
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
             state.pace.wrote(leave);
@@ -1116,7 +1141,7 @@ fn handle_request_inner(
             };
             ok_with(
                 ServerResponse::MessageSent { id, timestamp },
-                vec![event],
+                std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(id))).collect(),
             )
         }
 
@@ -1142,6 +1167,10 @@ fn handle_request_inner(
             }
             if let Some(reason) = crate::groups::not_for_all(conn, msg.channel_id, &new_content)? { return err(&reason); }
             if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, msg.channel_id, &new_content)? { return err(&reason); }
+            let (server, owner) = (state.server_name(), state.owner_now());
+            let here = crate::rules::Here { server: &server, owner: owner.as_ref() };
+            let rules = crate::rules::heard(conn, here, member, msg.channel_id, &new_content, Some(&msg.content));
+            if let Some(reason) = rules.stops() { return Ok(HandleResult { response: ServerResponse::Error { reason }, events: rules.run(conn, here, member, msg.channel_id, None), orphaned_file_ids: vec![] }); }
             if new_content != msg.content { crate::message_log::note(conn, message_id, member, false)?; }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
@@ -1156,7 +1185,7 @@ fn handle_request_inner(
                     edited_at,
                 },
             };
-            ok_with(ServerResponse::Ok, vec![event])
+            ok_with(ServerResponse::Ok, std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(message_id))).collect())
         }
 
         ServerRequest::SetMessageHidden { message_id, hidden } => {
@@ -1710,6 +1739,7 @@ fn handle_request_inner(
             if let Some(denied) = require_role_hierarchy(conn, member, is_owner, target_role.position)? {
                 return Ok(denied);
             }
+            let had = members::get_member_role_ids(conn, &member_key)?.contains(&role_id);
             members::assign_role(conn, &member_key, role_id)?;
             let role_name = target_role.name.clone();
             let mut events = vec![BroadcastEvent {
@@ -1725,6 +1755,7 @@ fn handle_request_inner(
             ) {
                 events.push(audit_evt);
             }
+            if !had { events.extend(role_rules(conn, state, member, &member_key, &[], &[role_id])); }
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1736,6 +1767,7 @@ fn handle_request_inner(
             if let Some(denied) = require_role_hierarchy(conn, member, is_owner, target_role.position)? {
                 return Ok(denied);
             }
+            let had = members::get_member_role_ids(conn, &member_key)?.contains(&role_id);
             members::unassign_role(conn, &member_key, role_id)?;
             let role_name = target_role.name.clone();
             let mut events = vec![BroadcastEvent {
@@ -1751,6 +1783,7 @@ fn handle_request_inner(
             ) {
                 events.push(audit_evt);
             }
+            if had { events.extend(role_rules(conn, state, member, &member_key, &[role_id], &[])); }
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1772,7 +1805,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
+            let bye = crate::helpers::left(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::remove_member(conn, &member_key))?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Members(vec![member_key.clone()]),
@@ -1801,7 +1834,7 @@ fn handle_request_inner(
             if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) { return err("your leaving is not in this server's history yet"); }
             if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
             crate::helpers::forget_answers(conn, member)?;
-            let bye = crate::helpers::left(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("goodbye failed: {e}"); vec![] });
+            let bye = crate::helpers::left(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, member).unwrap_or_else(|e| { tracing::warn!("goodbye failed: {e}"); vec![] });
             let gone = out_of_the_server(conn, state, member, || members::remove_member(conn, member))?;
             let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberLeft { public_key: member.clone() } }];
             events.extend(audit_emit(conn, member, None, "member_left", json!({})));
@@ -1821,7 +1854,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
-            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
+            let bye = crate::helpers::left(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::ban_member(conn, &member_key, reason.as_deref()))?;
             let reason_for_audit = reason.clone();
             let reason_for_target_event = reason.clone();
@@ -2276,8 +2309,13 @@ fn handle_request_inner(
             if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
             let Some(row) = visible_card(conn, member, is_owner, card_id)? else { return err(CARD_NOT_FOUND) };
             let staff = is_owner || permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            if let (crate::cards::Body::Suggestions(b), Some(text)) = (&row.body, answers.first()) {
+                if let Some(stopped) = stopped_by_rule(conn, state, member, b.to.unwrap_or(row.channel_id), text) { return Ok(stopped); }
+            }
+            let before = members::get_member_role_ids(conn, member)?;
             let mut done = match crate::cards::press(conn, &row, member, staff, button, &answers)? { Ok(d) => d, Err(reason) => return err(&reason) };
             if let Some(chat) = done.go_to { done.events.extend(crate::groups::announce(conn, state, chat)?); }
+            done.events.extend(role_rules(conn, state, member, member, &before, &members::get_member_role_ids(conn, member)?));
             // Read again: pressing may have changed it.
             let row = crate::cards::get(conn, card_id)?.unwrap_or(row);
             ok_with(card_answer(conn, &row, member, done.said, done.go_to)?, done.events)
@@ -2360,6 +2398,7 @@ fn handle_request_inner(
                 if !manages && !crate::plans::events_allowed(conn)? { return err("this server has no command for events"); }
                 let said = [title.as_str(), description.as_deref().unwrap_or_default(), location.as_deref().unwrap_or_default()].join("\n");
                 if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, &said)? { return err(&reason); }
+                if let Some(stopped) = stopped_by_rule(conn, state, member, channel_id, &said) { return Ok(stopped); }
             }
             let post = matches!(what, PlanWhat::Post { .. });
             let mut events = match crate::plans::make(conn, member, channel_id, what, every, times, crate::db::now())? { Ok(e) => e, Err(reason) => return err(&reason) };
@@ -2397,6 +2436,24 @@ fn handle_request_inner(
             if what.is_some() { state.follows_changed.notify_one(); }
             let events = what.and_then(|w| audit_emit(conn, member, None, w, json!({})));
             ok_with(ServerResponse::Follows { follows: follows::list(conn)?, twitch_ready: follows::twitch_key(conn)?.is_some() }, events.into_iter().collect())
+        }
+
+        ServerRequest::ListRules | ServerRequest::SaveRule { .. } | ServerRequest::SwitchRule { .. } | ServerRequest::RemoveRule { .. } => {
+            use crate::rules;
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            let owner = state.owner_now();
+            let events = if matches!(request, ServerRequest::ListRules) { None } else {
+                if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+                let answer = match request {
+                    ServerRequest::SaveRule { id, rule } => rules::save(conn, owner.as_ref(), member, id, rule)?,
+                    ServerRequest::SwitchRule { id, on } => rules::switch(conn, owner.as_ref(), member, id, on)?,
+                    ServerRequest::RemoveRule { id } => { rules::remove(conn, id)?; Ok(()) }
+                    _ => Ok(()),
+                };
+                if let Err(reason) = answer { return err(&reason); }
+                audit_emit(conn, member, None, "rules_changed", json!({}))
+            };
+            ok_with(ServerResponse::Rules { rules: rules::list(conn, owner.as_ref())? }, events.into_iter().collect())
         }
 
         ServerRequest::ListForums => {
@@ -2505,6 +2562,7 @@ fn handle_request_inner(
                 return err("missing SEND_MESSAGES permission");
             }
             if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, msg.channel_id, name.as_deref().unwrap_or_default())? { return err(&reason); }
+            if let Some(stopped) = stopped_by_rule(conn, state, member, msg.channel_id, name.as_deref().unwrap_or_default()) { return Ok(stopped); }
             // A thread off a sealed parent is created through the LEGACY path —
             // i.e. a plaintext channel hanging under a sealed message, whose
             // every post the host can read (spec Coexistence row 12). Refused
@@ -3354,7 +3412,7 @@ fn handle_request_inner(
                 return ok_with(ServerResponse::Ok, events);
             }
             members::set_member_profile(conn, member, &signed.data.display_name, &profile, &hash)?;
-            let greeting = crate::helpers::named(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] });
+            let greeting = crate::helpers::named(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, member).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] });
             ok_with(
                 ServerResponse::Ok,
                 std::iter::once(BroadcastEvent {
@@ -3901,7 +3959,7 @@ fn handle_request_inner(
                     return err("channel not found");
                 }
             }
-            let mut leave = None;
+            let (mut leave, mut rules) = (None, crate::rules::Heard::default());
             // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
             if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
                 | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
@@ -3915,8 +3973,20 @@ fn handle_request_inner(
                 }
                 // Not for what somebody who keeps a copy hands over: that was written over a longer time while the host was off.
                 // Anybody else carrying it changes nothing: it counts for who wrote it.
-                if !(author != member && (is_owner || members::is_replica(conn, member))) && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
+                let handed_over = author != member && (is_owner || members::is_replica(conn, member));
+                if !handed_over && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
                     leave = match crate::pace::may(conn, state, author, ls.is_owner(author), *channel_id, Some(event.core.timestamp))? { Ok(l) => l, Err(reason) => return err(&reason) };
+                }
+                if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
+                    let server = state.server_name();
+                    let here = crate::rules::Here { server: &server, owner: Some(ls.owner()) };
+                    let heard = crate::rules::heard(conn, here, author, *channel_id, content, None);
+                    if let Some(reason) = heard.stops() {
+                        let events = if handed_over { vec![] } else { heard.run(conn, here, author, *channel_id, None) };
+                        return Ok(HandleResult { response: ServerResponse::Error { reason }, events, orphaned_file_ids: vec![] });
+                    }
+                    // Hours later nobody waits for an answer any more.
+                    if !handed_over { rules = heard; }
                 }
             }
 
@@ -4016,6 +4086,7 @@ fn handle_request_inner(
                                 event: ServerEvent::NewMessage { message: msg },
                             });
                         }
+                        events.extend(rules.run(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &event.core.author, *channel_id, Some(mid)));
                     }
                     EventPayload::MessagePostedE2ee { channel_id, .. } => {
                         if let Some(msg) = messages::get_message_v2(conn, mid, member)? {
@@ -4145,8 +4216,8 @@ fn handle_request_inner(
             // The server's own words about it. A failure here must not undo a membership that is already signed and stored.
             let words = match &event.core.payload {
                 EventPayload::MemberJoined { member, .. } | EventPayload::MemberApproved { member } if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) =>
-                    crate::helpers::joined(conn, &state.server_name(), member),
-                EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } => crate::helpers::left(conn, &state.server_name(), member),
+                    crate::helpers::joined(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, member),
+                EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } => crate::helpers::left(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, member),
                 _ => Ok(vec![]),
             };
             match words { Ok(more) => events.extend(more), Err(e) => tracing::warn!("greeting failed: {e}") }
@@ -4929,6 +5000,7 @@ fn handle_request_inner(
             }
             let said = [title.as_str(), description.as_deref().unwrap_or_default(), location.as_deref().unwrap_or_default()].join("\n");
             if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, row.channel_id as u64, &said)? { return err(&reason); }
+            if let Some(stopped) = stopped_by_rule(conn, state, member, row.channel_id as u64, &said) { return Ok(stopped); }
             // Authz: creator OR MANAGE_SERVER (same expression as Cancel).
             if row.creator != *member {
                 if let Some(denied) = require_base_perm(
@@ -5710,6 +5782,77 @@ mod tests {
         assert!(matches!(r.events[0].event, ServerEvent::PermissionsChanged));
         assert_eq!(channels::list_channels(&conn).unwrap().len(), before + 1);
         assert!(matches!(ask(&owner, ServerRequest::GetSetup).response, ServerResponse::Setup { setup } if setup.contains("hall")));
+    }
+
+    #[test]
+    fn rules_hang_on_every_way_in() {
+        use farder_protocol::server::{Every, NewCard, PlanWhat, Rule, RoleMenu, RulePart};
+        let (conn, owner) = setup();
+        let bob = add_member(&conn, "Bob");
+        let state = fake_state();
+        *state.owner.try_write().unwrap() = Some(owner.clone());
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, *who == owner, r, "", &state).unwrap();
+        let said = |r: &HandleResult| r.events.iter().filter_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.content.clone()), _ => None }).collect::<Vec<_>>();
+        let part = |kind: &str| RulePart { kind: kind.into(), ..Default::default() };
+        let save = |when: RulePart, steps: Vec<RulePart>| ServerRequest::SaveRule { id: None, rule: Rule { name: "R".into(), when, steps } };
+        let write = |channel_id, content: &str| ServerRequest::SendMessage { channel_id, content: content.into(), reply_to: None, attachment_ids: vec![] };
+        let hall = make_channel(&conn);
+        let role = members::create_role(&conn, "Fan", 0, None, 1, false, false).unwrap();
+        let say = |text: &str| RulePart { text: text.into(), channels: vec![hall], ..part("say") };
+        for r in [ServerRequest::ListRules, save(part("joins"), vec![say("a")]), ServerRequest::SwitchRule { id: 1, on: false }, ServerRequest::RemoveRule { id: 1 }] {
+            assert!(matches!(ask(&bob, r).response, ServerResponse::Error { reason } if reason.contains("MANAGE_SERVER")));
+        }
+        for (when, step) in [
+            (RulePart { words: vec!["spam".into()], ..part("says") }, vec![part("stop_message"), say("not here")]),
+            (RulePart { words: vec!["hours".into()], ..part("says") }, vec![RulePart { text: "nine to five".into(), ..part("say") }]),
+            (RulePart { role: Some(role), ..part("gets_role") }, vec![say("{name} is a fan")]),
+            (RulePart { role: Some(role), ..part("loses_role") }, vec![say("{name} was a fan")]),
+        ] { let r = ask(&owner, save(when, step)); assert!(matches!(&r.response, ServerResponse::Rules { rules } if rules.iter().all(|r| r.on && r.trouble.is_none())), "{:?}", r.response); }
+
+        // Stopped: not stored, and the server still speaks.
+        let r = ask(&bob, write(hall, "buy spam"));
+        assert!(matches!(&r.response, ServerResponse::Error { reason } if !reason.contains("spam")));
+        assert_eq!(said(&r), ["not here"]);
+        let r = ask(&bob, write(hall, "which hours?"));
+        assert_eq!(said(&r), ["which hours?", "nine to five"]);
+        let ServerResponse::MessageSent { id, .. } = r.response else { panic!() };
+        // Not a way round it.
+        assert!(matches!(ask(&bob, ServerRequest::EditMessage { message_id: id, new_content: "spam".into() }).response, ServerResponse::Error { .. }));
+        assert_eq!(messages::get_message(&conn, id, &bob).unwrap().unwrap().content, "which hours?");
+        // Nor are the other ways to put words into a channel.
+        let suggestions = NewCard::Suggestions(farder_protocol::server::SuggestionBox { title: "Ideas".into(), text: String::new(), to: None });
+        let ServerResponse::Card { card: ideas, .. } = ask(&owner, ServerRequest::PostCard { channel_id: hall, card: suggestions, card_id: None }).response else { panic!() };
+        let soon = crate::db::now() + 3600;
+        ask(&owner, ServerRequest::MakePlan { channel_id: hall, what: PlanWhat::Event { title: "tea".into(), description: None, location: None, remind_lead: None }, every: Every::Week, times: vec![soon, soon + 604_800] });
+        let event_id: i64 = conn.query_row("SELECT MAX(id) FROM channel_events", [], |r| r.get(0)).unwrap();
+        conn.execute("UPDATE channel_events SET creator = ?1 WHERE id = ?2", rusqlite::params![bob.as_bytes().as_slice(), event_id]).unwrap();
+        for r in [
+            ServerRequest::CreateThread { message_id: id, name: Some("spam".into()) },
+            ServerRequest::PressCard { card_id: ideas.id, button: 1, answers: vec!["more spam".into()] },
+            ServerRequest::EditEvent { event_id, title: "spam".into(), description: None, location: None, starts_at: soon, remind_lead: None },
+        ] {
+            let what = format!("{r:?}");
+            let r = ask(&bob, r);
+            assert!(matches!(&r.response, ServerResponse::Error { reason } if reason.contains("does not let this through")), "{what}: {:?}", r.response);
+        }
+        // In a forum the answer goes under the post.
+        let ServerEvent::ForumChanged { channel_id: forum, .. } = ask(&owner, ServerRequest::CreateForum { name: "help".into(), category_id: None }).events[1].event else { panic!() };
+        let r = ask(&bob, write(forum, "your hours"));
+        let places: Vec<u64> = r.events.iter().filter_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.channel_id), _ => None }).collect();
+        assert!(places.len() == 2 && places[0] == forum && places[1] != forum);
+
+        // Given by a person, given again (nothing new), and picked from a menu.
+        assert_eq!(said(&ask(&owner, ServerRequest::AssignRole { member_key: bob.clone(), role_id: role })), ["Bob is a fan"]);
+        assert!(said(&ask(&owner, ServerRequest::AssignRole { member_key: bob.clone(), role_id: role })).is_empty());
+        assert_eq!(said(&ask(&owner, ServerRequest::RemoveRole { member_key: bob.clone(), role_id: role })), ["Bob was a fan"]);
+        let card = NewCard::Roles(RoleMenu { title: "Pick".into(), text: String::new(), roles: vec![role], one_only: false });
+        let ServerResponse::Card { card, .. } = ask(&owner, ServerRequest::PostCard { channel_id: hall, card, card_id: None }).response else { panic!() };
+        assert_eq!(said(&ask(&bob, ServerRequest::PressCard { card_id: card.id, button: role, answers: vec![] })), ["Bob is a fan"]);
+
+        let ServerResponse::Rules { rules } = ask(&owner, ServerRequest::ListRules).response else { panic!() };
+        ask(&owner, ServerRequest::SwitchRule { id: rules[0].id, on: false });
+        assert!(matches!(ask(&bob, write(hall, "buy spam")).response, ServerResponse::MessageSent { .. }));
+        assert!(matches!(ask(&owner, ServerRequest::RemoveRule { id: rules[0].id }).response, ServerResponse::Rules { rules } if rules.len() == 3));
     }
 
     #[test]
@@ -12653,6 +12796,10 @@ mod tests {
                 | ServerRequest::StopPlan { .. }
                 | ServerRequest::GetMessageLog { .. }
                 | ServerRequest::GetKept
+                | ServerRequest::ListRules
+                | ServerRequest::SaveRule { .. }
+                | ServerRequest::SwitchRule { .. }
+                | ServerRequest::RemoveRule { .. }
                 | ServerRequest::ListFollows
                 | ServerRequest::AddFollow { .. }
                 | ServerRequest::RemoveFollow { .. }
@@ -13063,6 +13210,45 @@ mod tests {
     }
 
     /// Slow mode, the limit on floods and the word filter, through both ways in, and what comes in late from a copy.
+    #[test]
+    fn rules_listen_to_signed_messages_too() {
+        use farder_protocol::server::{Rule, RulePart};
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let owner = f.owner.public_key();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 9, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&conn, &invite);
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        let (alice, dev) = (Keypair::generate(), Keypair::generate());
+        let a = alice.public_key();
+        for (k, name) in [(&a, "Alice"), (&owner, "Owner")] { let _ = members::register_member(&conn, k, name); members::assign_role(&conn, k, everyone).unwrap(); }
+        let open = channels::create_channel(&conn, "open", ChannelType::Text, None, 0).unwrap();
+        let ask = |who: &PublicKey, request| handle_request(&conn, who, *who == owner, request, "", &state).unwrap();
+        let said = |r: &HandleResult| r.events.iter().filter_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.content.clone()), _ => None }).collect::<Vec<_>>();
+        let part = |kind: &str, text: &str, word: &str| RulePart { kind: kind.into(), text: text.into(), words: if word.is_empty() { vec![] } else { vec![word.into()] }, ..Default::default() };
+        for (word, steps) in [("hours", vec![part("say", "nine to five", "")]), ("spam", vec![part("stop_message", "", ""), part("say", "not here", "")])] {
+            let r = ask(&owner, ServerRequest::SaveRule { id: None, rule: Rule { name: "R".into(), when: part("says", "", word), steps } });
+            assert!(matches!(r.response, ServerResponse::Rules { .. }), "{:?}", r.response);
+        }
+        let head: std::cell::RefCell<Option<Event>> = Default::default();
+        let (sid, now) = (f.g.server_id(), now_ts());
+        let sign = |payload: EP| {
+            let e = Event::next(&dev, a.clone(), sid.clone(), head.borrow().as_ref(), 5, now, payload);
+            let r = ask(&a, ServerRequest::SubmitEvent { event: e.clone() });
+            if matches!(r.response, ServerResponse::EventAccepted { .. }) { *head.borrow_mut() = Some(e); }
+            r
+        };
+        let say = |text: &str| sign(EP::MessagePosted { channel_id: open, content: text.into(), reply_to: None, attachments: vec![] });
+        sign(EP::DeviceAuthorized { cert: DeviceCert::create(&alice, &dev.public_key(), 1) });
+        sign(EP::MemberJoined { member: a.clone(), invite: invite.hash() });
+        assert_eq!(said(&say("which hours?")), ["which hours?", "nine to five"]);
+        let r = say("spam");
+        assert!(matches!(&r.response, ServerResponse::Error { reason } if reason.contains("does not let this through")));
+        assert_eq!(said(&r), ["not here"]);
+        assert_eq!(said(&say("the next one still fits on")), ["the next one still fits on"]);
+    }
+
     #[test]
     fn a_message_has_to_keep_to_the_pace_and_the_word_filter_on_every_way_in() {
         use farder_protocol::server::{wait_before_writing, WordFilter, SLOW_MODE, TOO_MANY};

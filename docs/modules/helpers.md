@@ -29,7 +29,7 @@ nobody else who reads along. Protocol version 12 (`MIN_VERSION_FOR_HELPERS`); wh
   a link, people who are here for one session, or the owner.
 - **Once:** `members.greeted` is 0 for somebody who has not come in, 1 when greeted, and the time they came while their **name** is still on
   its way: the app sends it only after joining. Then `named` (called by `UpdateProfile`) greets them, or after a minute the sweeper does, as
-  "Somebody". Whoever was a member before this existed counts as greeted.
+  "Somebody". Whoever was a member before this existed counts as greeted. Rules about joining and leaving (`rules.md`) run together with it, so just as often.
 - A name the word filter refuses becomes "Somebody".
 - A channel that is gone or encrypted, or a role that got power since, is passed over. A helper never stops what set it off.
 - Private messages wait in the table `outbox` for the sweeper (`widgets.rs`, every 15 seconds): sent at most once.

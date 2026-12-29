@@ -823,7 +823,7 @@ pub(crate) async fn authenticate(
     // On a server with a signed history somebody is a member only once that says so (`SubmitEvent`); its owner is one from the start.
     let greeting = if is_new_member && state.log_state.lock().unwrap().is_none() {
         let conn = state.db.lock().unwrap();
-        crate::helpers::joined(&conn, &state.server_name(), &public_key).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] })
+        crate::helpers::joined(&conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &public_key).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] })
     } else { vec![] };
     for e in greeting { broadcast_event(state, e.target, e.event).await; }
     if left_over {
@@ -1309,6 +1309,12 @@ async fn request_loop(
                                 let refused = if cmd.kind == "reminder" { Ok(None) } else { crate::word_filter::not_allowed(&state.db.lock().unwrap(), &member_key, is_owner, channel_id, &args) };
                                 if let Some(reason) = refused.unwrap_or_else(|e| Some(format!("internal error: {e}"))) {
                                     send_server_frame(send, &ServerFrame::Response { request_id: id, body: ServerResponse::Error { reason } }).await?;
+                                    continue;
+                                }
+                                let stopped = if cmd.kind == "reminder" { None } else { handlers::stopped_by_rule(&state.db.lock().unwrap(), &state, &member_key, channel_id, &args) };
+                                if let Some(stopped) = stopped {
+                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: stopped.response }).await?;
+                                    for e in stopped.events { broadcast_event(&state, e.target, e.event).await; }
                                     continue;
                                 }
                                 // Interactive `poll` kind: parse (pure, no lock), then one
