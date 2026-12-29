@@ -75,6 +75,9 @@ unreliable datagrams (voice/video frames). For each datagram it:
 
 ### Phase 5: main request loop
 
+`select!` drops the branch that did not win, in the middle of what it was doing. So requests are read with `FrameReader`, which keeps what it has
+already taken from the stream; `read_frame` would lose half a request whenever an event goes out meanwhile, and the connection with it.
+
 `main_loop` runs a `tokio::select!` with two branches:
 
 **Client request branch** — reads `ClientFrame::Request { id, body }` from the stream.

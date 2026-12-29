@@ -547,9 +547,7 @@ mod tests {
         let mut client_config = quinn::ClientConfig::new(Arc::new(
             quinn::crypto::rustls::QuicClientConfig::try_from(crypto).unwrap(),
         ));
-        let mut transport = quinn::TransportConfig::default();
-        transport.datagram_receive_buffer_size(Some(1 << 20));
-        transport.datagram_send_buffer_size(1 << 20);
+        let mut transport = farder_tls::transport();
         client_config.transport_config(Arc::new(transport));
         let mut endpoint = Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         endpoint.set_default_client_config(client_config);

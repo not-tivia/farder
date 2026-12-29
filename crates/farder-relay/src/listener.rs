@@ -52,14 +52,12 @@ pub fn create_endpoint(bind_addr: SocketAddr, data_dir: &Path) -> Result<(Endpoi
     let mut server_config = quinn::ServerConfig::with_crypto(Arc::new(
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto)?,
     ));
-    let mut transport = quinn::TransportConfig::default();
+    let mut transport = farder_tls::transport();
     transport.max_idle_timeout(Some(
         std::time::Duration::from_secs(60)
             .try_into()
             .map_err(|e| anyhow::anyhow!("idle timeout: {:?}", e))?,
     ));
-    transport.datagram_receive_buffer_size(Some(1 << 20));
-    transport.datagram_send_buffer_size(1 << 20);
     server_config.transport_config(Arc::new(transport));
     let endpoint = Endpoint::server(server_config, bind_addr)?;
     info!("Relay listening on {}", bind_addr);

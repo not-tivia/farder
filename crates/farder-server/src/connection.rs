@@ -2001,7 +2001,9 @@ pub(crate) async fn process_inbound_voice_frame(
     };
     match decision {
         crate::media_stream::IngressDecision::Forward { recipients } => {
-            let is_camera = matches!(farder_protocol::media_datagram::OuterHeader::parse(raw), Ok((h, _)) if h.track_kind == farder_protocol::server::TrackKind::Camera);
+            let kind = farder_protocol::media_datagram::OuterHeader::parse(raw).ok().map(|(h, _)| h.track_kind);
+            let is_camera = kind == Some(farder_protocol::server::TrackKind::Camera);
+            let is_picture = is_camera || kind == Some(farder_protocol::server::TrackKind::Video);
             let voice_conns = state.voice_connections.read().await;
             let channels = state.media.channels.read().unwrap();
             if let Some(stream_state) = channels.get(&channel_id) {
@@ -2012,6 +2014,8 @@ pub(crate) async fn process_inbound_voice_frame(
                             continue;
                         }
                         if let Some(sink) = voice_conns.get(&session.connection_pk) {
+                            // Voices are not to wait behind pictures. The next whole one puts the viewer right again.
+                            if is_picture && sink.is_behind() { continue; }
                             let _ = sink.send_datagram(bytes.clone());
                         }
                     }
@@ -2133,9 +2137,7 @@ mod voice_relay_tests {
         let key = rustls::pki_types::PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
         let mut scfg = quinn::ServerConfig::with_single_cert(vec![cert_der], key).unwrap();
         {
-            let mut t = quinn::TransportConfig::default();
-            t.datagram_receive_buffer_size(Some(1 << 20));
-            t.datagram_send_buffer_size(1 << 20);
+            let mut t = farder_tls::transport();
             scfg.transport_config(std::sync::Arc::new(t));
         }
         let sep = quinn::Endpoint::server(scfg, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -2149,9 +2151,7 @@ mod voice_relay_tests {
         }
         let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(std::sync::Arc::new(Skip)).with_no_client_auth();
         let mut ccfg = quinn::ClientConfig::new(std::sync::Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto).unwrap()));
-        let mut t = quinn::TransportConfig::default();
-        t.datagram_receive_buffer_size(Some(1 << 20));
-        t.datagram_send_buffer_size(1 << 20);
+        let mut t = farder_tls::transport();
         ccfg.transport_config(std::sync::Arc::new(t));
         let mut cep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         cep.set_default_client_config(ccfg);
@@ -2254,6 +2254,30 @@ mod voice_relay_tests {
 
         let second = tokio::time::timeout(std::time::Duration::from_millis(300), relay_rx.read_datagram()).await;
         assert!(second.is_err(), "only one recipient (bob); sender must not be echoed");
+    }
+}
+
+#[cfg(test)]
+mod frame_reader_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn frames_come_out_whole_however_they_arrive_and_whenever_reading_is_broken_off() {
+        let (mut far, mut near) = tokio::io::duplex(1 << 16);
+        let (mut frames, frame) = (FrameReader::default(), |b: &[u8]| [&(b.len() as u32).to_be_bytes()[..], b].concat());
+        // Two and a half at once: both whole ones without another read.
+        far.write_all(&[frame(b"one"), frame(b""), frame(b"three")[..6].to_vec()].concat()).await.unwrap();
+        assert_eq!(frames.next(&mut near).await.unwrap(), b"one");
+        assert_eq!(frames.next(&mut near).await.unwrap(), b"");
+        for _ in 0..3 { assert!(tokio::time::timeout(std::time::Duration::from_millis(5), frames.next(&mut near)).await.is_err()); }
+        far.write_all(&frame(b"three")[6..]).await.unwrap();
+        assert_eq!(frames.next(&mut near).await.unwrap(), b"three");
+        // Too long: refused by its length, before any of it is there.
+        far.write_all(&(MAX_FRAME_SIZE + 1).to_be_bytes()).await.unwrap();
+        assert!(frames.next(&mut near).await.unwrap_err().to_string().contains("too large"));
+        drop(far);
+        assert!(FrameReader::default().next(&mut near).await.is_err());
     }
 }
 
