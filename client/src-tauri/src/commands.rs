@@ -2564,6 +2564,23 @@ pub async fn fetch_url(
 // Admin commands
 // ---------------------------------------------------------------------------
 
+fn needs_version(state: &AppState, server_id: &str, version: u32) -> Result<(), String> {
+    if state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed) < version {
+        return Err("this server is older than the app and has to be updated first".into());
+    }
+    Ok(())
+}
+
+/// What to search for besides words. `since` and `until` are seconds.
+#[derive(serde::Deserialize)]
+pub struct SearchFilterArg {
+    author: Option<String>,
+    since: Option<u64>,
+    until: Option<u64>,
+    #[serde(default)]
+    files: bool,
+}
+
 /// Search messages by full-text query.
 #[tauri::command]
 pub async fn search_messages(
@@ -2572,12 +2589,18 @@ pub async fn search_messages(
     query: String,
     channel_id: Option<u64>,
     limit: Option<u32>,
+    filter: Option<SearchFilterArg>,
 ) -> Result<Vec<MessageInfo>, String> {
-    let response = bridge::send_request(
-        &state,
-        &server_id,
-        ServerRequest::Search { query, channel_id, limit: limit.unwrap_or(20) },
-    )
+    let limit = limit.unwrap_or(20);
+    let request = match filter {
+        None => ServerRequest::Search { query, channel_id, limit },
+        Some(f) => {
+            needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_SEARCH_FILTERS)?;
+            let author = f.author.as_deref().map(parse_public_key).transpose()?;
+            ServerRequest::SearchFor { query, channel_id, limit, filter: farder_protocol::server::SearchFilter { author, since: f.since, until: f.until, files: f.files } }
+        }
+    };
+    let response = bridge::send_request(&state, &server_id, request)
     .await
     .map_err(|e| e.to_string())?;
     match response {
@@ -3665,6 +3688,17 @@ pub async fn create_role(
         ServerResponse::Ok => Ok(()),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected: {:?}", other)),
+    }
+}
+
+/// A second role like this one, with what is set for it in single channels.
+#[tauri::command]
+pub async fn copy_role(state: State<'_, Arc<AppState>>, server_id: String, role_id: u64) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_SEARCH_FILTERS)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::CopyRole { role_id }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
     }
 }
 

@@ -890,6 +890,14 @@ fn payload_channel(payload: &EventPayload) -> Option<u64> {
     }
 }
 
+/// `Search` and `SearchFor`: only what the member may read, and never private conversations (the server cannot read those).
+fn search(conn: &Connection, member: &PublicKey, is_owner: bool, query: &str, channel_id: Option<u64>, filter: &farder_protocol::server::SearchFilter, limit: u32) -> Result<HandleResult> {
+    let may = |cid: u64| resolve_member_perms(conn, member, cid, is_owner)
+        .is_ok_and(|p| permissions::has(p, permissions::READ_MESSAGES) && permissions::has(p, permissions::VIEW_CHANNEL));
+    if channel_id.is_some_and(|c| !may(c)) { return err("missing READ_MESSAGES permission"); }
+    ok(ServerResponse::SearchResults { messages: messages::search_for(conn, query, channel_id, filter, limit.min(500), member, may)? })
+}
+
 /// Entry point. Wraps the dispatcher so every refused `SubmitEvent` leaves exactly one
 /// `info` line for the server operator: payload type, author key prefix (8 hex chars),
 /// device id, channel id (if any) and the refusal reason. Never the event body,
@@ -1030,7 +1038,7 @@ fn handle_request_inner(
             if let Some(denied) = require_plaintext_channel(conn, state, member, channel_id) {
                 return denied;
             }
-            if content.len() > 8000 {
+            if content.len() > 8000 && content.len() > crate::groups::longest(conn, channel_id)? {
                 return err("message content too long (max 8000 characters)");
             }
             if attachment_ids.len() > 10 {
@@ -1077,13 +1085,13 @@ fn handle_request_inner(
             message_id,
             new_content,
         } => {
-            if new_content.len() > 8000 {
-                return err("message content too long (max 8000 characters)");
-            }
             let msg = match messages::get_message(conn, message_id, member)? {
                 Some(m) => m,
                 None => return err("message not found"),
             };
+            if new_content.len() > 8000 && new_content.len() > crate::groups::longest(conn, msg.channel_id)? {
+                return err("message content too long (max 8000 characters)");
+            }
             if msg.author != *member {
                 return err("can only edit own messages");
             }
@@ -1316,27 +1324,9 @@ fn handle_request_inner(
             channel_id,
             limit,
         } => {
-            let limit = limit.min(500);
-            if let Some(cid) = channel_id {
-                let perms = resolve_member_perms(conn, member, cid, is_owner)?;
-                if !permissions::has(perms, permissions::READ_MESSAGES) {
-                    return err("missing READ_MESSAGES permission");
-                }
-            }
-            let mut msgs = messages::search_messages(conn, &query, channel_id, limit, member)?;
-            if channel_id.is_none() {
-                // Filter results to channels the member can read.
-                msgs.retain(|msg| {
-                    resolve_member_perms(conn, member, msg.channel_id, is_owner)
-                        .map(|p| {
-                            permissions::has(p, permissions::READ_MESSAGES)
-                                && permissions::has(p, permissions::VIEW_CHANNEL)
-                        })
-                        .unwrap_or(false)
-                });
-            }
-            ok(ServerResponse::SearchResults { messages: msgs })
+            search(conn, member, is_owner, &query, channel_id, &Default::default(), limit)
         }
+        ServerRequest::SearchFor { query, channel_id, filter, limit } => search(conn, member, is_owner, &query, channel_id, &filter, limit),
 
         ServerRequest::Typing { channel_id } => {
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
@@ -1566,6 +1556,20 @@ fn handle_request_inner(
             if let Some(audit_evt) = audit_emit(conn, member, None, "role_created", audit_meta) {
                 events.push(audit_evt);
             }
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::CopyRole { role_id } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_ROLES, "MANAGE_ROLES")? { return Ok(denied); }
+            let Some(from) = members::get_role(conn, role_id)? else { return err("this role is not there any more") };
+            if let Some(denied) = require_role_hierarchy(conn, member, is_owner, from.position)? { return Ok(denied); }
+            let name = format!("{} (copy)", from.name);
+            let id = members::create_role(conn, &name, from.permissions, from.color.as_deref(), from.position, false, from.hoist)?;
+            members::copy_overrides(conn, role_id, id)?;
+            let role = members::get_role(conn, id)?.unwrap();
+            let meta = json!({ "role_id": role.id, "role_name": role.name, "permissions": role.permissions.to_string(), "copy_of": role_id });
+            let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::RoleCreated { role } }];
+            events.extend(audit_emit(conn, member, None, "role_created", meta));
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -6573,6 +6577,25 @@ mod tests {
     }
 
     #[test]
+    fn a_copied_role_has_everything_of_the_first_and_only_those_above_it_may_copy() {
+        let (conn, owner) = setup();
+        let ch = make_channel(&conn);
+        let role = members::create_role(&conn, "Mod", permissions::MANAGE_ROLES | permissions::MANAGE_MESSAGES, Some("#00ff00"), 3, false, true).unwrap();
+        channels::set_channel_override(&conn, ch, role, 0, permissions::SEND_MESSAGES).unwrap();
+        let of_the_role = add_member(&conn, "Mod");
+        members::assign_role(&conn, &of_the_role, role).unwrap();
+        let ask = |who: &PublicKey, owner| handle_request(&conn, who, owner, ServerRequest::CopyRole { role_id: role }, "", &fake_state()).unwrap();
+        assert!(matches!(ask(&of_the_role, false).response, ServerResponse::Error { .. }));
+        let r = ask(&owner, true);
+        assert_has_audit_event(&r.events);
+        let ServerEvent::RoleCreated { role: copy } = &r.events[0].event else { panic!() };
+        let first = members::get_role(&conn, role).unwrap().unwrap();
+        assert_eq!((copy.name.as_str(), copy.permissions, &copy.color, copy.position, copy.hoist), ("Mod (copy)", first.permissions, &first.color, 3, true));
+        let set = channels::get_channel_overrides(&conn, ch).unwrap();
+        assert!(set.iter().any(|o| o.role_id == copy.id && o.deny == permissions::SEND_MESSAGES && o.allow == 0));
+    }
+
+    #[test]
     fn test_create_role_emits_audit_event() {
         let (conn, owner_pk) = setup();
         let result = handle_request(
@@ -6986,6 +7009,27 @@ mod tests {
         ask(&alice, ServerRequest::BlockUser { target_key: owner.clone() });
         assert!(refused(&ask(&owner, ServerRequest::JoinChannelMedia { channel_id })));
         assert!(refused(&ask(&alice, ServerRequest::JoinChannelMedia { channel_id })));
+    }
+
+    #[test]
+    fn a_full_group_has_room_for_a_long_line_and_nobody_else_has_more() {
+        let (conn, _) = setup();
+        let ch = make_channel(&conn);
+        let state = fake_state();
+        let p: Vec<PublicKey> = (0..farder_crypto::group_message::GROUP_MAX + 1).map(|i| add_member(&conn, &format!("P{i}"))).collect();
+        for k in &p { state.client_protocol.write().unwrap().insert(*k.as_bytes(), farder_protocol::server::SERVER_PROTOCOL_VERSION); }
+        let ask = |who: &PublicKey, req| handle_request(&conn, who, false, req, "", &state).unwrap().response;
+        let send = |channel_id, content: String| ask(&p[0], ServerRequest::SendMessage { channel_id, content, reply_to: None, attachment_ids: vec![] });
+        assert!(matches!(ask(&p[0], ServerRequest::CreateGroup { name: "Big".into(), members: p[1..].to_vec() }), ServerResponse::Error { .. }), "one too many");
+        let last = p.len() - 1;
+        let ServerResponse::Groups { groups } = ask(&p[0], ServerRequest::CreateGroup { name: "Big".into(), members: p[1..last].to_vec() }) else { panic!() };
+        let id = groups[0].channel.id;
+        let keys: Vec<[u8; 32]> = p[..last].iter().map(|k| *k.as_bytes()).collect();
+        let sealed = |n: usize| farder_crypto::group_message::seal(&[7; 32], id, &keys, &"x".repeat(n)).unwrap();
+        assert!(sealed(3900).len() > 8000);
+        assert!(matches!(send(id, sealed(3900)), ServerResponse::MessageSent { .. }));
+        assert!(matches!(send(id, sealed(4100)), ServerResponse::Error { .. }));
+        assert!(matches!(send(ch, sealed(3900)), ServerResponse::Error { .. }), "not in an ordinary channel");
     }
 
     #[test]
@@ -11833,6 +11877,7 @@ mod tests {
                 | ServerRequest::CreateChannel { .. }
                 | ServerRequest::CreateInvite { .. }
                 | ServerRequest::CreateRole { .. }
+                | ServerRequest::CopyRole { .. }
                 | ServerRequest::CreateThread { .. }
                 | ServerRequest::CreateWebhook { .. }
                 | ServerRequest::DeleteCategory { .. }
@@ -11892,6 +11937,7 @@ mod tests {
                 | ServerRequest::RsvpEvent { .. }
                 | ServerRequest::RunCommand { .. }
                 | ServerRequest::Search { .. }
+                | ServerRequest::SearchFor { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

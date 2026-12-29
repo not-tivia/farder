@@ -16,11 +16,13 @@ use sha2::{Digest, Sha256};
 use crate::encryption::{decrypt, encrypt};
 use crate::key_exchange::derive_dm_shared_secret;
 
-/// The most people in a group.
-pub const GROUP_MAX: usize = 10;
+/// The most people in a group. (Ten until 2026-12-29: an older app cannot read a message locked for more.)
+pub const GROUP_MAX: usize = 25;
 const MARK: &str = "g1.";
 const WRAPPED: usize = 12 + 64 + 16;
 const SLOT: usize = 8 + WRAPPED;
+/// How many letters of a locked message the keys for a full group take.
+pub const KEYS_MAX: usize = 3 + 2 * (1 + GROUP_MAX * SLOT);
 
 fn pair_key(our_sk: &[u8; 32], their_pk: &[u8; 32]) -> Result<[u8; 32]> {
     let shared = derive_dm_shared_secret(our_sk, their_pk).map_err(|e| anyhow::anyhow!(e))?;
@@ -95,6 +97,16 @@ mod tests {
         // Put under somebody else's name, or into another group.
         assert!(open(&b.0, &b.1, 7, &c.1, &sealed).is_err());
         assert!(open(&b.0, &b.1, 8, &a.1, &sealed).is_err());
+    }
+
+    #[test]
+    fn a_full_group_reads_a_long_line_that_fits_the_server() {
+        let all: Vec<_> = (0..GROUP_MAX).map(|_| person()).collect();
+        let keys: Vec<_> = all.iter().map(|p| p.1).collect();
+        let words = "x".repeat(3900);
+        let sealed = seal(&all[0].0, 7, &keys, &words).unwrap();
+        assert!(sealed.len() <= 8000 + KEYS_MAX, "{}", sealed.len());
+        for who in &all { assert_eq!(open(&who.0, &who.1, 7, &all[0].1, &sealed).unwrap(), words); }
     }
 
     #[test]

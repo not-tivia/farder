@@ -89,7 +89,7 @@ function AddSomeone({ onApps, onDone }: { onApps: () => void; onDone: () => void
       </section>
       <section>
         <h3>Group chat</h3>
-        <p>Write with several of your people at once, up to ten. Only they can read it.</p>
+        <p>Write with several of your people at once, up to 25. Only they can read it.</p>
         <button className="xp-button" onClick={() => showGroup(null, null)}>Make a group</button>
       </section>
       <section>

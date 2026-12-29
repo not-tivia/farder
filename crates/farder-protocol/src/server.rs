@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 10;
+pub const SERVER_PROTOCOL_VERSION: u32 = 11;
+
+/// The first version that searches by person, date and files (`SearchFor`) and copies a role (`CopyRole`).
+pub const MIN_VERSION_FOR_SEARCH_FILTERS: u32 = 11;
 
 /// The first version where an account can say that a program runs it.
 pub const MIN_VERSION_FOR_PROGRAMS: u32 = 10;
@@ -1062,6 +1065,28 @@ pub enum ServerRequest {
     /// The caller is run by a program, not by a person. Everybody sees it, and it cannot be taken back. It gives no powers.
     /// Not for the owner. Answer: `Ok`; the others get `MemberProfileUpdated`.
     SayProgram,
+    // --- MIN_VERSION_FOR_SEARCH_FILTERS ---
+    /// Like `Search`, with a filter. Without words the filter alone decides. Answer: `SearchResults`, newest first.
+    SearchFor { query: String, channel_id: Option<u64>, filter: SearchFilter, limit: u32 },
+    /// Makes a second role like this one: colour, permissions, and what is set for it in single channels and categories. Nobody
+    /// has it yet. Needs MANAGE_ROLES and a role above it. Answer: `Ok`; everybody gets `RoleCreated`.
+    CopyRole { role_id: u64 },
+}
+
+/// What [`ServerRequest::SearchFor`] looks for besides words. Every part that is set has to fit.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct SearchFilter {
+    #[serde(default)]
+    pub author: Option<PublicKey>,
+    /// Written at this second or later.
+    #[serde(default)]
+    pub since: Option<u64>,
+    /// Written before this second.
+    #[serde(default)]
+    pub until: Option<u64>,
+    /// Only messages with a picture or file.
+    #[serde(default)]
+    pub files: bool,
 }
 
 /// The largest [`ServerRequest::CallLetter`].
@@ -1082,6 +1107,7 @@ impl ServerRequest {
                 | ServerRequest::FetchHistory { .. }
                 | ServerRequest::FetchHistoryV2 { .. }
                 | ServerRequest::Search { .. }
+                | ServerRequest::SearchFor { .. }
                 | ServerRequest::Subscribe { .. }
                 | ServerRequest::NegotiateProtocol { .. }
                 | ServerRequest::GetOwnChainHead { .. }

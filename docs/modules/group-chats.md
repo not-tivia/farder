@@ -4,7 +4,7 @@
 > `client/src/components/GroupDialog.tsx`, `client/src/components/GroupHost.tsx`
 > **Last reviewed:** 2026-12-27
 
-A private conversation of up to ten people, next to the direct messages. It has no server, channels or roles around it, but it is
+A private conversation of up to 25 people, next to the direct messages. It has no server, channels or roles around it, but it is
 kept on a server that all its people are on, like a direct message.
 
 - **On the server:** a channel of type `Dm` with its people in `dm_participants` and a row in `group_chats` (name, who made it).
@@ -18,7 +18,8 @@ kept on a server that all its people are on, like a direct message.
   The server sees how many it is locked for, and which: a line (new or changed) that is not locked for exactly the people who are in the group
   now is refused (`groups::not_for_all`), and the app locks it again for them (`sendLocked`). Else a line sent in the second after somebody
   was added could never be read by them.
-  Because of the wrapped keys a line can be about 3000 letters long in a group of ten (the server's limit is 8000 locked ones).
+  The wrapped keys take 200 letters for each member (5 KB for 25), which the server allows on top of its limit of 8000
+  (`groups::longest`), so a line has the same room in a big group as in a small one: about 3900 letters.
 - **Files, pictures, voice messages, stickers and GIFs** are locked too, here and in direct messages (`lib/lockedFiles.ts`): each with
   its own key before it is uploaded, as `attachment.bin`. The key, the name and the kind travel at the end of the locked text, so the
   file is as private as the words. Opening one checks its name and contents like in an encrypted channel (`download_sealed_file`); a
@@ -30,5 +31,6 @@ kept on a server that all its people are on, like a direct message.
 - **Where:** "+" beside "Direct messages", "Make a group" under Add someone in messenger mode, the button with the number of people
   in the conversation. The dialog is in the main window, which other windows ask with the event `group:show`.
 - **Versions:** protocol version 4 (`MIN_VERSION_FOR_GROUPS`). An older app is told nothing about groups; with an older server the app
-  says that the server is too old.
+  says that the server is too old. Until protocol 11 a group had at most ten: an older server keeps to that, and an older app cannot
+  read what is written in a bigger one.
 - **Calls:** see `calls.md`.

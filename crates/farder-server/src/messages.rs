@@ -2,7 +2,7 @@ use anyhow::Result;
 use rusqlite::{params, Connection, OptionalExtension};
 
 use farder_crypto::identity::PublicKey;
-use farder_protocol::server::{MessageInfo, MessageInfoV2, DELETED_USER_KEY};
+use farder_protocol::server::{MessageInfo, MessageInfoV2, SearchFilter, DELETED_USER_KEY};
 
 use crate::db::now;
 
@@ -648,49 +648,58 @@ pub fn fetch_history_v2(
     Ok(out)
 }
 
-pub fn search_messages(
+/// [`search_for`] without a filter, and without asking who may read what.
+pub fn search_messages(conn: &Connection, query: &str, channel_id: Option<u64>, limit: u32, requester: &PublicKey) -> Result<Vec<MessageInfo>> {
+    search_for(conn, query, channel_id, &SearchFilter::default(), limit, requester, |_| true)
+}
+
+/// The words as FTS5 wants them: each one whatever is in it ("don't", "c++"), and the beginning of a word is enough.
+fn fts_words(query: &str) -> String {
+    query.split_whitespace().map(|w| format!("\"{}\"*", w.replace('"', "\"\""))).collect::<Vec<_>>().join(" ")
+}
+
+/// The newest `limit` messages that fit and that are in a channel where `may_read` says yes. Neither words nor a filter: nothing.
+pub fn search_for(
     conn: &Connection,
     query: &str,
     channel_id: Option<u64>,
+    filter: &SearchFilter,
     limit: u32,
     requester: &PublicKey,
+    may_read: impl Fn(u64) -> bool,
 ) -> Result<Vec<MessageInfo>> {
     let mut messages = Vec::new();
+    let words = fts_words(query);
+    if words.is_empty() && *filter == SearchFilter::default() { return Ok(messages); }
 
-    // `AND is_e2ee = 0` is belt-and-braces behind the FTS skip (coexistence row
+    // `is_e2ee = 0` is belt-and-braces behind the FTS skip (coexistence row
     // 7a): a sealed row never enters `messages_fts`, so it cannot match — but the
     // index is a mutable artifact and search is the one surface whose whole job
-    // is reading content, so the filter is stated in the query too. Client-side
-    // search over the local decrypted store is sub-4's job.
-    if let Some(cid) = channel_id {
-        let sql = format!(
-            "SELECT {} FROM messages \
-             WHERE channel_id = ?2 AND is_e2ee = 0 AND hidden_by IS NULL \
-               AND id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1) \
-             ORDER BY id DESC LIMIT ?3",
-            MSG_SELECT
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(
-            params![query, cid as i64, limit as i64],
-            row_to_message_info,
-        )?;
-        for row in rows {
-            messages.push(row?);
-        }
-    } else {
-        let sql = format!(
-            "SELECT {} FROM messages \
-             WHERE is_e2ee = 0 AND hidden_by IS NULL \
-               AND id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ?1) \
-             ORDER BY id DESC LIMIT ?2",
-            MSG_SELECT
-        );
-        let mut stmt = conn.prepare(&sql)?;
-        let rows = stmt.query_map(params![query, limit as i64], row_to_message_info)?;
-        for row in rows {
-            messages.push(row?);
-        }
+    // is reading content, so the filter is stated in the query too. Encrypted channels
+    // are searched on the member's own computer. Private conversations are locked text here.
+    let mut sql = format!(
+        "SELECT {MSG_SELECT} FROM messages WHERE is_e2ee = 0 AND hidden_by IS NULL \
+         AND channel_id NOT IN (SELECT id FROM channels WHERE channel_type = 'dm')"
+    );
+    let mut values: Vec<rusqlite::types::Value> = Vec::new();
+    let mut only = |part: &str, value: rusqlite::types::Value| {
+        values.push(value);
+        sql.push_str(&part.replace("??", &format!("?{}", values.len())));
+    };
+    if !words.is_empty() { only(" AND id IN (SELECT rowid FROM messages_fts WHERE messages_fts MATCH ??)", words.into()); }
+    if let Some(c) = channel_id { only(" AND channel_id = ??", (c as i64).into()); }
+    if let Some(a) = &filter.author { only(" AND author = ??", a.as_bytes().to_vec().into()); }
+    if let Some(t) = filter.since { only(" AND timestamp >= ??", (t.min(i64::MAX as u64) as i64).into()); }
+    if let Some(t) = filter.until { only(" AND timestamp < ??", (t.min(i64::MAX as u64) as i64).into()); }
+    if filter.files { sql.push_str(" AND id IN (SELECT message_id FROM message_attachments)"); }
+    sql.push_str(" ORDER BY id DESC");
+    let mut readable = std::collections::HashMap::new();
+    let mut stmt = conn.prepare(&sql)?;
+    // Newest first until there are enough: what this member may not read does not take the place of what they may.
+    for row in stmt.query_map(rusqlite::params_from_iter(values), row_to_message_info)? {
+        if messages.len() as u32 >= limit { break; }
+        let m = row?;
+        if *readable.entry(m.channel_id).or_insert_with(|| may_read(m.channel_id)) { messages.push(m); }
     }
 
     let msg_ids: Vec<u64> = messages.iter().map(|m| m.id).collect();
@@ -1192,6 +1201,30 @@ mod tests {
         let other_channel_id = create_channel(&conn, "other", ChannelType::Text, None, 1).unwrap();
         let results = search_messages(&conn, "rust", Some(other_channel_id), 50, &pk).unwrap();
         assert_eq!(results.len(), 0, "no results from other channel");
+    }
+
+    #[test]
+    fn a_search_by_person_date_and_files_shows_only_what_may_be_read() {
+        let (conn, ch, pk) = setup();
+        let other = farder_crypto::identity::Keypair::generate().public_key();
+        let secret = create_channel(&conn, "secret", ChannelType::Text, None, 1).unwrap();
+        let dm = create_channel(&conn, "", ChannelType::Dm, None, 0).unwrap();
+        let a = insert_message_with_ts(&conn, ch, &pk, "don't use c++ here", None, 1_000).unwrap();
+        let b = insert_message_with_ts(&conn, ch, &other, "rusty nail", None, 2_000).unwrap();
+        for i in 0..5 { insert_message_with_ts(&conn, secret, &other, "rust secret", None, 3_000 + i).unwrap(); }
+        insert_message_with_ts(&conn, dm, &pk, "g1.rust", None, 4_000).unwrap();
+        conn.execute("INSERT INTO message_attachments (message_id, file_id, position, original_name) VALUES (?1, 7, 0, 'x.png')", params![b as i64]).unwrap();
+        let find = |q: &str, f: SearchFilter, limit: u32| search_for(&conn, q, None, &f, limit, &pk, |c| c != secret).unwrap().iter().map(|m| m.id).collect::<Vec<_>>();
+        let none = SearchFilter::default();
+        assert_eq!(find("don't", none.clone(), 9), [a]);
+        assert_eq!(find("c++ don't", none.clone(), 9), [a]);
+        assert_eq!(find("rus", none.clone(), 1), [b], "newer ones that may not be read do not take its place");
+        assert!(find("", none.clone(), 9).is_empty() && find("\"", none.clone(), 9).is_empty() && find("  ", none, 9).is_empty());
+        assert_eq!(find("", SearchFilter { author: Some(pk.clone()), ..Default::default() }, 9), [a], "nothing from a private conversation");
+        assert_eq!(find("rust", SearchFilter { author: Some(pk.clone()), ..Default::default() }, 9), [0u64; 0]);
+        assert_eq!(find("", SearchFilter { since: Some(2_000), ..Default::default() }, 9), [b]);
+        assert_eq!(find("", SearchFilter { until: Some(2_000), ..Default::default() }, 9), [a]);
+        assert_eq!(find("", SearchFilter { files: true, ..Default::default() }, 9), [b]);
     }
 
     #[test]

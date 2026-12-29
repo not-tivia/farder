@@ -229,7 +229,7 @@ export interface CommandInfo {
   kind: string;
 }
 
-/** A private conversation: with one person, or (`group`) with up to ten. */
+/** A private conversation: with one person, or (`group`) with up to 25. */
 export type DmEntry = { channel: ChannelInfo; last_message: MessageInfo | null } & (
   | { participant: MemberInfo; group?: undefined }
   | { participant: null; group: { name: string; owner: string; me: string; members: MemberInfo[] } }

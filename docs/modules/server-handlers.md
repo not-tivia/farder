@@ -168,6 +168,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `PinMessage` | Mark a message as pinned | `MANAGE_MESSAGES` | `messages::pin_message` | `MessagePinned` → `Subscribers(channel_id)` |
 | `UnpinMessage` | Remove a pin | `MANAGE_MESSAGES` | `messages::unpin_message` | `MessageUnpinned` → `Subscribers(channel_id)` |
 | `Search` | Full-text search, optionally scoped to a channel (max 500) | `READ_MESSAGES` on the target channel; cross-channel results filtered by `READ_MESSAGES` + `VIEW_CHANNEL` per result | Read only | None |
+| `SearchFor` | The same with a filter: writer, dates, with a file | as `Search`; what the caller may not read never takes the place of what they may | `messages::search_for` | — |
 | `Typing` | Notify channel subscribers that the caller is typing | `SEND_MESSAGES` | None | `TypingStarted` → `Subscribers(channel_id)` |
 
 ### Channels and categories
@@ -192,6 +193,7 @@ record of who called whom is a call-detail record and not the server's business.
 
 | `ServerRequest` variant | What it does | Permission checked | DB effect | Events broadcast (target) |
 |---|---|---|---|---|
+| `CopyRole` | A second role like an existing one, its channel and category overrides included | `MANAGE_ROLES` (base) + hierarchy check on the copied role | `members::create_role`, `members::copy_overrides` | `RoleCreated` → `All`; audit `role_created` with `copy_of` |
 | `CreateRole` | Create a new role with a permissions bitfield, color, and position | `MANAGE_ROLES` (base) + role-hierarchy check on the target position | `members::create_role` | `RoleCreated` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
 | `UpdateRole` | Rename/recolor/reposition/change permissions of a role | `MANAGE_ROLES` (base) + role-hierarchy on both current and new position | `members::update_role` | `RoleUpdated` → `All`; `AuditEventCreated` only when permissions actually changed → `PermissionHolders(MANAGE_SERVER)` |
 | `DeleteRole` | Delete a role (cannot delete builtin `@everyone`) | `MANAGE_ROLES` (base) + role-hierarchy | `members::delete_role` | `RoleDeleted` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
@@ -579,7 +581,8 @@ Together these are what make `derived_view_rebuild_from_events` equal the live
 view: wipe `messages`, re-run reconcile, and the result matches row for row,
 with tombstoned rows staying absent and reply edges restored.
 
-**Search.** `search_messages` adds `AND is_e2ee = 0` as belt-and-braces behind
+**Search.** `messages::search_for` leaves out private conversations (locked text), takes words literally (`fts_words`: quotes and signs are
+no search language, the beginning of a word is enough), and adds `AND is_e2ee = 0` as belt-and-braces behind
 the FTS skip (coexistence row 7a). A sealed row never enters `messages_fts` so
 it cannot match — but the index is a mutable artifact and search is the one
 surface whose whole job is reading content, so the filter is stated in the query

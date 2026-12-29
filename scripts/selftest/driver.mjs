@@ -5373,6 +5373,43 @@ async function spoiler() {
   });
 }
 
+// Searching by person, date and files, and copying a role.
+async function find() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  await check("B finds by words, by person, by day and by file, also without words", async () => {
+    await sendText(A, `needle-${t} from A`); await sendText(B, `needle-${t} from B`); await seesText(B, `needle-${t} from A`); await seesText(A, `needle-${t} from B`);
+    const { path, fileName } = await orangePng(t, "found"); await dropAndSend(A, path, fileName, `needle-${t} with a file`); await seesText(B, `needle-${t} with a file`);
+    await B.page.keyboard.press("Control+k");
+    const panel = B.page.locator(".search-filters"), who = panel.locator("select"), box = B.page.getByPlaceholder("Type to search messages…"); await panel.waitFor();
+    const rows = () => B.page.evaluate((n) => [...document.querySelectorAll("div")].filter((d) => !d.children.length && !d.closest(".message") && d.textContent.includes(n)).map((d) => d.textContent.split(n + " ")[1]).sort().join("|"), `needle-${t}`);
+    const is = async (want, where) => { let r; for (let i = 0; i < 40; i++) { r = await rows(); if (r === want) return; await nap(100); } throw new Error(`${where}: ${JSON.stringify(r)}`); };
+    await box.fill(`needle-${t}`); await is("from A|from B|with a file", "by words");
+    await who.selectOption({ label: "Alice" }); await is("from A|with a file", "by person");
+    await panel.getByText("With a picture or file").click(); await is("with a file", "by file"); await shot(B.page, "B-search-filters");
+    await box.fill(""); await is("with a file", "without words");
+    const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    await panel.locator('input[type="date"]').first().fill(day(0)); await is("with a file", "today");
+    await panel.locator('input[type="date"]').first().fill(day(1)); await is("", "from tomorrow on");
+    await B.page.getByLabel("Close search").click();
+  });
+  await check("A copies a role with a click: the copy is in the list, with the same colour", async () => {
+    const name = "Role" + t; await call(A.page, "create_role", { serverId, name, permissions: 0x2007, color: "#3366cc" });
+    await A.page.getByTitle(/server settings/i).first().click(); await A.page.locator(".settings-modal").getByText("Roles", { exact: true }).first().click();
+    const row = (n) => A.page.locator(".organizer-row", { has: A.page.getByText(n, { exact: true }) });
+    await row(name).getByTitle("Copy this role").click(); await row(`${name} (copy)`).waitFor({ timeout: 10000 }); await shot(A.page, "A-role-copied");
+    const c = (n) => row(n).locator(".organizer-name").evaluate((x) => x.style.color); if (!(await c(name)) || await c(name) !== await c(`${name} (copy)`)) throw new Error("another colour");
+    await A.page.locator(".modal-close:visible").first().click();
+  });
+}
+
 // An account that a program runs (docs/modules/programs.md): the real farder-program, invited by A, through the relay as anybody else.
 async function program() {
   const { spawn } = await import("node:child_process"), path = await import("node:path"), readline = await import("node:readline");
@@ -6164,6 +6201,7 @@ try {
   else if (scenario === "program") await program();
   else if (scenario === "marks") await marks();
   else if (scenario === "spoiler") await spoiler();
+  else if (scenario === "find") await find();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();

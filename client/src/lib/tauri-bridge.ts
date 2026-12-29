@@ -401,8 +401,11 @@ export async function createThread(serverId: string, messageId: number, name?: s
   return invoke<void>("create_thread", { serverId, messageId, name: name ?? null });
 }
 
-export async function searchMessages(serverId: string, query: string, channelId?: number, limit?: number): Promise<MessageInfo[]> {
-  return invoke<MessageInfo[]>("search_messages", { serverId, query, channelId: channelId ?? null, limit: limit ?? null });
+/** `since` and `until` are seconds: from the first on, and before the second. */
+export interface SearchFilter { author: string | null; since: number | null; until: number | null; files: boolean }
+
+export async function searchMessages(serverId: string, query: string, channelId?: number, limit?: number, filter?: SearchFilter | null): Promise<MessageInfo[]> {
+  return invoke<MessageInfo[]>("search_messages", { serverId, query, channelId: channelId ?? null, limit: limit ?? null, filter: filter ?? null });
 }
 
 export async function createChannel(serverId: string, name: string, channelType: string, categoryId?: number): Promise<void> {
@@ -923,6 +926,11 @@ export async function assignRole(serverId: string, memberKey: string, roleId: nu
 
 export async function createRole(serverId: string, name: string, permissions: number, color?: string): Promise<void> {
   return invoke("create_role", { serverId, name, permissions, color: color ?? null });
+}
+
+/** A second role like this one, with what is set for it in single channels. */
+export async function copyRole(serverId: string, roleId: number): Promise<void> {
+  return invoke("copy_role", { serverId, roleId });
 }
 
 export async function deleteRole(serverId: string, roleId: number): Promise<void> {
