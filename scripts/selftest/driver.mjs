@@ -677,8 +677,11 @@ async function accounts() {
     const before = await invoke(A, "get_buddy_settings");
     await invoke(A, "set_buddy_settings", { settings: { ...before, open_at_start: true, messenger: false } });
     const lists = () => A.browser.contexts().flatMap((c) => c.pages()).filter((p) => /[?&]buddy=1/.test(p.url()));
+    // Chosen before the accounts were read, as on a busy PC: the click has to count all the same.
+    await A.page.evaluate(() => { const real = window.fetch; window.fetch = async (url, ...rest) => { if (String(url && url.url || url).endsWith("/list_accounts")) await new Promise((r) => setTimeout(r, 1500)); return real(url, ...rest); }; });
     await menu("Log out");
-    await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click());
+    try { await across(() => A.page.getByRole("button", { name: "Log out", exact: true }).click()); }
+    catch (e) { await invoke(A, "set_buddy_settings", { settings: before }).catch(() => {}); throw e; } // later scenarios count on it
     await new Promise((r) => setTimeout(r, 3000));
     if (lists().length) throw new Error("a buddy list at the PIN screen");
     await unlock(A);
@@ -5231,8 +5234,10 @@ async function safety() {
   await check("a flood is stopped after ten messages and B can write again a little later", async () => {
     await wait(10500);
     let n = 0;
-    for (; n < 14; n++) { await sendText(B, `${t} flood ${n}`); if (await B.page.getByText(/slow down: that was/).first().waitFor({ timeout: 700 }).then(() => true, () => false)) break; }
-    if (n < 8 || n > 10) throw new Error(`stopped after ${n}`);
+    // The limit is ten in ten seconds, so the first ones have to be quick: on a busy PC a wait after each let the first run out.
+    const t0 = Date.now();
+    for (; n < 14; n++) { await sendText(B, `${t} flood ${n}`); if (await B.page.getByText(/slow down: that was/).first().waitFor({ timeout: n < 9 ? 150 : 1500 }).then(() => true, () => false)) break; }
+    if (n < 8 || n > 10) throw new Error(`stopped after ${n}, in ${Date.now() - t0} ms`);
     await wait(10500);
     await box(B).press("Enter"); await seesText(A, `${t} flood ${n}`);
     return `stopped after ${n}`;
