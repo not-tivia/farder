@@ -5195,7 +5195,16 @@ async function safety() {
     await A.page.locator("#filter-words").fill("zebra\nstripe*");
     await A.page.getByLabel("Stop all links").check();
     const save = async () => { await A.page.getByRole("button", { name: "Save", exact: true }).click(); await A.page.getByText("Saved!").waitFor({ timeout: 8000 }); };
-    await save(); await shot(A.page, "A-word-filter"); await close(A);
+    await save(); await shot(A.page, "A-word-filter");
+    // The same page in every skin, with the kind of toast that has a button.
+    const skin = (id) => A.page.evaluate(async (id) => {
+      document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id });
+      document.documentElement.dataset.theme = id;
+      window.dispatchEvent(new CustomEvent("farder:toast", { detail: { id: 1e6 + Math.random(), message: "Message deleted", variant: "info", action: { label: "Undo", ms: 900, run() {} } } }));
+    }, id);
+    const [skins, now] = await A.page.evaluate(() => Promise.all([window.__TAURI_INTERNALS__.invoke("list_themes"), window.__TAURI_INTERNALS__.invoke("get_active_theme")]));
+    for (const { id } of skins) { await skin(id); await wait(600); await shot(A.page, "A-word-filter-" + id); await wait(500); }
+    await skin(now.id); await close(A);
     await refused(B, `${t} a ZEBRA!`, /not allowed on this server/);
     await refused(B, `${t} see https://example.com`, /links are not allowed/);
     await sendText(B, `${t} zebras are fine`); await seesText(A, `${t} zebras are fine`);
