@@ -294,6 +294,8 @@ pub trait ServerSession: Send + Sync {
     async fn set_deafen(&self, deafened: bool) -> Result<(), String>;
     /// Send one wire-format media datagram on the QUIC connection.
     fn send_datagram(&self, bytes: Bytes) -> Result<(), String>;
+    /// How many bytes given to `send_datagram` have not left yet.
+    fn waiting(&self) -> usize { 0 }
     /// Our long-lived signing keypair (used to wrap stream keys for peers).
     fn my_keypair(&self) -> Arc<Keypair>;
     /// The shared inbound media dispatcher (per-connection).
@@ -1100,8 +1102,9 @@ impl VoiceController {
         let mut inner = self.inner.lock().await;
         let Some(call) = inner.active.as_mut() else { return };
         let (server, Some(camera)) = (call.server.clone(), call.camera.as_mut()) else { return };
-        camera.sender.send(&crate::video_encoder::EncodedFrame { data: data.clone(), is_keyframe, timestamp_ms: 0 }, |b| { let _ = server.send_datagram(b); });
+        let ask = camera.sender.send(&crate::video_encoder::EncodedFrame { data: data.clone(), is_keyframe, timestamp_ms: 0 }, server.waiting(), |b| { let _ = server.send_datagram(b); });
         drop(inner);
+        if ask { self.emitter.emit("voice://camera-keyframe", serde_json::json!({})); }
         // Every window that shows cameras shows exactly what the others get.
         use base64::Engine;
         self.emitter.emit("voice://self-camera-frame", serde_json::json!({ "data": base64::engine::general_purpose::STANDARD.encode(&data), "key": is_keyframe }));
@@ -1885,7 +1888,7 @@ impl VoiceController {
 
         // Spawn the capture->encode->send thread (encoder is !Send -> built inside).
         let stop_t = stop.clone();
-        let force_t = force_keyframe.clone();
+        let (force_t, ask_t) = (force_keyframe.clone(), force_keyframe.clone());
         let server_t = server.clone();
         let emitter_t = self.emitter.clone();
         // Bitrate ~ pixels × fps (≈0.1 bit/px/frame), clamped to a sane range.
@@ -1906,7 +1909,7 @@ impl VoiceController {
                     "voice://self-video-frame",
                     serde_json::json!({ "data": b64, "key": enc.is_keyframe, "seq": enc.timestamp_ms }),
                 );
-                sender.send(&enc, |b| { let _ = server_t.send_datagram(b); });
+                if sender.send(&enc, server_t.waiting(), |b| { let _ = server_t.send_datagram(b); }) { ask_t.store(true, Ordering::Relaxed); }
             });
             // Nobody stopped it: what was shared is gone (its window was closed).
             if !stopped.load(Ordering::Relaxed) { ended.emit("voice://share-ended", serde_json::json!({})); }
@@ -2668,7 +2671,7 @@ mod controller_tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             let mut s = crate::voice::send_video::VideoSender::new(kind, key, sid, *pk.as_bytes());
             let mut out = Vec::new();
-            s.send(&crate::video_encoder::EncodedFrame { data: vec![frame], is_keyframe: true, timestamp_ms: 0 }, |b| out.push(b));
+            s.send(&crate::video_encoder::EncodedFrame { data: vec![frame], is_keyframe: true, timestamp_ms: 0 }, 0, |b| out.push(b));
             for b in out { server.dispatcher().dispatch(b).await; }
         }
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;

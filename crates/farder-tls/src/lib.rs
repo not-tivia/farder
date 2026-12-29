@@ -9,6 +9,9 @@ use anyhow::{Context, Result};
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
+mod line;
+pub use line::{transport, waiting, PICTURES_WAIT};
+
 pub type Fingerprint = [u8; 32];
 
 /// SHA-256 of a DER-encoded certificate.
