@@ -48,25 +48,38 @@ pub struct VideoSender {
     speaker_pk: [u8; 32],
     seq: u64,
     frame_id: u32,
+    behind: bool,
 }
+
+/// Behind, until no more than this waits: then the next whole picture goes out at once.
+const CLEAR: usize = 32 * 1024;
 
 impl VideoSender {
     pub fn new(kind: TrackKind, stream_key: [u8; 32], session_id: SessionId, speaker_pk: [u8; 32]) -> Self {
-        Self { kind, stream_key, session_id, speaker_pk, seq: 0, frame_id: 0 }
+        Self { kind, stream_key, session_id, speaker_pk, seq: 0, frame_id: 0, behind: false }
     }
 
-    /// Seal+fragment `frame` and push each datagram via `sink`.
-    pub fn send(&mut self, frame: &EncodedFrame, mut sink: impl FnMut(Bytes)) {
+    /// Seal+fragment `frame` and push each datagram via `sink`. When too much is `waiting` already, pictures are left out until the
+    /// line is clear, so that voices do not wait behind them. `true`: go on with a whole picture, the ones between were left out.
+    pub fn send(&mut self, frame: &EncodedFrame, waiting: usize, mut sink: impl FnMut(Bytes)) -> bool {
+        if waiting > farder_tls::PICTURES_WAIT { self.behind = true; }
+        if self.behind {
+            if waiting > CLEAR { return false; }
+            if !frame.is_keyframe { return true; }
+        }
+        // On a line that is too slow, the second copy only makes the next one late.
+        let twice = !std::mem::take(&mut self.behind) && frame.is_keyframe && frame.data.len() <= TWICE;
         match build_video_datagrams(self.kind, &self.stream_key, &self.session_id, &self.speaker_pk, self.seq, self.frame_id, frame) {
             Ok(dgrams) => {
                 let all: Vec<Bytes> = dgrams.into_iter().map(Bytes::from).collect();
                 all.iter().for_each(|d| sink(d.clone()));
-                if frame.is_keyframe && frame.data.len() <= TWICE { all.into_iter().for_each(sink); }
+                if twice { all.into_iter().for_each(sink); }
             }
             Err(e) => eprintln!("[voice::send_video] dropped a frame: {e}"),
         }
         self.seq = self.seq.wrapping_add(1);
         self.frame_id = self.frame_id.wrapping_add(1);
+        false
     }
 }
 
@@ -101,6 +114,20 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_is_behind_gets_no_pictures_until_it_is_clear_and_then_a_whole_one() {
+        let mut s = VideoSender::new(TrackKind::Video, [1; 32], [2; 16], [3; 32]);
+        let mut go = |key: bool, waiting: usize| { let mut n = 0; let ask = s.send(&enc_frame(key, &[7; 3000]), waiting, |_| n += 1); (n, ask) };
+        assert_eq!(go(true, 0), (6, false), "whole pictures go out twice");
+        assert_eq!(go(false, farder_tls::PICTURES_WAIT), (3, false), "a whole picture waiting is no reason yet");
+        assert_eq!(go(false, farder_tls::PICTURES_WAIT + 1), (0, false));
+        assert_eq!(go(true, 100_000), (0, false), "not clear yet, not even for a whole one");
+        assert_eq!(go(false, 1000), (0, true), "clear: but this one builds on pictures that nobody got");
+        assert_eq!(go(true, 1000), (3, false), "once");
+        assert_eq!(go(false, 0), (3, false));
+        assert_eq!(go(true, 0), (6, false));
+    }
+
+    #[test]
     fn large_frame_fragments_and_reassembles() {
         let key = [1u8; 32];
         let session: SessionId = [2u8; 16];
@@ -127,8 +154,8 @@ mod tests {
     fn sender_advances_seq_and_pushes() {
         let mut s = VideoSender::new(TrackKind::Video, [7u8; 32], [8u8; 16], [9u8; 32]);
         let collected = std::cell::RefCell::new(Vec::new());
-        s.send(&enc_frame(true, b"a"), |b| collected.borrow_mut().push(b));
-        s.send(&enc_frame(false, b"b"), |b| collected.borrow_mut().push(b));
+        s.send(&enc_frame(true, b"a"), 0, |b| collected.borrow_mut().push(b));
+        s.send(&enc_frame(false, b"b"), 0, |b| collected.borrow_mut().push(b));
         let c = collected.borrow();
         assert_eq!(c.len(), 3, "the whole picture twice, the other once");
         assert!(c[0] == c[1] && c[1] != c[2]);

@@ -2854,10 +2854,10 @@ async function voice() {
           await B.page.evaluate(() => { clearInterval(window.__mv); document.getElementById("moving").remove(); });
         }
         // Somebody who comes later, while nothing moves, gets a picture too.
-        await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
+        await A.page.evaluate(() => { window.__sent = []; }); await B.page.evaluate(() => window.__watch()); await call(A.page, "voice_request_keyframe", {});
         for (let i = 0; i < 20 && !(await B.page.evaluate(() => window.__seen.shown)); i++) await new Promise((r) => setTimeout(r, 250));
         const late = await B.page.evaluate(() => ({ ...window.__seen, decoder: null }));
-        if (!late.shown) throw new Error(`${by}: nothing for somebody who comes later: ${JSON.stringify(late)}, before: ${JSON.stringify(s)}, ${JSON.stringify(now)}`);
+        if (!late.shown) throw new Error(`${by}: nothing for somebody who comes later: ${JSON.stringify(late)}, before: ${JSON.stringify(s)}, ${JSON.stringify(now)}; A made ${JSON.stringify(await A.page.evaluate(() => ({ all: window.__sent.length, whole: window.__sent.filter((x) => x[0]) })))}`);
         said.push(`${now.name || "processor"}: ${s.shown} shown, ${s.size}`);
       } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
       await new Promise((r) => setTimeout(r, 1000));

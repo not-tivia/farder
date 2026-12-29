@@ -411,3 +411,71 @@ impl Drop for GpuEncoder {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{display::VideoFrame, screenshare::run_encode_loop, video_encoder::VideoEncoder};
+    use windows_062::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_HARDWARE;
+
+    /// Needs a graphics card with an encoder, but no window: `cargo test --lib -- --ignored --nocapture whole_pictures`.
+    /// A viewer who comes later, or lost a part, waits for a whole picture: one has to come every two seconds, whatever moves.
+    #[test]
+    #[ignore]
+    fn whole_pictures_keep_coming_whatever_moves() {
+        const SIZE: (u32, u32) = (872, 960);
+        let (mut device, mut context) = (None, None);
+        unsafe {
+            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, Default::default(), D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                None, D3D11_SDK_VERSION, Some(&mut device), None, Some(&mut context)).unwrap();
+        }
+        let (device, context) = (device.unwrap(), context.unwrap());
+        let mut small = Shrinker::new(&device, &context, SIZE, (436, 480), 30).unwrap();
+        let mut picture = None;
+        unsafe {
+            device.CreateTexture2D(&D3D11_TEXTURE2D_DESC {
+                Width: SIZE.0, Height: SIZE.1, MipLevels: 1, ArraySize: 1, Format: DXGI_FORMAT_B8G8R8A8_UNORM, SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+                Usage: D3D11_USAGE_DEFAULT, BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32, CPUAccessFlags: 0, MiscFlags: 0,
+            }, None, Some(&mut picture)).unwrap();
+        }
+        let picture = picture.unwrap();
+        let refused = Arc::new(AtomicBool::new(false));
+        let began = Instant::now();
+        let mut n = 0u32;
+        // A new picture; `all`: everything in it is another, else only a small spot.
+        let mut next = |all: bool| {
+            n += 1;
+            let (w, h) = if all { SIZE } else { (8, 24) };
+            let mut x = n.wrapping_mul(2654435761) | 1;
+            let pixels: Vec<u32> = (0..w * h).map(|_| { x ^= x << 13; x ^= x >> 17; x ^= x << 5; if all { x } else { n.wrapping_mul(0x00ff_00ff) } }).collect();
+            let at = D3D11_BOX { left: 0, top: 0, front: 0, right: w, bottom: h, back: 1 };
+            unsafe { context.UpdateSubresource(&picture, 0, Some(&at), pixels.as_ptr() as _, w * 4, 0); }
+            let gpu = small.shrink(&picture, &refused).unwrap()?;
+            Some(VideoFrame { width: gpu.width, height: gpu.height, stride: 0, pixels: vec![], timestamp_ms: began.elapsed().as_millis() as u64, gpu: Some(gpu) })
+        };
+        let (tx, rx) = std::sync::mpsc::sync_channel(2);
+        let (stop, ask) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let asked = ask.clone();
+        let done = std::thread::spawn(move || {
+            let mut out = Vec::new();
+            run_encode_loop(rx, VideoEncoder::new(30, 3_000_000), stop, asked, 30, 1280, 720, |e| out.push((began.elapsed().as_secs_f32(), e.is_keyframe, e.data.len())));
+            out
+        });
+        for (what, every, times, all) in [("noise", 33, 180, true), ("still", 6000, 1, false), ("a blinking cursor", 530, 12, false), ("typing", 90, 70, false), ("faster than we send", 7, 800, false)] {
+            println!("{:.1} s: {what}", began.elapsed().as_secs_f32());
+            for i in 0..times {
+                if let Some(f) = next(all) { let _ = tx.try_send(f); }
+                if i == times / 2 { println!("{:.1} s: asked", began.elapsed().as_secs_f32()); ask.store(true, Relaxed); }
+                std::thread::sleep(Duration::from_millis(every));
+            }
+        }
+        let end = began.elapsed().as_secs_f32();
+        drop(tx);
+        let out = done.join().unwrap();
+        println!("{} pictures, the card: {}", out.len(), !refused.load(Relaxed));
+        let whole: Vec<_> = out.iter().filter(|o| o.1).collect();
+        for w in &whole { println!("whole at {:.2} s, {} bytes", w.0, w.2); }
+        let mut last = 0.0;
+        for at in whole.iter().map(|w| w.0).chain([end]) { assert!(at - last < 2.8, "nothing whole from {last} to {at}"); last = at; }
+    }
+}

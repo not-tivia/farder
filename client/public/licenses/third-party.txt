@@ -1,7 +1,7 @@
 Farder is made with the work of many other people. This is all of it, and the licence each part comes with.
 The source code of every part is at the address beside its name.
 
-Made from: cc01e03c6e0024b8e0b1da6547f215185276453e006140638e65afa7d812481c
+Made from: 9a3f29cba0cce1b129f0ebb08a155bd8adcbfc17beb9cd25de54b5180475860d
 
 @browsermt/bergamot-translator 0.4.9 (npm)  -  MPL-2.0  -  git+ssh://git@github.com/browsermt/bergamot-translator.git
 @tauri-apps/api 2.11.1 (npm)  -  Apache-2.0 OR MIT  -  git+https://github.com/tauri-apps/tauri.git
