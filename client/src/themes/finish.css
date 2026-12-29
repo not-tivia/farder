@@ -242,6 +242,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .context-menu { padding: 4px; border-color: var(--f-line); border-radius: calc(10px * var(--f-soft, 1)); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
 .context-menu-item { padding: 5px 10px; border-radius: calc(7px * var(--f-soft, 1)); }
 .context-menu-item:hover { color: var(--f-on); }
+button.context-menu-item { display: block; width: 100%; background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .context-menu-item.delete { color: var(--f-danger); }
 .modal-body .connect-actions { margin-top: 14px; gap: 8px; }
 .modal-body .connect-actions .quiet { order: -1; }
@@ -496,3 +497,13 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 
 /* "Undo" on a toast */
 .toast-action { flex: none; align-self: center; }
+
+/* Pinned and muted conversations, and the sound of a message. */
+.channel-mark { display: inline-flex; flex: none; margin-left: auto; opacity: 0.6; }
+.channel-mark + .channel-mark, .channel-mark + .buddy-unread { margin-left: 0; }
+.channel-mark .ico { width: 13px; height: 13px; }
+.channel-item.muted:not(.active) { opacity: 0.6; }
+.buddy-unread.quiet { background: transparent; color: inherit; border: 1px solid currentColor; }
+.notify-sound { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.notify-sound > span:first-child { flex: 0 0 120px; }
+.notify-sound > select, .notify-sound > input { flex: 1; min-width: 0; }

@@ -15,6 +15,7 @@ import {
 import { connectorHub, isExternal, startSignal } from "../lib/connectors";
 import * as api from "../lib/tauri-bridge";
 import { getCall, onCall, sameCall } from "../lib/calls";
+import { getPrefs, onPrefs } from "../lib/channelMarks";
 import { LAYOUT_CHANGED, getLayout, showsEverything } from "../lib/layout";
 
 /** Messenger mode with the main window out of sight: nothing in it is being read. */
@@ -92,7 +93,7 @@ export function useSmallWindows(): void {
     if (messengerOnly()) settleHidden(); else startedAt.current.clear();
     // The buddy list.
     if (await exists("buddy")) {
-      const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, messengerOnly() ? null : st.activeServerId, messenger);
+      const farder = buildBuddyState(st.servers, st.serverList.map((s) => s.id), own, messengerOnly() ? null : st.activeServerId, messenger, getPrefs());
       const mine = messenger ? Object.entries(st.servers).flatMap(([sid, v]) => v.members.filter((m) => publicKeyToString(m.public_key) === own).map((m) => ({ sid, m }))).sort((a, b) => Number(!!b.m.profile_hash) - Number(!!a.m.profile_hash))[0] : undefined;
       // Outside chats (connectors) go above the Farder ones.
       const there = [...others.current].filter(([sid]) => st.servers[sid]).map(([, o]) => o), blocked = there.flatMap((o) => o.blocked);
@@ -149,6 +150,7 @@ export function useSmallWindows(): void {
   // So may a message from an outside service.
   useEffect(() => connectorHub.onChange(schedule), []);
   useEffect(() => onCall(schedule), []);
+  useEffect(() => onPrefs(schedule), []);
   // Blocked or unblocked anywhere in Farder.
   useEffect(() => {
     const f = (e: Event) => { const sid = (e as CustomEvent<string>).detail; if (asked.current.has(sid)) void askOthers(sid); };

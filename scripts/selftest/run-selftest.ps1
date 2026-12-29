@@ -31,7 +31,7 @@ $env:RESULTS = Join-Path $DataRoot "results-edit.json"
 Assert-Screens; node "$here\driver.mjs" edit; if ($LASTEXITCODE -ne 0) { $bad++ }
 $env:RESULTS = Join-Path $DataRoot "results-direct.json"
 Assert-Screens; node "$here\driver.mjs" direct; if ($LASTEXITCODE -ne 0) { $bad++ }
-foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "safety", "garble", "admin-garble", "powers", "voice", "program", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "names", "accounts", "account-setup", "report", "groups", "forward", "livegap", "dropped", "themes", "messenger")) {
+foreach ($extra in @("connectors", "web-chat", "unread", "popup", "attach", "safety", "garble", "admin-garble", "powers", "voice", "program", "marks", "phone", "popup-size", "strip", "sound", "everyday", "threads", "web-link", "names", "accounts", "account-setup", "report", "groups", "forward", "livegap", "dropped", "themes", "messenger")) {
     $env:RESULTS = Join-Path $DataRoot "results-$extra.json"
     Assert-Screens; node "$here\driver.mjs" $extra; if ($LASTEXITCODE -ne 0) { $bad++ }
 }

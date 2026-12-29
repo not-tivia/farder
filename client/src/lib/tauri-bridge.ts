@@ -1208,6 +1208,15 @@ export interface NotificationPrefs {
   mentionNotifications: boolean;
   keywords: string[];
   mutedUsers: string[];
+  /** "<server>/<channel>" (`notifyRules.ts`), private chats too: no pop-up, no sound, no unread mark that draws the eye. */
+  mutedChannels?: string[];
+  /** The same for the ones on top of the list, in the order they were pinned. */
+  pinnedChannels?: string[];
+  /** "none" (default), one of `NOTES` in notifySound.ts, or "board:<id>" for a sound of the soundboard. */
+  soundPrivate?: string;
+  soundChannel?: string;
+  /** 0 to 1 (default 0.6). */
+  soundVolume?: number;
   // Event triggers
   notifyOnMemberJoin?: boolean;
   notifyOnMemberLeave?: boolean;

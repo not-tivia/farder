@@ -195,3 +195,13 @@ test("a group chat is in the list and in the Online tab, not among the people, a
   const c = b.buildChatState(v, "a", 11, hex(1));
   assert.deepEqual([c.title, c.group, c.who, c.lines[0].author], ["Mara", 2, undefined, "Mara"]);
 });
+
+test("pinned ones stand on top once, in their order; a muted one does not count as new", () => {
+  const prefs = { pinnedChannels: ["a/3", "a/10"], mutedChannels: ["a/1", "a/10"] };
+  const s = b.buildBuddyState({ a: view() }, ["a"], hex(1), null, false, prefs);
+  assert.deepEqual(s.entries.map((e) => [e.label, !!e.pinned, !!e.muted]), [["secret", true, false], ["Mara", true, true], ["general", false, true]]);
+  const g = b.buddyGroups(s.entries, true);
+  assert.deepEqual(g.map((x) => [x.id, x.rows.map((r) => r.label)]), [["pinned", ["secret", "Mara"]], ["server:Home", ["general"]]]);
+  const muted = b.buildBuddyState({ a: view() }, ["a"], hex(1), null, false, { mutedChannels: ["a/10"] });
+  assert.ok(!b.buddyGroups(muted.entries, false).some((x) => x.id === "new"));
+});

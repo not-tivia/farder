@@ -6,8 +6,11 @@ import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
-import type { ChannelInfo, CategoryInfo, MemberInfo } from "../lib/types";
+import type { ChannelInfo, CategoryInfo, DmEntry, MemberInfo } from "../lib/types";
 import { publicKeyToString, isE2eeChannel } from "../lib/types";
+import ChannelMenu, { MarkItems, type MenuAt } from "./ChannelMenu";
+import { usePrefs } from "../lib/channelMarks";
+import { isMuted, isPinned, markKey, splitPinned } from "../lib/notifyRules";
 
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
@@ -254,6 +257,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     void handleSelectChannel(target);
   }, [serverId, currentChannelId, channels, sessionChannelIds]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const prefs = usePrefs(), [dmMenu, setDmMenu] = useState<MenuAt | null>(null);
+
   // ── Drag state ────────────────────────────────────────────
   const dragRef = useRef<{ type: "channel" | "category"; id: number; startY: number } | null>(null);
   const [dragOverId, setDragOverId] = useState<number | null>(null);
@@ -402,7 +407,12 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
 
   const visibleChannels = channels.filter((c) => c.channel_type !== "Thread" && c.channel_type !== "Dm");
   const sortedCategories = [...categories].sort((a, b) => a.position - b.position);
-  const uncategorized = visibleChannels
+  // Pinned ones stand on top, once: not again in their category.
+  const markOf = (c: ChannelInfo) => markKey(serverId!, c.id);
+  const top = splitPinned([...visibleChannels, ...dms.map((d) => d.channel)], markOf, prefs).pinned;
+  const listed = splitPinned(visibleChannels, markOf, prefs).rest;
+  const marks = (id: number) => isMuted(prefs, serverId!, id) && <span className="channel-mark" title="Muted"><Icon name="bell-off" slot="muted-channel" /></span>;
+  const uncategorized = listed
     .filter((c) => c.category_id === null)
     .sort((a, b) => a.position - b.position);
 
@@ -517,13 +527,14 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     const isActive = ch.id === currentChannelId;
     const lastRead = readState?.[ch.id] ?? 0;
     const channelMsgs = messages[ch.id] ?? [];
-    const hasUnread = channelMsgs.some((m) => m.id > lastRead) && ch.id !== currentChannelId;
+    const muted = isMuted(prefs, serverId!, ch.id);
+    const hasUnread = !muted && channelMsgs.some((m) => m.id > lastRead) && ch.id !== currentChannelId;
     return (
       <div
         key={ch.id}
         data-drag-id={ch.id}
         data-drag-type="channel"
-        className={`channel-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${dragOverId === ch.id ? " drag-over" : ""}`}
+        className={`channel-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}${dragOverId === ch.id ? " drag-over" : ""}`}
         onClick={() => handleSelectChannel(ch)}
         onMouseDown={(e) => startDrag(e, "channel", ch.id)}
         onContextMenu={(e) => {
@@ -536,12 +547,32 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         {isE2eeChannel(ch) && (
           <span className="channel-e2ee-lock" title="Encrypted channel"><Icon name="lock" /></span>
         )}
+        {marks(ch.id)}
+      </div>
+    );
+  }
+
+  function renderDm(dm: DmEntry) {
+    const isActive = currentChannelId === dm.channel.id;
+    const lastRead = readState?.[dm.channel.id] ?? 0;
+    const dmMsgs = messages[dm.channel.id] ?? [];
+    const muted = isMuted(prefs, serverId!, dm.channel.id), hasUnread = !muted && dmMsgs.some(m => m.id > lastRead) && !isActive;
+    return (
+      <div
+        key={dm.channel.id}
+        className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}`}
+        onClick={() => handleSelectChannel(dm.channel)}
+        onContextMenu={(e) => { e.preventDefault(); setDmMenu({ x: e.clientX, y: e.clientY, serverId: serverId!, channelId: dm.channel.id }); }}
+      >
+        {dm.group ? <span className="group-face"><Icon name="people" /></span> : <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />}
+        <span>{chatName(dm)}</span>
+        {marks(dm.channel.id)}
       </div>
     );
   }
 
   function renderCategory(cat: CategoryInfo) {
-    const catChannels = visibleChannels
+    const catChannels = listed
       .filter((c) => c.category_id === cat.id)
       .sort((a, b) => a.position - b.position);
     return (
@@ -572,28 +603,16 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           </div>
         </div>
         <div className="channel-list">
+          {top.length > 0 && <div className="channel-category">Pinned</div>}
+          {top.map((c) => { const dm = dms.find((d) => d.channel.id === c.id); return dm ? renderDm(dm) : renderChannel(c); })}
+          {top.length > 0 && uncategorized.length > 0 && <div className="channel-category">Channels</div>}
           {uncategorized.map(renderChannel)}
           {sortedCategories.map(renderCategory)}
           {/* Direct Messages */}
           {(dms.length > 0 || members.length > 1) && (
             <>
               <div className="channel-category with-new" style={{ marginTop: 8 }}><span>Direct messages</span><button className="group-new" title="New group chat" aria-label="New group chat" onClick={() => showGroup(serverId, null)}><Icon name="plus" /></button></div>
-              {dms.map(dm => {
-                const isActive = currentChannelId === dm.channel.id;
-                const lastRead = readState?.[dm.channel.id] ?? 0;
-                const dmMsgs = messages[dm.channel.id] ?? [];
-                const hasUnread = dmMsgs.some(m => m.id > lastRead) && !isActive;
-                return (
-                  <div
-                    key={dm.channel.id}
-                    className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}`}
-                    onClick={() => handleSelectChannel(dm.channel)}
-                  >
-                    {dm.group ? <span className="group-face"><Icon name="people" /></span> : <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />}
-                    <span>{chatName(dm)}</span>
-                  </div>
-                );
-              })}
+              {dms.filter((d) => !isPinned(prefs, serverId!, d.channel.id)).map(renderDm)}
             </>
           )}
         </div>
@@ -650,6 +669,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           </div>
         </div>
       )}
+      {dmMenu && <ChannelMenu at={dmMenu} onClose={() => setDmMenu(null)} />}
       {contextMenu && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setContextMenu(null)} />
@@ -662,6 +682,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
               const currentIndex = siblingsInCategory.findIndex(c => c.id === contextMenu.channelId);
               return (
                 <>
+                  {serverId && <MarkItems serverId={serverId} channelId={contextMenu.channelId} onDone={() => setContextMenu(null)} />}
+                  <div className="context-menu-separator" />
                   <div className="context-menu-item" onClick={() => { if (ch) setEditChannel(ch); setContextMenu(null); }}>Edit Channel</div>
                   {currentIndex > 0 && (
                     <div className="context-menu-item" onClick={async () => {

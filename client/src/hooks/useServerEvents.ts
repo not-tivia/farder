@@ -11,6 +11,9 @@ import { amBusy, useMyStatus } from "../lib/myStatus";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
+import { getPrefs, onPrefs } from "../lib/channelMarks";
+import { isMuted, shouldNotify } from "../lib/notifyRules";
+import { playNotifySound } from "../lib/notifySound";
 import { noteArrival } from "../lib/history";
 import { toast } from "../lib/toast";
 import { getAutoplay, shouldAutoplay, firstDirectMediaUrl, prefersReducedMotion } from "../lib/autoplay";
@@ -29,11 +32,11 @@ import {
 import { garbleText, makeTransform } from "../lib/garble";
 
 // Module-level cache for notification prefs and own public key
-let notifPrefs: NotificationPrefs | null = null;
+let notifPrefs: NotificationPrefs | null = getPrefs();
+onPrefs(() => { notifPrefs = getPrefs(); });
 // How the module-level notification code looks up a server's members/channels
 // (set by the hook below, which owns the app state).
 let serverLookup: ((serverId: string) => PerServerState | undefined) | null = null;
-api.getNotificationPrefs().then(p => { notifPrefs = p; }).catch(() => {});
 // The edge strip (a one-line docked bar, see edge_strip.rs). When it is on it
 // REPLACES the pop-up: the same messages, the same privacy setting, one line.
 const strip = new StripModel();
@@ -73,40 +76,6 @@ export function getOwnPk(): Promise<string | null> {
   return ownPkPromise;
 }
 
-function checkMentionsOrKeywords(content: string, prefs: NotificationPrefs): boolean {
-  if (prefs.keywords.length > 0) {
-    const lower = content.toLowerCase();
-    if (prefs.keywords.some(k => lower.includes(k.toLowerCase()))) return true;
-  }
-  if (prefs.mentionNotifications && content.includes("@")) return true;
-  return false;
-}
-
-function shouldNotify(serverId: string, message: MessageInfo, prefs: NotificationPrefs): boolean {
-  // Check if user is muted
-  const authorPk = publicKeyToString(message.author);
-  if (prefs.mutedUsers.includes(authorPk)) return false;
-
-  // Check server-specific mode
-  const serverPref = prefs.servers[serverId];
-  if (serverPref) {
-    if (serverPref.mode === "none") return false;
-    if (serverPref.mode === "mentions") {
-      // Only notify if message contains a mention of us or a keyword
-      return checkMentionsOrKeywords(message.content, prefs);
-    }
-    // "all" — fall through to notify
-  }
-
-  // Check keywords
-  if (prefs.keywords.length > 0) {
-    const lower = message.content.toLowerCase();
-    if (prefs.keywords.some(k => lower.includes(k.toLowerCase()))) return true;
-  }
-
-  return true; // default: notify
-}
-
 /**
  * Raise a pop-up for a message if the person's preferences want one. Never for
  * our own messages (another device of ours can echo one back). Prefs not loaded
@@ -114,12 +83,15 @@ function shouldNotify(serverId: string, message: MessageInfo, prefs: Notificatio
  */
 function notifyIfWanted(serverId: string, message: MessageInfo, text: string): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
-  if (notifPrefs && !shouldNotify(serverId, message, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/user"); return; }
-  // "Off" means off: do not even build the text.
-  if (notifPrefs?.popupStyle === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
+  const isDm = !!serverLookup?.(serverId)?.dms.some((d) => d.channel.id === message.channel_id);
+  if (notifPrefs && !shouldNotify({ serverId, channelId: message.channel_id, author: publicKeyToString(message.author), content: text, isDm }, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/channel/user"); return; }
   void getOwnPk().then((own) => {
     const author = publicKeyToString(message.author);
     if (own && author === own) { console.log("[notify] skipped: message is from this identity"); return; }
+    // Also without pop-ups: some only want to hear it.
+    if (!amBusy()) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
+    // "Off" means off: do not even build the text.
+    if (notifPrefs?.popupStyle === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
 
     // What the pop-up may say is the person's choice (full / sender only / nothing).
     // Decided here, before the text reaches either pop-up style.
@@ -176,7 +148,7 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
  * pop-ups that are off stay quiet; the call still shows in Farder's own windows. ("Only mentions" lets it through: a call is meant for you.)
  */
 export function announceCall(serverId: string, channelId: number, caller: string, name: string, group?: string): boolean {
-  if (notifPrefs?.popupStyle === "off" || notifPrefs?.mutedUsers.includes(caller) || notifPrefs?.servers[serverId]?.mode === "none") return false;
+  if (notifPrefs?.popupStyle === "off" || notifPrefs?.mutedUsers.includes(caller) || notifPrefs?.servers[serverId]?.mode === "none" || isMuted(notifPrefs, serverId, channelId)) return false;
   const mode = normalizePopupContent(notifPrefs?.popupContent), shown = buildNotificationText(mode, { sender: name, channel: null, text: group ? `is calling ${group}` : "is calling you" });
   if (stripEnabled) {
     strip.note({ serverId, channelId, mode, sender: name, channel: null, isDm: true, title: shown.title, body: shown.body, reply: null });
@@ -191,10 +163,6 @@ function appIsInBackground(): boolean {
   const bg = typeof document !== "undefined" && !document.hasFocus();
   if (!bg) console.log("[notify] no pop-up: Farder is the window in front, so the unread marker shows it instead");
   return bg;
-}
-
-export function refreshNotifPrefsCache(): void {
-  api.getNotificationPrefs().then(p => { notifPrefs = p; }).catch(() => {});
 }
 
 interface ReactionAddedPayload {
@@ -303,7 +271,7 @@ export function useServerEvents(): void {
               // another program does.
               if (appIsInBackground()) notifyIfWanted(serverId, decryptedMsg, plaintext);
             } else {
-              dispatch({ type: "INCREMENT_UNREAD", serverId });
+              if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
               keepLoaded(serverId, decryptedMsg);
               notifyIfWanted(serverId, decryptedMsg, plaintext);
             }
@@ -316,7 +284,7 @@ export function useServerEvents(): void {
         dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
         if (appIsInBackground()) notifyIfWanted(serverId, message, message.content);
       } else {
-        dispatch({ type: "INCREMENT_UNREAD", serverId });
+        if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
         keepLoaded(serverId, message);
         notifyIfWanted(serverId, message, message.content);
       }

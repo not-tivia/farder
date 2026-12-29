@@ -5260,6 +5260,62 @@ async function everyday() {
 // Moderation (ubuntu-suite.sh only moderation): the owner kicks, bans and unbans a member from the member list, the
 // way they would, and the member's own app shows what happened and what they can still do.
 // Slow mode, the word filter, the limit on floods, undoing a delete, hiding a message, and the answer to a report. A owns the server.
+/** Pin, mute and the sound of a message (docs/modules/notify-popup.md). */
+async function marks() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  const [quiet, loud] = ["quiet" + t, "loud" + t];
+  for (const name of [quiet, loud]) await call(A.page, "create_channel", { serverId, name, channelType: "Text", categoryId: null });
+  const row = (c, name) => c.page.locator(".channel-list .channel-item", { hasText: name }), menu = async (name, item) => { await row(B, name).first().click({ button: "right" }); await B.page.getByRole("menuitem", { name: item, exact: true }).click(); };
+  await row(B, "general").first().click();
+  const say = async (where, text) => { await row(A, where).first().click(); await sendText(A, text); await seesText(A, text); };
+  const unread = (name) => row(B, name).first().evaluate((x) => x.classList.contains("unread"));
+  const before = await call(B.page, "get_notification_prefs");
+  // Counts the notes instead of listening to them.
+  await B.page.evaluate(() => { window.__notes = 0; const p = OscillatorNode.prototype, start = p.start; window.__oldStart = start; p.start = function (...a) { window.__notes++; return start.apply(this, a); }; });
+  const notes = () => B.page.evaluate(() => window.__notes);
+  try {
+    await check("B mutes a channel with a right-click: a message there leaves no mark; another channel still does; unmuted it does again", async () => {
+      await menu(quiet, "Mute"); await B.page.locator(".channel-item.muted", { hasText: quiet }).waitFor();
+      await say(quiet, `q1 ${t}`); await say(loud, `l1 ${t}`);
+      await B.page.locator(".channel-item.unread", { hasText: loud }).waitFor({ timeout: 15000 });
+      if (await unread(quiet)) throw new Error("the muted one has a mark");
+      await shot(B.page, "B-muted");
+      await menu(quiet, "Unmute"); await B.page.locator(".channel-item.unread", { hasText: quiet }).waitFor();
+    });
+    await check("B pins a channel and a private chat: both on top, once, in this order, and kept; unpinned they are back", async () => {
+      await menu(loud, "Pin to the top"); await row(B, "Alice").first().click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Pin to the top" }).click();
+      const top = () => B.page.evaluate(() => { const l = [...document.querySelector(".channel-list").children], i = l.findIndex((x) => x.textContent === "Pinned"); return i < 0 ? [] : l.slice(i + 1, i + 3).map((x) => x.textContent); });
+      const right = async () => { await B.page.locator(".channel-category", { hasText: "Pinned" }).waitFor({ timeout: 30000 }); await nap(500); const x = await top(); if (!x[0]?.includes(loud) || !x[1]?.includes("Alice") || await row(B, loud).count() !== 1 || await row(B, "Alice").count() !== 1) throw new Error("on top: " + JSON.stringify(x)); };
+      await right(); await shot(B.page, "B-pinned");
+      const kept = (await call(B.page, "get_notification_prefs")).pinnedChannels; if (kept?.length !== 2) throw new Error("kept: " + JSON.stringify(kept));
+      await menu(loud, "Unpin from the top"); await menu("Alice", "Unpin from the top"); await B.page.locator(".channel-category", { hasText: "Pinned" }).waitFor({ state: "detached" });
+    });
+    await check("B chooses a sound for channels: a message plays it; a muted channel stays silent", async () => {
+      await B.page.locator(".user-footer").getByTitle(/Settings/).first().click(); await B.page.getByText("Notifications", { exact: true }).first().click();
+      const pick = B.page.getByLabel("Sound for channels"); await pick.selectOption("chime");
+      for (let i = 0; i < 40 && await notes() < 2; i++) await nap(50);
+      if (await notes() < 2) throw new Error("choosing it does not play it");
+      await B.page.getByText("Sounds", { exact: true }).scrollIntoViewIfNeeded(); await shot(B.page, "B-sounds");
+      await B.page.locator(".modal-close:visible").first().click(); await menu(quiet, "Mute"); await nap(2000);
+      const was = await notes(); await say(quiet, `q2 ${t}`); await nap(1500);
+      if (await notes() !== was) throw new Error("the muted channel makes a sound");
+      await say(loud, `l2 ${t}`);
+      for (let i = 0; i < 100 && await notes() === was; i++) await nap(50);
+      if (await notes() !== was + 2) throw new Error(`notes: ${was}, then ${await notes()}`);
+    });
+  } finally {
+    await call(B.page, "save_notification_prefs", { prefs: before }).catch(() => {});
+    await B.page.evaluate(() => { OscillatorNode.prototype.start = window.__oldStart; window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "notification-prefs-changed", payload: null }); }).catch(() => {});
+  }
+}
+
 // An account that a program runs (docs/modules/programs.md): the real farder-program, invited by A, through the relay as anybody else.
 async function program() {
   const { spawn } = await import("node:child_process"), path = await import("node:path"), readline = await import("node:readline");
@@ -6049,6 +6105,7 @@ try {
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
   else if (scenario === "program") await program();
+  else if (scenario === "marks") await marks();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();

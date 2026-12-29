@@ -14,6 +14,9 @@ import { changeLayout } from "../lib/layoutWindow";
 import { setPhoneView } from "../lib/layout";
 import type { UseVoice } from "../hooks/useVoice";
 import SettingsModal from "./settings/SettingsModal";
+import ChannelMenu, { type MenuAt } from "./ChannelMenu";
+import { usePrefs } from "../lib/channelMarks";
+import { isMuted, isPinned, markKey, splitPinned } from "../lib/notifyRules";
 import AddServerModal from "./AddServerModal";
 
 /**
@@ -43,7 +46,17 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
   const lastId = (id: number) => (messages[id] ?? []).reduce((m, x) => Math.max(m, x.id), 0);
   const dms = [...(server?.dms ?? [])].sort((a, b) => lastId(b.channel.id) - lastId(a.channel.id));
 
-  const unread = (id: number) => id !== currentChannelId && (messages[id] ?? []).some((m) => m.id > (readState[id] ?? 0));
+  // Pinned ones first, in both lists.
+  const prefs = usePrefs(), [menu, setMenu] = useState<MenuAt | null>(null);
+  const first = <T,>(items: T[], id: (x: T) => number) => { const p = splitPinned(items, (x) => markKey(serverId ?? "", id(x)), prefs); return [...p.pinned, ...p.rest]; };
+  const muted = (id: number) => isMuted(prefs, serverId ?? "", id);
+  const row = (id: number) => ({
+    className: `${currentChannelId === id ? " active" : ""}${unread(id) ? " unread" : ""}${muted(id) ? " muted" : ""}`,
+    onContextMenu: (e: React.MouseEvent) => { e.preventDefault(); if (serverId) setMenu({ x: e.clientX, y: e.clientY, serverId, channelId: id }); },
+    marks: <>{isPinned(prefs, serverId ?? "", id) && <span className="channel-mark" title="Pinned"><Icon name="pin" /></span>}{muted(id) && <span className="channel-mark" title="Muted"><Icon name="bell-off" slot="muted-channel" /></span>}</>,
+  });
+
+  const unread = (id: number) => id !== currentChannelId && !muted(id) && (messages[id] ?? []).some((m) => m.id > (readState[id] ?? 0));
 
   function open(ch: ChannelInfo) {
     const dm = dms.find((d) => d.channel.id === ch.id);
@@ -96,15 +109,17 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         {!pickServer && (dms.length > 0 || (server?.members.length ?? 0) > 1) && (
           <>
             <div className="channel-category with-new"><span>Direct messages</span><button className="group-new" title="New group chat" aria-label="New group chat" onClick={() => showGroup(serverId, null)}><Icon name="plus" /></button></div>
-            {dms.map((dm) => (
+            {first(dms, (d) => d.channel.id).map((dm) => (
               <div
                 key={dm.channel.id}
-                className={`channel-item dm-item${currentChannelId === dm.channel.id ? " active" : ""}${unread(dm.channel.id) ? " unread" : ""}`}
+                className={`channel-item dm-item${row(dm.channel.id).className}`}
+                onContextMenu={row(dm.channel.id).onContextMenu}
                 onClick={() => open(dm.channel)}
                 title={dm.group ? undefined : publicKeyToString(dm.participant.public_key).slice(0, 12)}
               >
                 {dm.group ? <span className="group-face"><Icon name="people" /></span> : <MemberAvatar className="dm-avatar-mini" serverId={serverId!} publicKey={publicKeyToString(dm.participant.public_key)} profileHash={dm.participant.profile_hash} name={dm.participant.display_name} />}
                 <span>{chatName(dm)}</span>
+                {row(dm.channel.id).marks}
               </div>
             ))}
           </>
@@ -112,14 +127,16 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         {!pickServer && (
           <>
             <div className="channel-category">Channels</div>
-            {textChannels.map((ch) => (
+            {first(textChannels, (c) => c.id).map((ch) => (
               <div
                 key={ch.id}
-                className={`channel-item${currentChannelId === ch.id ? " active" : ""}${unread(ch.id) ? " unread" : ""}`}
+                className={`channel-item${row(ch.id).className}`}
+                onContextMenu={row(ch.id).onContextMenu}
                 onClick={() => open(ch)}
               >
                 <span className="channel-prefix"><Icon name={isE2eeChannel(ch) ? "lock" : "channel"} /></span>
                 <ServerText serverId={state.activeServerId} text={ch.name} />
+                {row(ch.id).marks}
               </div>
             ))}
           </>
@@ -131,6 +148,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         )}
         <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
       </div>
+      {menu && <ChannelMenu at={menu} onClose={() => setMenu(null)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}
     </div>

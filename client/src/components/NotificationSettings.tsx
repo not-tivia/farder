@@ -3,8 +3,10 @@ import { listen } from "@tauri-apps/api/event";
 import * as api from "../lib/tauri-bridge";
 import type { NotificationPrefs } from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
-import { refreshNotifPrefsCache } from "../hooks/useServerEvents";
+import { changePrefs } from "../lib/channelMarks";
+import { NOTES, playNotifySound } from "../lib/notifySound";
 import { publicKeyToString } from "../lib/types";
+import Icon from "./Icon";
 
 /**
  * Notification preferences, as a PANEL inside your own settings.
@@ -44,9 +46,8 @@ export default function NotificationSettings() {
 
     async function save(updated: NotificationPrefs) {
         setPrefs(updated);
-        await api.saveNotificationPrefs(updated);
-        // Refresh the module-level cache in useServerEvents
-        refreshNotifPrefsCache();
+        // What is muted and pinned is changed elsewhere, maybe since this page opened.
+        await changePrefs((now) => ({ ...updated, mutedChannels: now.mutedChannels, pinnedChannels: now.pinnedChannels }));
         setSaved(true);
         setTimeout(() => setSaved(false), 2000);
     }
@@ -113,6 +114,8 @@ export default function NotificationSettings() {
                         </div>
                     </div>
 
+                    <Sounds prefs={prefs} save={save} />
+
                     {/* DM Notifications */}
                     <div className="connect-section">
                         <div className="connect-section-title">Direct Messages</div>
@@ -122,6 +125,9 @@ export default function NotificationSettings() {
                             <option value="specific">Specific users only</option>
                             <option value="none">None</option>
                         </select>
+                        <div className="settings-help">
+                            To silence one conversation or channel, right-click it in the list and choose Mute.
+                        </div>
                         {prefs.dmNotifications === "specific" && (
                             <div style={{ marginTop: 8 }}>
                                 <input className="connect-input" placeholder="Search users..." value={userSearch}
@@ -242,6 +248,43 @@ export default function NotificationSettings() {
 
                 {saved && <div className="success-text">Settings saved!</div>}
             </div>
+        </div>
+    );
+}
+
+/** What you hear when somebody writes. Only on this computer. */
+function Sounds({ prefs, save }: { prefs: NotificationPrefs; save: (p: NotificationPrefs) => Promise<void> }) {
+    const [own, setOwn] = useState<api.SoundInfo[]>([]);
+    const [failed, setFailed] = useState(false);
+    useEffect(() => { api.listSounds().then(b => setOwn(b.sounds)).catch(() => {}); }, []);
+    const loud = prefs.soundVolume ?? 0.6;
+    const [now, setNow] = useState(loud);
+    const hear = (sound: string | undefined, at = loud) => { setFailed(false); playNotifySound(sound, at, true).catch(e => { console.warn("[notify] sound:", e); setFailed(true); }); };
+    const pick = (label: string, field: "soundPrivate" | "soundChannel") => (
+        <div className="notify-sound">
+            <span>{label}</span>
+            <select className="connect-input" aria-label={`Sound for ${label.toLowerCase()}`} value={prefs[field] ?? "none"}
+                onChange={e => { void save({ ...prefs, [field]: e.target.value }); hear(e.target.value); }}>
+                <option value="none">No sound</option>
+                {Object.entries(NOTES).map(([id, s]) => <option key={id} value={id}>{s.name}</option>)}
+                {own.length > 0 && <optgroup label="Your soundboard">{own.map(s => <option key={s.id} value={`board:${s.id}`}>{s.name}</option>)}</optgroup>}
+            </select>
+            <button className="call-btn" aria-label={`Play the sound for ${label.toLowerCase()}`} title="Listen" disabled={(prefs[field] ?? "none") === "none"} onClick={() => hear(prefs[field])}><Icon name="voice-channel" slot="notify-listen" /></button>
+        </div>
+    );
+    return (
+        <div className="connect-section">
+            <div className="connect-section-title">Sounds</div>
+            {pick("Private messages", "soundPrivate")}
+            {pick("Channels", "soundChannel")}
+            <label className="notify-sound"><span>Loudness</span>
+                <input type="range" min={0} max={1} step={0.05} value={now} onChange={e => setNow(Number(e.target.value))}
+                    onPointerUp={() => void save({ ...prefs, soundVolume: now })} onKeyUp={() => void save({ ...prefs, soundVolume: now })} />
+            </label>
+            <div className="settings-help">
+                Your own sound: add it to the soundboard (Settings, Sound), then choose it here. Silent while you are Busy, and for what you muted.
+            </div>
+            {failed && <div className="error-text">That sound could not be played.</div>}
         </div>
     );
 }
