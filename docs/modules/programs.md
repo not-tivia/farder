@@ -50,10 +50,10 @@ Example: `crates/farder-program/examples/greeter.py`.
 ## Rules
 
 - **Always marked.** It says `SayProgram` at every login, before it takes its name. The server keeps that (`members.program`), it cannot be
-  taken back, and the app shows BOT next to the name in the member list and at every message. The owner of a server cannot be a program.
+  taken back, and the app shows BOT next to the name in the member list, in a call and at every message (the page in a browser does not show it yet). The owner of a server cannot be a program.
 - **No powers of its own.** It is a member like any other: roles, slow mode, the limit on fast writing, the word filter, kick and ban all apply.
   Playing sound needs the same permission as sharing a screen.
-- **It is not told what the server cannot read.** Encrypted channels and private messages are not passed on.
+- **It is not told what the server cannot read.** Encrypted channels are not in its list, nothing of them is passed on, and it cannot write there. Private messages are not passed on either.
 - **It does not listen in calls.** It opens none of the sound of the others.
 - Its sound goes out as shared sound (`TrackKind::ScreenAudio`), encrypted for each person in the call, with a new key for every sound. So people
   see SOUND at its name and can turn it down for themselves (`voice-video-transport.md`).
@@ -64,4 +64,4 @@ Example: `crates/farder-program/examples/greeter.py`.
 `cargo build -p farder-server`, then `cd crates/farder-program && cargo test` (`FARDER_SERVER` names another server file). The real program
 against the real server: a member opens what it plays, also after coming later; `stop`, a forbidden share, and coming back without the invite.
 
-**Not tried yet:** through a relay, and with the real app listening.
+With the real apps, on Windows: `driver.mjs program` (part of the self-test).

@@ -1789,6 +1789,10 @@ async function messenger() {
       if (await list.locator(".call-bar").getByRole("button", { name: "Watch" }).count()) throw new Error("something to watch, although only sound is shared");
       await loud.fill("0.5"); await chat.waitForFunction(() => document.querySelector('.call-bar [aria-label="How loud the shared sound is"][type=range]')?.value === "0.5", null, { timeout: 10000 });
       await shot(list, "A-call-shared-sound"); await shot(B.page, "B-call-shares-sound");
+      for (const w of [list, chat, B.page]) {
+        const cut = await w.evaluate(() => [...document.querySelectorAll(".call-bar button, .call-bar input, .call-words")].filter((x) => { const r = x.getBoundingClientRect(); return !r.width || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map((x) => x.ariaLabel || x.textContent || x.className));
+        if (cut.length) throw new Error("out of sight in the call bar: " + cut.join(", "));
+      }
       await bar.getByRole("button", { name: "Stop sharing" }).click(); await loud.waitFor({ state: "detached" });
       await bar.getByRole("button", { name: "Share your screen" }).click(); await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click();
@@ -5311,7 +5315,7 @@ async function program() {
       await tell({ do: "join", channel: vname }); await row(A).waitFor(); await row(B).waitFor();
       if (await heard(B, 1000)) throw new Error("a sound before it plays any");
       await tell({ do: "play", file: wav });
-      const badge = row(B).getByRole("button", { name: "SOUND" }); await badge.waitFor();
+      const badge = row(B).getByRole("button", { name: "SOUND" }); await badge.waitFor(); await row(B).getByText("BOT", { exact: true }).waitFor();
       const [a1, b1] = await Promise.all([heard(A), heard(B)]);
       if (a1 < 70 || b1 < 70) throw new Error(`pieces in 2 seconds: A ${a1}, B ${b1}`);
       await badge.click(); await B.page.getByLabel(/^Shared sound/).fill("30"); await B.page.getByText("Shared sound: 30%").waitFor();

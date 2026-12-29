@@ -1,6 +1,6 @@
 //! The real program against the real server: a script writes lines to it and reads lines from it, while a member (with the same media
 //! code as the app) is in the call and opens what comes. Build the server first: `cargo build -p farder-server` (or set FARDER_SERVER).
-use farder_crypto::event_log::{invite_code_hash, DeviceCert, Event, EventPayload};
+use farder_crypto::event_log::{invite_code_hash, ChannelClass, DeviceCert, Event, EventPayload, E2EE_CHANNEL_ID_FLOOR};
 use farder_crypto::identity::Keypair;
 use farder_program::Link;
 use farder_protocol::server::*;
@@ -65,8 +65,8 @@ async fn a_program_joins_reads_writes_and_plays_sound_that_a_member_hears() {
     let da = Event::next(&dev, owner.public_key(), sid.clone(), None, 0, now(), EventPayload::DeviceAuthorized { cert: DeviceCert::create(&owner, &dev.public_key(), now()) });
     assert!(!matches!(s.ask(ServerRequest::SubmitEvent { event: da.clone() }).await.unwrap(), ServerResponse::Error { .. }));
     let ServerResponse::InviteCreated { code } = s.ask(ServerRequest::CreateInvite { max_uses: Some(1), expires_in_secs: None, target_channel: None }).await.unwrap() else { panic!() };
-    let inv = Event::next(&dev, owner.public_key(), sid, Some(&da), da.core.lamport, now(), EventPayload::InviteCreated { code_hash: invite_code_hash(&code), max_uses: 1, expires_at: now() + 3600, requires_approval: false });
-    assert!(!matches!(s.ask(ServerRequest::SubmitEvent { event: inv }).await.unwrap(), ServerResponse::Error { .. }));
+    let inv = Event::next(&dev, owner.public_key(), sid.clone(), Some(&da), da.core.lamport, now(), EventPayload::InviteCreated { code_hash: invite_code_hash(&code), max_uses: 1, expires_at: now() + 3600, requires_approval: false });
+    assert!(!matches!(s.ask(ServerRequest::SubmitEvent { event: inv.clone() }).await.unwrap(), ServerResponse::Error { .. }));
     s.ask(ServerRequest::NegotiateProtocol { client_version: SERVER_PROTOCOL_VERSION }).await.unwrap();
     s.ask(ServerRequest::CreateChannel { name: "Lounge".into(), channel_type: ChannelType::Voice, category_id: None, position: None }).await.unwrap();
     let general = channels.iter().find(|c| c.name == "general").unwrap().id;
@@ -93,6 +93,28 @@ async fn a_program_joins_reads_writes_and_plays_sound_that_a_member_hears() {
     assert_eq!(bot.ask(json!({ "do": "say", "channel": "general", "text": "here it comes", "reply_to": m["message"] }))["ok"], true);
     let got = tokio::time::timeout(Duration::from_secs(10), async { loop { if let Some(ServerEvent::NewMessage { message }) = events.recv().await { if message.author == bot_key { break message; } } } }).await.unwrap();
     assert_eq!((got.content.as_str(), got.reply_to), ("here it comes", m["message"].as_u64()));
+
+    // An encrypted channel: it is not told of it, nothing written there comes, and it cannot write there.
+    let vault = E2EE_CHANNEL_ID_FLOOR + 7;
+    let mut last = inv;
+    for payload in [
+        EventPayload::ChannelCreated { channel_id: vault, name: "vault".into(), kind: "text".into(), class: ChannelClass::E2ee, parent: None },
+        EventPayload::MlsCommit { channel_id: vault, generation: 0, epoch: 0, mls_message: vec![0xC0], adds: vec![], removes: vec![], prev_epoch_authenticator: [0; 32], post_epoch_authenticator: [11; 32], post_tree_hash: [21; 32], authz_head: "a".repeat(64), store_instance_hash: [3; 32] },
+        EventPayload::MessagePostedE2ee { channel_id: vault, generation: 0, epoch: 1, ciphertext: b"SECRETNEEDLE".to_vec(), reply_to: None, attachments: vec![], authz_head: "a".repeat(64) },
+    ] {
+        last = Event::next(&dev, owner.public_key(), sid.clone(), Some(&last), last.core.lamport, now(), payload);
+        link.ask(ServerRequest::SubmitEvent { event: last.clone() }).await.unwrap();
+    }
+    let ServerResponse::HistoryV2 { messages } = link.ask(ServerRequest::FetchHistoryV2 { channel_id: vault, before_id: None, limit: 10 }).await.unwrap() else { panic!() };
+    assert_eq!(messages.len(), 1, "the message is on the server");
+    link.ask(ServerRequest::SendMessage { channel_id: general, content: "a plain one".into(), reply_to: None, attachment_ids: vec![] }).await.unwrap();
+    loop {
+        let v = bot.lines.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(!v.to_string().contains("vault") && !v.to_string().contains("SECRETNEEDLE") && v["channel"].as_u64() != Some(vault), "{v}");
+        if v["text"] == "a plain one" { break; }
+    }
+    assert_eq!(bot.ask(json!({ "do": "channels" }))["channels"].as_array().unwrap().len(), 2);
+    assert_eq!(bot.ask(json!({ "do": "say", "channel": vault, "text": "x" }))["ok"], false);
 
     // Mistakes are told in words and end nothing.
     for (wrong, why) in [(json!({ "do": "dance" }), "can be say"), (json!({ "do": "say", "channel": "nowhere", "text": "x" }), "no text channel"), (json!({ "do": "play", "file": "x.wav" }), "join a voice channel first")] {

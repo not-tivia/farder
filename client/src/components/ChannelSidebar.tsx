@@ -482,6 +482,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                 >
                   <span className={`voice-avatar${isSpeaking ? " speaking" : ""}`}>{initial}</span>
                   <span className="voice-participant-name">{p.displayName}</span>
+                  {members.some((m) => m.program && publicKeyToString(m.public_key) === p.publicKey) && <span className="member-bot-badge" title="A program runs this account">BOT</span>}
                   {live?.deafened
                     ? <span className="voice-participant-status" title="Deafened">&#x1F3A7;</span>
                     : live?.muted
