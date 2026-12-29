@@ -5,6 +5,7 @@ import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { isE2eeChannel } from "../lib/types";
 import { E2eeConfirmDialog } from "./ConfirmDialog";
 import Icon from "./Icon";
+import { SLOW_STEPS, waitWords } from "../lib/slowMode";
 import ChannelPermissions from "./settings/ChannelPermissions";
 
 interface Props {
@@ -17,6 +18,7 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
   const serverId = useActiveServerId();
   const [name, setName] = useState(channel.name);
   const [topic, setTopic] = useState(channel.topic ?? "");
+  const [slow, setSlow] = useState(channel.slow_mode_secs ?? 0);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
@@ -72,6 +74,7 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
       await api.updateChannel(serverId, channel.id, {
         name: name !== channel.name ? name : undefined,
         topic: topic !== (channel.topic ?? "") ? topic : undefined,
+        slowModeSecs: slow !== (channel.slow_mode_secs ?? 0) ? slow : undefined,
       });
       setSuccess(true);
       setTimeout(() => setSuccess(false), 2000);
@@ -163,6 +166,15 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
                 <label className="connect-label">Topic</label>
                 <input className="connect-input" value={topic} onChange={(e) => setTopic(e.target.value)} placeholder="Channel topic" />
               </div>
+              {channel.channel_type !== "Voice" && (
+                <div className="connect-section">
+                  <label className="connect-label" htmlFor="slow-mode">Slow mode</label>
+                  <select id="slow-mode" className="connect-input" value={slow} onChange={(e) => setSlow(Number(e.target.value))}>
+                    {[...new Set([...SLOW_STEPS, slow])].sort((a, b) => a - b).map((s) => <option key={s} value={s}>{s ? `One message every ${waitWords(s)}` : "Off"}</option>)}
+                  </select>
+                  <p className="settings-help">How long each person waits before they can write here again, threads included. You and moderators can always write.</p>
+                </div>
+              )}
               {error && <div className="error-text">{error}</div>}
               {success && <div className="success-text">Saved!</div>}
               <div className="connect-actions">

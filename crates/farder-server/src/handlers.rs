@@ -1038,8 +1038,10 @@ fn handle_request_inner(
 
             if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
             if let Some(reason) = crate::groups::not_for_all(conn, channel_id, &content)? { return err(&reason); }
+            if let Some(reason) = crate::pace::too_fast(conn, state, member, is_owner, channel_id)? { return err(&reason); }
 
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
+            crate::pace::wrote(conn, state, member, channel_id)?;
 
             // Create attachment records
             for (pos, file_id) in attachment_ids.iter().enumerate() {
@@ -1354,9 +1356,10 @@ fn handle_request_inner(
                 return err("missing MANAGE_CHANNEL permission");
             }
             // Capture pre-update name so we can detect actual rename for audit.
-            let prev_name = channels::get_channel(conn, channel_id)?
-                .map(|ch| ch.name)
+            let (prev_name, prev_slow) = channels::get_channel(conn, channel_id)?
+                .map(|ch| (ch.name, ch.slow_mode_secs))
                 .unwrap_or_default();
+            let slow_mode_secs = slow_mode_secs.map(|s| s.min(crate::pace::MAX_SLOW));
             channels::update_channel(
                 conn,
                 channel_id,
@@ -1375,6 +1378,11 @@ fn handle_request_inner(
                     channel: channel.clone(),
                 },
             }];
+            if channel.slow_mode_secs != prev_slow {
+                events.extend(audit_emit(conn, member, None, "slow_mode_changed", json!({
+                    "channel_id": channel_id, "channel_name": channel.name, "secs": channel.slow_mode_secs,
+                })));
+            }
             // Only audit when the channel was actually renamed.
             if let Some(new_name) = name.as_deref() {
                 if new_name != prev_name {
@@ -3515,6 +3523,10 @@ fn handle_request_inner(
                 let author = &event.core.author;
                 if let Some(denied) = require_not_timed_out(conn, author)? { return Ok(denied); }
                 if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
+                // Not for what a copy hands over: that was written over a longer time while the host was off.
+                if author == member && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
+                    if let Some(reason) = crate::pace::too_fast(conn, state, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
+                }
             }
 
             // 4. Persist the event (source of truth) + derive the message row + its
@@ -3588,6 +3600,10 @@ fn handle_request_inner(
                 tx.commit().map_err(|e| anyhow::anyhow!("failed to commit event: {}", e))?;
                 (id, edited_id, created_class, tombstoned)
             };
+
+            if let (Some(_), Some(channel_id)) = (derived_id, payload_channel(&event.core.payload)) {
+                if event.core.author == *member { crate::pace::wrote(conn, state, member, channel_id)?; }
+            }
 
             // 5. Commit the advanced authorization state in memory.
             let timestamp = event.core.timestamp;

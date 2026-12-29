@@ -27,6 +27,7 @@ pub mod invites;
 pub mod media_stream;
 pub mod members;
 pub mod messages;
+pub mod pace;
 pub mod permissions;
 pub mod polls;
 pub mod promotion;

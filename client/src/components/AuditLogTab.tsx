@@ -1,3 +1,4 @@
+import { waitWords } from "../lib/slowMode";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
 import type { AuditEvent } from "../lib/tauri-bridge";
@@ -28,6 +29,7 @@ const ACTION_VERBS: Record<string, (target: string | null, meta: Record<string, 
   channel_created: (_t, m) => `created channel #${m["channel_name"] ?? "?"}`,
   channel_deleted: (_t, m) => `deleted channel #${m["channel_name"] ?? "?"}`,
   channel_renamed: (_t, m) => `renamed channel #${m["old_name"] ?? "?"} → #${m["new_name"] ?? "?"}`,
+  slow_mode_changed: (_t, m) => Number(m["secs"]) > 0 ? `set slow mode in #${m["channel_name"] ?? "?"} to one message every ${waitWords(Number(m["secs"]))}` : `turned slow mode off in #${m["channel_name"] ?? "?"}`,
   role_created: (_t, m) => `created role "${m["role_name"] ?? "?"}"`,
   role_deleted: (_t, m) => `deleted role "${m["role_name"] ?? "?"}"`,
   role_perms_changed: (_t, m) => `changed permissions for role id ${m["role_id"] ?? "?"}`,
