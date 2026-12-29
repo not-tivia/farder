@@ -504,8 +504,8 @@ struct Inner {
     /// `active` call yet). They are replayed once the call is up; dropping them meant the person who joined
     /// second never got the earlier people's audio keys and heard nobody. Cleared at the start of each join.
     early: Vec<EarlyEvent>,
-    /// "Track enabled" notices whose sender we cannot name yet (the server's TrackEnabled carries only the
-    /// session; the sender comes with that session's key offer). Started as soon as the key arrives.
+    /// "Track enabled" notices whose key has not come yet (the server's TrackEnabled carries only the
+    /// session; the sender comes with the key offer). Each is started as soon as its own key arrives.
     pending_tracks: Vec<(SessionId, TrackKind)>,
 }
 
@@ -1318,26 +1318,24 @@ impl VoiceController {
                 return;
             }
         }
-        // Start the tracks of this session that were announced before their key arrived.
-        let ready: Vec<TrackKind> = {
-            let held = std::mem::take(&mut inner.pending_tracks);
-            let (mine, rest): (Vec<_>, Vec<_>) = held.into_iter().partition(|(s, _)| *s == session_id);
-            inner.pending_tracks = rest;
-            mine.into_iter().map(|(_, k)| k).collect()
-        };
+        // Start the track this key is for, if it was announced before. The session's other tracks go on waiting for theirs:
+        // starting them now would lose them, because each kind has its own key.
+        let held = inner.pending_tracks.len();
+        inner.pending_tracks.retain(|t| *t != (session_id, kind));
+        let ready = inner.pending_tracks.len() < held;
         drop(inner);
-        for k in ready {
-            self.on_peer_track_enabled(session_id, sender_pubkey.clone(), k).await;
+        if ready {
+            self.on_peer_track_enabled(session_id, sender_pubkey, kind).await;
         }
     }
 
-    /// The server's TrackEnabled (it names only the session). Starts the track now if we know who that
-    /// session is (its key offer came first), otherwise holds it until the key offer arrives.
+    /// The server's TrackEnabled (it names only the session). Starts the track now if its key offer came
+    /// first (that also says who the session is), otherwise holds it until that key arrives.
     pub async fn on_track_enabled(&self, session_id: SessionId, kind: TrackKind) {
         let pk = {
             let mut inner = self.inner.lock().await;
-            let known = inner.active.as_ref().and_then(|c| c.peer_pubkeys.get(&session_id).cloned());
-            if known.is_none() && inner.pending_tracks.len() < EARLY_EVENTS_MAX {
+            let known = inner.active.as_ref().filter(|c| c.peer_keys.contains_key(&(session_id, kind))).and_then(|c| c.peer_pubkeys.get(&session_id).cloned());
+            if known.is_none() && inner.pending_tracks.len() < EARLY_EVENTS_MAX && !inner.pending_tracks.contains(&(session_id, kind)) {
                 inner.pending_tracks.push((session_id, kind));
             }
             known
@@ -1569,6 +1567,7 @@ impl VoiceController {
         if self.inner.lock().await.active.as_ref().is_some_and(|c| c.my_session_id == session_id) {
             return self.on_own_track_disabled(kind).await;
         }
+        self.inner.lock().await.pending_tracks.retain(|t| *t != (session_id, kind));
         if matches!(kind, TrackKind::Video | TrackKind::Camera) {
             let shed: Option<(String, &'static str)> = {
                 let mut inner = self.inner.lock().await;
@@ -2688,6 +2687,40 @@ mod controller_tests {
         assert!(!ctrl.state().await.camera);
         assert_eq!(emitter.count("voice://camera-ended"), 1);
         ctrl.leave().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn tracks_announced_before_their_keys_each_wait_for_their_own() {
+        // Somebody who shares announces everything again when we join, and all of it can come while our call is being set up.
+        // Their voice's key is the first to be looked at; it must not use up the notices of the picture and the sound.
+        let (ctrl, server, emitter) = setup_joined_call().await;
+        let (sid, gone, peer) = ([8u8; 16], [6u8; 16], Keypair::generate());
+        let kinds = [TrackKind::Audio, TrackKind::Video, TrackKind::ScreenAudio, TrackKind::Camera];
+        let offer = |s, kind| {
+            let wrapped = farder_crypto::media::wrap_stream_key_for_peer(&farder_crypto::media::derive_stream_key(), peer.signing_key_bytes(), server.my_keypair().public_key().as_bytes()).unwrap();
+            ctrl.on_stream_key_offer(s, kind, peer.public_key(), wrapped)
+        };
+        for kind in kinds { ctrl.on_track_enabled(sid, kind).await; }
+        for kind in kinds { offer(sid, kind).await; }
+        {
+            let inner = ctrl.inner.lock().await;
+            let call = inner.active.as_ref().unwrap();
+            assert!(call.peers.contains_key(&sid), "voice");
+            assert!(call.video_peers.contains_key(&sid), "picture");
+            assert!(call.screen_audio_peers.contains_key(&sid), "shared sound");
+            assert!(call.camera_peers.contains_key(&sid), "camera");
+            assert!(inner.pending_tracks.is_empty());
+        }
+        assert_eq!(emitter.count("voice://peer-sound-sharing"), 1);
+        // One that ended before its key came does not start when the key comes.
+        ctrl.on_track_enabled(gone, TrackKind::ScreenAudio).await;
+        ctrl.on_track_enabled(gone, TrackKind::Video).await;
+        ctrl.on_peer_track_disabled(gone, TrackKind::ScreenAudio).await;
+        ctrl.on_peer_stream_left(gone).await;
+        for kind in kinds { offer(gone, kind).await; }
+        let inner = ctrl.inner.lock().await;
+        let call = inner.active.as_ref().unwrap();
+        assert!(!call.screen_audio_peers.contains_key(&gone) && !call.video_peers.contains_key(&gone));
     }
 
     #[tokio::test]
