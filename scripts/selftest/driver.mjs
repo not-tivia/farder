@@ -2961,8 +2961,9 @@ async function voice() {
     try {
       for (const c of [A, B]) await button(c, true).click();
       for (const c of [A, B]) await button(c, false).waitFor({ timeout: 15000 });
-      await call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId: w.id, sound: null });
+      // Before it starts: only the first picture of a window that does not change is a whole one.
       await B.page.evaluate(() => window.__watch());
+      await call(A.page, "voice_start_screen_share", { fps: 15, maxWidth: 640, maxHeight: 480, sourceId: w.id, sound: null });
       await new Promise((r) => setTimeout(r, 3000));
       const said = [];
       for (const [c, who] of [[A, "me"], [A, "other"], [B, "me"], [B, "other"]]) {
@@ -2970,7 +2971,7 @@ async function voice() {
         if (m.pictures < 8 || !m.green) throw new Error(`${c.who} sees of ${who}: ${JSON.stringify(m)}`);
         said.push(`${c.who}/${who} ${m.pictures}`); said.size = m.size;
       }
-      const shared = await B.page.evaluate(() => ({ shown: window.__seen.shown, size: window.__seen.size, error: window.__seen.error }));
+      const shared = await B.page.evaluate(() => ({ came: window.__seen.came, key: window.__seen.key, shown: window.__seen.shown, size: window.__seen.size, error: window.__seen.error }));
       if (shared.error || shared.shown < 1 || shared.size === said.size) throw new Error("the shared window next to the cameras: " + JSON.stringify(shared));
       await shot(A.page, "A-cameras"); await shot(B.page, "B-cameras");
       // B leaves and comes back: A's camera is there again, although it was on all the time.
