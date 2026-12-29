@@ -813,6 +813,9 @@ fn request_requires_membership(req: &ServerRequest) -> bool {
             // member, or a joiner could never be told the server speaks v2. It
             // reads nothing and writes only the caller's own version slot.
             | ServerRequest::NegotiateProtocol { .. }
+            // Asked by somebody whose own signed leaving has just been taken in, or who still waits to be let in. It only takes
+            // the caller's own row away, and never a ban with it.
+            | ServerRequest::LeaveServer
     )
 }
 
@@ -1769,6 +1772,21 @@ fn handle_request_inner(
             if let Some(audit_evt) = audit_emit(conn, member, Some(&member_key), "kick", json!({})) {
                 events.push(audit_evt);
             }
+            events.extend(gone);
+            events.extend(bye);
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::LeaveServer => {
+            if is_owner { return err("this server is yours, so you cannot leave it"); }
+            // A ban or a timeout is kept in the row.
+            let Some(row) = members::get_member(conn, member)? else { return ok(ServerResponse::Ok) };
+            if row.banned || row.revoked { return err("you are not a member of this server"); }
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            let bye = crate::helpers::left(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("goodbye failed: {e}"); vec![] });
+            let gone = out_of_the_server(conn, state, member, || members::remove_member(conn, member))?;
+            let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberLeft { public_key: member.clone() } }];
+            events.extend(audit_emit(conn, member, None, "member_left", json!({})));
             events.extend(gone);
             events.extend(bye);
             ok_with(ServerResponse::Ok, events)
@@ -11904,7 +11922,7 @@ mod tests {
     fn no_new_request_variant_escapes_default_deny_request_requires_membership() {
         fn expected(req: &ServerRequest) -> bool {
             match req {
-                // THE BOOTSTRAP ALLOW-LIST — exactly five, and growing it is a
+                // THE BOOTSTRAP ALLOW-LIST — exactly six, and growing it is a
                 // deliberate, reviewed act. `NegotiateProtocol` is the ONLY
                 // variant Task 5 added to it: a joiner must be able to declare
                 // its version before it is a member, and it reads nothing.
@@ -11912,6 +11930,7 @@ mod tests {
                 | ServerRequest::ResolveInvite { .. }
                 | ServerRequest::GetServerInfo
                 | ServerRequest::GetMembershipStatus
+                | ServerRequest::LeaveServer
                 | ServerRequest::NegotiateProtocol { .. } => false,
                 // The other v2 surfaces are GATED like everything else.
                 ServerRequest::FetchWelcomes { .. }

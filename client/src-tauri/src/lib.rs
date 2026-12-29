@@ -370,6 +370,7 @@ pub fn run() {
             commands::unpin_message,
             commands::assign_role,
             commands::remove_role,
+            commands::leave_server,
             commands::kick_member,
             commands::report_message,
             commands::list_reports,

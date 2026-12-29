@@ -5,10 +5,18 @@ import * as api from "../lib/tauri-bridge";
 
 import { selectServer } from "../lib/selectServer";
 import AddServerModal from "./AddServerModal";
+import LeaveServer from "./LeaveServer";
+import { PointMenu } from "./ChannelMenu";
 
 export default function ServerStrip() {
   const { state, dispatch } = useApp();
   const [showAdd, setShowAdd] = useState(false);
+  const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
+  const [leaving, setLeaving] = useState<string | null>(null);
+  const [me, setMe] = useState<string | null>(null);
+  useEffect(() => { api.getPublicKey().then(setMe).catch(() => {}); }, []);
+  /** Nobody leaves their own server, and one that has not answered yet says nothing about whose it is (`UnreachableServer` removes it). */
+  const canLeave = (id: string) => { const s = state.servers[id]; return !!me && !!s?.ownerPublicKey && s.ownerPublicKey !== me; };
   const [avatars, setAvatars] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -38,6 +46,7 @@ export default function ServerStrip() {
             key={s.id}
             className={`server-icon${isActive ? " active" : ""}`}
             onClick={() => handleSelectServer(s.id)}
+            onContextMenu={(e) => { e.preventDefault(); if (canLeave(s.id)) setMenu({ x: e.clientX, y: e.clientY, id: s.id }); }}
             title={s.name}
           >
             {avatars[s.id] ? (
@@ -52,6 +61,8 @@ export default function ServerStrip() {
       })}
       <div className="server-strip-separator" />
       <div className="server-icon add-server" onClick={() => setShowAdd(true)} title="Add Server"><Icon name="plus" slot="add-server" /></div>
+      {menu && <PointMenu at={menu} label="This server" onClose={() => setMenu(null)}><button role="menuitem" className="context-menu-item" onClick={() => { setLeaving(menu.id); setMenu(null); }}>Leave server</button></PointMenu>}
+      {leaving && <LeaveServer serverId={leaving} onClose={() => setLeaving(null)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}
     </div>
   );

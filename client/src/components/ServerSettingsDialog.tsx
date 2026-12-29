@@ -7,6 +7,7 @@ import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
 import WordFilterTab from "./WordFilterTab";
 import HelpersTab from "./HelpersTab";
+import LeaveServer from "./LeaveServer";
 import AuditLogTab from "./AuditLogTab";
 import BotsTab from "./BotsTab";
 import PowersTab from "./PowersTab";
@@ -42,6 +43,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
     { kind: "channel" | "category" | "role"; id: number; name: string } | null
   >(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+  const [leaving, setLeaving] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   async function runPendingDelete() {
@@ -370,6 +372,14 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             </div>
           </div>
 
+          {serverId && ownPk && ownPk !== (activeServer?.ownerPublicKey ?? null) && (
+            <div className="connect-section">
+              <div className="connect-section-title">Leave this server</div>
+              <p className="settings-help">You are no longer a member then. What you wrote stays, and you need an invite to come back.</p>
+              <button className="xp-button" onClick={() => setLeaving(true)}>Leave this server</button>
+            </div>
+          )}
+
           </>}
           {activeTab === "channels" && <>
           <div className="organizer-section">
@@ -570,6 +580,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
         </div>
       </div>
 
+      {leaving && serverId && <LeaveServer serverId={serverId} onClose={() => setLeaving(false)} />}
       {showRetire && (
         <E2eeConfirmDialog
           title="Retire this device?"

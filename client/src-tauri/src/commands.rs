@@ -4222,6 +4222,25 @@ pub async fn remove_role(
     }
 }
 
+/// Stops being a member. The caller takes the server off the list afterwards (`disconnect_server`).
+#[tauri::command]
+pub async fn leave_server(state: State<'_, Arc<AppState>>, server_id: String, log_server_id: Option<String>) -> Result<(), String> {
+    let me = { let key = state.signing_key_bytes.lock().map_err(|e| e.to_string())?; Keypair::from_signing_key_bytes(&key.ok_or("identity is locked")?).public_key() };
+    let signed = log_server_id.is_some();
+    if let Some(log) = log_server_id {
+        moderate_member(&state, &server_id, &log, farder_crypto::event_log::EventPayload::MemberRemoved { member: me }).await?;
+    }
+    // An older server only has the signed history to go by.
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_HELPERS).is_err() { return Ok(()); }
+    match bridge::send_request(&state, &server_id, ServerRequest::LeaveServer).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        // They are out: that is signed. A server keeps the entry of somebody in a timeout, so coming back does not end it.
+        ServerResponse::Error { .. } if signed => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
 #[tauri::command]
 pub async fn kick_member(
     state: State<'_, Arc<AppState>>,

@@ -183,6 +183,10 @@ record of who called whom is a call-detail record and not the server's business.
 | `DeleteCategory` | Delete a category | `MANAGE_SERVER` (base) | `channels::delete_category` | `CategoryDeleted` → `All` |
 | `GetChannelOverrides` | What is set per role for a channel | `MANAGE_CHANNEL` (channel) | `channels::get_channel_overrides` | none |
 | `GetWordFilter` / `SetWordFilter` | What members may not write (`server-safety.md`) | `MANAGE_SERVER` | `word_filter::get` / `set` | `AuditEventCreated` on a change |
+| `GetHelpers` / `SetHelper` | What the server does by itself (`helpers.md`) | `MANAGE_SERVER` | `helpers::get` / `set` | `AuditEventCreated` on a change |
+| `GetCard` / `PressCard` | A card with buttons | who may see its channel | `cards::info`, `mine` / `press` | what the button does, `CardUpdated` |
+| `PostRoleMenu` | A menu where people pick roles | `MANAGE_ROLES`, and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
+| `LeaveServer` | Out of the server, by oneself | not the owner, not in a timeout | `members::remove_member` | `MemberLeft`, `AuditEventCreated`, the goodbye |
 | `SetMessageHidden` | Hide a message, or show it again (`server-safety.md`) | its author, or `MANAGE_MESSAGES` (channel) | `messages::set_hidden` | `MessageDeleted` / `MessageRestored` → subscribers; an audit event when it is somebody else's |
 | `ListHiddenMessages` | What moderators hid | `MANAGE_MESSAGES`, per channel | `messages::list_hidden` | none |
 | `SetChannelOverride` | Set per-role allow/deny bits for a channel | `MANAGE_CHANNEL` (channel) | `channels::set_channel_override` | `PermissionsChanged` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |

@@ -173,6 +173,7 @@ Broadcast events (`POLL_UPDATED` / `GIVEAWAY_UPDATED` / `EVENT_UPDATED`) carry s
 | Action type | What it mutates |
 |---|---|
 | `POLL_UPDATED` | Upserts `polls[poll.id].poll` from a `server:poll_updated` broadcast; preserves existing `myVote`. Also maintains `activeWidgets` when set and the poll is in its channel: open-and-missing → append id (20 combined cap), closed → remove id |
+| `CARD` | Puts what a card says now in `cards[card.id]` (`helpers.md`). |
 | `POLL_STATE` | Sets `polls[poll.id]` to `{ poll, myVote }` (full self-inclusive state from `getPoll`) |
 | `POLL_MY_VOTE` | Patches only `myVote` on an already-hydrated poll (optimistic local update after vote/retract) |
 | `GIVEAWAY_UPDATED` | Upserts `giveaways[giveaway.id].giveaway` from a `server:giveaway_updated` broadcast; preserves existing `myEntered`. Also maintains `activeWidgets` when set and the giveaway is in its channel: open-and-missing → append id (20 combined cap), ended/cancelled → remove id |

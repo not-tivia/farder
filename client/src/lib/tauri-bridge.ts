@@ -132,6 +132,9 @@ export async function promoteCopy(serverId: string, copyAddress: string): Promis
   return invoke<string>("promote_copy", { serverId, copyAddress });
 }
 
+/** Stops being a member of a server. `lib/leaveServer.ts` also takes it off the list. */
+export const leaveServer = (serverId: string, logServerId: string | null) => invoke<void>("leave_server", { serverId, logServerId });
+
 export async function disconnectServer(serverId: string): Promise<void> {
   return invoke<void>("disconnect_server", { serverId });
 }

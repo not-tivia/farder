@@ -1074,6 +1074,10 @@ pub enum ServerRequest {
     /// Makes a second role like this one: colour, permissions, and what is set for it in single channels and categories. Nobody
     /// has it yet. Needs MANAGE_ROLES and a role above it. Answer: `Ok`; everybody gets `RoleCreated`.
     CopyRole { role_id: u64 },
+    // --- MIN_VERSION_FOR_HELPERS ---
+    /// The caller is no member any more. On a server with a signed history the app says so there first (`MemberRemoved` of themselves).
+    /// Not for the owner. Answer: `Ok`; the others get `MemberLeft`.
+    LeaveServer,
     // --- helpers and cards (MIN_VERSION_FOR_HELPERS) ---
     /// What the server does by itself. Needs MANAGE_SERVER. Answer: `Helpers`.
     GetHelpers,

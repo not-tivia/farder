@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { setMark, usePrefs } from "../lib/channelMarks";
 import { isMuted, isPinned } from "../lib/notifyRules";
@@ -19,8 +19,8 @@ export function MarkItems({ serverId, channelId, onDone }: { serverId: string; c
 
 export interface MenuAt { x: number; y: number; serverId: string; channelId: number }
 
-/** The menu of a conversation, where it was clicked. */
-export default function ChannelMenu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
+/** A menu where the mouse is. It closes on Escape and on a click outside it. */
+export function PointMenu({ at, label, onClose, children }: { at: { x: number; y: number }; label: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   const style = useClickAnchoredPosition(ref, at);
   useEffect(() => {
@@ -29,5 +29,10 @@ export default function ChannelMenu({ at, onClose }: { at: MenuAt; onClose: () =
     document.addEventListener("mousedown", away); document.addEventListener("keydown", key);
     return () => { document.removeEventListener("mousedown", away); document.removeEventListener("keydown", key); };
   }, [onClose]);
-  return createPortal(<div ref={ref} className="context-menu" role="menu" aria-label="This conversation" style={style} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}><MarkItems serverId={at.serverId} channelId={at.channelId} onDone={onClose} /></div>, document.body);
+  return createPortal(<div ref={ref} className="context-menu" role="menu" aria-label={label} style={style} onClick={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}>{children}</div>, document.body);
+}
+
+/** The menu of a conversation, where it was clicked. */
+export default function ChannelMenu({ at, onClose }: { at: MenuAt; onClose: () => void }) {
+  return <PointMenu at={at} label="This conversation" onClose={onClose}><MarkItems serverId={at.serverId} channelId={at.channelId} onDone={onClose} /></PointMenu>;
 }

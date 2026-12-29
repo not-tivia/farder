@@ -5375,6 +5375,91 @@ async function spoiler() {
 }
 
 // Searching by person, date and files, and copying a role.
+// What the server does by itself: greeting, roles on joining, menus where people pick roles; and leaving a server. Run after `core`.
+async function helpers() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  const icon = (c) => c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`), general = (c) => c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await icon(c).click().catch(() => {}); await general(c);
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  const makeRole = (name, permissions, color) => call(A.page, "create_role", { serverId, name: name + t, permissions, color });
+  await makeRole("New", 0, "#888888"); await makeRole("Red", 0, "#cc3333"); await makeRole("Blue", 0, "#3366cc"); await makeRole("Boss", 1 << 10, "#000000");
+  const roleId = async (name) => (await call(A.page, "get_server_info", { serverId })).roles.find((r) => r.name === name + t).id;
+  const settings = async (c, tab) => { await c.page.getByTitle(/server settings/i).first().click(); await c.page.locator(".settings-modal").getByText(tab, { exact: true }).first().click(); };
+  const close = (c) => c.page.locator(".modal-close:visible").first().click();
+  const bobsRoles = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob")?.role_ids ?? null;
+  const is = async (what, get, want) => { let r; for (let i = 0; i < 50; i++) { r = JSON.stringify(await get()); if (r === JSON.stringify(want)) return; await nap(200); } throw new Error(`${what}: ${r} and not ${JSON.stringify(want)}`); };
+  const said = (c, text) => c.page.locator(".message-content", { hasText: text }).count();
+  await check("A writes a welcome, a goodbye and a private message, and picks a role for newcomers; a role with power is not offered", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    await p.getByLabel("Channel for these messages").selectOption({ label: "#general" });
+    await p.getByLabel("Message when somebody joins").fill(`Hello-${t} {name}, welcome to {server}`); await p.getByLabel("Message when somebody leaves").fill(`Bye-${t} {name}`);
+    await p.getByLabel("Private message to the new member").fill(`Psst-${t} {name}`);
+    if (await p.getByLabel("Boss" + t).count()) throw new Error("the role with power is offered");
+    await p.getByLabel("New" + t).first().check(); await p.getByRole("button", { name: "Save", exact: true }).click(); await p.getByText("Saved!").waitFor(); await shot(A.page, "A-helpers");
+    await close(A); await settings(A, "Helpers"); if (await p.getByLabel("Message when somebody leaves").inputValue() !== `Bye-${t} {name}`) throw new Error("not kept"); await close(A);
+    await call(B.page, "get_helpers", { serverId }).then(() => { throw new Error("Bob may read the settings"); }, () => {});
+  });
+  await check("B leaves the server with a right-click on it: it is off B's list, B is off A's, and the server says goodbye", async () => {
+    await icon(A).click({ button: "right" }); await nap(300); if (await A.page.getByRole("menuitem", { name: "Leave server" }).count()) throw new Error("the owner is offered to leave");
+    await icon(B).click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByText("What you wrote stays there").waitFor(); await shot(B.page, "B-leave");
+    await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon(B).waitFor({ state: "detached", timeout: 15000 });
+    await seesText(A, `Bye-${t} Bob`); await is("Bob at A", bobsRoles, null);
+    if ((await call(B.page, "get_saved_servers")).some((x) => x.name === "SelfTest " + stamp)) throw new Error("still saved at B");
+  });
+  await check("B comes back with an invite: greeted once and by name, with the role, and a private message", async () => {
+    const link = await makeInvite(A);
+    if (!(await B.page.getByText("Join a Server").count())) await B.page.getByTitle("Add Server").click();
+    await joinWithLink(B, link); await icon(B).click(); await general(B);
+    await seesText(A, `Hello-${t} Bob, welcome to SelfTest ${stamp}`); await seesText(B, `Hello-${t} Bob`);
+    await is("Bob's roles", bobsRoles, [await roleId("New")]);
+    await B.page.locator(".dm-item:visible, .channel-item:visible", { hasText: "Farder" }).first().click({ timeout: 40000 }); await seesText(B, `Psst-${t} Bob`); await shot(B.page, "B-private-welcome"); await general(B);
+    await nap(3000); for (const c of [A, B]) if (await said(c, `Hello-${t}`) !== 1) throw new Error(`greeted ${await said(c, `Hello-${t}`)} times`);
+    if (await said(A, "vk_")) throw new Error("greeted by a key");
+  });
+  const card = (c, title) => c.page.locator(".server-card", { hasText: title }), button = (c, title, name) => card(c, title).getByRole("button", { name: new RegExp("^" + name + t) });
+  await check("A posts a menu of roles; B takes one, then the other instead, then none; both see the numbers", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    await p.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await p.getByLabel("Title").fill(`Colour ${t}`); await p.getByLabel("Text (can stay empty)").fill("Pick your colour");
+    for (const n of ["Red", "Blue"]) await p.getByLabel(n + t).last().check(); await p.getByLabel("Only one of them at a time").check(); await shot(A.page, "A-role-menu-form");
+    await p.getByRole("button", { name: "Post the menu" }).click(); await p.getByText("Posted!").waitFor(); await close(A); await general(A);
+    const [fresh, red, blue] = [await roleId("New"), await roleId("Red"), await roleId("Blue")], count = (c, n) => () => button(c, `Colour ${t}`, n).locator(".server-card-count").textContent();
+    await button(B, `Colour ${t}`, "Red").click(); await is("roles", async () => (await bobsRoles()).sort((a, b) => a - b), [fresh, red]); await is("A sees Red", count(A, "Red"), "1");
+    await button(B, `Colour ${t}`, "Blue").click(); await is("roles", async () => (await bobsRoles()).sort((a, b) => a - b), [fresh, blue]); await is("A sees Red", count(A, "Red"), "0"); await is("B sees Blue", count(B, "Blue"), "1");
+    if (await button(B, `Colour ${t}`, "Blue").getAttribute("aria-pressed") !== "true") throw new Error("Blue does not look pressed");
+    await skinShots(B, "B-role-menu");
+    await button(B, `Colour ${t}`, "Blue").click(); await is("roles", bobsRoles, [fresh]);
+  });
+  await check("A changes the menu with the gear on it, B has no gear; a role that gets power is gone from it", async () => {
+    if (await card(B, `Colour ${t}`).getByTitle("Change this menu").count()) throw new Error("Bob can change it");
+    await card(A, `Colour ${t}`).getByTitle("Change this menu").click(); const d = A.page.getByRole("dialog", { name: "Change this menu" });
+    await d.getByLabel("Title").fill(`Paint ${t}`); await d.getByLabel("Only one of them at a time").uncheck(); await d.getByRole("button", { name: "Save" }).click(); await d.waitFor({ state: "detached" });
+    await card(B, `Paint ${t}`).getByText("Pick what you like").waitFor({ timeout: 10000 });
+    await call(A.page, "update_role", { serverId, roleId: await roleId("Red"), name: null, permissions: 1 << 11, color: null, position: null, hoist: null });
+    await button(B, `Paint ${t}`, "Red").click(); await card(B, `Paint ${t}`).locator(".error-text").waitFor(); if ((await bobsRoles()).includes(await roleId("Red"))) throw new Error("Bob took a role with power");
+  });
+  await check("the settings page fits in the smallest window", async () => {
+    const small = await A.page.context().newCDPSession(A.page);
+    try {
+      await small.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 560, deviceScaleFactor: 0, mobile: false }); await settings(A, "Helpers"); await nap(500); await shot(A.page, "A-helpers-small");
+      const p = A.page.locator(".server-settings"); if (await p.evaluate((x) => x.scrollWidth > x.clientWidth + 1)) throw new Error("it is wider than the window");
+      await p.getByRole("button", { name: "Post the menu" }).scrollIntoViewIfNeeded(); await shot(A.page, "A-helpers-small-2"); await close(A);
+    } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); }
+    await settings(A, "Helpers"); await skinShots(A, "A-helpers"); await close(A);
+  });
+}
+
+/** One picture in every skin; the skin somebody had comes back. */
+async function skinShots(c, name) {
+  const wear = (id) => c.page.evaluate(async (id) => { document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id; }, id);
+  const own = (await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme"))).id;
+  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`); } } finally { await wear(own); }
+}
+
 async function find() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
@@ -6203,6 +6288,7 @@ try {
   else if (scenario === "marks") await marks();
   else if (scenario === "spoiler") await spoiler();
   else if (scenario === "find") await find();
+  else if (scenario === "helpers") await helpers();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();
