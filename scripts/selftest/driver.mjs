@@ -1789,6 +1789,10 @@ async function messenger() {
       if (await list.locator(".call-bar").getByRole("button", { name: "Watch" }).count()) throw new Error("something to watch, although only sound is shared");
       await loud.fill("0.5"); await chat.waitForFunction(() => document.querySelector('.call-bar [aria-label="How loud the shared sound is"][type=range]')?.value === "0.5", null, { timeout: 10000 });
       await shot(list, "A-call-shared-sound"); await shot(B.page, "B-call-shares-sound");
+      for (const w of [list, chat, B.page]) {
+        const cut = await w.evaluate(() => [...document.querySelectorAll(".call-bar button, .call-bar input, .call-words")].filter((x) => { const r = x.getBoundingClientRect(); return !r.width || r.left < 0 || r.right > innerWidth || r.bottom > innerHeight; }).map((x) => x.ariaLabel || x.textContent || x.className));
+        if (cut.length) throw new Error("out of sight in the call bar: " + cut.join(", "));
+      }
       await bar.getByRole("button", { name: "Stop sharing" }).click(); await loud.waitFor({ state: "detached" });
       await bar.getByRole("button", { name: "Share your screen" }).click(); await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click();
