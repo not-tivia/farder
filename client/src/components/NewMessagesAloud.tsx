@@ -16,8 +16,10 @@ export function LinesAloud({ where, lines }: { where: string; lines: HeardLine[]
     if (!lines) return;
     const { upTo, say, more } = newToHear(heard.current.upTo, lines, (l) => l.text !== null, (l) => l.mine);
     heard.current.upTo = upTo;
-    const now = more ? [{ id: upTo, text: `${more} new messages` }] : say.map((l) => ({ id: l.id, text: `${l.who}: ${hideSpoilers(l.text ?? "")}` }));
-    if (now.length) setSaid((old) => [...old, ...now].slice(-5));
+    const now = more ? [{ id: -upTo, text: `${more} new messages` }] : say.map((l) => ({ id: l.id, text: `${l.who}: ${hideSpoilers(l.text ?? "")}` }));
+    // What was deleted goes from here too. A count has no message of its own.
+    const there = new Set(lines.map((l) => l.id)), next = (old: typeof now) => [...old.filter((l) => l.id < 0 || there.has(l.id)), ...now].slice(-5);
+    setSaid((old) => now.length || next(old).length !== old.length ? next(old) : old);
   }, [where, lines]);
   return <div className="only-heard" role="log" aria-live="polite" aria-relevant="additions" aria-label="New messages">{said.map((l) => <p key={l.id}>{l.text}</p>)}</div>;
 }

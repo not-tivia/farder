@@ -17,7 +17,7 @@ The messages of a conversation are one stop for Tab (`{...messageList}` on the e
 Home and End to the first and last one shown, and Enter, the menu key or Shift+F10 opens the menu of that message. After a click with the mouse the keys scroll, as before.
 
 `NewMessagesAloud` is an invisible list that a screen reader reads out: what others write in the conversation on screen, with their name, spoilers left out.
-Not what was there when it was opened, and more than three at once are only counted. `LinesAloud` is the same for a small chat window.
+Not what was there when it was opened, and more than three at once are only counted. A deleted message goes from it too. `LinesAloud` is the same for a small chat window.
 
 Channels and categories are put in another order with Move Up and Move Down in their menu.
 
