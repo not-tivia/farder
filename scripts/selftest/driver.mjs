@@ -5694,6 +5694,33 @@ async function helpers() {
 
 /** "When this happens, do that": A puts rules together, B sets them off. Needs `core`. */
 /** Polls with several answers and with names (docs/modules/server-widgets.md). Run after `core`. */
+// With the keyboard alone, as somebody who cannot use a mouse.
+async function keyboard() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), p = A.page, nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  const icon = p.locator(`.server-icon[title="SelfTest ${stamp}"]`), general = p.locator(".channel-item", { hasText: "general" }).first();
+  const focused = () => p.evaluate(() => `${document.activeElement?.className ?? ""} ${document.activeElement?.textContent ?? ""}`);
+  await check("Tab reaches the servers, the channels and the people, and Enter opens a channel", async () => {
+    await icon.click(); await general.waitFor(); await p.evaluate(() => document.activeElement?.blur()); const met = [];
+    for (let i = 0; i < 60; i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
+    for (const what of [/^server-icon/, /^channel-item.*general/, /^member-item/]) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
+    await general.focus(); await p.keyboard.press("Enter"); await p.locator('.channel-item[aria-current="true"]', { hasText: "general" }).waitFor({ timeout: 5000 });
+  });
+  await check("the menu of a channel by keyboard: it takes the focus, the arrows go round, Escape closes it and the channel has the focus again", async () => {
+    await general.focus(); await p.keyboard.press("Shift+F10"); const items = p.locator('.context-menu[role="menu"] .context-menu-item'); await items.first().waitFor({ timeout: 5000 });
+    if (!/^context-menu-item/.test(await focused())) throw new Error("the focus is on " + await focused());
+    const first = await focused(), n = await items.count(); await shot(p, "A-keyboard-menu"); if (n > 1) { await p.keyboard.press("ArrowDown"); if (await focused() === first) throw new Error("the arrow does nothing"); }
+    for (let i = 1; i < n; i++) await p.keyboard.press("ArrowDown"); if (n > 1 && await focused() !== first) throw new Error("it does not go round");
+    await p.keyboard.press("Escape"); await items.first().waitFor({ state: "detached", timeout: 3000 }); await nap(200); if (!/^channel-item/.test(await focused())) throw new Error("afterwards the focus is on " + await focused());
+  });
+  await check("Enter on a person opens the card beside them, not in the corner", async () => {
+    const row = p.locator(".member-item").first(), at = await row.boundingBox(); await row.focus(); await p.keyboard.press("Enter"); const card = p.locator(".profile-card").first(); await card.waitFor({ timeout: 5000 });
+    const box = await card.boundingBox(); if (box.x + box.width < at.x - 80) throw new Error(`the card is at ${box.x}, the person at ${at.x}`); await p.keyboard.press("Escape"); await p.mouse.click(600, 20);
+  });
+  await A.browser.close().catch(() => {});
+}
+
 async function polls() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -6774,6 +6801,7 @@ try {
   else if (scenario === "rules") await rules();
   else if (scenario === "polls") await polls();
   else if (scenario === "wishes") await wishes();
+  else if (scenario === "keyboard") await keyboard();
   else if (scenario === "forum") await forum();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();

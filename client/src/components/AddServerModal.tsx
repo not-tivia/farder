@@ -4,6 +4,7 @@ import * as api from "../lib/tauri-bridge";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import Icon from "./Icon";
+import { pressable } from "../lib/pressable";
 
 type Step = "choice" | "create-1" | "create-2" | "join";
 
@@ -162,7 +163,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
               </div>
               <div className="server-choice">
                 <div
-                  className="server-choice-card"
+                  className="server-choice-card" {...pressable}
                   onClick={() => { setError(null); setStep("create-1"); }}
                 >
                   <div className="choice-icon">+</div>
@@ -170,7 +171,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
                   <div className="choice-desc">Start your own community</div>
                 </div>
                 <div
-                  className="server-choice-card"
+                  className="server-choice-card" {...pressable}
                   onClick={() => { setError(null); setStep("join"); }}
                 >
                   <div className="choice-icon">&#x2192;</div>
@@ -238,7 +239,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
                   {templates.map((t) => (
                     <div
                       key={t.id}
-                      className={`template-card${selectedTemplate === t.id ? " selected" : ""}`}
+                      className={`template-card${selectedTemplate === t.id ? " selected" : ""}`} {...pressable}
                       onClick={() => setSelectedTemplate(t.id)}
                     >
                       <div className="tmpl-name">{t.name}</div>
@@ -280,7 +281,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
 
                   {/* Farder relay card */}
                   <div
-                    className={`relay-card${relayMode === "farder" ? " selected" : ""}`}
+                    className={`relay-card${relayMode === "farder" ? " selected" : ""}`} {...pressable}
                     onClick={() => setRelayMode("farder")}
                   >
                     <div className="relay-card-header">
@@ -301,7 +302,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
 
                   {/* Self-host card */}
                   <div
-                    className={`relay-card${relayMode === "selfhost" ? " selected" : ""}`}
+                    className={`relay-card${relayMode === "selfhost" ? " selected" : ""}`} {...pressable}
                     onClick={() => setRelayMode("selfhost")}
                   >
                     <div className="relay-card-header">
@@ -340,7 +341,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
 
                   {/* Direct card */}
                   <div
-                    className={`relay-card${relayMode === "direct" ? " selected" : ""}`}
+                    className={`relay-card${relayMode === "direct" ? " selected" : ""}`} {...pressable}
                     onClick={() => setRelayMode("direct")}
                   >
                     <div className="relay-card-header">

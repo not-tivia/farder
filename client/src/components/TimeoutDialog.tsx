@@ -61,12 +61,14 @@ export default function TimeoutDialog({ targetName, onCancel, onConfirm }: Props
           <div style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8 }}>
             <input
               type="number"
+              aria-label="How long"
               min={1}
               value={customAmount}
               onChange={(e) => setCustomAmount(Math.max(1, parseInt(e.target.value || "1", 10)))}
               style={{ width: 80, font: "inherit" }}
             />
             <select
+              aria-label="Unit"
               value={customUnit}
               onChange={(e) => setCustomUnit(e.target.value as "minutes" | "hours" | "days")}
               style={{ font: "inherit" }}

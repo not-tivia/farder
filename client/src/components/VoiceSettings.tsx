@@ -146,6 +146,7 @@ export default function VoiceSettings() {
 
       <SettingsSection label="Microphone (input device)">
         <select
+          aria-label="Microphone"
           value={selectedInput}
           onChange={(e) => chooseInputDevice(e.target.value)}
           style={{ width: "100%" }}
@@ -165,6 +166,7 @@ export default function VoiceSettings() {
       <div className="settings-divider" />
       <SettingsSection label="Output device (speakers / headphones)">
         <select
+          aria-label="Speakers or headphones"
           value={selectedOutput}
           onChange={(e) => chooseOutputDevice(e.target.value)}
           style={{ width: "100%" }}

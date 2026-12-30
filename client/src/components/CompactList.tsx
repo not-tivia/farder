@@ -18,6 +18,7 @@ import ChannelMenu, { type MenuAt } from "./ChannelMenu";
 import { usePrefs } from "../lib/channelMarks";
 import { isMuted, isPinned, markKey, splitPinned } from "../lib/notifyRules";
 import AddServerModal from "./AddServerModal";
+import { pressable } from "../lib/pressable";
 
 /**
  * The conversation list of the small-window layout: people (direct messages) and
@@ -95,13 +96,13 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
             {state.serverList.map((s) => (
               <div
                 key={s.id}
-                className={`channel-item${s.id === serverId ? " active" : ""}${s.unreadCount > 0 && s.id !== serverId ? " unread" : ""}`}
+                className={`channel-item${s.id === serverId ? " active" : ""}${s.unreadCount > 0 && s.id !== serverId ? " unread" : ""}`} {...pressable}
                 onClick={() => { setPickServer(false); void selectServer(dispatch, s.id); }}
               >
                 <span>{s.name}</span>
               </div>
             ))}
-            <div className="channel-item" onClick={() => { setPickServer(false); setShowAdd(true); }}>
+            <div className="channel-item" {...pressable} onClick={() => { setPickServer(false); setShowAdd(true); }}>
               <span className="channel-prefix"><Icon name="plus" /></span><span>Add server</span>
             </div>
           </>
@@ -112,7 +113,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
             {first(dms, (d) => d.channel.id).map((dm) => (
               <div
                 key={dm.channel.id}
-                className={`channel-item dm-item${row(dm.channel.id).className}`}
+                className={`channel-item dm-item${row(dm.channel.id).className}`} {...pressable}
                 onContextMenu={row(dm.channel.id).onContextMenu}
                 onClick={() => open(dm.channel)}
                 title={dm.group ? undefined : publicKeyToString(dm.participant.public_key).slice(0, 12)}
@@ -130,7 +131,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
             {first(textChannels, (c) => c.id).map((ch) => (
               <div
                 key={ch.id}
-                className={`channel-item${row(ch.id).className}`}
+                className={`channel-item${row(ch.id).className}`} {...pressable}
                 onContextMenu={row(ch.id).onContextMenu}
                 onClick={() => open(ch)}
               >

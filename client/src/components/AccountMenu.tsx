@@ -6,6 +6,7 @@ import { useAccounts } from "../lib/accounts";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { ConfirmDialog } from "./ConfirmDialog";
 import StatusItems from "./StatusItems";
+import { menuItem } from "../lib/pressable";
 
 /** The menu on your own name: online, away or busy, profile and status, switch accounts, log out. */
 export default function AccountMenu({ position, onProfile, onClose }: {
@@ -55,21 +56,21 @@ export default function AccountMenu({ position, onProfile, onClose }: {
     <div ref={ref} className="context-menu account-menu" role="menu" aria-label="Your account" style={style}>
       <StatusItems onDone={onClose} />
       <div className="context-menu-separator" />
-      {onProfile && <div className="context-menu-item" role="menuitem" onClick={onProfile}>Your profile</div>}
-      <div className="context-menu-item" role="menuitem" aria-expanded={listing} onClick={() => setListing(!listing)}>Switch accounts</div>
+      {onProfile && <div className="context-menu-item" {...menuItem} onClick={onProfile}>Your profile</div>}
+      <div className="context-menu-item" {...menuItem} aria-expanded={listing} onClick={() => setListing(!listing)}>Switch accounts</div>
       {listing && all && (
         <>
           {all.accounts.map((a) => (
-            <div key={a.id} className="context-menu-item" role="menuitem" style={{ paddingLeft: 24 }} aria-current={a.current || undefined}
+            <div key={a.id} className="context-menu-item" {...menuItem} style={{ paddingLeft: 24 }} aria-current={a.current || undefined}
               onClick={() => (a.current ? onClose() : start(a.id))}>
               {a.name ?? "Account without a name"}{a.current ? " (open now)" : ""}
             </div>
           ))}
-          <div className="context-menu-item" role="menuitem" style={{ paddingLeft: 24 }} onClick={() => start(null)}>+ Add an account</div>
+          <div className="context-menu-item" {...menuItem} style={{ paddingLeft: 24 }} onClick={() => start(null)}>+ Add an account</div>
         </>
       )}
-      <div className="context-menu-item" role="menuitem" onClick={() => { onClose(); editIcons(); }}>Change icons</div>
+      <div className="context-menu-item" {...menuItem} onClick={() => { onClose(); editIcons(); }}>Change icons</div>
       <div className="context-menu-separator" />
-      <div className="context-menu-item" role="menuitem" onClick={() => setLeaving(true)}>Log out</div>
+      <div className="context-menu-item" {...menuItem} onClick={() => setLeaving(true)}>Log out</div>
     </div>, document.body);
 }
