@@ -1,0 +1,129 @@
+# Solved bugs, by symptom
+
+Look here BEFORE forming a theory, then search the fix commits: `git log -i --grep=<word>`. Newest first. Every bug fix adds an
+entry in the same commit: symptom as a user would say it, cause (or "cause not proven"), fix with file or commit. If a bug came
+back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
+no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
+
+## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
+Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
+Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.
+
+## A downloaded file replaces one that was there, or would land somewhere else (2026-12-29, 5b8db99a)
+Cause: the name came from the other side and was used as it was. Fix: `downloads.rs`, a plain file name only, "name (2)" when it is taken. Every new way to save a file goes through it.
+
+## Somebody in a call goes silent until one of you joins again (2026-12-28, 940f995a; clicks: da559c8c)
+Cause: one piece of sound that overtook three others made the listener run ahead of the speaker; all that followed was dropped as too late.
+
+## Starting an unowned server again shows two "general" channels or two everyone roles (2026-12-27, 8eb6bb2d)
+Cause: the first set-up ran at every start until there was an owner.
+
+## Your last status change does not reach the others (2026-12-27, e63ae49b)
+Cause: the server drops the third change within a second, and nobody says it again. Fix: the app sends them more than a second apart.
+
+## The noise gate lets a steady hiss through (2026-12-27, a412938f)
+Cause: noise removal alone takes about one loud hiss in four for a voice. Fix: a voice also has to rise above the quietest moment of the last ten seconds.
+
+## A channel or a message made while a list is loading never shows up (2026-12-25 f859ee52, 2026-12-27 7e6751b3)
+Cause: the answer of the slow request replaced what had arrived in the meantime. Fix: `lib/freshInfo.ts` loads again when something changed on the way. Test: selftest `livegap`.
+
+## An optional update is not offered (2026-12-25, 4f52ab4f)
+Cause: there are two lists (forced and optional), and one that could not be read ended the search before the other. Fix: `updater.rs`.
+
+## A kicked person who comes back has the wrong name and cannot write (2026-11-28, e22fced1)
+Cause: the app trusted its own note "joined" and did not join the signed history again. Fix: ask `GetMembershipStatus`.
+
+## The one who joins a call second hears nobody (2026-11-29, 7ca57bd5)
+Cause: every voice event ran in a task of its own, so "track on" could overtake its key; and the key was never offered to people who came later. Lists of who is in a call looked right all along: test the sound, not the list.
+
+## Delete is refused for your own message in #general (2026-11-27, 0fc84beb)
+Cause: the signed history did not know the channels of a template, which have no `ChannelCreated`.
+
+## A server that is not on screen shows no unread mark (2026-11-27, fae5d012)
+Cause: the last opened channel of EVERY server counted as being read. Only the one of the active server is.
+
+## An older app stops working when a field is added to a message (2026-11-27, 274c14b3)
+Cause: structs went over the wire by position. Now by name; the rules are in `docs/modules/protocol.md`, Compatibility.
+
+## The reaction picker is cut off, one emoji per row (2026-11-27, 152dad33)
+Cause: drawn inside the scrolling message list. Fix: a portal, placed with `useClickAnchoredPosition`.
+
+## A dialog stays open but cannot be seen (2026-11-26, 07b3913f)
+Cause: it was drawn inside a sidebar that got hidden. Fix: dialogs go in a portal on `document.body`.
+
+## No encrypted message opens any more after a member was added (2026-11-26, a0735f97)
+Cause: both apps refreshed their keys at once; the one the server refused had already switched to its new key. Fix: switch only after the server's yes.
+
+## Buddy or chat updates are never sent, in the dev app (2026-11-08, a621ac9f)
+Cause: a cancelled timer stayed marked as pending after React's dev remount, so no new one was started.
+
+## A reopened encrypted message is locked, but its translation still shows the text (2026-09-19, fab8780f)
+Cause: translations live in a module-level Map outside the message and were never removed.
+
+## A delete the server refused looks like it worked (2026-09-19, 74c2ff2a)
+Cause: the call was wrapped in an empty `catch {}`. Fix: confirm first, and show the failure. Never swallow errors on destructive actions.
+
+## A deploy script run with `curl | bash` stops halfway with no error (2026-09-19, 30cd226e)
+Cause: the script is bash's stdin and `docker compose exec -T` swallowed the rest of it.
+
+## Deploy script tries to run `-E` when already root (2026-09-19, 4e31a18f)
+Cause: `$SUDO` is empty for root, so `$SUDO -E` became a bare `-E`. Fix: `$SUDO_E`.
+
+## A random client test fails now and then (2026-09-18, c02ab02a)
+Cause: `FARDER_DATA` is one env var for the whole process and tests rewrite it in parallel. Fix: every test that sets it takes the shared lock.
+
+## A picked attachment follows you into the next channel (2026-09-18, eca16add)
+Cause: `MessageInput` is not keyed by channel, so its state survives the switch. Fix: clear it when the channel changes.
+
+## Your own encrypted messages show "couldn't decrypt" (2026-08-28 to 08-29; took several fixes)
+- 133ee11e: MLS never lets a sender decrypt its own message; the client tried and cached the failure.
+- e9c430ed: the server's broadcast arrived before the send returned, so the failure was cached first.
+- 2fbb47d4: the real blocker. Hooks run before the PIN is entered, `get_public_key` answers null SUCCESSFULLY, and that null was cached for the session. Never cache a null identity.
+
+## New encrypted messages can't be decrypted after a restart (2026-08-28, ec16e5f7)
+Cause: an ordinary rate-limit refusal marked the channel `poisoned`, which blocks every send and decrypt for good.
+
+## Deleted messages come back after a server restart (2026-08-28, 8b88a128)
+Cause: on a mesh server the row is derived from the event log; delete removed the row but wrote no tombstone.
+
+## An approved member sees no channels until restart (2026-08-28, 3763b716)
+Cause: `server:membership_changed` refreshed the member list but never the channels.
+
+## Nowhere to type in a new encrypted channel (2026-08-28, afff5e7a)
+Cause: the "no history" panel replaced the whole view, including the message box. Fix: a banner above the composer.
+
+## Fetching pages loops forever on an empty page (2026-08-26, a2afff87)
+Cause: the loop broke out before moving the cursor. Rule: a page must always advance its cursor.
+
+## Role changes don't show until reload; reordering roles does nothing (2026-06-29, b3c14c20, 8f1b13e9)
+Cause: `PermissionsChanged` was not forwarded to the UI; role positions were not normalised.
+
+## The app opens on the wrong server (2026-06-28, 701a65db)
+Cause: `connect_server` saved "last server" on every connection, including the start-up reconnects.
+
+## A kicked or banned member still sees the server (2026-06-28, 85c2c8bb)
+Fix: disconnect, leave voice and remove the server as soon as the event arrives.
+
+## A menu or profile card opens off-screen (2026-06-27 to 28, 6720f7a2, b8a40a3a)
+Cause: the webview multiplies `position: fixed` coordinates by the display scale (125 %). Fix: always use `client/src/lib/useClickAnchoredPosition.ts`.
+
+## Everyone is called "Anonymous" (2026-06-27, 0dc697c5)
+Cause: `set_member_profile` updated the avatar but never `display_name`.
+
+## The server owner has no admin buttons (2026-05-06)
+Cause: `ServerInfo` did not carry the owner's public key, so the client could not recognise the owner.
+
+## "Connection lost" right after launch (2026-05-03)
+Cause: React StrictMode opened two connections with one identity and the first one's cleanup removed the second. Fix: a module-level init guard in the client AND a same-owner check before removing on the server.
+
+## Creating something shows it twice (2026-05-03)
+Cause: the server's event also reaches the creator. Fix: de-duplicate by ID in the reducer.
+
+## A pulled frontend fix does not show up
+Cause: WebView2 keeps a cache across restarts. Fix: Ctrl+Shift+R in the window before looking for a bug.
+
+## The desktop client breaks after a shared type changed, though the workspace builds
+Cause: `client/src-tauri` is not in the root workspace. Fix: build both, and run `npx tsc --noEmit`.
+
+## A button exists but does nothing, or new UI looks unstyled
+Cause: an `invoke` name with no registered command, or a class missing from a theme. Check: `scripts/seam_audit.py`, `scripts/reachability_audit.py`, and grep the class in `client/src/themes/*/theme.css`.

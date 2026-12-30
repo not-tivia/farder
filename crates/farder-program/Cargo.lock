@@ -714,6 +714,7 @@ dependencies = [
  "quinn-proto",
  "rustls",
  "sha2",
+ "socket2",
 ]
 
 [[package]]

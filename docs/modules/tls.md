@@ -12,10 +12,11 @@ start. Either way the other end must prove that it holds the certificate's key: 
 | `peer_fingerprint(&Connection) -> Result<Fingerprint>` | The SHA-256 of the certificate the other end showed. `LoginTo::Direct` and relay registrations name it. |
 | `fingerprint(cert_der) -> Fingerprint` | SHA-256 of a certificate. |
 | `transport() -> quinn::TransportConfig` | What every connection starts from, at both ends: datagrams on, 1 MB of them may wait, and the pace of a call (below). |
+| `calling(addr)`, `listening(config, addr)` | Like `Endpoint::client` and `Endpoint::server`, but the system keeps 2 MB for us until we read it. Windows keeps 64 KB otherwise, about 55 packets, and throws away the rest of a big picture. |
 | `waiting(&Connection) -> usize` | How many bytes of datagrams have not left yet. |
 | `PICTURES_WAIT` | With more than this (256 KB) waiting, pictures are left out so that voices are not late: `VideoSender::send` in the app, `VoiceSink::is_behind` in the server. |
 
-**Never write another `ServerCertVerifier`** outside tests, and never start from `TransportConfig::default()`.
+**Never write another `ServerCertVerifier`** outside tests, and never start from `TransportConfig::default()`, and never open an endpoint for calls with `Endpoint::client` or `Endpoint::server`.
 
 ## The pace of a call (`line.rs`)
 
