@@ -3,6 +3,7 @@
 import init, { GuestKey, VoiceSender, VoiceReceiver, encode_request, decode_server_frame, link_id } from "./pkg/farder_web.js";
 import { VOICE_PROTOCOL, parseRoute, tag, untag, TAG_FRAME, TAG_DATAGRAM, describeCallError } from "./voice-core.js";
 import { Call, voiceSupported } from "./voice.js";
+import { show } from "./look.js";
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -134,12 +135,12 @@ function endSession() {
 
 function addMessage(m) {
   if (m.channel_id !== current) return;
-  const el = document.createElement("p");
+  const el = document.createElement("div");
   el.className = "msg" + (keyOf(m.author) === myKey ? " mine" : "");
   el.dataset.id = String(m.id);
   const who = document.createElement("span"); who.className = "who"; who.textContent = m.author_name_override || nameOf(m.author);
   const when = document.createElement("span"); when.className = "when"; when.textContent = timeOf(m.timestamp);
-  const text = document.createElement("div"); text.textContent = m.content;     // text only, never HTML
+  const text = document.createElement("div"); show(text, m.content);
   el.append(who, when, text);
   const box = $("messages");
   if (box.querySelector(`[data-id="${m.id}"]`)) return;

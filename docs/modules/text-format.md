@@ -13,7 +13,8 @@
 | `https://...` | a link that opens in the browser |
 | `\*` | the sign itself |
 
-- **What is sent is what was typed.** Nothing changes on the server or in locked chats. The browser page and older apps show the signs.
+- **What is sent is what was typed.** Nothing changes on the server or in locked chats. Older apps show the signs. The page for guests in a browser looks the same as
+  the app: `website/guest/look.js`, with `format.js` made from `format.ts` by `scripts/build_guest_format.sh`.
 - `format()` takes code, covered words, addresses and `\` signs out first, then looks at lines, then at pairs of signs. Signs inside a word are none
   (`snake_case`, `2*3*4`). Covered words stay covered whatever is around or in them (`spoilers.md`).
 - **`[words](address)` is not a link**, on purpose: words that say one address and lead to another are how people are tricked. The tooltip shows the address as the
