@@ -1,4 +1,4 @@
-import { markFiles, toggleSpoiler } from "../lib/spoiler";
+import { markFiles, MOST_PICTURE_WORDS, toggleSpoiler, withPictureWords } from "../lib/spoiler";
 import { peerOf, refOf, sendLocked } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
@@ -45,6 +45,8 @@ interface MessageInputProps {
   title?: string;
 }
 
+const isPicture = (name: string | null) => !!name && /\.(png|jpe?g|gif|webp)$/i.test(name);
+
 export default function MessageInput({ channelId, serverId, replyTo, replyAlso = [], onSent, title }: MessageInputProps) {
   const [content, setContent] = useState("");
   const [sending, setSending] = useState(false);
@@ -68,6 +70,8 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
   const [showStickerPicker, setShowStickerPicker] = useState(false);
   /** The staged file is covered until somebody clicks it. */
   const [spoiler, setSpoiler] = useState(false);
+  /** What the chosen picture shows, for whoever cannot see it. */
+  const [shows, setShows] = useState("");
   /** What is selected in the box, to make a spoiler of it. */
   const [picked, setPicked] = useState<[number, number] | null>(null);
   const [showVoiceRecorder, setShowVoiceRecorder] = useState(false);
@@ -157,6 +161,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
     const mine = ++staging.current, gone = () => mine !== staging.current;
     setAttachedFileName(fileName);
     setSpoiler(false);
+    setShows("");
     setUploading(true);
     try {
       if (isE2ee || privateWith) {
@@ -438,7 +443,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
     // (sealed, direct, mesh) so all of them carry the same words.
     const g = getGarble();
     if (g.enabled) text = garbleText(text, makeTransform(g.mode, g.phrase));
-    text = withReplies(replyAlso, markFiles(text, spoiler && !!attachedFileId, imageUrlRegex));
+    text = withReplies(replyAlso, markFiles(attachedFileId && isPicture(attachedFileName) ? withPictureWords(text, shows) : text, spoiler && !!attachedFileId, imageUrlRegex));
 
     // Sealed branch (T10): an E2EE channel routes to the seal-and-submit
     // command instead of the legacy submitEvent/sendMessage paths. The legacy
@@ -796,6 +801,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
               <>
                 <span className="attachment-preview-name">{attachedFileName}</span>
                 <label className="spoiler-tick" title="Covered until somebody clicks it"><input type="checkbox" checked={spoiler} onChange={(e) => setSpoiler(e.target.checked)} />Spoiler</label>
+                {isPicture(attachedFileName) && <input className="connect-input picture-words" value={shows} maxLength={MOST_PICTURE_WORDS} aria-label="What the picture shows" placeholder="What does it show? For people who cannot see it" onChange={(e) => setShows(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />}
                 <button className="attachment-remove-btn" onClick={handleRemoveAttachment} title="Remove attachment">
                   x
                 </button>
