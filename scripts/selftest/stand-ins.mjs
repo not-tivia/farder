@@ -4,7 +4,7 @@
 import http from "node:http";
 
 const U = (n) => `1b4e28ba-2fa1-11d2-883f-0016d3cca42${n}`;
-export const PORTS = { discord: 8391, messenger: 8392, telegram: 8393, twitter: 8394, snapchat: 8395 };
+export const PORTS = { discord: 18391, messenger: 18392, telegram: 18393, twitter: 18394, snapchat: 18395 };
 export const IDS = { messenger: ["701", "e702", "703"], telegram: ["501", "502", "-1009"], twitter: ["11-21", "11-22", "g1833"], snapchat: [U(1), U(2), U(3)] };
 export const NAMES = ["ann smith", "ben & co", "carl group"];
 export const PATHS = {

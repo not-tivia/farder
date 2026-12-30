@@ -13,6 +13,14 @@ Cause: names were only looked up among the people who are in the server now. Fix
 
 Cause: part of a window that closes right after it opened ends its event listener before the page has written it down; Tauri's own code throws, and the listener stays and goes on running. Fix: `lib/events.ts` `listen`, which tries again until it has ended and passes nothing on meanwhile. Import `listen` from there, not from Tauri.
 
+## A reaction, an edit or a deletion never shows after the app was loaded again or reconnected (2026-12-30)
+
+Cause: between reading a channel's history and the server knowing that we want its news, changes are pushed to nobody; `catchUp` asked again but took over only new messages. Fix: `lib/refreshed.ts` brings the messages already there up to date too, and `lib/history.ts` asks once more when a change came while an answer was on its way (`noteTouched`).
+
+## An answer does not move its forum post to the top (2026-12-30)
+
+Cause: times are whole seconds; with a newer post in the same second the newer post won. Fix: the later message wins then (`forums.rs`, `latest`).
+
 ## People cannot get back into a server that is reached directly after the host's page was loaded again (2026-12-29)
 
 Cause: the app starts its servers again with the page, and it never gives out a port twice (`GIVEN` in `server_manager.rs`), so the server came back on the next port. The others know the old address. Closing and opening Farder was fine. Fix: `restart_local_servers` ends its own server first (`stop_server_in`), which gives the port back.

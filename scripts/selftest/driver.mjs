@@ -146,11 +146,13 @@ async function seesText(c, text, ms = 20000) {
 async function seesOldText(c, text) {
   const line = c.page.locator(".message-content", { hasText: text }).first();
   await c.page.locator(".message-content").first().waitFor({ timeout: 20000 });
+  let at = "";
   for (let i = 0; i < 20; i++) {
     if (await line.waitFor({ timeout: 1500 }).then(() => true, () => false)) return;
-    await c.page.locator(".message").first().evaluate((m) => { let e = m; while (e && e.scrollHeight <= e.clientHeight + 1) e = e.parentElement; if (e) { e.scrollTop = 60; e.dispatchEvent(new Event("scroll")); e.scrollTop = 0; } });
+    // The list itself: a message can be a scroller of its own (something in it sticks out a little).
+    at = await c.page.locator(".message").first().evaluate(async (m) => { const e = m.closest(".message-list"); if (!e) return "no list"; e.scrollTop = 60; e.dispatchEvent(new Event("scroll")); await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); return `${e.querySelectorAll(".message").length} lines, at ${e.scrollTop} of ${e.scrollHeight}`; });
   }
-  throw new Error("not there, all the way up: " + text);
+  throw new Error(`not there, all the way up (${at}): ${text}`);
 }
 
 async function core() {
@@ -360,6 +362,29 @@ async function livegap() {
     await wait(700);
     await B.page.evaluate(() => window.__release());
     await seesText(B, "gap two " + run, 6000);
+  });
+  await check("a reaction, an edit and a deletion between the history and the subscription are not missed", async () => {
+    const [liked, changed, gone] = ["liked ", "changed ", "gone "].map((w) => w + run), row = (c, text) => c.page.locator(".message", { hasText: text }).last();
+    for (const w of [liked, changed, gone]) { await sendText(A, w); await seesText(A, w); }
+    await B.page.reload(); await home(B); await seesText(B, gone); // the holding of `subscribe_channels` is still in the page's start
+    await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 5000 });
+    await B.page.evaluate(async (nm) => {
+      const inv = window.__TAURI_INTERNALS__.invoke, s = (await inv("get_saved_servers")).find((x) => x.name === nm);
+      window.__pass = true; await inv("subscribe_channels", { serverId: s.id, channelIds: [] });
+    }, "SelfTest " + stamp);
+    await A.page.evaluate(async ([nm, liked, changed, gone]) => {
+      const inv = window.__TAURI_INTERNALS__.invoke, serverId = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
+      const channelId = 1; // #general, the first one of every server
+      const page = await inv("fetch_history", { serverId, channelId, beforeId: null, limit: 50 }), id = (w) => page.find((m) => m.content === w).id;
+      await inv("add_reaction", { serverId, messageId: id(liked), emoji: "\u{1F44D}", fileId: null });
+      await inv("edit_message", { serverId, messageId: id(changed), newContent: changed + " after" });
+      await inv("delete_message", { serverId, messageId: id(gone) });
+    }, ["SelfTest " + stamp, liked, changed, gone]);
+    await wait(700); if (await row(B, liked).locator(".reaction-count").count()) throw new Error("it came although the server was told nothing: this shows nothing");
+    await B.page.evaluate(() => window.__release());
+    await row(B, liked).locator(".reaction-count", { hasText: "1" }).waitFor({ timeout: 6000 });
+    await seesText(B, changed + " after", 3000); await B.page.locator(".message-content", { hasText: gone }).first().waitFor({ state: "detached", timeout: 3000 });
+    await wait(1500); if ((await row(B, liked).locator(".reaction-count").innerText()).trim() !== "1") throw new Error("counted twice");
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
@@ -1272,7 +1297,7 @@ async function webChat() {
       { let done = 0; document.querySelector("#pane").addEventListener("scroll", (e) => { // draws only what is scrolled to, as Discord does
         if (e.target.scrollTop > 500 && !done++) document.querySelector("#dms").insertAdjacentHTML("beforeend", '<li aria-posinset="90"><a href="/channels/@me/1586241689083970090" aria-label="\u{1D50F}\u{1D526}\u{1D529}\u{1D536} deep down (direct message), Offline">x</a></li>'); }); }</script>`);
   });
-  await new Promise((ok, no) => { site.once("error", no); site.listen(8391, "127.0.0.1", ok); });
+  await new Promise((ok, no) => { site.once("error", no); site.listen(18391, "127.0.0.1", ok); });
   const menu = (title, click, item = 0) => execFileSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "scripts\\selftest\\window-menu.ps1",
     "-DataRoot", process.env.DATAROOT || `${process.env.USERPROFILE}\\farder-selftest-data`, "-Title", title, ...(click === "close" ? ["-Close"] : click ? ["-Click"] : []), "-Item", String(item)], { encoding: "utf8" }).trim();
   const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) { await settle(); return v; } await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
@@ -1297,7 +1322,7 @@ async function webChat() {
     }))) return;
     await check("A: a click opens the site in its own window, and the row shows how much is unread there", async () => {
       await row("Discord").first().click();
-      web = await pageMatching(A, /8391\/channels\/@me$/);
+      web = await pageMatching(A, /18391\/channels\/@me$/);
       await row("Discord").first().locator(".buddy-unread", { hasText: "3" }).waitFor({ timeout: 20000 });
       const m = menu("(3) Discord"); if (!/^off: Add to buddy list/.test(m)) throw new Error("menu: " + m);
     });
@@ -1317,7 +1342,7 @@ async function webChat() {
       return got.length + " tries refused, e.g. " + got[0].slice(0, 90);
     });
     await check("A: opening somebody's chat gives them a row; the address changing before the title gives nobody a wrong name", async () => {
-      await web.goto(`http://127.0.0.1:8391/channels/@me/${ANN}`);
+      await web.goto(`http://127.0.0.1:18391/channels/@me/${ANN}`);
       await row("ann (Discord)").waitFor({ timeout: 20000 });
       await until(() => /^on: Remove ann from buddy list/.test(menu("(3) Discord | @ann")), "the menu offers to remove ann");
       // As Discord does it: no new page, first the address, a little later the title. In between the number changes.
@@ -1328,8 +1353,8 @@ async function webChat() {
     await check("A: somebody taken out stays out when their chat is opened again, until the menu adds them", async () => {
       menu("(3) Discord | @ben", true);
       await row("ben & co (Discord)").waitFor({ state: "detached", timeout: 20000 });
-      await web.goto(`http://127.0.0.1:8391/channels/@me/${ANN}`); await until(() => /^on: Remove ann/.test(menu("(3) Discord | @ann")), "ann on screen");
-      await web.goto(`http://127.0.0.1:8391/channels/@me/${BEN}`);
+      await web.goto(`http://127.0.0.1:18391/channels/@me/${ANN}`); await until(() => /^on: Remove ann/.test(menu("(3) Discord | @ann")), "ann on screen");
+      await web.goto(`http://127.0.0.1:18391/channels/@me/${BEN}`);
       await until(() => /^on: Add ben && co to buddy list/.test(menu("(3) Discord | @ben")), "the menu offers ben");
       await new Promise((r) => setTimeout(r, 3000));
       if (await row("ben & co (Discord)").count()) throw new Error("ben came back by himself");
@@ -1479,7 +1504,7 @@ async function webChat() {
       for (const p of A.ctx.pages().filter((p) => p.url().endsWith("4222") && p !== web)) { menu("(3) Discord | @eve", "close"); await until(() => !A.ctx.pages().includes(p), "eve's window closed"); }
       const b = section().getByLabel("Open people in a small chat window"); if (await b.isChecked()) throw new Error("it is on already");
       await b.click(); await until(() => b.isChecked(), "small chats on");
-      const sites = () => A.ctx.pages().filter((p) => p.url().includes(":8391/")).length, windows = sites(); await web.evaluate(() => { window.same = 1; });
+      const sites = () => A.ctx.pages().filter((p) => p.url().includes(":18391/")).length, windows = sites(); await web.evaluate(() => { window.same = 1; });
       await row("Annie (Discord)").click();
       await until(() => /^on: Show full Discord/.test(menu("Annie", false, 2)), "a window named Annie, with the way back");
       const s = await web.evaluate(() => { const r = (q) => document.querySelector(q).getBoundingClientRect(); return { same: window.same, id: location.pathname, main: r("main").width, page: innerWidth, side: r(".sidebar_x").right,
@@ -1597,7 +1622,7 @@ async function webChat() {
       await row("Discord").first().locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
       await row("Annie (Discord)").locator(".buddy-unread").waitFor({ state: "detached", timeout: 20000 });
       await flip(false);
-      await until(() => !A.ctx.pages().some((p) => p.url().includes(":8391/")), "the site is gone");
+      await until(() => !A.ctx.pages().some((p) => p.url().includes(":18391/")), "the site is gone");
       await row("Discord").first().waitFor({ state: "detached", timeout: 20000 });
       await A.page.locator(".modal-dialog:visible .modal-close").first().click();
     });
