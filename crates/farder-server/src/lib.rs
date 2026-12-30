@@ -19,6 +19,7 @@ pub mod channel_class;
 pub mod channel_events;
 pub mod channels;
 pub mod crowd;
+pub mod counting;
 pub mod misuse;
 pub mod trash;
 pub mod helpers;

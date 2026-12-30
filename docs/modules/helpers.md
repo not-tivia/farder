@@ -141,6 +141,22 @@ a deletion in the signed history (`apply_tombstone`) are carried out, and keeps 
 
 Unit tests in `helpers.rs` and `handlers.rs` (`suggestions_are_voted_on_...`, `get_pending_members_...`); `node scripts/selftest/driver.mjs helpers` with two real apps.
 
+## Counting together (`counting.rs`)
+
+`HelperChange::Counting { channel, start_again }`, protocol 23, MANAGE_SERVER. One channel per server, never an encrypted one. In it people write 1, 2, 3 and so on.
+
+- **Only whole numbers, and nobody twice in a row.** Anything else is refused before it is stored, for the owner and for programs too. Such a refusal does not count towards a timeout.
+- **A wrong number**, with `start_again`: it is let through, the server says what was wrong and what the record is, and it starts with 1. Without: it is refused with the
+  right one. Nobody can end the game at 0.
+- **Late** (a signed message more than a minute old, so written while the host was off) a wrong number is refused and ends nothing. What a copy hands over is always kept,
+  and counts only if it is the next one.
+- A number cannot be edited. If the last one is deleted, the server says which comes next.
+- The state is one setting (`counting`): channel, last number, who wrote it (so that they cannot go on), its message and the record. Another channel starts anew. When
+  somebody's data is deleted, their key goes from it.
+- `Helpers.counting` has the next number and the record for the settings (`Counting.tsx`).
+
+Tested by `counting.rs`, `handlers.rs` (`a_wrong_number_starts_the_counting_again_...`, signed messages) and the self-test `counting`.
+
 ## When somebody's messages keep being stopped
 
 `HelperChange::Misuse` (how many messages, within how long, how long the timeout is), protocol 21. What it does: [server-safety.md](server-safety.md).

@@ -6,6 +6,7 @@ import RoleChecks from "./RoleChecks";
 import CardForm from "./CardForm";
 import Crowd from "./Crowd";
 import Misuse from "./Misuse";
+import Counting from "./Counting";
 import RepeatingPosts from "./RepeatingPosts";
 import Follows from "./Follows";
 import Rules from "./Rules";
@@ -24,9 +25,10 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [log, setLog] = useState<{ days: number; said: { ok: boolean; text: string } | null } | null>(null);
   const [crowd, setCrowd] = useState<api.Crowd | null>(null);
   const [misuse, setMisuse] = useState<api.Misuse | null>(null);
+  const [counting, setCounting] = useState<api.Counting | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setCounting(h.counting ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -126,6 +128,8 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       <CardForm kind="suggestions" serverId={serverId} onDone={() => setPosted("suggestions")} />
       {posted === "suggestions" && <div className="success-text">Posted!</div>}
       </details>
+
+      {counting && <details className="helper"><summary className="helper-title">Counting together</summary><Counting serverId={serverId} start={counting} /></details>}
 
       <details className="helper"><summary className="helper-title">Tickets: private help</summary>
       <p className="settings-help">Posts a message with a button. Whoever presses it gets a private chat with everybody who has one of the roles you choose (at most 24 people). Nobody else can read it, not even the owner of the server without such a role. A closed ticket is deleted after a week.</p>

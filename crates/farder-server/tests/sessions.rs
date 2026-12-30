@@ -862,6 +862,7 @@ fn who_keeps_writing_what_the_filter_stops_gets_a_timeout() {
 
     for _ in 0..9 { let r = write(&bad, "a badger"); assert!(is_err(&r.response) && hit(&r).is_none(), "off until somebody sets it"); }
     assert!(is_err(&ask(&conn, &st, &bad, false, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 0, minutes: 5, timeout_minutes: 5 } })));
+    assert!(is_err(&ask(&conn, &st, &bad, false, ServerRequest::SetHelper { change: HelperChange::Counting { channel: Some(general), start_again: true } })));
     assert!(is_err(&ask(&conn, &st, &owner, true, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 1, minutes: 5, timeout_minutes: 5 } })));
     assert!(!is_err(&ask(&conn, &st, &owner, true, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 3, minutes: 5, timeout_minutes: 60 } })));
 

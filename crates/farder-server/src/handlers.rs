@@ -1195,6 +1195,9 @@ fn handle_request_inner(
             let rules = crate::rules::heard(conn, here, member, channel_id, &content, None);
             if let Some(reason) = rules.stops() { return Ok(HandleResult { response: ServerResponse::Error { reason }, events: rules.run(conn, here, member, channel_id, None), orphaned_file_ids: vec![] }); }
 
+            let said = crate::counting::look(conn, channel_id, member, &content, false)?;
+            if let crate::counting::Said::No(reason) = &said { return err(reason); }
+
             let id = messages::insert_message(conn, channel_id, member, &content, reply_to)?;
             state.pace.wrote(leave);
 
@@ -1222,7 +1225,7 @@ fn handle_request_inner(
             };
             ok_with(
                 ServerResponse::MessageSent { id, timestamp },
-                std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(id))).collect(),
+                std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(id))).chain(crate::counting::stored(conn, &said, member, id)?).collect(),
             )
         }
 
@@ -1252,6 +1255,7 @@ fn handle_request_inner(
             let here = crate::rules::Here { server: &server, owner: owner.as_ref() };
             let rules = crate::rules::heard(conn, here, member, msg.channel_id, &new_content, Some(&msg.content));
             if let Some(reason) = rules.stops() { return Ok(HandleResult { response: ServerResponse::Error { reason }, events: rules.run(conn, here, member, msg.channel_id, None), orphaned_file_ids: vec![] }); }
+            if new_content != msg.content && !crate::counting::may_change(conn, msg.channel_id, &msg.content)? { return err("a number people counted with cannot be changed"); }
             if new_content != msg.content { crate::message_log::note(conn, message_id, member, false)?; }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
@@ -1337,6 +1341,7 @@ fn handle_request_inner(
                     channel_id,
                 },
             }];
+            events.extend(crate::counting::deleted(conn, message_id)?);
             // Widget hook: deleting a poll card closes its poll; deleting a
             // giveaway card CANCELS an open giveaway (no draw ever happens, no
             // announcement). Rows retained for audit in both cases; no zombie
@@ -2356,10 +2361,14 @@ fn handle_request_inner(
 
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
-            let which = match &change { farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
-            let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
+            let which = match &change { farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
+            let (helpers, more) = if let farder_protocol::server::HelperChange::Counting { channel, start_again } = change {
+                match crate::counting::set(conn, channel, start_again)? { Ok(more) => (crate::helpers::get(conn)?, more), Err(reason) => return err(&reason) }
+            } else {
+                match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => (h, vec![]), Err(reason) => return err(&reason) }
+            };
             let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
-            ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
+            ok_with(ServerResponse::Helpers { helpers }, events.into_iter().chain(more).collect())
         }
 
         ServerRequest::GetJoinQuestions => {
@@ -4134,7 +4143,7 @@ fn handle_request_inner(
                     return err("channel not found");
                 }
             }
-            let (mut leave, mut rules) = (None, crate::rules::Heard::default());
+            let (mut leave, mut rules, mut said) = (None, crate::rules::Heard::default(), crate::counting::Said::default());
             // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
             if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
                 | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
@@ -4168,6 +4177,10 @@ fn handle_request_inner(
                     }
                     // Hours later nobody waits for an answer any more.
                     if !handed_over { rules = heard; }
+                    // Written while the host was off, others may have counted on meanwhile. What a copy hands over is kept in any case.
+                    let late = handed_over || event.core.timestamp + 60 < crate::db::now();
+                    said = crate::counting::look(conn, *channel_id, author, content, late)?;
+                    if let crate::counting::Said::No(reason) = &said { if !handed_over { return err(reason); } }
                 }
             }
 
@@ -4268,6 +4281,7 @@ fn handle_request_inner(
                             });
                         }
                         events.extend(rules.run(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &event.core.author, *channel_id, Some(mid)));
+                        events.extend(crate::counting::stored(conn, &said, &event.core.author, mid)?);
                     }
                     EventPayload::MessagePostedE2ee { channel_id, .. } => {
                         if let Some(msg) = messages::get_message_v2(conn, mid, member)? {
@@ -4451,6 +4465,7 @@ fn handle_request_inner(
                         channel_id: t.channel_id,
                     },
                 });
+                events.extend(crate::counting::deleted(conn, t.message_id)?);
                 if crate::channel_class::resolve(conn, t.channel_id).refuses_server_authored_content() {
                     events.push(BroadcastEvent {
                         target: EventTarget::Subscribers(t.channel_id),
@@ -9265,24 +9280,14 @@ mod tests {
     /// The app sends every message as a signed event, and that arm holds `log_state` while it refuses: this stood still for ever once.
     #[test]
     fn signed_messages_that_keep_being_stopped_end_in_a_timeout_and_the_server_goes_on() {
-        use farder_crypto::event_log::{DeviceCert, Event, EventPayload as EP};
+        use farder_crypto::event_log::{Event, EventPayload as EP};
         use farder_protocol::server::HelperChange;
         let mut f = LogFixture::new();
         let state = f.state.clone();
         let conn = state.db.lock().unwrap();
         let ch = channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
-        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 10, expires_at: 9_999_999_999, requires_approval: false });
-        f.accept(&conn, &invite);
-        let (bob, dev) = (Keypair::generate(), Keypair::generate());
-        let everyone: i64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone'", [], |r| r.get(0)).unwrap();
-        members::register_member(&conn, &bob.public_key(), "Bob").unwrap();
-        members::assign_role(&conn, &bob.public_key(), everyone as u64).unwrap();
+        let (bob, dev, joined) = f.with_bob(&conn);
         let send = |e: &Event| handle_request(&conn, &bob.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &state).unwrap();
-        let first = Event::next(&dev, bob.public_key(), f.g.server_id(), None, 0, 3, EP::DeviceAuthorized { cert: DeviceCert::create(&bob, &dev.public_key(), 1) });
-        assert!(matches!(send(&first).response, ServerResponse::EventAccepted { .. }));
-        let joined = Event::next(&dev, bob.public_key(), f.g.server_id(), Some(&first), 1, 4, EP::MemberJoined { member: bob.public_key(), invite: invite.hash() });
-        assert!(matches!(send(&joined).response, ServerResponse::EventAccepted { .. }));
-
         crate::word_filter::set(&conn, farder_protocol::server::WordFilter { words: vec!["darn".into()], ..Default::default() }).unwrap().unwrap();
         crate::helpers::set(&conn, &f.owner.public_key(), true, HelperChange::Misuse { most: 3, minutes: 5, timeout_minutes: 10 }).unwrap().unwrap();
         let say = |text: &str, n: u64| send(&Event::next(&dev, bob.public_key(), f.g.server_id(), Some(&joined), 10 + n, now_ts(),
@@ -9295,6 +9300,49 @@ mod tests {
         assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::MemberTimeoutChanged { public_key, until_ms: Some(_), .. } if *public_key == bob.public_key())));
         assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::AuditEventCreated { event } if event.action == "auto_timeout")));
         assert!(matches!(say("hello", 3).response, ServerResponse::Error { .. }), "not while the timeout lasts");
+    }
+
+    /// Counting together with signed messages, as the app sends them.
+    #[test]
+    fn a_wrong_number_starts_the_counting_again_and_a_deleted_one_still_counts() {
+        use farder_crypto::event_log::{Event, EventPayload as EP};
+        use farder_protocol::server::HelperChange;
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let ch = channels::create_channel(&conn, "count", ChannelType::Text, None, 0).unwrap();
+        let (bob, dev, mut head) = f.with_bob(&conn);
+        let (owner, server) = (f.owner.public_key(), f.g.server_id());
+        let said = |r: &HandleResult| r.events.iter().filter_map(|e| match &e.event { ServerEvent::NewMessage { message } if message.author_name_override.is_some() => Some(message.content.clone()), _ => None }).collect::<Vec<_>>();
+        let r = handle_request(&conn, &owner, true, ServerRequest::SetHelper { change: HelperChange::Counting { channel: Some(ch), start_again: true } }, "", &state).unwrap();
+        assert!(matches!(&r.response, ServerResponse::Helpers { helpers } if helpers.counting.channel == Some(ch)) && said(&r).len() == 1);
+        let post = |content: &str| EP::MessagePosted { channel_id: ch, content: content.into(), reply_to: None, attachments: vec![] };
+        let mut bobs = |content: &str, ts: u64| {
+            let e = Event::next(&dev, bob.public_key(), server.clone(), Some(&head), 50, ts, post(content));
+            let r = handle_request(&conn, &bob.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &state).unwrap();
+            if matches!(r.response, ServerResponse::EventAccepted { .. }) { head = e; }
+            r
+        };
+        let no = |r: &HandleResult| matches!(r.response, ServerResponse::Error { .. }) && r.events.is_empty();
+        assert!(no(&bobs("hello", now_ts())) && no(&bobs("2", now_ts())));
+        assert!(said(&bobs("1", now_ts())).is_empty());
+        assert!(no(&bobs("2", now_ts())), "not twice in a row");
+        let two = f.sign(now_ts(), post("2"));
+        assert!(said(&f.accept(&conn, &two)).is_empty());
+        assert!(no(&bobs("7", now_ts() - 600)), "written while the server was away: refused, and the game goes on");
+        assert_eq!(said(&bobs("7", now_ts())), ["Bob wrote 7, but after 2 comes 3. 2 is the new record. Start again with 1!"]);
+
+        // Deleted by a signed event, as the app does it.
+        let one = f.sign(now_ts(), post("1"));
+        f.accept(&conn, &one);
+        let gone = f.sign(now_ts(), EP::MessageDeleted { channel_id: ch, target: one.hash(), reason: farder_crypto::event_log::DeleteReason::Author });
+        assert_eq!(said(&f.accept(&conn, &gone)), ["The number 1 was deleted, but it counts. The next one is 2."]);
+        let r = bobs("2", now_ts());
+        let id = r.events.iter().find_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.id), _ => None }).unwrap();
+        assert!(matches!(handle_request(&conn, &bob.public_key(), false, ServerRequest::EditMessage { message_id: id, new_content: "3".into() }, "", &state).unwrap().response, ServerResponse::Error { .. }));
+        // A restart brings nothing back and does not count again.
+        assert_eq!(crate::event_ingest::reconcile_messages(&conn, state.log_state.lock().unwrap().as_ref()).unwrap(), 0);
+        assert_eq!(crate::counting::get(&conn).unwrap().next, 3);
     }
 
     /// Delegating a power end to end: the owner grants "garble", the grant is
@@ -13321,6 +13369,22 @@ mod tests {
             }
             self.head = event.clone();
             r
+        }
+
+        /// Somebody who has joined: their key, their device, and the head of its chain.
+        fn with_bob(&mut self, conn: &Connection) -> (Keypair, Keypair, Event) {
+            let invite = self.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 10, expires_at: 9_999_999_999, requires_approval: false });
+            self.accept(conn, &invite);
+            let (bob, dev) = (Keypair::generate(), Keypair::generate());
+            let everyone: i64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone'", [], |r| r.get(0)).unwrap();
+            members::register_member(conn, &bob.public_key(), "Bob").unwrap();
+            members::assign_role(conn, &bob.public_key(), everyone as u64).unwrap();
+            let send = |e: &Event| handle_request(conn, &bob.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &self.state).unwrap();
+            let first = Event::next(&dev, bob.public_key(), self.g.server_id(), None, 0, 3, EP::DeviceAuthorized { cert: DeviceCert::create(&bob, &dev.public_key(), 1) });
+            assert!(matches!(send(&first).response, ServerResponse::EventAccepted { .. }));
+            let joined = Event::next(&dev, bob.public_key(), self.g.server_id(), Some(&first), 1, 4, EP::MemberJoined { member: bob.public_key(), invite: invite.hash() });
+            assert!(matches!(send(&joined).response, ServerResponse::EventAccepted { .. }));
+            (bob, dev, joined)
         }
 
         fn log_pos(&self) -> u64 {
