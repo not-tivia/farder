@@ -2485,9 +2485,7 @@ pub(crate) async fn download_file_internal(
         let data_url = format!("data:{};base64,{}", mime_type, b64);
         Ok(DownloadResult { data_url: Some(data_url), file_name, mime_type, saved_path: None })
     } else {
-        let downloads = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
-        let save_path = downloads.join(&file_name);
-        std::fs::write(&save_path, &data).map_err(|e| e.to_string())?;
+        let save_path = crate::downloads::save(&file_name, &data)?;
         Ok(DownloadResult { data_url: None, file_name, mime_type, saved_path: Some(save_path.to_string_lossy().to_string()) })
     }
 }
@@ -10539,11 +10537,7 @@ pub async fn download_sealed_file(
             saved_path: None,
         })
     } else {
-        let downloads = dirs::download_dir().unwrap_or_else(|| dirs::home_dir().unwrap_or_default());
-        // `file_name` is the sanitized value: no separators, no traversal, no
-        // overrides. `join` on it therefore cannot escape the directory.
-        let save_path = downloads.join(&file_name);
-        std::fs::write(&save_path, &data).map_err(|e| e.to_string())?;
+        let save_path = crate::downloads::save(&file_name, &data)?;
         Ok(SealedDownloadResult::Opened {
             data_url: None,
             file_name,
