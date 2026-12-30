@@ -660,7 +660,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
     if (!box || box.selectionEnd <= box.selectionStart) return;
     const now = toggleAround(content, box.selectionStart, box.selectionEnd, sign);
     setContent(now.text);
-    requestAnimationFrame(() => { box.focus(); box.setSelectionRange(...now.at); });
+    requestAnimationFrame(() => { box.focus(); box.setSelectionRange(...now.at); setPicked(now.at); });
   }
 
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
