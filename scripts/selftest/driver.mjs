@@ -383,7 +383,7 @@ async function livegap() {
     await wait(700); if (await row(B, liked).locator(".reaction-count").count()) throw new Error("it came although the server was told nothing: this shows nothing");
     await B.page.evaluate(() => window.__release());
     await row(B, liked).locator(".reaction-count", { hasText: "1" }).waitFor({ timeout: 6000 });
-    await seesText(B, changed + " after", 3000); await B.page.locator(".message-content", { hasText: gone }).waitFor({ state: "detached", timeout: 3000 });
+    await seesText(B, changed + " after", 3000); await B.page.locator(".message-content", { hasText: gone }).first().waitFor({ state: "detached", timeout: 3000 });
     await wait(1500); if ((await row(B, liked).locator(".reaction-count").innerText()).trim() !== "1") throw new Error("counted twice");
   });
   await A.browser.close().catch(() => {});

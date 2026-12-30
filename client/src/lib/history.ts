@@ -80,11 +80,12 @@ function askAgainIfChanged(dispatch: Dispatch<AppAction>, serverId: string, chan
 export async function catchUp(
   dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null, times = 3,
 ): Promise<void> {
-  const changed = changesIn(serverId, channel.id);
+  const mark = count, changed = changesIn(serverId, channel.id);
   const messages = await fetchLatest(serverId, channel, peerPk);
+  const keep = arrivedSince(serverId, channel.id, mark);
   // A load that started earlier may still be on its way with an older answer: it must keep these.
   for (const m of messages) noteArrival(serverId, channel.id, m.id);
-  dispatch({ type: "CATCH_UP_MESSAGES", serverId, payload: { channelId: channel.id, messages } });
+  dispatch({ type: "CATCH_UP_MESSAGES", serverId, payload: { channelId: channel.id, messages, keep } });
   askAgainIfChanged(dispatch, serverId, channel, peerPk, changed, times);
 }
 

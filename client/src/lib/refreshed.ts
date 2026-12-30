@@ -1,16 +1,16 @@
 import type { MessageInfo } from "./types";
 
 /** The loaded messages, brought up to date with a newer page of the same channel: reactions, pins, edits, and without the ones that are gone.
- *  Outside the stretch the page covers nothing is known, so nothing changes there. The same list back: nothing was different. */
-export function refreshed(existing: MessageInfo[], page: MessageInfo[]): MessageInfo[] {
-  if (page.length === 0) return existing;
-  const now = new Map(page.map((m) => [m.id, m])), ids = page.map((m) => m.id), from = Math.min(...ids), to = Math.max(...ids);
+ *  The page is the newest one of the channel: about older messages it says nothing, so they stay. `keep`: arrived while it was on its way.
+ *  The same list back: nothing was different. */
+export function refreshed(existing: MessageInfo[], page: MessageInfo[], keep: number[] = []): MessageInfo[] {
+  const now = new Map(page.map((m) => [m.id, m])), from = page.length ? Math.min(...page.map((m) => m.id)) : 0;
   let different = false;
   const out: MessageInfo[] = [];
   for (const m of existing) {
     const p = now.get(m.id);
     if (!p) {
-      if (m.id < from || m.id > to) out.push(m); else different = true;
+      if (m.id < from || keep.includes(m.id)) out.push(m); else different = true;
       continue;
     }
     const edited = (p.edited_at ?? null) !== (m.edited_at ?? null) || p.content !== m.content;

@@ -175,7 +175,7 @@ export type AppAction =
   | { type: "SELECT_CHANNEL"; serverId: string; payload: number }
   | { type: "HIGHLIGHT_MESSAGE"; serverId: string; payload: { messageId: number | null } }
   | { type: "SET_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[]; /** Ids that arrived live during the load: not wiped by it. */ keep?: number[] } }
-  | { type: "CATCH_UP_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[] } }
+  | { type: "CATCH_UP_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[]; /** Ids that arrived live while it was asked for. */ keep: number[] } }
   | { type: "PREPEND_MESSAGES"; serverId: string; payload: { channelId: number; messages: MessageInfo[] } }
   | { type: "NEW_MESSAGE"; serverId: string; payload: MessageInfo }
   | { type: "MESSAGE_EDITED"; serverId: string; payload: { channelId: number; messageId: number; newContent: string; editedAt: number } }
@@ -307,12 +307,12 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return { ...state, messages: { ...state.messages, [channelId]: [...messages, ...live] } };
     }
     case "CATCH_UP_MESSAGES": {
-      const { channelId, messages } = action.payload;
+      const { channelId, messages, keep } = action.payload;
       const had = state.messages[channelId] ?? [];
       if (fromAnotherPlace(had, messages)) {
         return { ...state, messages: { ...state.messages, [channelId]: messages } };
       }
-      const existing = refreshed(had, messages);
+      const existing = refreshed(had, messages, keep);
       const newest = existing.reduce((n, m) => Math.max(n, m.id), 0);
       const missed = messages.filter((m) => m.id > newest || !existing.some((x) => x.id === m.id) && m.id > (existing[0]?.id ?? 0));
       if (missed.length === 0) return existing === had ? state : { ...state, messages: { ...state.messages, [channelId]: existing } };
