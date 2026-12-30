@@ -85,6 +85,11 @@ impl JitterBuffer {
         out
     }
 
+    /// What will be played next, if it is here already.
+    pub fn next(&self) -> Option<&Vec<u8>> {
+        self.slots[0].as_ref()
+    }
+
     fn advance_head(&mut self, n: usize) {
         if n >= JITTER_DEPTH {
             self.slots = [None, None, None];

@@ -18,6 +18,15 @@ pub const OPUS_FRAME_SAMPLES_MONO: usize = 960;
 pub const OPUS_FRAME_DURATION_MS: u32 = 20;
 pub const OPUS_DEFAULT_BITRATE_BPS: i32 = 24_000;
 
+/// How much loss each packet is made for: with it, a packet of a voice also carries a rougher copy of the 20 ms before it.
+const EXPECTED_LOSS_PERCENT: u8 = 10;
+
+/// Does this packet (one 20 ms frame, mono) carry a copy of the 20 ms before it? The same question as libopus'
+/// `opus_packet_has_lbrr`, which our version of it does not have yet.
+pub fn has_spare(packet: &[u8]) -> bool {
+    matches!(packet, [toc, first, ..] if toc & 0x80 == 0 && toc & 0b111 == 0 && first & 0x40 != 0)
+}
+
 /// Voice-optimized Opus encoder. One instance per outgoing audio track.
 #[derive(Debug)]
 pub struct OpusEncoder {
@@ -62,6 +71,10 @@ impl OpusEncoder {
         inner
             .set_inband_fec(true)
             .map_err(|e| format!("opus set_inband_fec: {e}"))?;
+        // Without this Opus expects no loss and puts no spare copy into any packet, whatever the line above says.
+        inner
+            .set_packet_loss_perc(EXPECTED_LOSS_PERCENT)
+            .map_err(|e| format!("opus set_packet_loss_perc: {e}"))?;
         Ok(Self {
             inner,
             channels,
@@ -124,6 +137,15 @@ impl OpusDecoder {
     }
 
     pub fn decode(&mut self, packet: &[u8]) -> Result<Vec<f32>, String> {
+        self.decode_from(packet, false)
+    }
+
+    /// The lost 20 ms before `next`, from the copy that `next` carries (see `has_spare`). `next` itself is decoded after it as usual.
+    pub fn decode_spare(&mut self, next: &[u8]) -> Result<Vec<f32>, String> {
+        self.decode_from(next, true)
+    }
+
+    fn decode_from(&mut self, packet: &[u8], spare: bool) -> Result<Vec<f32>, String> {
         if packet.is_empty() {
             return Err("empty packet; use decode_plc for loss concealment".into());
         }
@@ -134,7 +156,7 @@ impl OpusDecoder {
             .map_err(|e| format!("opus mutsig: {e}"))?;
         let n = self
             .inner
-            .decode_float(Some(pkt), out, false)
+            .decode_float(Some(pkt), out, spare)
             .map_err(|e| format!("opus decode: {e}"))?;
         let samples = n * self.channels as usize;
         Ok(self.out_buf[..samples].to_vec())
@@ -280,6 +302,39 @@ mod tests {
         let plc = dec.decode_plc().expect("PLC ok");
         assert_eq!(plc.len(), OPUS_FRAME_SAMPLES_MONO,
                    "PLC frame must be one full 20ms frame");
+    }
+
+    /// Speech with every tenth packet lost: bytes per packet, how many losses had a copy, and how far the result is from the
+    /// lossless one, at the lost pieces only (0 = the same, 1 = as wrong as silence), with the copies and without.
+    fn lossy(bitrate: i32) -> (usize, usize, usize, f32, f32) {
+        let mut enc = OpusEncoder::new(OPUS_SAMPLE_RATE, 1, bitrate).unwrap();
+        let sound = crate::voice::apm::tests::speech(12.0, 120.0);
+        let packets: Vec<_> = sound.chunks_exact(OPUS_FRAME_SAMPLES_MONO).map(|f| enc.encode(f).unwrap()).collect();
+        let dec = || OpusDecoder::new(OPUS_SAMPLE_RATE, 1).unwrap();
+        let (mut whole, mut mended, mut guessed) = (dec(), dec(), dec());
+        let (mut lost, mut spares, mut all, mut off_mended, mut off_guessed) = (0, 0, 0.0f32, 0.0f32, 0.0f32);
+        let far = |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(a, b)| (a - b).powi(2)).sum::<f32>();
+        for (i, p) in packets.iter().enumerate() {
+            let right = whole.decode(p).unwrap();
+            if i % 10 != 9 || i + 1 == packets.len() { mended.decode(p).unwrap(); guessed.decode(p).unwrap(); continue; }
+            lost += 1;
+            let copy = has_spare(&packets[i + 1]);
+            spares += copy as usize;
+            let m = if copy { mended.decode_spare(&packets[i + 1]) } else { mended.decode_plc() }.unwrap();
+            assert_eq!(m.len(), OPUS_FRAME_SAMPLES_MONO);
+            all += right.iter().map(|s| s * s).sum::<f32>();
+            off_mended += far(&m, &right);
+            off_guessed += far(&guessed.decode_plc().unwrap(), &right);
+        }
+        (packets.iter().map(Vec::len).sum::<usize>() / packets.len(), lost, spares, (off_mended / all).sqrt(), (off_guessed / all).sqrt())
+    }
+
+    #[test]
+    fn a_lost_piece_of_a_voice_comes_back_from_the_next_one() {
+        let (bytes, lost, spares, mended, guessed) = lossy(OPUS_DEFAULT_BITRATE_BPS);
+        assert!(bytes <= 50, "the copies make a packet larger: {bytes} bytes");
+        assert!(spares * 10 >= lost * 6, "{spares} of {lost} lost pieces had a copy"); // the pauses in speech have none
+        assert!(mended < guessed * 0.4, "with copies {mended}, without {guessed}");
     }
 
     #[test]
