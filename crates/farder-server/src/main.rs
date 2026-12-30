@@ -110,7 +110,7 @@ fn make_server_endpoint(bind_addr: SocketAddr) -> Result<(Endpoint, farder_tls::
     // Enable QUIC datagrams (used by voice calls in v1).
     let mut transport = farder_tls::transport();
     server_config.transport_config(Arc::new(transport));
-    Ok((Endpoint::server(server_config, bind_addr)?, cert_fp))
+    Ok((farder_tls::listening(server_config, bind_addr)?, cert_fp))
 }
 
 /// The name this server shows. A copy (`--read-only`) uses the name the host saved, so friends who fall
