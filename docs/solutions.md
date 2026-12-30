@@ -14,6 +14,9 @@ Cause: the list of what is going on in the channel often came before the card an
 ## The count of a poll, giveaway or event linked from another channel stands still (2026-12-30)
 Cause: the refresh every 20 seconds compared with what was known when the card was made, so every newer answer looked older than what is there. Fix: it compares with what is known when it asks (`known`).
 
+## The whole server stands still after a message was refused (2026-12-30)
+Cause: `SubmitEvent` holds `log_state` while it refuses a message, and what it called there asked `owner_now()`, which waits for the same lock. Fix: `refused_by` (`handlers.rs`) is handed the owner. In that arm never call anything that locks `log_state`, and test with a signed event: the plain `SendMessage` holds no lock and showed nothing. Test: `signed_messages_that_keep_being_stopped_...`.
+
 ## What somebody wrote shows "vk_..." instead of their name after they left (2026-12-30)
 
 Cause: names were only looked up among the people who are in the server now. Fix: the app remembers the names it has seen (`lib/knownNames.ts`, `useKnownNames`), also after a restart. Who joins later never saw the name and still gets the key.
