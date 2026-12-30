@@ -10,7 +10,7 @@ use sha2::{Digest, Sha256};
 use std::sync::Arc;
 
 mod line;
-pub use line::{transport, waiting, PICTURES_WAIT};
+pub use line::{calling, listening, transport, waiting, PICTURES_WAIT};
 
 pub type Fingerprint = [u8; 32];
 
