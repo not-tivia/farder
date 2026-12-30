@@ -1065,7 +1065,9 @@ internal uploads). Uses its own stream — does NOT use `bridge::send_request`.
 **What it does:** sends a `DownloadRequest` on a new QUIC bi-stream and reads
 the file data. For images (`mime_type` starts with `"image/"`) returns a base64
 data URL in `data_url`. For other types saves to the OS downloads directory and
-returns the path in `saved_path`.
+returns the path in `saved_path`. The name is only ever used as a plain file name
+inside that folder, and a file that is there already is kept (`downloads.rs`: the
+new one becomes "name (2)").
 **Returns:** `DownloadResult { data_url, file_name, mime_type, saved_path }`.
 **Side effects:** opens a new QUIC bi-stream; may write a file to the OS downloads
 directory.
@@ -1229,7 +1231,7 @@ or `{ kind: "refused", reason }`. A wrong key, a tampered blob, an unsafe name o
 bytes that contradict the claim all return `refused`.
 **Side effects:** opens a new QUIC bi-stream; for a non-inline type, writes the
 file to the OS downloads directory under the sanitized name (which by
-construction cannot escape that directory).
+construction cannot escape that directory), next to a file of that name and not over it).
 **invoke name:** `"download_sealed_file"` → `downloadSealedFile()`.
 
 ---

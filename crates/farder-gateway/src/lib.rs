@@ -113,7 +113,7 @@ fn client_endpoint(fp: Option<Vec<u8>>) -> Result<Endpoint> {
     let mut transport = farder_tls::transport();
     transport.keep_alive_interval(Some(Duration::from_secs(15)));
     cfg.transport_config(Arc::new(transport));
-    let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
+    let mut ep = farder_tls::calling("0.0.0.0:0".parse().unwrap())?;
     ep.set_default_client_config(cfg);
     Ok(ep)
 }
