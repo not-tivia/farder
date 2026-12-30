@@ -54,6 +54,11 @@ in words as the message's text, for apps that know no cards. All helpers use thi
 - `press` does what a button is for. The rate limit is that of the other widgets; somebody in a timeout cannot press.
 - A card is there for whoever may see its channel. One that is deleted, hidden or not for you gives the same answer.
 
+### Buttons of a program
+
+`Body::Program` is a message of an outside program ([programs.md](programs.md)). It is that program's own message, not the server's, and pressing does nothing but tell
+the program (`ButtonPressed`, to it alone). The numbers of its buttons change with every edit, so a press on a button that was just replaced is refused.
+
 ### Roles people pick themselves
 
 `PostCard { channel_id, card: NewCard::Roles(menu), card_id }` posts a menu or changes one: MANAGE_ROLES, and leave to write in that channel. With `one_only`, taking

@@ -18,7 +18,7 @@ It is a crate outside the workspace, because Opus is built with cmake: `cd crate
 
 An ordinary invite link lets it in, the first time only. The folder holds its key: one folder is one account. Whoever has
 the folder is that account, so keep it private. When the connection is lost it comes back by itself. Exit code 2: the server refuses it, or
-is too old (protocol version 10 is needed).
+is too old (protocol version 10 is needed, 26 for buttons).
 
 ## What it writes (`event`)
 
@@ -28,6 +28,7 @@ is too old (protocol version 10 is needed).
 | `{"event":"message","channel":1,"message":7,"from":{"key":..,"name":..,"program":false},"text":..,"reply_to":null}` | Somebody else wrote. Its own messages are not told back. `"files":["cat.png"]` when files came along (their names only) |
 | `{"event":"edited","channel":1,"message":7,"text":..}`, `{"event":"deleted","channel":1,"message":7}` | A message was changed or taken away, also one of its own |
 | `{"event":"reacted","channel":1,"message":7,"emoji":..,"who":{..}}`, `unreacted` | Somebody else's reaction |
+| `{"event":"pressed","channel":1,"card":3,"message":7,"button":2,"label":"No","who":{..},"answer":".."}` | Somebody pressed one of its buttons (numbered from 1). Nobody else is told. While the program is off, pressing says so |
 | `{"event":"joined","who":{..}}`, `left` | Somebody is new on the server, or no longer on it. Not: they started or closed their app. It waits up to 10 seconds for a new person's name. Not told: who came while it was off |
 | `{"event":"joined_call","channel":5,"who":{..}}`, `left_call` | Somebody joined or left a voice channel |
 | `{"event":"played"}` | The sound came to its end by itself |
@@ -43,6 +44,7 @@ is too old (protocol version 10 is needed).
 |---|---|
 | `{"do":"say","channel":1,"text":"..","reply_to":7}` | The answer has the number of the new `message`. `reply_to` may be left out |
 | `{"do":"say","channel":1,"text":"..","file":"cat.png"}` | With a file; then `text` may be left out |
+| `{"do":"buttons","channel":1,"text":"Tea?","buttons":["Yes",{"label":"No","colour":"#336699","ask":"Why not?"}]}` | A message with up to 10 buttons below it, in an ordinary channel. The answer has its `card` and `message`. `ask` is a question whoever presses has to answer first. With `"card":3` that one gets this text and these buttons instead; `[]` leaves none |
 | `{"do":"edit","message":7,"text":".."}` | One of its own |
 | `{"do":"delete","message":7}` | One of its own; others need the permission to manage messages |
 | `{"do":"react","message":7,"emoji":".."}`, `unreact` | |

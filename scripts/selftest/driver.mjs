@@ -6385,6 +6385,16 @@ async function program() {
       for (const c of [A, B]) { await seesText(c, `You wrote ${word}`); await c.page.locator(".message", { hasText: `You wrote ${word}` }).last().getByText("BOT", { exact: true }).waitFor(); }
       await shot(A.page, "A-program"); await shot(B.page, "B-program");
     });
+    await check("the program asks with buttons: B presses one and answers its question, the program hears who it was and writes the result in the same place", async () => {
+      const t = Date.now().toString(36), b = await tell({ do: "buttons", channel: "general", text: `Film **${t}**?`, buttons: ["Yes", { label: "Something else", colour: "#336699", ask: "Which one?" }] });
+      const at = (c, words) => c.page.locator(".server-card", { hasText: words }).last(), x = at(B, `Film ${t}?`); await x.waitFor({ timeout: 15000 }); await x.locator("strong", { hasText: t }).waitFor();
+      await x.getByRole("button", { name: "Something else" }).click(); await x.getByLabel("Which one?").fill("The one with the boat"); await shot(B.page, "B-program-buttons"); await x.getByRole("button", { name: "Send" }).click();
+      const p = await until("pressed"); if (p.who.name !== "Bob" || p.answer !== "The one with the boat" || p.button !== 2 || p.message !== b.message) throw new Error(JSON.stringify(p));
+      await tell({ do: "buttons", channel: "general", card: b.card, text: `Film ${t}: ${p.answer}`, buttons: [] });
+      for (const c of [A, B]) { const y = at(c, `Film ${t}: The one with the boat`); await y.waitFor({ timeout: 10000 }); if (await y.locator(".server-card-button").count()) throw new Error("there are still buttons"); }
+      await shot(A.page, "A-program-buttons"); await tell({ do: "react", message: b.message, emoji: "\u2705" });
+    });
+    if (process.env.NO_SOUND) return;
     await check("in a call the program plays a sound file: A and B hear it, see SOUND at its name and B turns it down; who comes later hears it; it ends by itself", async () => {
       const wav = path.join(data, "program-tone.wav"), n = 48000 * 25, b = Buffer.alloc(44 + n * 2);
       b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);

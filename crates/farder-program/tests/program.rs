@@ -117,6 +117,19 @@ async fn a_program_joins_reads_writes_and_plays_sound_that_a_member_hears() {
     assert_eq!(bot.ask(json!({ "do": "delete", "message": a["message"] }))["ok"], true);
     assert_eq!(bot.until("deleted")["message"], a["message"]);
 
+    // Buttons: a member presses one, the program hears who it was and changes the message.
+    let b = bot.ask(json!({ "do": "buttons", "channel": "general", "text": "Tea or **coffee**?", "buttons": ["Tea", { "label": "Something else", "colour": "#336699", "ask": "What then?" }] }));
+    assert_eq!(b["ok"], true, "{b}");
+    let card = b["card"].as_i64().unwrap();
+    let ServerResponse::Card { card: seen, .. } = link.ask(ServerRequest::GetCard { card_id: card }).await.unwrap() else { panic!() };
+    assert_eq!((seen.text.as_str(), seen.buttons.len(), seen.buttons[1].ask[0].as_str()), ("Tea or **coffee**?", 2, "What then?"));
+    link.ask(ServerRequest::PressCard { card_id: card, button: 2, answers: vec!["cocoa".into()] }).await.unwrap();
+    let p = bot.until("pressed");
+    assert_eq!((p["button"].as_u64(), p["label"].as_str(), p["answer"].as_str(), p["who"]["key"].as_str(), p["message"].as_u64()), (Some(2), Some("Something else"), Some("cocoa"), Some(owner.public_key().to_string().as_str()), b["message"].as_u64()), "{p}");
+    assert_eq!(bot.ask(json!({ "do": "buttons", "channel": "general", "card": card, "text": "Cocoa it is.", "buttons": [] }))["ok"], true);
+    let ServerResponse::Card { card: seen, .. } = link.ask(ServerRequest::GetCard { card_id: card }).await.unwrap() else { panic!() };
+    assert_eq!((seen.text.as_str(), seen.buttons.len()), ("Cocoa it is.", 0));
+
     // Somebody comes. It has no powers of its own; with a role that has them it gives a role and a time-out, by key and not by name.
     let ServerResponse::InviteCreated { code: second } = link.ask(ServerRequest::CreateInvite { max_uses: Some(1), expires_in_secs: None, target_channel: None }).await.unwrap() else { panic!() };
     let inv = Event::next(&dev, owner.public_key(), sid.clone(), Some(&inv), inv.core.lamport, now(), EventPayload::InviteCreated { code_hash: invite_code_hash(&second), max_uses: 1, expires_at: now() + 3600, requires_approval: false });

@@ -6,6 +6,7 @@ import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissi
 import { toast } from "../lib/toast";
 import Icon from "./Icon";
 import CardForm from "./CardForm";
+import Formatted from "./Formatted";
 import { openPrivateChat } from "../lib/openPrivateChat";
 
 let ownPk: string | null = null;
@@ -51,8 +52,8 @@ export default function CardWidget({ serverId, cardId, onUnavailable }: { server
   return (
     <div className="server-card">
       {card.title && <div className="server-card-title">{card.title}</div>}
-      {card.text && <div className="server-card-text">{card.text}</div>}
-      <div className="server-card-buttons">
+      {card.text && <div className="server-card-text"><Formatted text={card.text} /></div>}
+      {card.buttons.length > 0 && <div className="server-card-buttons">
         {card.buttons.filter((b) => !b.staff || hasPermission(bits, PERMISSIONS.MANAGE_SERVER)).map((b) => (
           <button key={b.id} type="button" className={`server-card-button${mine.includes(b.id) ? " on" : ""}`} aria-pressed={mine.includes(b.id)} disabled={busy} onClick={() => { if (b.ask.length) setAsked(asked ? null : { id: b.id, words: b.ask.map(() => "") }); else void press(b.id); }}>
             {b.colour && <span className="server-card-dot" style={{ background: b.colour }} />}
@@ -60,8 +61,8 @@ export default function CardWidget({ serverId, cardId, onUnavailable }: { server
             {b.count != null && <span className="server-card-count">{b.count}</span>}
           </button>
         ))}
-      </div>
-      {asked && (
+      </div>}
+      {asked && card.buttons.some((b) => b.id === asked.id) && (
         <form className="server-card-ask" onSubmit={(e) => { e.preventDefault(); void press(asked.id, asked.words); }}>
           {card.buttons.find((b) => b.id === asked.id)?.ask.map((q, i) => (
             <label key={i}>{q}
@@ -72,12 +73,12 @@ export default function CardWidget({ serverId, cardId, onUnavailable }: { server
         </form>
       )}
       {error && <div className="error-text">{error}</div>}
-      <div className="server-card-foot">
+      {(card.status || roles) && <div className="server-card-foot">
         <span>{card.status}</span>
         {roles && hasPermission(bits, PERMISSIONS.MANAGE_ROLES) && (
           <button type="button" className="organizer-btn" title="Change this menu" onClick={() => setChanging(true)}><Icon name="settings" slot="change-card" /></button>
         )}
-      </div>
+      </div>}
       {changing && createPortal(
         <div className="modal-overlay" onClick={() => setChanging(false)}>
           <div className="modal-dialog" role="dialog" aria-label="Change this menu" onClick={(e) => e.stopPropagation()}>

@@ -193,6 +193,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `GetJoinQuestions` / `AnswerJoinQuestions` | Questions for people who wait | waiting to be let in | `helpers::answer` | `MembershipChanged` to who may decide |
 | `GetJoinAnswers` | Their answers | `KICK_MEMBERS` | `helpers::answers_of` | — |
 | `PostCard` | A menu of roles, a suggestion box, a ticket desk | `MANAGE_ROLES` for the first, else `MANAGE_SERVER`; and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
+| `PostButtons` | A message of a program with buttons, or a change of it | a program (`SayProgram`); everything `SendMessage` and `EditMessage` ask | `SendMessage` / `EditMessage` themselves, then `cards::put_on` / `change` | `NewMessage` or `MessageEdited` and `CardUpdated` |
 | `MakePlan` / `ListPlans` / `StopPlan` | What repeats | see helpers.md | `plans::make` / `list` / `stop` | for an event `NewMessage`, `EventUpdated`; for a post `AuditEventCreated` |
 | `GetSetup` / `AddSetup` | A server's setup (`server-setup.md`) | the owner | `setup::read` / `add` | `PermissionsChanged`, `AuditEventCreated` when something was added |
 | `ListForums` | Which channels are forums (`forums.md`) | those the caller sees | `forums::list` | — |
