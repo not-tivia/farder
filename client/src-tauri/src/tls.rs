@@ -10,7 +10,7 @@ pub fn make_client_endpoint() -> Result<Endpoint> {
     // Enable QUIC datagrams (used by voice calls in v1).
     let mut client_config = farder_tls::client_config(None)?;
     client_config.transport_config(Arc::new(transport));
-    let mut endpoint = Endpoint::client("0.0.0.0:0".parse()?)?;
+    let mut endpoint = farder_tls::calling("0.0.0.0:0".parse()?)?;
     endpoint.set_default_client_config(client_config);
     Ok(endpoint)
 }
@@ -22,7 +22,7 @@ pub fn make_pinned_relay_endpoint(expected_fp: Vec<u8>) -> Result<Endpoint> {
     // Voice (QUIC datagrams) over the relay (Phase 5b-client).
     let mut client_config = farder_tls::client_config(Some(expected_fp))?;
     client_config.transport_config(Arc::new(transport));
-    let mut endpoint = Endpoint::client("0.0.0.0:0".parse()?)?;
+    let mut endpoint = farder_tls::calling("0.0.0.0:0".parse()?)?;
     endpoint.set_default_client_config(client_config);
     Ok(endpoint)
 }
