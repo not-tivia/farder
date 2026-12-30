@@ -47,7 +47,7 @@ export default function LevelsDialog({ serverId, onClose }: { serverId: string; 
           const key = publicKeyToString(row.who), m = members.find((x) => publicKeyToString(x.public_key) === key), name = m ? memberDisplayName(m.display_name) : "Somebody";
           return <li key={key} className={key === mine ? "me" : undefined}>
             <span className="levels-place">{row.place}</span>
-            <MemberAvatar className="member-avatar" serverId={serverId} publicKey={key} profileHash={m?.profile_hash} name={name} />
+            <MemberAvatar className="member-avatar-mini" serverId={serverId} publicKey={key} profileHash={m?.profile_hash} name={name} />
             <span className="levels-who"><span>{name}</span><span className="levels-bar" role="img" aria-label={untilNext(row)} title={untilNext(row)}><span style={{ width: `${Math.round(towardsNext(row) * 100)}%` }} /></span></span>
             <span className="levels-level">Level {row.level}</span>
           </li>;
