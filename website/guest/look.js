@@ -1,6 +1,8 @@
 // How the text of a message looks. format.js is the app's own code (client/src/lib/format.ts, made by scripts/build_guest_format.sh).
 // Only elements and text are made here, never HTML from a message.
-import { format } from "./format.js";
+// An older browser (iPhones before iOS 16.4) does not know a part of its patterns and refuses the whole file: there the text is shown as it was typed.
+let format = (text) => [{ kind: "text", text }];
+try { ({ format } = await import("./format.js")); } catch (e) { console.warn("no text formatting in this browser", e); }
 
 const TAG = { bold: "strong", slanted: "i", under: "u", struck: "s", quote: "blockquote", item: "div", head: "div", code: "code", block: "pre" };
 

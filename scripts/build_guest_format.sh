@@ -4,6 +4,6 @@
 set -e
 cd "$(dirname "$0")/../client"
 out=../website/guest/format.js
-[ "$1" = --check ] && out=$(mktemp)
+[ "$1" = --check ] && { out=$(mktemp); trap 'rm -f "$out"' EXIT; }
 npx esbuild src/lib/format.ts --bundle --format=esm --charset=utf8 --log-level=error --banner:js="// Made from client/src/lib/format.ts by scripts/build_guest_format.sh. Do not edit." --outfile="$out" --allow-overwrite
 [ "$1" != --check ] || cmp "$out" ../website/guest/format.js
