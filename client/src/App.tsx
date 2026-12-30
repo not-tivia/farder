@@ -152,6 +152,13 @@ function AppInner() {
       toast.error("That invite link is not one Farder can read. Ask for a new one.");
       return;
     }
+    // Already in it: joining again would end a call there and count as another use of the invitation.
+    const here = state.servers[parsed.address];
+    if (here?.connected && here.membershipStatus === "member" && !parsed.setupToken) {
+      dispatch({ type: "SET_ACTIVE_SERVER", serverId: parsed.address });
+      toast.info(`You are already in ${here.serverName || "this server"}.`);
+      return;
+    }
     try {
       const result = await api.connectServer(parsed.address, parsed.inviteCode, parsed.setupToken);
       dispatch({ type: "SERVER_ADDED", serverId: parsed.address, payload: result });

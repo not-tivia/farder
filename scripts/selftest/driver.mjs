@@ -426,6 +426,23 @@ async function dropped() {
     if (await A.page.locator(".message-content", { hasText: "hello from A " + stamp }).count()) throw new Error("it is on the first page: this shows nothing");
     await seesOldText(A, "hello from A " + stamp); await general(A, first);
   });
+  await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
+    const link = await makeInvite(A); let again = 0;
+    const count = (r) => { if (/\/connect_server$/.test(r.url())) again++; }; B.page.on("request", count);
+    await sendText(A, `${link} ${run}`); await B.page.locator(".invite-embed-join").last().click();
+    await B.page.getByRole("button", { name: "Join", exact: true }).last().click();
+    await B.page.getByText(/You are already in/).first().waitFor({ timeout: 15000 });
+    await sendText(A, "still here " + run); await seesText(B, "still here " + run); B.page.off("request", count);
+    if (again) throw new Error("connected again: " + again);
+  });
+  await check("a new connection in place of one that worked: B asks for messages again", async () => {
+    await B.page.evaluate(async (nm) => { // what `connectServer` in tauri-bridge.ts does
+      const inv = window.__TAURI_INTERNALS__.invoke, address = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
+      await inv("connect_server", { address, inviteCode: null, setupToken: null });
+      window.dispatchEvent(new CustomEvent("farder:connected", { detail: address }));
+    }, "SelfTest " + stamp);
+    await wait(3000); await sendText(A, "on the new line " + run); await seesText(B, "on the new line " + run);
+  });
   await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" }));
   await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 15000 });
   let connects = 0;
@@ -3251,7 +3268,9 @@ async function voice() {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
     const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
     const before = [await heard(A), await heard(B)]; if (before.some((n) => n < 80)) throw new Error("they do not hear each other before it: " + before);
+    // What `connectServer` in tauri-bridge.ts does: the page has to ask for messages again on the new connection.
     await call(B.page, "connect_server", { address: bSid, inviteCode: null, setupToken: null });
+    await B.page.evaluate((detail) => { window.dispatchEvent(new CustomEvent("farder:connected", { detail })); }, bSid);
     await nap(6000);
     const a = await heard(A), b = await heard(B), st = await state(B), roster = await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA }), sent = st.frames_sent; await nap(1000);
     const sends = (await state(B)).frames_sent - sent, bar = await B.page.getByTitle("Disconnect").count(), said = JSON.stringify({ a, b, inCall: st.in_call ?? st.channel_id, sends, bar, roster: roster.length });

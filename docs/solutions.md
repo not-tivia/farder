@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## After opening an invite link to a server one is already in, no new messages come (2026-12-30)
+
+Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it.
+
 ## Scrolling up loads no older messages, after looking at another server (2026-12-30)
 
 Cause: "there is nothing older" was forgotten only when the number of the channel changed, and #general has the same number on every server. A chosen reply stayed the same way. Fix: `ChatPanel.tsx` looks at the server too.
