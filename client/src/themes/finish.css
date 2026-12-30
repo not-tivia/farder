@@ -2,12 +2,12 @@
    Plain class selectors on purpose: the customizer's rules come later with the same weight, so whatever somebody chose there wins. */
 :root {
   --f-ink: var(--xp-text-normal, #1b1b1b);
-  --f-danger: color-mix(in srgb, #e02222 58%, var(--xp-text-normal, #1b1b1b));
+  --f-danger: color-mix(in srgb, #e02222 50%, var(--xp-text-normal, #1b1b1b));
   --f-good: color-mix(in srgb, #1f9d45 60%, var(--xp-text-normal, #1b1b1b));
   --f-line: color-mix(in srgb, var(--f-ink) 16%, transparent);
   --f-hover: color-mix(in srgb, var(--f-ink) 9%, transparent);
   --f-box: var(--xp-window-bg);
-  --f-dim: color-mix(in srgb, var(--f-ink) 66%, transparent);
+  --f-dim: color-mix(in srgb, var(--f-ink) 72%, transparent);
   --f-shade: rgba(0, 0, 0, 0.75);
   --f-head: color-mix(in srgb, var(--xp-blue) 30%, var(--f-ink));
   --f-round: 10px;
