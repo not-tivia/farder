@@ -5,6 +5,7 @@ import Icon from "./Icon";
 import { useDensity } from "../hooks/useDensity";
 import { foldsRepeatedAuthors, shortClock } from "../lib/density";
 import type { MessageInfo, AttachmentInfo, SealedDecryptEntry, SealedAttachmentRef } from "../lib/types";
+import { knownNames } from "../lib/knownNames";
 import { publicKeyToString, isDeletedUser, memberDisplayName, isSealedBeforeJoined } from "../lib/types";
 import { deleteWithUndo } from "../lib/deleteMessage";
 import * as api from "../lib/tauri-bridge";
@@ -293,6 +294,12 @@ function renderContent(
   });
 }
 
+/** Also of somebody who left. */
+function nameOf(pk: string, serverId: string, memberNames: Record<string, string>): string | null {
+  const name = memberNames[pk] ?? knownNames(serverId)[pk];
+  return name != null ? memberDisplayName(name) : null;
+}
+
 export default function Message({ message, memberNames, grouped: groupedProp = false, serverId, highlighted = false, onReply, onReplyAlso, replyPicked, sealedDecrypt }: MessageProps) {
   // The dense layouts show the name on every line instead of folding repeats.
   const density = useDensity();
@@ -362,7 +369,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     ? message.author_name_override
     : deleted
       ? "Deleted User"
-      : (memberNames[pkStr] != null ? memberDisplayName(memberNames[pkStr]) : pkStr.slice(0, 16) + "…");
+      : nameOf(pkStr, serverId, memberNames) ?? pkStr.slice(0, 16) + "…";
   const color = deleted ? "#999" : `color-mix(in srgb, hsl(${hueOf(displayName || "?")} 80% 50%) 50%, var(--xp-text-normal, #1b1b1b))`;
   const member = deleted ? null : (activeServer?.members.find((m) => publicKeyToString(m.public_key) === pkStr) ?? null);
   const roles = activeServer?.roles ?? [];
@@ -751,7 +758,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         // "Replying to a message"). The target may not be loaded (older history).
         const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === answered);
         if (!target) return <div key={answered} className="message-reply-context">&#8618; Replying to an earlier message</div>;
-        const who = memberNames[publicKeyToString(target.author)] ?? "someone";
+        const who = nameOf(publicKeyToString(target.author), serverId, memberNames) ?? "someone";
         const words = target.content ? hideSpoilers(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
         return (
