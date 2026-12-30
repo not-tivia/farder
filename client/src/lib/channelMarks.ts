@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit } from "@tauri-apps/api/event";
+import { listen } from "./events";
 import * as api from "./tauri-bridge";
 import type { NotificationPrefs } from "./tauri-bridge";
 import { markKey, withMark } from "./notifyRules";

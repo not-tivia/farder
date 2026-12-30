@@ -1,7 +1,7 @@
 import GroupHost from "./components/GroupHost";
 import ForwardHost from "./components/ForwardDialog";
 import { useState, useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./lib/events";
 import { AppProvider, useApp } from "./context/ServerContext";
 import { MediaPlayersProvider } from "./context/MediaPlayersContext";
 import { DataSaverProvider } from "./context/DataSaverContext";

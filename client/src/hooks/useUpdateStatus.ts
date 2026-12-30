@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
 
 /** What the app knows about newer versions, kept current by `update:status`. */

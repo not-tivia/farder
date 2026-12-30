@@ -153,10 +153,10 @@ function parseWidgetLink(link: string): WidgetLink | null {
 }
 
 /** Pill label for a widget-link token (already validated by isWidgetLink). */
-function widgetPillLabel(seg: string): string {
-  if (/^farder:\/\/widget\/poll\//i.test(seg)) return "📊 Poll link";
-  if (/^farder:\/\/widget\/event\//i.test(seg)) return "📅 Event link";
-  return "🎉 Giveaway link";
+function widgetPillLabel(seg: string) {
+  if (/^farder:\/\/widget\/poll\//i.test(seg)) return <><Icon name="poll" /> Poll link</>;
+  if (/^farder:\/\/widget\/event\//i.test(seg)) return <><Icon name="calendar" slot="event" /> Event link</>;
+  return <><Icon name="gift" slot="giveaway" /> Giveaway link</>;
 }
 
 /** Prefix test: is this token in the channel-link namespace (even if

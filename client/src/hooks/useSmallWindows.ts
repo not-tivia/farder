@@ -1,6 +1,7 @@
 import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef } from "react";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emitTo } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useApp } from "../context/ServerContext";
 import { getOwnPk } from "./useServerEvents";

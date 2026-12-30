@@ -1,6 +1,6 @@
 // The one hub of the main window, and which connectors are switched on.
 
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../events";
 import * as api from "../tauri-bridge";
 import { createHub } from "./hub";
 import { createSignalConnector } from "./signal";

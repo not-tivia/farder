@@ -1,4 +1,4 @@
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./events";
 import { getActiveTheme } from "./tauri-bridge";
 
 /** A small window (buddy list, chat, pop-up, edge strip) wears the skin of the main one, also when that changes while it is open. */

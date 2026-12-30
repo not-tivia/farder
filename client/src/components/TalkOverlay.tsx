@@ -1,5 +1,6 @@
 import { useEffect, useReducer, useRef, useState } from "react";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emitTo } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
 import { publicKeyToString } from "../lib/types";

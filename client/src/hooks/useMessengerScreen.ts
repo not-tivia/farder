@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
 import { getLayout, setEverything } from "../lib/layout";
 import { MESSENGER_SHOW_EVENT, parseScreen, type MessengerScreen } from "../lib/buddy";

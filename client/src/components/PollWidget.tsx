@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
+import Icon from "./Icon";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
@@ -216,7 +217,7 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
             </button>
           )}
           <button className="widget-copy-link" title="Copy widget link" onClick={copyWidgetLink}>
-            🔗
+            <Icon name="link" slot="copy-widget-link" />
           </button>
         </span>
       </div>

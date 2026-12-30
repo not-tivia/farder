@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { CALL_DO_EVENT, RING_MS, getCall, inGroupCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { picturePlayer, type PictureFrame } from "../lib/picture";
 
 // Standalone view rendered in the detached "screenshare-popout" OS window

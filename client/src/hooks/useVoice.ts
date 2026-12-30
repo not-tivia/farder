@@ -1,6 +1,6 @@
 import { useCamera, type UseCamera } from "./useCamera";
 import { useEffect, useState, useCallback } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
 import { publicKeyToString } from "../lib/types";
 

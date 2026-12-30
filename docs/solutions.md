@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## The log says "Cannot read properties of undefined (reading 'handlerId')" (2026-12-30)
+
+Cause: part of a window that closes right after it opened ends its event listener before the page has written it down; Tauri's own code throws, and the listener stays and goes on running. Fix: `lib/events.ts` `listen`, which tries again until it has ended and passes nothing on meanwhile. Import `listen` from there, not from Tauri.
+
 ## People cannot get back into a server that is reached directly after the host's page was loaded again (2026-12-29)
 
 Cause: the app starts its servers again with the page, and it never gives out a port twice (`GIVEN` in `server_manager.rs`), so the server came back on the next port. The others know the old address. Closing and opening Farder was fine. Fix: `restart_local_servers` ends its own server first (`stop_server_in`), which gives the port back.
