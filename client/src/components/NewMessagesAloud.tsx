@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { newToHear } from "../lib/aloud";
 import { lineText, notYet } from "../lib/buddy";
-import { hideSpoilers } from "../lib/spoiler";
+import { plainWords } from "../lib/format";
 import { publicKeyToString, type MessageInfo, type SealedDecryptEntry } from "../lib/types";
 
 /** `text` null: not there yet (still being decrypted). */
@@ -16,7 +16,7 @@ export function LinesAloud({ where, lines }: { where: string; lines: HeardLine[]
     if (!lines) return;
     const { upTo, say, more } = newToHear(heard.current.upTo, lines, (l) => l.text !== null, (l) => l.mine);
     heard.current.upTo = upTo;
-    const now = more ? [{ id: -upTo, text: `${more} new messages` }] : say.map((l) => ({ id: l.id, text: `${l.who}: ${hideSpoilers(l.text ?? "")}` }));
+    const now = more ? [{ id: -upTo, text: `${more} new messages` }] : say.map((l) => ({ id: l.id, text: `${l.who}: ${plainWords(l.text ?? "")}` }));
     // What was deleted goes from here too. A count has no message of its own.
     const there = new Set(lines.map((l) => l.id)), next = (old: typeof now) => [...old.filter((l) => l.id < 0 || there.has(l.id)), ...now].slice(-5);
     setSaid((old) => now.length || next(old).length !== old.length ? next(old) : old);

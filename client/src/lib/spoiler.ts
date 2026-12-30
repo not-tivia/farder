@@ -49,11 +49,3 @@ export function pictureWords(text: string): { shows: string | null; text: string
   const m = SHOWS.exec(text);
   return m ? { shows: m[1], text: text.slice(0, m.index) } : { shows: null, text };
 }
-
-/** What is selected becomes a spoiler; one that already is, stops being one. */
-export function toggleSpoiler(text: string, from: number, to: number): string {
-  const inside = text.slice(from, to), before = text.slice(0, from), after = text.slice(to);
-  if (before.endsWith("||") && after.startsWith("||")) return before.slice(0, -2) + inside + after.slice(2);
-  if (inside.length > 4 && inside.startsWith("||") && inside.endsWith("||")) return before + inside.slice(2, -2) + after;
-  return `${before}||${inside}||${after}`;
-}

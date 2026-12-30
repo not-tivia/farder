@@ -24,6 +24,7 @@ module relevant to what you're touching. New docs use
 - [`rules.md`](rules.md) — "when this happens, do that": rules people put together themselves, and what a rule may never do.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
+- [`text-format.md`](text-format.md) — bold, code, quotes, lists, links in messages.
 - [`spoilers.md`](spoilers.md) — covered words and pictures; one picture over the whole window.
 - [`forwarding.md`](forwarding.md) — passing a message on to another conversation.
 - [`soundboard.md`](soundboard.md) — short sounds played into a call.

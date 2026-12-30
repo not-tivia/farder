@@ -1,10 +1,11 @@
-import { markFiles, MOST_PICTURE_WORDS, toggleSpoiler, withPictureWords } from "../lib/spoiler";
+import { toggleAround } from "../lib/format";
+import { markFiles, MOST_PICTURE_WORDS, withPictureWords } from "../lib/spoiler";
 import { peerOf, refOf, sendLocked } from "../lib/privateChat";
 import { useServerText } from "./ServerText";
 import Icon from "./Icon";
 import MemberAvatar from "./MemberAvatar";
 import { editingIcons } from "../lib/iconPictures";
-import { useEffect, useState, useRef, KeyboardEvent } from "react";
+import { useEffect, useState, useRef, KeyboardEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
 import type { AttachmentCapInput } from "../lib/tauri-bridge";
@@ -45,6 +46,7 @@ interface MessageInputProps {
   title?: string;
 }
 
+const SIGNS: [string, string, ReactNode][] = [["**", "Bold (Ctrl+B)", <strong>B</strong>], ["*", "Italic (Ctrl+I)", <i>I</i>], ["__", "Underline (Ctrl+U)", <u>U</u>], ["~~", "Crossed out", <s>S</s>], ["`", "Code", <code>{"</>"}</code>]];
 const isPicture = (name: string | null) => !!name && /\.(png|jpe?g|gif|webp)$/i.test(name);
 
 export default function MessageInput({ channelId, serverId, replyTo, replyAlso = [], onSent, title }: MessageInputProps) {
@@ -652,7 +654,21 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
     }
   }
 
+  /** Puts a sign around the chosen words, or takes it away, and keeps them chosen. */
+  function around(sign: string) {
+    const box = textareaRef.current;
+    if (!box || box.selectionEnd <= box.selectionStart) return;
+    const now = toggleAround(content, box.selectionStart, box.selectionEnd, sign);
+    setContent(now.text);
+    requestAnimationFrame(() => { box.focus(); box.setSelectionRange(...now.at); });
+  }
+
   function handleKeyDown(e: KeyboardEvent<HTMLTextAreaElement>) {
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && /^[biu]$/i.test(e.key)) {
+      e.preventDefault();
+      around({ b: "**", i: "*", u: "__" }[e.key.toLowerCase()]!);
+      return;
+    }
     if (filteredCommands.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -883,7 +899,10 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
                   ))}
                 </div>
               )}
-              {picked && <button className="spoiler-make" onMouseDown={(e) => { e.preventDefault(); setContent(toggleSpoiler(content, picked[0], picked[1])); setPicked(null); }}><Icon name="eye" slot="spoiler" />Spoiler</button>}
+              {picked && <div className="format-bar" role="toolbar" aria-label="How the chosen words look" onMouseDown={(e) => e.preventDefault()}>
+                {SIGNS.map(([sign, name, show]) => <button key={sign} tabIndex={-1} aria-label={name} title={name} onClick={() => around(sign)}>{show}</button>)}
+                <button className="spoiler-make" tabIndex={-1} title="Covered until somebody clicks it" onClick={() => around("||")}><Icon name="eye" slot="spoiler" />Spoiler</button>
+              </div>}
               <textarea
                 ref={textareaRef}
                 className={`message-input${isE2ee ? " e2ee" : ""}`}

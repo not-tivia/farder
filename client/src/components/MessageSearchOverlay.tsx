@@ -1,6 +1,6 @@
 // client/src/components/MessageSearchOverlay.tsx
 import { wordsOf } from "../lib/replies";
-import { hideSpoilers } from "../lib/spoiler";
+import { plainWords } from "../lib/format";
 import { NOTHING, fits, toFilter } from "../lib/searchFilter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icon";
@@ -410,7 +410,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {hideSpoilers(wordsOf(msg.content)) || msg.attachments.map((a) => a.name).join(", ")}
+                    {plainWords(wordsOf(msg.content)) || msg.attachments.map((a) => a.name).join(", ")}
                   </div>
                 </div>
               );

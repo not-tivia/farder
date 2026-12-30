@@ -1,6 +1,5 @@
 import { useState, type ReactNode } from "react";
 import Icon from "./Icon";
-import { spoilerParts } from "../lib/spoiler";
 
 /** Covered words: a click (or Enter) shows them, another covers them again. Covered, they cannot be selected, copied or clicked. */
 export function Spoiler({ children }: { children: ReactNode }) {
@@ -17,11 +16,6 @@ export function Spoiler({ children }: { children: ReactNode }) {
       onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setOpen(!open); } }}
     ><span>{children}</span></span>
   );
-}
-
-/** Plain text with its spoilers. */
-export function SpoilerText({ text }: { text: string }) {
-  return <>{spoilerParts(text).map((p, i) => (p.covered ? <Spoiler key={i}>{p.text}</Spoiler> : <span key={i}>{p.text}</span>))}</>;
 }
 
 /** Covered pictures and files. They are not even fetched before the click. */

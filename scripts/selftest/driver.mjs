@@ -5513,6 +5513,18 @@ async function spoiler() {
     await words.click(); if (await see() !== "visible" || (await inside.innerText()) !== "he wins") throw new Error("a click does not show it");
     await shot(B.page, "B-spoiler-open"); await words.click(); if (await see() !== "hidden") throw new Error("not covered again");
   });
+  await check("signs become looks: bold with Ctrl+B, code, a list, a quote, a link one can click, and every line on a line of its own", async () => {
+    const box = A.page.locator("textarea.message-input"); await box.fill(`loud ${t}`); await box.press("End"); for (let i = 0; i < t.length; i++) await box.press("Shift+ArrowLeft");
+    await box.press("Control+b"); if (await box.inputValue() !== `loud **${t}**`) throw new Error("Ctrl+B made " + await box.inputValue());
+    await nap(200); await A.page.locator(".format-bar").waitFor(); await shot(A.page, "A-format-bar"); await A.page.getByRole("button", { name: "Crossed out" }).click(); await nap(200);
+    if (await box.inputValue() !== `loud **~~${t}~~**`) throw new Error("the button made " + await box.inputValue()); await A.page.getByRole("button", { name: "Crossed out" }).click(); await nap(200);
+    await box.fill([`# Tea ${t}`, "It is **at four**, *really*, not ~~five~~.", "- milk", "- `sugar --none`", "> who brings cake?", "Me: https://example.org/cake_list.", "```js", "let cups = 4 || 5;", "```", "last ||secret|| line"].join("\n")); await box.press("Enter");
+    const m = at(B, `Tea ${t}`), has = async (css, text) => { const x = m.locator(css, { hasText: text }).first(); await x.waitFor({ timeout: 10000 }); return x; };
+    await has(".message-head.level1", "Tea"); await has("strong", "at four"); await has(".message-content i", "really"); await has("s", "five"); await has(".message-item code", "sugar --none"); await has(".message-quote", "who brings cake?"); await has(".message-block code", "let cups = 4 || 5;"); await has(".spoiler", "secret");
+    const link = await has("a.message-link", "https://example.org/cake_list"); if (await link.getAttribute("href") !== "https://example.org/cake_list") throw new Error("the link goes to " + await link.getAttribute("href"));
+    const y = async (x) => (await (await x).boundingBox()).y; if (!(await y(has("strong", "at four")) < await y(has("a.message-link", "example")))) throw new Error("all in one line");
+    await shot(B.page, "B-formatted");
+  });
   await check("a picture ticked as a spoiler: not on B's screen before the click, there after it; big with a click, closed with Escape", async () => {
     await A.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
     await A.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 });
