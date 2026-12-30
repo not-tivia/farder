@@ -316,8 +316,15 @@ export async function getMemberProfile(serverId: string, publicKey: string, prof
 }
 
 /** What a member says about themselves, as they signed it. All empty: nothing, or a server that is too old. */
-export interface AboutView { text: string; colour: string; writing_since: number | null }
+export interface AboutView { text: string; colour: string; pronouns: string; banner: string | null; writing_since: number | null }
 export const getAbout = (serverId: string, publicKey: string) => invoke<AboutView>("get_about", { serverId, publicKey });
+export const setPronouns = (pronouns: string) => invoke<void>("set_pronouns", { pronouns });
+export const getPronouns = () => invoke<string | null>("get_pronouns");
+/** Makes the picture of my card from any picture file; null takes it away. Answers with it, as an address for an image. */
+export const setBanner = (filePath: string | null) => invoke<string | null>("set_banner", { filePath });
+export const getBanner = () => invoke<string | null>("get_banner");
+/** Characters in `setPronouns`. */
+export const MOST_PRONOUNS = 40;
 /** Characters in `setBio`. */
 export const MOST_ABOUT = 1000;
 

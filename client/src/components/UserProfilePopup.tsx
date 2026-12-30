@@ -13,6 +13,7 @@ import { toast } from "../lib/toast";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import PresenceLine from "./PresenceLine";
 import BigPicture from "./BigPicture";
+import Formatted from "./Formatted";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 
 interface Props {
@@ -77,6 +78,10 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
       toast.error(`Couldn't save your profile effect: ${err}`);
     }
   }
+  const [banner, setBanner] = useState<string | null>(null);
+  const [pronouns, setPronouns] = useState("");
+  /** Mine while I write them; null: not writing. */
+  const [writing, setWriting] = useState<string | null>(null);
   const [bannerColor, setBannerColor] = useState(defaultBannerColor);
   const [editingBio, setEditingBio] = useState(false);
   const [bioInput, setBioInput] = useState("");
@@ -92,6 +97,8 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
     if (isSelf) {
       api.getBio().then(b => { if (b) setBio(b); });
       api.getProfileColor().then(c => { if (c) setBannerColor(c); });
+      api.getBanner().then(setBanner).catch(() => {});
+      api.getPronouns().then((p) => setPronouns(p ?? "")).catch(() => {});
       api.getProfileEffect().then(setMyEffect).catch(() => {});
       api.getAvatar().then(url => { if (url) setAvatarUrl(url); });
       api.getServerAvatarOverride(serverId).then(url => { if (url) setOverrideUrl(url); });
@@ -101,7 +108,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
     let current = true;
     api.getAbout(serverId, pkStr).then((a) => {
       if (!current) return;
-      setBio(a.text || null); setSince(a.writing_since);
+      setBio(a.text || null); setSince(a.writing_since); setPronouns(a.pronouns); setBanner(a.banner);
       if (a.colour) setBannerColor(a.colour);
     }).catch(() => {});
     return () => { current = false; };
@@ -138,6 +145,15 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
     }
   }
 
+  async function chooseBanner(path: string | null) {
+    try { setBanner(await api.setBanner(path)); } catch (err) { toast.error(`Couldn't set the picture: ${err}`); }
+  }
+
+  async function savePronouns() {
+    const p = (writing ?? "").trim();
+    try { await api.setPronouns(p); setPronouns(p); setWriting(null); } catch (err) { toast.error(`Couldn't save them: ${err}`); }
+  }
+
   async function saveBio() {
     const trimmed = bioInput.trim();
     try { await api.setBio(trimmed); } catch (err) { toast.error(`Couldn't save it: ${err}`); return; }
@@ -164,8 +180,13 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
       {big && shownAvatar && <BigPicture src={shownAvatar} name={memberDisplayName(member.display_name)} onClose={() => setBig(false)} />}
       <div ref={cardRef} className="profile-card" style={style}>
         {/* Your own is editable. Its buttons stay at the top: the row with the picture lies over the lower part and takes the clicks. */}
-        <div className="profile-card-banner" style={{ background: bannerColor, position: "relative", overflow: "hidden" }}>
+        <div className={`profile-card-banner${banner ? " with-picture" : ""}`} style={{ background: bannerColor, position: "relative", overflow: "hidden" }}>
+          {banner && <img className="profile-banner-picture" src={banner} alt="" />}
           <ProfileEffect effectId={shownEffect} enabled={effectsAllowed} />
+          {isSelf && <div className="banner-buttons">
+            <button className="avatar-change-btn" title="A picture up here instead of the colour. Everybody on your servers can see it" onClick={async () => { const p = await api.pickFile(); if (p) await chooseBanner(p); }}>Picture</button>
+            {banner && <button className="avatar-change-btn" title="Take the picture away" onClick={() => { void chooseBanner(null); }}>Remove</button>}
+          </div>}
           {isSelf && (
             <button
               className="avatar-change-btn"
@@ -293,6 +314,11 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
               )}
             </div>
           )}
+          {writing !== null
+            ? <input className="profile-card-status-input" value={writing} maxLength={api.MOST_PRONOUNS} autoFocus aria-label="Pronouns" placeholder="Such as they/them"
+                onChange={(e) => setWriting(e.target.value)} onBlur={() => setWriting(null)} onKeyDown={(e) => { if (e.key === "Enter") void savePronouns(); if (e.key === "Escape") { e.stopPropagation(); setWriting(null); } }} />
+            : isSelf ? <button className="profile-pronouns" title="Click to change them. Everybody on your servers can read this" onClick={() => setWriting(pronouns)}>{pronouns || "Add your pronouns"}</button>
+            : pronouns && <div className="profile-pronouns">{pronouns}</div>}
           <div className="profile-card-id">{pkStr.slice(0, 18)}...</div>
 
           {member.presence && <div className="profile-presence"><PresenceLine presence={member.presence} /></div>}
@@ -359,7 +385,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                 <div className="profile-card-bio" onClick={() => {
                   if (isSelf) { setEditingBio(true); setBioInput(bio || ""); }
                 }} style={isSelf ? { cursor: "text" } : undefined}>
-                  {bio || (isSelf ? "Click to add a bio..." : "")}
+                  {bio ? <Formatted text={bio} /> : isSelf ? "Click to add a bio..." : ""}
                 </div>
               )}
             </div>

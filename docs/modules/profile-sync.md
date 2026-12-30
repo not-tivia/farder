@@ -176,8 +176,10 @@ broadcasts `MemberProfileUpdated` to all clients, which `bridge.rs` re-emits as
   which was stored at push time: the hash is stable as long as the profile is unchanged.
 ## What people say about themselves (`farder_crypto::about`, `sync_about`)
 
-The text and the colour of a profile card are a signed thing of their own (`SignedAbout`: key, text, colour, time), because older apps and servers count the fields of `SignedProfile` and would refuse a longer one.
+The text, the colour, the pronouns and the picture of a profile card are a signed thing of their own (`SignedAbout`: key, text, colour, time, pronouns, banner), because older apps and servers count the fields of `SignedProfile` and would refuse a longer one.
 `sync_about` runs after every connection says its version, when we are let into a server, and after each change (`sync_about_everywhere`): it asks the server what it has (`GetAbout`) and the newest wins. Ours is
 newer: it is sent (`SetAbout`). Theirs is, written on another device: it is taken over into `profile.json`. The server refuses an older one, one with a time more than a day ahead, and anything not signed by the member; it keeps
 it in `members.about`, so it goes when the member does. It is read when somebody opens the card, not before. Servers before protocol 20 are left alone.
+The picture is a JPEG of at most 600x240 points and 100 KB, made by the app out of any picture (`as_banner`: its middle; what a camera wrote into the file is gone) and kept in `banner.jpg`. Both the server and
+the app that reads it look at its size in the head of the file (`is_banner`) and refuse any other kind, so nobody can send one that is huge once unpacked. The text is shown like a message (`text-format.md`).
 

@@ -204,9 +204,16 @@ All commands in this group read/write `~/.farder/profile.json` (JSON blob) or
 
 ---
 
+### `set_pronouns(state, pronouns)` / `get_pronouns()`, `set_banner(state, file_path) -> Result<Option<String>, String>` / `get_banner()`
+
+**What they do:** the same for the pronouns (up to 40 characters, `profile.json`) and the picture on top of the card (`banner.jpg`). `set_banner` makes it from any picture file (`profile_sync::as_banner`), or takes it away when `file_path` is null; both commands answer with a data address.
+**invoke names:** `"set_pronouns"` / `"get_pronouns"`, `"set_banner"` / `"get_banner"`.
+
+---
+
 ### `get_about(state, server_id, public_key) -> Result<AboutView, String>`
 
-**What it does:** what a member says about themselves: `{ text, colour, writing_since }`, only if they signed it; all empty from a server before protocol 20. `writing_since` is the time of the first private message between them and me there.
+**What it does:** what a member says about themselves: `{ text, colour, pronouns, banner, writing_since }`, only if they signed it; all empty from a server before protocol 20. `writing_since` is the time of the first private message between them and me there.
 **Side effects:** sends `ServerRequest::GetAbout`.
 **invoke name:** `"get_about"` → `getAbout(serverId, publicKey)`.
 

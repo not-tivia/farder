@@ -698,6 +698,12 @@ summary.connect-label { display: list-item; cursor: pointer; }
 [data-phone] .search-toggle, [data-phone] .phone-back, [data-phone] .server-invite-btn, [data-phone] .group-new { min-width: 38px; min-height: 38px; }
 .poll-rules, .poll-names { color: var(--f-dim); font-size: 0.85em; overflow-wrap: anywhere; }
 .poll-names { padding: 0 8px; }
+.profile-card-banner.with-picture { height: 110px; }
+.profile-banner-picture { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.banner-buttons { position: absolute; left: 6px; top: 6px; z-index: 1; display: flex; gap: 4px; }
+.banner-buttons .avatar-change-btn { margin-top: 0; }
+.profile-pronouns { display: block; margin: 1px 0 3px; padding: 0; border: none; background: none; color: var(--f-dim); font: inherit; font-size: 11px; text-align: left; overflow-wrap: anywhere; }
+button.profile-pronouns { cursor: text; }
 .profile-card-bio { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }
 .bio-note { flex: 1; color: var(--f-dim); font-size: 11px; }
 .effect-choice { display: flex; flex-wrap: wrap; gap: 4px; margin: 4px 0 8px; }
