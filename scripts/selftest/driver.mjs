@@ -5952,6 +5952,15 @@ async function levels() {
     await A.page.locator(".member-item", { hasText: "Bob" }).first().click(); await A.page.locator(".profile-card-label", { hasText: "MEMBER SINCE" }).waitFor({ timeout: 5000 }); await nap(1000);
     if (await A.page.locator(".profile-card-label", { hasText: "LEVEL" }).count()) throw new Error("his card shows a level"); await A.page.keyboard.press("Escape"); await A.page.mouse.click(640, 400);
   });
+  await check("the statistics of the server count what was just written, for A and not for B", async () => {
+    await A.page.getByTitle("Server Settings").first().click(); await A.page.locator(".modal-dialog .settings-nav-item", { hasText: "Statistics" }).click();
+    const tile = (name) => A.page.locator(".stat-tiles > div", { hasText: name }).locator("strong"); await tile("Messages").waitFor({ timeout: 8000 });
+    const n = Number((await tile("Messages").innerText()).replace(/\D/g, "")), people = await tile("People who wrote").innerText(); if (n < 3 || people !== "2") throw new Error(n + " messages of " + people);
+    await A.page.locator(".stat-slot").nth(29).hover(); await A.page.getByText(new RegExp(": " + n + " messages")).first().waitFor({ timeout: 3000 }); await shot(A.page, "A-statistics");
+    await A.page.getByText("As a table").click(); await A.page.locator(".stat-table").first().scrollIntoViewIfNeeded(); await shot(A.page, "A-statistics-table");
+    await A.page.getByRole("button", { name: "7 days" }).click(); await A.page.waitForFunction(() => document.querySelectorAll(".stat-chart .stat-slot").length === 7 + 7 + 24, null, { timeout: 8000 }); await shut(A);
+    const at = (await call(B.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; const no = await call(B.page, "get_statistics", { serverId: at, days: 7, ahead: 0 }).then(() => null, (e) => e.message); if (!/MANAGE_SERVER/.test(no ?? "")) throw new Error("B got them: " + no);
+  });
   await check("A starts over: everybody has nothing; switched off, the button goes", async () => {
     const f = await settings(); await f.getByRole("button", { name: "Start over..." }).click(); await A.page.getByRole("button", { name: "Start over", exact: true }).click(); await f.getByText("Everybody starts with nothing.").waitFor({ timeout: 5000 });
     await shut(A); const d = await list(A); await d.getByText("Nobody has written anything").waitFor({ timeout: 5000 }); await shut(A);

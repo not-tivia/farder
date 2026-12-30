@@ -342,6 +342,7 @@ pub fn run() {
             commands::get_word_filter,
             commands::get_helpers,
             commands::get_levels,
+            commands::get_statistics,
             commands::hide_my_level,
             commands::set_helper,
             commands::get_join_questions,

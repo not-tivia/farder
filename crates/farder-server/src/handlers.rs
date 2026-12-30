@@ -2376,6 +2376,11 @@ fn handle_request_inner(
 
         ServerRequest::GetLevels { about } => ok(ServerResponse::Levels { levels: crate::levels::get(conn, member, about.as_ref().unwrap_or(member))? }),
 
+        ServerRequest::GetStatistics { days, ahead } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            ok(ServerResponse::Statistics { statistics: crate::statistics::get(conn, member, is_owner, days, ahead, crate::db::now())? })
+        }
+
         ServerRequest::HideMyLevel { hidden } => { crate::levels::hide(conn, member, hidden)?; ok(ServerResponse::Ok) }
 
         ServerRequest::GetJoinQuestions => {
@@ -10031,7 +10036,7 @@ mod tests {
         assert!(ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() }).events.is_empty(), "the same again: nobody is told");
         // Everything else stays shut, and so do the questions for somebody who is nobody here.
         let refused = |r: HandleResult| matches!(r.response, ServerResponse::Error { .. });
-        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetLevels { about: None }, ServerRequest::HideMyLevel { hidden: true }, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
+        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetLevels { about: None }, ServerRequest::HideMyLevel { hidden: true }, ServerRequest::GetStatistics { days: 7, ahead: 0 }, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
         let stranger = Keypair::generate().public_key();
         for shut in [ServerRequest::GetJoinQuestions, answer(), ServerRequest::UpdateProfile { profile }] { assert!(refused(ask(&stranger, false, shut))); }
         assert!(refused(ask(&plain_pk, false, answer())), "a member does not wait");
@@ -13165,6 +13170,7 @@ mod tests {
                 | ServerRequest::GetHelpers
                 | ServerRequest::GetLevels { .. }
                 | ServerRequest::HideMyLevel { .. }
+                | ServerRequest::GetStatistics { .. }
                 | ServerRequest::GetJoinQuestions
                 | ServerRequest::AnswerJoinQuestions { .. }
                 | ServerRequest::GetJoinAnswers

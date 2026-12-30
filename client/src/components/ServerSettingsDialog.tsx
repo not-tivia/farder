@@ -10,6 +10,7 @@ import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
 import WordFilterTab from "./WordFilterTab";
 import HelpersTab from "./HelpersTab";
+import StatisticsTab from "./StatisticsTab";
 import ServerSetup from "./ServerSetup";
 import LeaveServer from "./LeaveServer";
 import AuditLogTab from "./AuditLogTab";
@@ -26,9 +27,9 @@ let cachedOwnPk: string | null = null;
 
 interface Props { onClose: () => void; }
 
-type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup" | "filter" | "helpers";
+type Tab = "general" | "channels" | "roles" | "banned" | "reports" | "audit" | "bots" | "powers" | "recovery" | "backup" | "filter" | "helpers" | "statistics";
 const TABS: { name: string; tabs: { id: Tab; label: string }[] }[] = [
-  { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "helpers", label: "Helpers" }, { id: "bots", label: "Bots" }] },
+  { name: "Server", tabs: [{ id: "general", label: "General" }, { id: "channels", label: "Channels" }, { id: "roles", label: "Roles" }, { id: "helpers", label: "Helpers" }, { id: "bots", label: "Bots" }, { id: "statistics", label: "Statistics" }] },
   { name: "People", tabs: [{ id: "powers", label: "Powers" }, { id: "reports", label: "Reports" }, { id: "banned", label: "Banned Members" }, { id: "audit", label: "Audit Log" }] },
   { name: "Safety", tabs: [{ id: "filter", label: "Word filter" }, { id: "recovery", label: "Recovery" }, { id: "backup", label: "Backup copy" }] },
 ];
@@ -244,7 +245,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
 
   const isOwner = !!ownPk && ownPk === (activeServer?.ownerPublicKey ?? null);
   const shown: Partial<Record<Tab, boolean>> = {
-    banned: canBan, reports: canManageMessages, audit: canManageServer, bots: canManageServer, filter: canManageServer, powers: !!logServerId && isOwner, recovery: !!logServerId,
+    banned: canBan, reports: canManageMessages, audit: canManageServer, bots: canManageServer, statistics: canManageServer, filter: canManageServer, powers: !!logServerId && isOwner, recovery: !!logServerId,
   };
 
   return (
@@ -310,6 +311,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
           {activeTab === "helpers" && serverId && (
             <HelpersTab serverId={serverId} />
           )}
+          {activeTab === "statistics" && serverId && <StatisticsTab serverId={serverId} />}
           {activeTab === "filter" && serverId && (
             <WordFilterTab serverId={serverId} />
           )}

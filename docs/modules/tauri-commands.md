@@ -699,6 +699,11 @@ What the server does by itself (`helpers.md`). `set_helper` changes one of them 
 with all, as they are stored. Needs MANAGE_SERVER; an older server answers with an error.
 **invoke names:** `"get_helpers"` → `getHelpers()`, `"set_helper"` → `setHelper()`. Used by `HelpersTab.tsx`.
 
+### `get_statistics(state, server_id, days: u32, ahead: i32) -> Result<Statistics, String>`
+
+How busy the server was in the last `days` days (`statistics.md`). `ahead`: minutes by which this PC's clock is before UTC. Needs MANAGE_SERVER and protocol 25.
+`getStatistics` (fills in `ahead`). Used by `StatisticsTab.tsx`.
+
 ### `get_levels(state, server_id, about: Option<String>) -> Result<Levels, String>` / `hide_my_level(state, server_id, hidden) -> Result<(), String>`
 
 The list of levels (`levels.md`): the first hundred, the place of `about` (`"vk_..."`; none: oneself), and whether we asked not to be counted. A server before

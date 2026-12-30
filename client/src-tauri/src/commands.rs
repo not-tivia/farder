@@ -2897,6 +2897,13 @@ pub async fn get_levels(state: State<'_, Arc<AppState>>, server_id: String, abou
     match helpers_request(&state, &server_id, ServerRequest::GetLevels { about }).await? { ServerResponse::Levels { levels } => Ok(levels), other => Err(format!("unexpected: {other:?}")) }
 }
 
+/// How busy a server was in the last `days` days, by the caller's own days. Needs MANAGE_SERVER.
+#[tauri::command]
+pub async fn get_statistics(state: State<'_, Arc<AppState>>, server_id: String, days: u32, ahead: i32) -> Result<farder_protocol::server::Statistics, String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_STATISTICS)?;
+    match helpers_request(&state, &server_id, ServerRequest::GetStatistics { days, ahead }).await? { ServerResponse::Statistics { statistics } => Ok(statistics), other => Err(format!("unexpected: {other:?}")) }
+}
+
 /// I do not want to be counted (what was counted is erased), or I do again.
 #[tauri::command]
 pub async fn hide_my_level(state: State<'_, Arc<AppState>>, server_id: String, hidden: bool) -> Result<(), String> {

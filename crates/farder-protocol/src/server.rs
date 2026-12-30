@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 24;
+pub const SERVER_PROTOCOL_VERSION: u32 = 25;
+
+/// The first version with `GetStatistics`.
+pub const MIN_VERSION_FOR_STATISTICS: u32 = 25;
 
 /// The first version with levels (`HelperChange::Levels`, `GetLevels`, `HideMyLevel`).
 pub const MIN_VERSION_FOR_LEVELS: u32 = 24;
@@ -1182,6 +1185,9 @@ pub enum ServerRequest {
     GetLevels { about: Option<PublicKey> },
     /// The caller does not want to be counted: what was counted is erased. MIN_VERSION_FOR_LEVELS.
     HideMyLevel { hidden: bool },
+    /// How busy the server was in the last `days` days (at most 90). `ahead`: minutes by which the caller's clock is before UTC, for where
+    /// a day begins. Needs MANAGE_SERVER. Answer: `Statistics`. MIN_VERSION_FOR_STATISTICS.
+    GetStatistics { days: u32, ahead: i32 },
     /// A card the server posted, and which buttons are on for the caller. Answer: `Card`.
     GetCard { card_id: i64 },
     /// Presses a button, with an answer for each of its questions (`CardButton.ask`). Answer: `Card`; the others get `CardUpdated`.
@@ -1558,6 +1564,27 @@ pub struct LevelRow {
     pub place: u32,
     /// The points for the next level.
     pub next: u64,
+}
+
+/// One day in `Statistics`: messages, how many different people wrote them, and who joined and is still here.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct DayCount { pub messages: u32, pub people: u32, pub joined: u32 }
+
+/// Answer to `GetStatistics`. Numbers only, nobody is named. Of the channels the caller can see.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Statistics {
+    /// Oldest first; the last one is today.
+    pub days: Vec<DayCount>,
+    /// Messages in each of the 24 hours of the day.
+    pub hours: Vec<u32>,
+    /// The ten busiest channels.
+    pub channels: Vec<(u64, u32)>,
+    pub messages: u32,
+    /// In as many days before these.
+    pub messages_before: u32,
+    /// Different people who wrote.
+    pub people: u32,
+    pub members: u32,
 }
 
 /// Answer to `GetLevels`. Empty when levels are off.
@@ -1966,6 +1993,8 @@ pub enum ServerResponse {
     Helpers { helpers: Helpers },
     /// Answer to `GetLevels`.
     Levels { levels: Levels },
+    /// Answer to `GetStatistics`.
+    Statistics { statistics: Statistics },
     /// Answer to `GetJoinQuestions`. `answered`: what the caller has sent, empty when nothing yet.
     JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
     /// Answer to `GetJoinAnswers`.
