@@ -9,7 +9,7 @@ Missing something? Open an issue and say what you want to do with it, that helps
 
 - **Talking:** servers with channels, categories and roles, threads, private messages and group chats that only the people in them can read, voice, camera
   and screen sharing, calls, a soundboard.
-- **Around it:** polls, events, giveaways, reminders, custom commands, webhooks, translation on your own computer, nine looks and your own pictures.
+- **Around it:** polls (also with several answers, or with names), events, giveaways, reminders, custom commands, webhooks, translation on your own computer, nine looks and your own pictures.
 - **Safety:** word, link and invite filter, slow mode, reports, timeouts, a brake on mass deleting, taking back a stolen server, blocking.
 - **Hosting:** from the app with a click, or on a Linux machine; automatic backups, and a backup copy on another computer.
 
@@ -32,7 +32,7 @@ Missing something? Open an issue and say what you want to do with it, that helps
 
 - Bots from outside that log in with a key of their own.
 - Levels, statistics and small games.
-- A finer choice of who may do what, better polls, more against many strangers joining at once, easier use without a mouse or with a screen reader.
+- A finer choice of who may do what, more against many strangers joining at once, easier use without a mouse or with a screen reader.
 - The app for Mac.
 
 ## Not planned

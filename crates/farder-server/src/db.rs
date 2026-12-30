@@ -747,6 +747,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         )",
         [],
     )?;
+    // How many answers one may pick and whether names are shown, for polls that are not the plain kind; and the second and further answers
+    // of a person. Tables of their own, so that an older server can still work with the ones above.
+    conn.execute("CREATE TABLE IF NOT EXISTS poll_kinds (poll_id INTEGER PRIMARY KEY, choices INTEGER NOT NULL, named INTEGER NOT NULL)", [])?;
+    conn.execute("CREATE TABLE IF NOT EXISTS poll_extra_votes (poll_id INTEGER NOT NULL, voter BLOB NOT NULL, option_index INTEGER NOT NULL, voted_at INTEGER NOT NULL, PRIMARY KEY (poll_id, voter, option_index))", [])?;
     conn.execute(
         "CREATE TABLE IF NOT EXISTS poll_votes (
             poll_id      INTEGER NOT NULL,

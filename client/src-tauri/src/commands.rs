@@ -8689,6 +8689,9 @@ pub async fn get_pending_members(
 pub struct PollState {
     pub poll: PollInfo,
     pub my_vote: Option<u32>,
+    /// How many answers one may pick, and names; everything this person picked. `None` from a server that is too old for it.
+    pub more: Option<farder_protocol::server::PollMore>,
+    pub mine: Vec<u32>,
 }
 
 /// Fetch a poll's current state (counts, closed flag) plus my own vote.
@@ -8703,7 +8706,15 @@ pub async fn get_poll(
         .await
         .map_err(|e| e.to_string())?
     {
-        ServerResponse::Poll { poll, my_vote } => Ok(PollState { poll, my_vote }),
+        ServerResponse::Poll { poll, my_vote } => {
+            let (mut more, mut mine) = (None, my_vote.into_iter().collect());
+            if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POLL_MORE).is_ok() {
+                if let Ok(ServerResponse::PollMore { more: m, mine: all }) = bridge::send_request(&state, &server_id, ServerRequest::GetPollMore { poll_id }).await {
+                    (more, mine) = (Some(m), all);
+                }
+            }
+            Ok(PollState { poll, my_vote, more, mine })
+        }
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
@@ -8726,6 +8737,23 @@ pub async fn vote_poll(
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {:?}", other)),
     }
+}
+
+/// All answers I pick in a poll, in place of the ones before; none takes my vote back.
+#[tauri::command]
+pub async fn vote_poll_for(state: State<'_, Arc<AppState>>, server_id: String, poll_id: i64, options: Vec<u32>) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POLL_MORE)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::VotePollFor { poll_id, options }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// The protocol version this server speaks (`docs/modules/protocol.md`), to leave out what it cannot do.
+#[tauri::command]
+pub fn server_version(state: State<'_, Arc<AppState>>, server_id: String) -> Result<u32, String> {
+    Ok(state.get_server(&server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed))
 }
 
 /// Retract my vote on an open poll.

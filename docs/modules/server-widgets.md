@@ -52,11 +52,16 @@ A DM computed under the DB lock, sent after the guard drops, and the tick's whol
 
 ## `polls.rs` — poll storage & transitions
 
-One vote per member (voting again moves it). `PollInfo` broadcasts carry counts only — voter identities never leave the server; a member's own vote is returned self-only via `ServerResponse::Poll { my_vote }`.
+One vote per member (voting again moves it), unless the poll lets people pick several answers. `PollInfo` carries counts only; a member's own vote is returned self-only via `ServerResponse::Poll { my_vote }`.
+
+**Several answers and names** (protocol 19, `MIN_VERSION_FOR_POLL_MORE`): `poll_kinds` holds `choices` and `named` for polls that are not the plain kind; both are fixed when the poll is made. The first
+answer of a person is in `poll_votes` as ever, the others in `poll_extra_votes`, so an older server can still work with the database. `more(conn, row) -> PollMore` says what `PollInfo` cannot: `choices`, `named`,
+the number of voters, and for a poll with names who picked what (`MOST_NAMES` for each option). Without names nobody learns who voted. `picked` and `vote_for` read and replace everything one person picked.
+In a poll with names `VotePoll` is refused: an app that uses it does not tell people that their name is shown. The card's text says both things for apps that know neither.
 
 ### `parse_poll_args(args: &str) -> Result<ParsedPoll, String>`
 
-Parses the `RunCommand` arg string `Question | option A | option B [| 30m|2h|1d]` (pipe-separated; last segment is an optional duration, 1m–30d). Pure. Errors are the exact user-facing strings (`POLL_USAGE` const, "a poll needs 2-10 options", "question must be 1-256 characters", "options must be 1-100 characters", "duplicate options are not allowed", "duration must be between 1m and 30d").
+Parses the `RunCommand` arg string `Question | option A | option B [| 30m|2h|1d] [| choose:<n>] [| names:on]` (pipe-separated; the duration, 1m–30d, comes after the options, the other two behind it; `choose` is cut down to the number of options). Pure. Errors are the exact user-facing strings (`POLL_USAGE` const, "a poll needs 2-10 options", "question must be 1-256 characters", "options must be 1-100 characters", "duplicate options are not allowed", "duration must be between 1m and 30d").
 
 ### `create_poll_card(conn: &mut Connection, channel_id: u64, invoker: &PublicKey, parsed: &ParsedPoll, now: u64) -> Result<(MessageInfo, PollInfo)>`
 
@@ -185,7 +190,7 @@ Parses the `RunCommand` arg string `<duration> <text>` — `args.trim().splitn(2
 | Event / request | Source | What this module does with it |
 |---|---|---|
 | `RunCommand` (kind `poll`/`giveaway`) | handlers.rs dispatch | `create_poll_card` / `create_giveaway_card` |
-| `GetPoll`/`VotePoll`/`RetractVote`/`ClosePoll` | handlers.rs | row fns above; visibility + timeout + rate-limit checks stay in handlers |
+| `GetPoll`/`GetPollMore`/`VotePoll`/`VotePollFor`/`RetractVote`/`ClosePoll` | handlers.rs | row fns above; visibility + timeout + rate-limit checks stay in handlers |
 | `EnterGiveaway`/`LeaveGiveaway`/`CancelGiveaway`/`RerollGiveaway`/`GetGiveaway` | handlers.rs | ditto |
 | `ListActiveWidgets` | handlers.rs | `polls::list_open_in_channel` + `giveaways::list_open_in_channel` (each `LIMIT 20`), merged by `created_at` asc, 20 combined; visibility on the requested `channel_id` with opaque `"channel not found"`; read — no limiter, no broadcasts, no per-viewer fields |
 | `DeleteMessage` on a widget card | handlers.rs hook | open poll → `close`; open giveaway → `cancel` (no draw, no announcement) |

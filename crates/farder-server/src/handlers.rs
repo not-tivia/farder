@@ -767,6 +767,49 @@ pub(crate) fn widget_channel_visible_for_test(
     widget_channel_visible(conn, member, channel_id, is_owner)
 }
 
+/// These answers of `member`, in place of the ones before; none takes the vote back. `plain`: asked the way every app can, which may be one
+/// that does not say that names are shown.
+fn vote_in_poll(conn: &Connection, state: &ServerState, member: &PublicKey, is_owner: bool, poll_id: i64, options: &[u32], plain: bool) -> Result<HandleResult> {
+    if !state.widget_limiter.allow(member.as_bytes()) {
+        return err("slow down — too many interactions");
+    }
+    if let Some(denied) = require_not_timed_out(conn, member)? {
+        return Ok(denied);
+    }
+    let Some(row) = crate::polls::get(conn, poll_id)? else { return err("poll not found") };
+    if !widget_channel_visible(conn, member, row.channel_id as u64, is_owner)? {
+        return err("poll not found");
+    }
+    // Closed check is exact even before the sweeper ticks: past closes_at counts.
+    if row.closed_at.is_some() || row.closes_at.is_some_and(|t| crate::db::now() as i64 >= t) {
+        return err("poll is closed");
+    }
+    let (choices, named) = crate::polls::kind(conn, poll_id)?;
+    let mut picked = options.to_vec();
+    picked.sort_unstable();
+    picked.dedup();
+    if picked.iter().any(|o| *o as usize >= row.options.len()) {
+        return err("invalid option");
+    }
+    if picked.len() > choices as usize {
+        return err(&format!("you can pick {choices} at most"));
+    }
+    if plain && named && !picked.is_empty() {
+        return err("in this poll everybody sees who votes for what. This version of Farder does not show that yet: update it to vote here");
+    }
+    if picked == crate::polls::picked(conn, poll_id, member)? {
+        // Nothing changes: no broadcast noise.
+        return ok(ServerResponse::Ok);
+    }
+    crate::polls::vote_for(conn, poll_id, member, &picked)?;
+    let to = || EventTarget::Subscribers(row.channel_id as u64);
+    let mut events = vec![BroadcastEvent { target: to(), event: ServerEvent::PollUpdated { poll: crate::polls::build_info(conn, &row)? } }];
+    if choices > 1 || named {
+        events.push(BroadcastEvent { target: to(), event: ServerEvent::PollMoreUpdated { more: crate::polls::more(conn, &row)? } });
+    }
+    ok_with(ServerResponse::Ok, events)
+}
+
 /// Widget visibility: [`channel_visible`] AND the Rung-2 class gate.
 ///
 /// A channel that is not definitely plaintext is **invisible to every widget
@@ -4591,70 +4634,17 @@ fn handle_request_inner(
             ok(ServerResponse::Poll { poll: info, my_vote: mine })
         }
 
-        ServerRequest::VotePoll { poll_id, option_index } => {
-            if !state.widget_limiter.allow(member.as_bytes()) {
-                return err("slow down — too many interactions");
-            }
-            if let Some(denied) = require_not_timed_out(conn, member)? {
-                return Ok(denied);
-            }
-            let row = match crate::polls::get(conn, poll_id)? {
-                Some(r) => r,
-                None => return err("poll not found"),
-            };
+        ServerRequest::GetPollMore { poll_id } => {
+            let Some(row) = crate::polls::get(conn, poll_id)? else { return err("poll not found") };
             if !widget_channel_visible(conn, member, row.channel_id as u64, is_owner)? {
                 return err("poll not found");
             }
-            // Closed check is exact even before the sweeper ticks: past closes_at counts.
-            let now = crate::db::now() as i64;
-            if row.closed_at.is_some() || row.closes_at.map_or(false, |t| now >= t) {
-                return err("poll is closed");
-            }
-            if (option_index as usize) >= row.options.len() {
-                return err("invalid option");
-            }
-            crate::polls::vote(conn, poll_id, member, option_index)?;
-            let info = crate::polls::build_info(conn, &row)?;
-            ok_with(
-                ServerResponse::Ok,
-                vec![BroadcastEvent {
-                    target: EventTarget::Subscribers(row.channel_id as u64),
-                    event: ServerEvent::PollUpdated { poll: info },
-                }],
-            )
+            ok(ServerResponse::PollMore { more: crate::polls::more(conn, &row)?, mine: crate::polls::picked(conn, poll_id, member)? })
         }
 
-        ServerRequest::RetractVote { poll_id } => {
-            if !state.widget_limiter.allow(member.as_bytes()) {
-                return err("slow down — too many interactions");
-            }
-            if let Some(denied) = require_not_timed_out(conn, member)? {
-                return Ok(denied);
-            }
-            let row = match crate::polls::get(conn, poll_id)? {
-                Some(r) => r,
-                None => return err("poll not found"),
-            };
-            if !widget_channel_visible(conn, member, row.channel_id as u64, is_owner)? {
-                return err("poll not found");
-            }
-            let now = crate::db::now() as i64;
-            if row.closed_at.is_some() || row.closes_at.map_or(false, |t| now >= t) {
-                return err("poll is closed");
-            }
-            if !crate::polls::retract(conn, poll_id, member)? {
-                // Idempotent: no vote existed → plain Ok, no broadcast noise.
-                return ok(ServerResponse::Ok);
-            }
-            let info = crate::polls::build_info(conn, &row)?;
-            ok_with(
-                ServerResponse::Ok,
-                vec![BroadcastEvent {
-                    target: EventTarget::Subscribers(row.channel_id as u64),
-                    event: ServerEvent::PollUpdated { poll: info },
-                }],
-            )
-        }
+        ServerRequest::VotePoll { poll_id, option_index } => vote_in_poll(conn, state, member, is_owner, poll_id, &[option_index], true),
+        ServerRequest::RetractVote { poll_id } => vote_in_poll(conn, state, member, is_owner, poll_id, &[], true),
+        ServerRequest::VotePollFor { poll_id, options } => vote_in_poll(conn, state, member, is_owner, poll_id, &options, false),
 
         ServerRequest::ClosePoll { poll_id } => {
             if let Some(denied) = require_not_timed_out(conn, member)? {
@@ -10411,6 +10401,33 @@ mod tests {
     }
 
     #[test]
+    fn picking_several_answers_and_a_poll_with_names() {
+        let (conn, _owner) = setup();
+        let channel_id = make_channel(&conn);
+        let voter = add_member(&conn, "Voter");
+        let poll_id = make_poll(&conn, channel_id, &voter, None);
+        let ask = |r| handle_request(&conn, &voter, false, r, "", &fake_state()).unwrap();
+        // A plain poll: one answer, by the new way too, and nothing about it that an older app cannot read.
+        expect_err(&ask(ServerRequest::VotePollFor { poll_id, options: vec![0, 1] }), "you can pick 1 at most");
+        let r = ask(ServerRequest::VotePollFor { poll_id, options: vec![1] });
+        assert!(matches!(&r.events[..], [BroadcastEvent { event: ServerEvent::PollUpdated { .. }, .. }]), "{:?}", r.events);
+
+        conn.execute("INSERT INTO poll_kinds (poll_id, choices, named) VALUES (?1, 2, 1)", [poll_id]).unwrap();
+        // An app that does not say names are shown must not give one away.
+        assert!(matches!(ask(ServerRequest::VotePoll { poll_id, option_index: 0 }).response, ServerResponse::Error { reason } if reason.contains("everybody sees")));
+        let r = ask(ServerRequest::VotePollFor { poll_id, options: vec![1, 0, 1] });
+        assert!(matches!(&r.events[1].event, ServerEvent::PollMoreUpdated { more } if more.voters == 1 && more.who == vec![vec![voter.clone()]; 2]), "{:?}", r.events);
+        assert!(ask(ServerRequest::VotePollFor { poll_id, options: vec![0, 1] }).events.is_empty(), "nothing changed");
+        expect_err(&ask(ServerRequest::VotePollFor { poll_id, options: vec![2] }), "invalid option");
+        match ask(ServerRequest::GetPollMore { poll_id }).response {
+            ServerResponse::PollMore { more, mine } => assert_eq!((more.choices, more.named, mine), (2, true, vec![0, 1])),
+            other => panic!("{other:?}"),
+        }
+        assert!(matches!(ask(ServerRequest::RetractVote { poll_id }).response, ServerResponse::Ok));
+        assert!(crate::polls::picked(&conn, poll_id, &voter).unwrap().is_empty());
+    }
+
+    #[test]
     fn test_vote_poll_closed_and_bad_index_errors() {
         let (conn, _owner) = setup();
         let channel_id = make_channel(&conn);
@@ -10458,6 +10475,8 @@ mod tests {
             ServerRequest::GetPoll { poll_id },
             ServerRequest::VotePoll { poll_id, option_index: 0 },
             ServerRequest::RetractVote { poll_id },
+            ServerRequest::GetPollMore { poll_id },
+            ServerRequest::VotePollFor { poll_id, options: vec![0] },
             ServerRequest::ClosePoll { poll_id },
         ] {
             let r = handle_request(&conn, &outsider, false, req, "", &state).unwrap();
@@ -12253,6 +12272,8 @@ mod tests {
                 "poll not found",
             ),
             (ServerRequest::RetractVote { poll_id }, "poll not found"),
+            (ServerRequest::GetPollMore { poll_id }, "poll not found"),
+            (ServerRequest::VotePollFor { poll_id, options: vec![0] }, "poll not found"),
             (ServerRequest::ClosePoll { poll_id }, "poll not found"),
             (ServerRequest::GetGiveaway { giveaway_id }, "giveaway not found"),
             (ServerRequest::EnterGiveaway { giveaway_id }, "giveaway not found"),
@@ -12894,6 +12915,8 @@ mod tests {
                 | ServerRequest::UpdatePresence { .. }
                 | ServerRequest::UpdateProfile { .. }
                 | ServerRequest::UpdateRole { .. }
+                | ServerRequest::GetPollMore { .. }
+                | ServerRequest::VotePollFor { .. }
                 | ServerRequest::VotePoll { .. } => true,
             }
         }
@@ -12925,6 +12948,8 @@ mod tests {
             ServerRequest::GetPoll { poll_id: 1 },
             ServerRequest::VotePoll { poll_id: 1, option_index: 0 },
             ServerRequest::RetractVote { poll_id: 1 },
+            ServerRequest::GetPollMore { poll_id: 1 },
+            ServerRequest::VotePollFor { poll_id: 1, options: vec![0] },
             ServerRequest::ClosePoll { poll_id: 1 },
             ServerRequest::GetGiveaway { giveaway_id: 1 },
             ServerRequest::EnterGiveaway { giveaway_id: 1 },

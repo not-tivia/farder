@@ -1,6 +1,6 @@
 import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
+import type { PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
 
 export interface UploadOutcome {
@@ -2036,6 +2036,9 @@ export async function runCommand(serverId: string, trigger: string, channelId: n
 export interface PollState {
   poll: PollInfo;
   my_vote: number | null;
+  /** null: the server is too old for it. */
+  more: PollMore | null;
+  mine: number[];
 }
 
 /** Fetch a poll's current state plus my own vote — the widget's state-recovery
@@ -2048,6 +2051,14 @@ export async function getPoll(serverId: string, pollId: number): Promise<PollSta
 export async function votePoll(serverId: string, pollId: number, optionIndex: number): Promise<void> {
   return invoke<void>("vote_poll", { serverId, pollId, optionIndex });
 }
+
+/** All answers I pick, in place of the ones before; none takes my vote back. */
+export const votePollFor = (serverId: string, pollId: number, options: number[]) => invoke<void>("vote_poll_for", { serverId, pollId, options });
+
+/** The protocol version the server speaks, to leave out what it cannot do. */
+export const serverVersion = (serverId: string) => invoke<number>("server_version", { serverId });
+/** Polls with several answers or with names (MIN_VERSION_FOR_POLL_MORE). */
+export const POLL_MORE_VERSION = 19;
 
 /** Retract my vote on an open poll. */
 export async function retractVote(serverId: string, pollId: number): Promise<void> {

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import Icon from "./Icon";
 
@@ -57,6 +57,10 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
   const [duration, setDuration] = useState("");
   const [customAmount, setCustomAmount] = useState("");
   const [customUnit, setCustomUnit] = useState("m");
+  const [choices, setChoices] = useState(1);
+  const [named, setNamed] = useState(false);
+  const [canMore, setCanMore] = useState(false);
+  useEffect(() => { api.serverVersion(serverId).then((v) => setCanMore(v >= api.POLL_MORE_VERSION)).catch(() => {}); }, [serverId]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -101,8 +105,10 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
       setError(`"${opts[opts.length - 1]}" can't be the last option without an end time (it reads as a duration) — reorder the options or pick an end time`);
       return;
     }
-    // Build the exact server syntax: <question> | <opt> | <opt>[ | <token>]
-    const args = [q, ...opts, ...(token ? [token] : [])].join(" | ");
+    if (/^(choose:.*|names:on)$/i.test(opts[opts.length - 1])) { setError(`"${opts[opts.length - 1]}" can't be the last option: it reads as a setting`); return; }
+    // Build the exact server syntax: <question> | <opt> | <opt>[ | <token>][ | choose:<n>][ | names:on]
+    const most = Math.min(choices, opts.length);
+    const args = [q, ...opts, ...(token ? [token] : []), ...(most > 1 ? [`choose:${most}`] : []), ...(named ? ["names:on"] : [])].join(" | ");
     setSubmitting(true);
     try {
       await api.runCommand(serverId, trigger, channelId, args);
@@ -199,6 +205,17 @@ export default function PollBuilderModal({ serverId, channelId, trigger, onClose
               </div>
             )}
           </div>
+          {canMore && <div className="connect-section">
+            <label className="connect-label" htmlFor="poll-choices">Answers per person</label>
+            <select id="poll-choices" className="connect-input" value={Math.min(choices, options.length)} onChange={(e) => setChoices(Number(e.target.value))}>
+              <option value={1}>One</option>
+              {options.slice(1).map((_, i) => <option key={i} value={i + 2}>{i + 2 === options.length ? "As many as they like" : `Up to ${i + 2}`}</option>)}
+            </select>
+            <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 6 }}>
+              <input type="checkbox" checked={named} onChange={(e) => setNamed(e.target.checked)} />
+              <span>Show who votes for what (people are told before they vote)</span>
+            </label>
+          </div>}
           {error && <div className="error-text">{error}</div>}
           <div className="connect-actions">
             <button className="xp-button" onClick={handleCreate} disabled={submitting}>

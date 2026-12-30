@@ -170,6 +170,19 @@ export interface PollInfo {
   closed: boolean;
 }
 
+/** What `PollInfo` does not say; also sent by itself (`server:poll_more_updated`). */
+export interface PollMore {
+  poll_id: number;
+  channel_id: number;
+  /** How many answers one person may pick. */
+  choices: number;
+  /** Everybody sees who voted for what. */
+  named: boolean;
+  voters: number;
+  /** If `named`: who picked each option, at most 100 for each. */
+  who: { bytes: number[] }[][];
+}
+
 /** Live giveaway state, broadcast whole on every change (`server:giveaway_updated`)
  *  and returned by `getGiveaway`. Shared state only — whether I entered rides
  *  separately as `my_entered` in the `getGiveaway` response. */

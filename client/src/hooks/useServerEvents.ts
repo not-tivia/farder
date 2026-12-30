@@ -4,7 +4,7 @@ import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit, listen } from "@tauri-apps/api/event";
 import { useApp, type PerServerState } from "../context/ServerContext";
-import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, CardInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
+import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, PollMore, CardInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { amBusy, useMyStatus } from "../lib/myStatus";
@@ -992,6 +992,11 @@ export function useServerEvents(): void {
       const serverId = data.server_id;
       if (serverId !== activeRef.current) return;
       dispatch({ type: "POLL_UPDATED", serverId, payload: data.poll });
+    }).then(safePush);
+
+    listen("server:poll_more_updated", (e) => {
+      const data = e.payload as { server_id: string; more: PollMore };
+      if (data.server_id === activeRef.current) dispatch({ type: "POLL_MORE", serverId: data.server_id, payload: data.more });
     }).then(safePush);
 
     listen("server:forum_changed", (e) => {

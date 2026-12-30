@@ -5649,6 +5649,53 @@ async function helpers() {
 }
 
 /** "When this happens, do that": A puts rules together, B sets them off. Needs `core`. */
+/** Polls with several answers and with names (docs/modules/server-widgets.md). Run after `core`. */
+async function polls() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, trigger = "poll" + t;
+  await call(A.page, "add_command", { serverId, name: "Poll", trigger, description: "a poll", kind: "poll", bodyText: null, urlTemplate: null, valuePath: null, responseTemplate: null, unit: null });
+  const card = (c, q) => c.page.locator(".poll-widget", { hasText: q }).last(), option = (c, q, o) => card(c, q).locator(".poll-option", { hasText: o }), says = (c, q, x) => card(c, q).getByText(x, { exact: true }).waitFor({ timeout: 10000 });
+  const make = async (q, answers, choices, named) => {
+    const box = B.page.locator("textarea").first(); await box.fill("/" + trigger); await B.page.locator(".mention-autocomplete-item", { hasText: "/" + trigger }).click();
+    const d = B.page.locator(".modal-dialog", { hasText: "Create Poll" }); await d.getByPlaceholder("What should we vote on?").fill(q);
+    for (let i = 0; i < answers.length; i++) { if (i > 1) await d.getByRole("button", { name: "+ Add option" }).click(); await d.getByPlaceholder(`Option ${i + 1}`, { exact: true }).fill(answers[i]); }
+    await d.getByLabel("Answers per person").selectOption({ label: choices }); if (named) await d.getByText("Show who votes for what").click(); await shot(B.page, "B-poll-form-" + (named ? "names" : "plain"));
+    await d.getByRole("button", { name: "Create", exact: true }).click(); await d.waitFor({ state: "detached" }); await card(A, q).waitFor({ timeout: 15000 });
+  };
+  const [food, day] = [`What do we eat ${t}?`, `Which day ${t}?`];
+  await check("B makes a poll where one can pick two of three, with names; both are told so", async () => {
+    await make(food, ["Pizza", "Soup", "Noodles"], "Up to 2", true); for (const c of [A, B]) await says(c, food, "Pick up to 2 · Everybody sees who votes for what");
+  });
+  await check("A picks two, the third is refused, and both see A's name at the two", async () => {
+    await option(A, food, "Pizza").click(); await says(A, food, "you"); await option(A, food, "Soup").click(); await says(A, food, "1 person voted");
+    for (let i = 0; i < 40 && (await card(B, food).getByText("Alice", { exact: true }).count()) < 2; i++) await nap(250); if ((await card(B, food).getByText("Alice", { exact: true }).count()) !== 2) throw new Error("B does not see Alice at two answers");
+    await option(A, food, "Noodles").click(); await card(A, food).getByText("You can pick 2 at most").waitFor({ timeout: 5000 }); await shot(A.page, "A-poll-full");
+  });
+  await check("B votes too: people are counted, not answers; A takes one back", async () => {
+    await option(B, food, "Soup").click(); for (const c of [A, B]) await says(c, food, "2 people voted"); await says(A, food, "you and Bob"); await says(B, food, "you and Alice"); await option(A, food, "Soup").getByText("2 · 100%").waitFor();
+    await skinShots(A, "A-poll-names"); await option(A, food, "Pizza").click(); await option(B, food, "Pizza").getByText("0 · 0%").waitFor({ timeout: 10000 });
+  });
+  await check("an app that does not say names are shown cannot vote there", async () => {
+    const pollId = Number((await call(A.page, "list_active_widgets", { serverId, channelId: (await call(A.page, "get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c).find((c) => c.name === "general").id })).polls.find((p) => p.question === food).id);
+    const no = await call(A.page, "vote_poll", { serverId, pollId, optionIndex: 0 }).then(() => "allowed", String); if (!/everybody sees who votes/.test(no)) throw new Error(no);
+  });
+  await check("a plain poll is as it was: one answer that moves, no names; and it is all still there after a reload", async () => {
+    await make(day, ["Friday", "Sunday"], "One", false); await option(A, day, "Friday").click(); await option(B, day, "Friday").getByText("1 · 100%").waitFor({ timeout: 10000 });
+    await option(A, day, "Sunday").click(); await option(B, day, "Sunday").getByText("1 · 100%").waitFor({ timeout: 10000 }); await option(B, day, "Friday").getByText("0 · 0%").waitFor();
+    if (await card(B, day).locator(".poll-names, .poll-rules").count()) throw new Error("a plain poll shows names or rules");
+    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(A);
+    await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await A.page.locator(".channel-item", { hasText: "general" }).first().click();
+    await option(A, food, "Soup").and(A.page.locator(".poll-option--mine")).waitFor({ timeout: 15000 }); await says(A, food, "you and Bob"); await option(A, day, "Sunday").and(A.page.locator(".poll-option--mine")).waitFor();
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 async function rules() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
@@ -6564,6 +6611,7 @@ try {
   else if (scenario === "find") await find();
   else if (scenario === "helpers") await helpers();
   else if (scenario === "rules") await rules();
+  else if (scenario === "polls") await polls();
   else if (scenario === "forum") await forum();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();

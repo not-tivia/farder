@@ -294,6 +294,8 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:report_created", serde_json::json!({ "server_id": sid, "channel_id": report.channel_id })),
         ServerEvent::PollUpdated { poll } =>
             app.emit("server:poll_updated", serde_json::json!({ "server_id": sid, "poll": poll })),
+        ServerEvent::PollMoreUpdated { more } =>
+            app.emit("server:poll_more_updated", serde_json::json!({ "server_id": sid, "more": more })),
         ServerEvent::ForumChanged { channel_id, on } =>
             app.emit("server:forum_changed", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "on": on })),
         ServerEvent::PostChanged { channel_id, thread_id, closed } =>

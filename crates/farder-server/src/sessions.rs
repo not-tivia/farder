@@ -452,7 +452,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::RemoveBotAlert { .. } | R::ListBotAlerts { .. } | R::SubscribeBot { .. } | R::UnsubscribeBot { .. }
         | R::ListMySubscriptions | R::CreateWebhook { .. } | R::ListWebhooks { .. } | R::DeleteWebhook { .. }
         | R::RegenerateWebhookToken { .. } | R::AddCustomBot { .. } | R::ListCommands {} | R::AddCommand { .. }
-        | R::DeleteCommand { .. } | R::RunCommand { .. } | R::GetPoll { .. } | R::VotePoll { .. }
+        | R::DeleteCommand { .. } | R::RunCommand { .. } | R::GetPoll { .. } | R::VotePoll { .. } | R::GetPollMore { .. } | R::VotePollFor { .. }
         | R::RetractVote { .. } | R::ClosePoll { .. } | R::EnterGiveaway { .. } | R::LeaveGiveaway { .. }
         | R::CancelGiveaway { .. } | R::RerollGiveaway { .. } | R::GetGiveaway { .. } | R::ListActiveWidgets { .. }
         | R::ListMyReminders | R::CancelReminder { .. } | R::GetEvent { .. } | R::RsvpEvent { .. }
