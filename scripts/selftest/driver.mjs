@@ -414,6 +414,18 @@ async function dropped() {
     await general(c, first);
     await seesOldText(c, "hello from A " + stamp);
   }
+  await check("at the top of a short channel, then the same channel number on another server: older messages still load there", async () => {
+    await A.page.evaluate(async ([nm, run]) => { // more than one page of them
+      const inv = window.__TAURI_INTERNALS__.invoke, serverId = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
+      const have = (await inv("fetch_history", { serverId, channelId: 1, beforeId: null, limit: 100 })).length;
+      for (let i = have; i < 65; i++) { await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); await new Promise((r) => setTimeout(r, 1100)); }
+    }, ["SelfTest " + stamp, run]);
+    await general(A, second); await A.page.locator(".message").first().waitFor();
+    for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
+    await general(A, first); await wait(1000);
+    if (await A.page.locator(".message-content", { hasText: "hello from A " + stamp }).count()) throw new Error("it is on the first page: this shows nothing");
+    await seesOldText(A, "hello from A " + stamp); await general(A, first);
+  });
   await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" }));
   await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 15000 });
   let connects = 0;

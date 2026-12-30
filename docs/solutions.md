@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Scrolling up loads no older messages, after looking at another server (2026-12-30)
+
+Cause: "there is nothing older" was forgotten only when the number of the channel changed, and #general has the same number on every server. A chosen reply stayed the same way. Fix: `ChatPanel.tsx` looks at the server too.
+
 ## A reaction, an edit or a deletion never shows after the app was loaded again or reconnected (2026-12-30)
 
 Cause: between reading a channel's history and the server knowing that we want its news, changes are pushed to nobody; `catchUp` asked again but took over only new messages. Fix: `lib/refreshed.ts` brings the messages already there up to date too, and `lib/history.ts` asks once more when a change came while an answer was on its way (`noteTouched`).

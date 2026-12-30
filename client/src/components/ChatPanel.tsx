@@ -37,6 +37,7 @@ export default function ChatPanel() {
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
+  const onScreen = useRef("");
   const [replyTo, setReplyTo] = useState<MessageInfo[]>([]);
 
   const members = activeServer?.members ?? [];
@@ -123,12 +124,13 @@ export default function ChatPanel() {
     });
     mo.observe(list, { childList: true });
     return () => { ro.disconnect(); mo.disconnect(); };
-  }, [currentChannelId]);
+  }, [serverId, currentChannelId]);
 
   useEffect(() => {
+    onScreen.current = `${serverId}/${currentChannelId}`;
     setHasMore(true);
     setReplyTo([]);
-  }, [currentChannelId]);
+  }, [serverId, currentChannelId]); // two servers have channels with the same number: #general is always 1
 
   async function handleScroll(e: React.UIEvent<HTMLDivElement>) {
     const el = e.currentTarget;
@@ -142,12 +144,13 @@ export default function ChatPanel() {
       // Before that, nothing was written for you.
       if (openDm?.group && oldest.content === NOT_FOR_YOU) { setHasMore(false); return; }
       setLoadingMore(true);
+      const here = `${serverId}/${currentChannelId}`; // the answer may come after somebody went elsewhere
       try {
         const older = currentChannel?.class === "E2ee"
           ? flattenMessageInfoV2(await api.fetchHistoryV2(serverId, currentChannelId, oldest.id, 50))
           : await api.fetchHistory(serverId, currentChannelId, oldest.id, 50);
         if (older.length === 0) {
-          setHasMore(false);
+          if (onScreen.current === here) setHasMore(false);
         } else {
           const readable = openDm ? await readPage(peerOf(openDm), older) : older;
           dispatch({ type: "PREPEND_MESSAGES", serverId, payload: { channelId: currentChannelId, messages: readable.reverse() } });
