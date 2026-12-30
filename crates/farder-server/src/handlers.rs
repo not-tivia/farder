@@ -1323,6 +1323,8 @@ fn handle_request_inner(
 
             crate::message_log::note(conn, message_id, member, true)?;
             let orphans = messages::delete_message(conn, message_id)?;
+            // The signed message stays in the log: without this it would be back after the next start (`event_ingest::reconcile_messages`).
+            if let Some(hash) = &msg.event_hash { conn.execute("INSERT OR IGNORE INTO deleted_unsigned (event_hash) VALUES (?1)", [hash])?; }
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Subscribers(channel_id),
                 event: ServerEvent::MessageDeleted {
@@ -14595,6 +14597,27 @@ mod tests {
             rows.map(|r| r.unwrap()).collect()
         };
         assert_eq!(remaining, vec![keep.hash()], "only the survivor is left");
+    }
+
+    #[test]
+    fn a_signed_message_deleted_with_the_plain_request_does_not_come_back_with_a_restart() {
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let ch = channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
+        let mut ids = vec![];
+        for text in ["stays", "goes"] {
+            let e = f.sign(now_ts(), EP::MessagePosted { channel_id: ch, content: text.into(), reply_to: None, attachments: vec![] });
+            let r = f.accept(&conn, &e);
+            let ServerEvent::NewMessage { message } = &r.events[0].event else { panic!("{:?}", r.events) };
+            ids.push(message.id);
+        }
+        let owner = f.owner.public_key();
+        let r = handle_request(&conn, &owner, true, ServerRequest::DeleteMessage { message_id: ids[1] }, "", &state).unwrap();
+        assert!(matches!(r.response, ServerResponse::Ok), "{:?}", r.response);
+        let ls = state.log_state.lock().unwrap();
+        assert_eq!(crate::event_ingest::reconcile_messages(&conn, ls.as_ref()).unwrap(), 0);
+        assert_eq!(conn.query_row("SELECT group_concat(content) FROM messages", [], |r| r.get::<_, String>(0)).unwrap(), "stays");
     }
 
     #[test]

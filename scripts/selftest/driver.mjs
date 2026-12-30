@@ -5799,8 +5799,9 @@ async function keyboard() {
   const focused = () => p.evaluate(() => `${document.activeElement?.className ?? ""} ${document.activeElement?.textContent ?? ""}`);
   await check("Tab reaches the servers, the channels and the people, and Enter opens a channel", async () => {
     await icon.click(); await general.waitFor(); await p.evaluate(() => document.activeElement?.blur()); const met = [];
-    for (let i = 0; i < 60; i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
-    for (const what of [/^server-icon/, /^channel-item.*general/, /^member-item/]) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
+    const wanted = [/^server-icon/, /^channel-item.*general/, /^message-list/, /^member-item/]; // however many rooms and links there are by now
+    for (let i = 0; i < 400 && !wanted.every((what) => met.some((m) => what.test(m))); i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
+    for (const what of wanted) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
     await general.focus(); await p.keyboard.press("Enter"); await p.locator('.channel-item[aria-current="true"]', { hasText: "general" }).waitFor({ timeout: 5000 });
   });
   await check("after a click with the mouse, Enter and Space do nothing to the row: Space may be the key to talk", async () => {
@@ -5948,7 +5949,7 @@ async function wishes() {
   for (const c of [A, B]) { if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c); await general(c); }
   const id = async (c) => (await call(c.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, serverId = await id(A), atB = await id(B);
   const card = async (c, name) => { await c.page.locator(".member-item", { hasText: name }).first().click(); const x = c.page.locator(".profile-card"); await x.waitFor(); return x; };
-  const shut = async (c) => { await c.page.mouse.click(400, 600); await c.page.locator(".profile-card").waitFor({ state: "detached" }); };
+  const shut = async (c) => { await c.page.mouse.click(400, 66); await c.page.locator(".profile-card").waitFor({ state: "detached" }); };
   const text = `I like tea ${t}\nand long walks. ` + "Really long ones. ".repeat(40);
   await check("B writes about themselves, picks a colour and an effect; A sees all three", async () => {
     let x = await card(B, "Bob"); await x.getByText("Click to add a bio...").click(); await x.getByLabel("About me").fill(text); await x.getByText(/^Everybody on your servers can read this/).waitFor(); await shot(B.page, "B-about-writing");

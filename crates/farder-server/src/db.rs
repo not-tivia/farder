@@ -788,6 +788,8 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         )",
         [],
     )?;
+    // Signed messages that somebody deleted with the plain request.
+    conn.execute("CREATE TABLE IF NOT EXISTS deleted_unsigned (event_hash TEXT PRIMARY KEY)", [])?;
     conn.execute(
         "CREATE TABLE IF NOT EXISTS giveaway_kinds (giveaway_id INTEGER PRIMARY KEY, winners INTEGER NOT NULL, role_id INTEGER, days INTEGER NOT NULL)",
         [],

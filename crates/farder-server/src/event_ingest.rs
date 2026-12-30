@@ -670,6 +670,8 @@ fn stored_tombstone_targets(conn: &Connection) -> Result<std::collections::HashS
             set.insert(target.clone());
         }
     }
+    // Deleted without a signed deletion (`ServerRequest::DeleteMessage`): this server alone knows.
+    for hash in conn.prepare("SELECT event_hash FROM deleted_unsigned")?.query_map([], |r| r.get::<_, String>(0))? { set.insert(hash?); }
     Ok(set)
 }
 
