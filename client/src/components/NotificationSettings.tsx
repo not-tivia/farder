@@ -8,6 +8,7 @@ import { NOTES, playNotifySound } from "../lib/notifySound";
 import { publicKeyToString } from "../lib/types";
 import Icon from "./Icon";
 import { HOLD, PHONE } from "../lib/system";
+import StayConnected from "./StayConnected";
 
 /**
  * Notification preferences, as a PANEL inside your own settings.
@@ -61,7 +62,7 @@ export default function NotificationSettings() {
             <div>
 
                     {/* How a notification looks, and how much it may say */}
-                    {PHONE ? <div className="settings-help">On a phone Farder tells you about messages only while it is open: with marks in the list, and with a sound if you choose one here.</div> : <div className="connect-section">
+                    {PHONE ? <StayConnected /> : <div className="connect-section">
                         <div className="connect-section-title">Pop-ups</div>
                         <select className="connect-input" value={prefs.popupStyle ?? "skinned"}
                             onChange={e => save({ ...prefs, popupStyle: e.target.value as NonNullable<NotificationPrefs["popupStyle"]> })}>

@@ -1,6 +1,6 @@
 import GroupHost from "./components/GroupHost";
 import ForwardHost from "./components/ForwardDialog";
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { listen } from "./lib/events";
 import { AppProvider, useApp } from "./context/ServerContext";
 import { MediaPlayersProvider } from "./context/MediaPlayersContext";
@@ -19,6 +19,8 @@ import { useMessengerScreen } from "./hooks/useMessengerScreen";
 import { getLayout, setLayout } from "./lib/layout";
 import { useLayout } from "./hooks/useLayout";
 import { PHONE, initPhone } from "./lib/phone";
+import { initPhoneNotes } from "./lib/phoneNotes";
+import { openChatAt } from "./lib/openChatAt";
 import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
 import IdentityGate from "./components/IdentityGate";
@@ -83,6 +85,9 @@ function AppInner() {
 
   // On a phone the system hands over a tapped link, and asks what "Back" does.
   useEffect(() => { initPhone(setPendingInvite); }, []);
+  const servers = useRef(state.servers);
+  servers.current = state.servers;
+  useEffect(() => { if (unlocked) initPhoneNotes((c) => void openChatAt(dispatch, servers.current[c.server_id], c.server_id, c.channel_id)); }, [unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!unlocked) return;

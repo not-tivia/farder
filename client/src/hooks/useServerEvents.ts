@@ -11,6 +11,7 @@ import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollIn
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { amBusy, useMyStatus } from "../lib/myStatus";
+import { PHONE } from "../lib/system";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
@@ -95,7 +96,8 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string, an
     const author = publicKeyToString(message.author);
     if (own && author === own) { console.log("[notify] skipped: message is from this identity"); return; }
     // Also without pop-ups: some only want to hear it.
-    if (!amBusy()) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
+    // In the background of a phone its own notification makes the sound.
+    if (!amBusy() && !(PHONE && document.hidden)) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
     if (onlySound) return;
     // "Off" means off: do not even build the text.
     if (notifPrefs?.popupStyle === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
@@ -176,7 +178,8 @@ function notifyHere(serverId: string, message: MessageInfo, text: string): void 
 
 /** True when Farder is minimised, behind another program, or on another desktop. */
 function appIsInBackground(): boolean {
-  const bg = typeof document !== "undefined" && !document.hasFocus();
+  // A phone's page goes on saying it has the focus while another app is in front.
+  const bg = typeof document !== "undefined" && (!document.hasFocus() || (PHONE && document.hidden));
   if (!bg) console.log("[notify] no pop-up: Farder is the window in front, so the unread marker shows it instead");
   return bg;
 }

@@ -1,6 +1,8 @@
 import { loadFresh } from "./freshInfo";
 import { pickOnPhone, toDownloads } from "./phoneFiles";
 import { PHONE } from "./system";
+import { noteOnPhone } from "./phoneNotes";
+import { amBusy } from "./myStatus";
 import { invoke } from "@tauri-apps/api/core";
 import type { ForumInfo, PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
@@ -1167,6 +1169,7 @@ export async function playAudioFile(path: string): Promise<void> {
 export async function showNotification(
   title: string, body: string, mediaUrl?: string | null, reply?: { server_id: string; channel_id: number } | null,
 ): Promise<void> {
+  if (PHONE) return noteOnPhone(title, body, reply ?? null, amBusy());
   return invoke<void>("show_notification", { title, body, mediaUrl: mediaUrl ?? null, reply: reply ?? null });
 }
 

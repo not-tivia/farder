@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only for whoever switches on "Stay connected" (Awake.kt). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- No copy of the folder with the keys and messages, neither to Google nor to a new phone: moving is what the recovery words are for. -->
     <application
@@ -29,6 +33,11 @@
                 <data android:scheme="farder" />
             </intent-filter>
         </activity>
+
+        <service android:name=".Awake" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the connection to the servers the person chose, so messages arrive without a push service" />
+        </service>
+        <receiver android:name=".Reply" android:exported="false" />
 
         <provider
           android:name="androidx.core.content.FileProvider"

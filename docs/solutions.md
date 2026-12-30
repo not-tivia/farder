@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## On the phone nothing is told while another app is in front (2026-12-30)
+Cause: Android's web view goes on saying `document.hasFocus()` when the app is in the background, so Farder thought it was being looked at. Fix: `appIsInBackground` (`useServerEvents.ts`) also asks `document.hidden` on a phone.
+
 ## A vote or a move in a card is gone again a moment later (2026-12-30)
 Cause: the answer to one's own press and the event about somebody else's next press came in the other way round, and the older one was shown last. Fix: `CardInfo.rev` goes up with every change (`cards::updated`), and `ServerContext` leaves out a lower one.
 

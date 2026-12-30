@@ -1,8 +1,8 @@
 # Farder on a phone (Android)
 
-> **File(s):** `client/src-tauri/gen/android/` (the Android project; `MainActivity.kt` is ours), `client/src/lib/phone.ts`, `client/src/lib/phoneFiles.ts`, `client/src/lib/system.ts` (`PHONE`, `DEVICE`, `HOLD`), `client/src-tauri/src/phone_files.rs`, `scripts/release/build-android.sh`, `scripts/selftest/phone-*.mjs`
+> **File(s):** `client/src-tauri/gen/android/` (the Android project; `MainActivity.kt` and `Awake.kt` are ours), `client/src/lib/phone.ts`, `client/src/lib/phoneFiles.ts`, `client/src/lib/phoneNotes.ts`, `client/src/components/StayConnected.tsx`, `client/src/lib/system.ts` (`PHONE`, `DEVICE`, `HOLD`), `client/src-tauri/src/phone_files.rs`, `scripts/release/build-android.sh`, `scripts/selftest/phone-*.mjs`
 > **Layer:** the desktop app's own code, built for Android
-> **Last reviewed:** 2026-12-29
+> **Last reviewed:** 2026-12-30
 
 ## Purpose
 
@@ -18,7 +18,8 @@ full size: one list, one chat, one step back. It does not host servers and does 
 | **Works** (seen on the emulator) | a new account, or the same one as on the computer by its 24 words; joining by a pasted link and by a tapped `farder://` link; channels, threads, forums, private messages, search, members and profiles; sending a file from the phone's file chooser, saving one to its Downloads; all nine skins; settings; leaving a server |
 | **Hidden**, because a phone cannot do it | hosting a server, taking one over from a copy, more windows, tray, start with the system, updates by itself, the buddy list, other services' chats, sharing the game or song, away by itself, pop-up settings, switching between accounts |
 | **Hidden**, not built yet | calls, voice channels, voice messages, camera and screen sharing, the camera for a photo to send |
-| **Messages while Farder is closed or asleep** | do not arrive; they are there when it is opened. Anything else needs Google's push service or a service that always runs, which is a decision for its owner to make |
+| **Messages while another app is in front** | with "Stay connected" (Settings, Notifications; off by default) a notification for each chat, which can be answered right there. Without it Android puts Farder to sleep, and they are there when it is opened |
+| **Messages while Farder is closed** (swiped away, or the phone was restarted) | do not arrive until it is opened and the PIN is typed. Anything else needs Google's push service, which is a decision for its owner to make |
 | **`https://farder.xyz/join/...`** | opens the browser, whose button "Open in Farder" opens the app (`website/js/invite.js`; the page that is online says so only once it is updated). Straight into Farder needs a file with the app's signature on that site |
 
 **On a computer and a phone at once:** both get everything, if the server is new enough (`MIN_VERSION_FOR_DEVICES`,
@@ -38,7 +39,15 @@ full size: one list, one chat, one step back. It does not host servers and does 
 - **Choosing a file:** `pickOnPhone()` uses the phone's chooser and passes the file on in pieces (`keep_picked_file`) into a folder only
   Farder can read; the rest of Farder works with that path. Only the last one is kept, and it goes at the next start.
 - **Saving a file:** `downloads.rs` puts it into a temporary folder, `toDownloads()` has `MainActivity` move it to the phone's Downloads.
-- **Asleep:** Android freezes Farder in the background, also while the file chooser is open. When it is looked at again it reconnects at once
+- **Staying connected:** `{ stay: { id, on } }` starts `Awake`, a foreground service that does nothing but keep Farder running; the page stays
+  connected as it is. The phone first asks whether notifications are allowed, and shows a quiet one of its own as long as it runs. It is
+  chosen on this phone only (`localStorage`) and starts again once the PIN is right.
+- **Notifications:** the page decides, by the same settings as on a computer (`notifyIfWanted`: muted, only mentions, "do not disturb", how much a
+  notification may say), and `api.showNotification` sends `{ note: { title, text, chat, reply, quiet } }` instead of opening a pop-up. There is one
+  for each chat, the newest; opening Farder takes them away. An answer goes to `window.__farderReply`, which uses the way of the
+  pop-up on a computer (`quickReply.ts`), so a private message is locked before it is sent; `{ done: chat }` takes the notification away, and one
+  that could not be sent says why. On a locked phone the answer needs the phone's own unlocking (Android 12 and newer).
+- **Asleep, without that:** Android freezes Farder in the background, also while the file chooser is open. When it is looked at again it reconnects at once
   (`useReconnect`), and an upload waits for that.
 - **Keys and messages** are in the app's own folder. Copies of it to Google or to a new phone are switched off (`allowBackup`,
   `no_copies.xml`): moving is what the 24 words are for.

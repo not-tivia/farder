@@ -30,7 +30,7 @@ let asked = 0;
 const waiting = new Map<number, (m: { where?: string; error?: string }) => void>();
 
 /** Asks `MainActivity` for something and waits for its answer. */
-function ask(what: "save" | "open", about: object): Promise<{ where?: string; error?: string }> {
+export function askPhone(what: "save" | "open" | "stay", about: object): Promise<{ where?: string; error?: string }> {
   const phone = window.farderPhone;
   if (!phone) return Promise.resolve({ error: "this phone's web view is too old for that" });
   phone.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id); };
@@ -42,14 +42,14 @@ function ask(what: "save" | "open", about: object): Promise<{ where?: string; er
 /** Opens a web address in the browser. */
 export async function openWeb(url: string): Promise<void> {
   if (!PHONE) return open(url);
-  const { where, error } = await ask("open", { url });
+  const { where, error } = await askPhone("open", { url });
   if (!where) throw new Error(error ?? "the link could not be opened");
 }
 
 /** On a phone a download first lands in the app's own folder. This puts it in the phone's downloads folder, and `saved_path` says so. */
 export async function toDownloads<T extends Saved>(r: T): Promise<T> {
   if (!PHONE || !r.saved_path) return r;
-  const { where, error } = await ask("save", { path: r.saved_path, type: r.mime_type });
+  const { where, error } = await askPhone("save", { path: r.saved_path, type: r.mime_type });
   if (!where) throw new Error(error ?? "the file could not be saved");
   return { ...r, saved_path: where };
 }

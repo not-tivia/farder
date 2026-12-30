@@ -1,0 +1,82 @@
+package com.farder.app
+
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationChannelCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
+import androidx.core.app.RemoteInput
+import androidx.core.app.ServiceCompat
+import org.json.JSONObject
+
+/** Keeps Farder running while it is in the background, for whoever switched that on. It does nothing itself: the page stays connected. */
+class Awake : Service() {
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    Notes.channels(this)
+    val n = NotificationCompat.Builder(this, Notes.QUIET).setSmallIcon(R.drawable.ic_note).setContentTitle("Farder stays connected")
+      .setContentText("So messages reach you. Switch it off in Farder's settings.").setOngoing(true).setSilent(true).setContentIntent(Notes.open(this, null))
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
+    ServiceCompat.startForeground(this, 1, n, if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0)
+    // Not started again by the phone: without the page, and the PIN, there would be nothing to keep.
+    return START_NOT_STICKY
+  }
+
+  // Swiped away: Farder is closed then, and says nothing else.
+  override fun onTaskRemoved(rootIntent: Intent?) { stopSelf() }
+}
+
+/** The notifications about messages: one for each chat, the newest. The page decides what they say. */
+object Notes {
+  const val QUIET = "awake"
+  private const val LOUD = "messages"
+  private const val WORDS = "words"
+
+  fun channels(c: Context) = NotificationManagerCompat.from(c).createNotificationChannelsCompat(listOf(
+    NotificationChannelCompat.Builder(LOUD, NotificationManagerCompat.IMPORTANCE_HIGH).setName("Messages").build(),
+    NotificationChannelCompat.Builder(QUIET, NotificationManagerCompat.IMPORTANCE_MIN).setName("Staying connected").setShowBadge(false).build()))
+
+  /** `chat`: "server|channel", or null for Farder itself. */
+  fun open(c: Context, chat: String?): PendingIntent = PendingIntent.getActivity(c, chat.hashCode(),
+    Intent(c, MainActivity::class.java).setAction(if (chat == null) Intent.ACTION_MAIN else CHAT).putExtra(CHAT, chat).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+
+  fun show(c: Context, n: JSONObject) {
+    channels(c)
+    val chat = n.optString("chat").ifEmpty { null }; val title = n.optString("title"); val text = n.optString("text")
+    val b = NotificationCompat.Builder(c, LOUD).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
+      .setCategory(NotificationCompat.CATEGORY_MESSAGE).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true)
+      .setContentIntent(open(c, chat)).setSilent(n.optBoolean("quiet"))
+    if (chat != null && n.optBoolean("reply")) {
+      // It has to be changeable: that is how the phone puts the words in. It goes to a part of Farder that no other app can reach.
+      val to = PendingIntent.getBroadcast(c, chat.hashCode(), Intent(c, Reply::class.java).putExtra(CHAT, chat), PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
+      b.addAction(NotificationCompat.Action.Builder(0, "Reply", to).addRemoteInput(RemoteInput.Builder(WORDS).setLabel("Reply").build())
+        .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).setAuthenticationRequired(true).build())
+    }
+    try { NotificationManagerCompat.from(c).notify(chat ?: "farder", 2, b.build()) } catch (_: SecurityException) { } // not allowed any more: then none
+  }
+
+  fun gone(c: Context, chat: String) = NotificationManagerCompat.from(c).cancel(chat, 2)
+  /** All about messages; the one that says Farder stays connected cannot be taken away like that. */
+  fun allGone(c: Context) = NotificationManagerCompat.from(c).cancelAll()
+
+  fun words(i: Intent): String? = RemoteInput.getResultsFromIntent(i)?.getCharSequence(WORDS)?.toString()
+  const val CHAT = "com.farder.app.CHAT"
+}
+
+/** Words written in a notification. The page sends them, the way it sends everything, and says what became of it. */
+class Reply : BroadcastReceiver() {
+  override fun onReceive(c: Context, i: Intent) {
+    val chat = i.getStringExtra(Notes.CHAT) ?: return; val words = Notes.words(i) ?: return
+    if (MainActivity.running?.reply(chat, words) == true) Notes.show(c, JSONObject().put("chat", chat).put("title", "Sending...").put("text", words).put("quiet", true))
+    else Notes.show(c, JSONObject().put("chat", chat).put("title", "Not sent: Farder was closed").put("text", words).put("quiet", true))
+  }
+}
