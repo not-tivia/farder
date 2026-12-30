@@ -59,6 +59,7 @@ export function useSubscriptions(): void {
       const ids = subscriptionIds(
         [
           sv.currentChannelId, sv.dmPanelChannelId, sv.threadChannelId,
+          sv.currentVoiceChannelId, // games in the call
           ...sv.channels.filter((c) => c.channel_type !== "Voice").map((c) => c.id),
           ...sv.dms.map((d) => d.channel.id),
         ],

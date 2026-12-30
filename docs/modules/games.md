@@ -1,6 +1,6 @@
 # Dice and small games
 
-> **File(s):** `crates/farder-server/src/games.rs`, `client/src/components/GameBoard.tsx`, `client/src/components/GameSwitch.tsx`
+> **File(s):** `crates/farder-server/src/games.rs`, `client/src/components/GameBoard.tsx`, `client/src/components/GameSwitch.tsx`, `client/src/components/CallGames.tsx`
 > **Layer:** Server crate, Frontend component
 > **Last reviewed:** 2026-12-30
 
@@ -21,6 +21,12 @@ without setting anything up. The server throws the dice and keeps the boards, so
   "Play again" starts anew in the same card, and the other one begins.
 - **Rock, paper, scissors stays secret until both have chosen:** `info`, which everybody gets, only says who has chosen; `mine`, which goes to that person alone, says what.
 - A game nobody finishes stays as it is. "Give up" ends it.
+
+## In a call
+
+In a voice channel the bar of the call has "Play a game": the same games, for who is in there (`handlers::play` refuses everybody else). They are cards in the voice channel itself.
+Its messages go only to who follows that channel, which the app does while it is in the call (`useSubscriptions`), so nobody else gets a mark or a pop-up. The three newest stay
+(`games::keep_newest`), and whoever comes in later sees them. Not in private calls: the server cannot write in private messages.
 
 ## Limits
 

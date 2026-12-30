@@ -4,17 +4,20 @@ import type { UseVoice } from "../hooks/useVoice";
 import ShareSetupPopover from "./ShareSetupPopover";
 import HoldToTalk from "./HoldToTalk";
 import { SoundsButton } from "./Soundboard";
+import CallGames from "./CallGames";
 import { classifyQuality } from "../lib/connectionQuality";
 
 interface Props {
   voice: UseVoice;
   channelName: string;
+  serverId: string;
+  channelId: number;
   selfInitial: string;
   // Full leave (audio + presence). Falls back to audio-only voice.leave() if omitted.
   onDisconnect?: () => void;
 }
 
-export default function VoiceControlBar({ voice, channelName, selfInitial, onDisconnect }: Props) {
+export default function VoiceControlBar({ voice, channelName, serverId, channelId, selfInitial, onDisconnect }: Props) {
   const [sharePopover, setSharePopover] = useState(false);
 
   if (!voice.inCall) return null;
@@ -86,6 +89,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
       {voice.camera.note && <p className="hold-talk-note" role="status">{voice.camera.note}</p>}
       {voice.shareNote && <p className="hold-talk-note" role="status">{voice.shareNote}</p>}
       {voice.isSharing && !voice.soundOnly && voice.shareByProcessor && <p className="hold-talk-note" role="status">Your graphics card can't do the sharing, so the processor does. A game may run slower.</p>}
+      <CallGames serverId={serverId} channelId={channelId} />
       <div className="vcb-e2e"><Icon name="lock" slot="call-lock" /> End-to-end encrypted</div>
       {sharePopover && !voice.isSharing && (
         <ShareSetupPopover voice={voice} onClose={() => setSharePopover(false)} />
