@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 9;
+pub const SERVER_PROTOCOL_VERSION: u32 = 10;
+
+/// The first version where an account can say that a program runs it.
+pub const MIN_VERSION_FOR_PROGRAMS: u32 = 10;
 
 /// The first version with a word filter, and with messages that can be hidden and shown again.
 pub const MIN_VERSION_FOR_SAFETY: u32 = 9;
@@ -430,6 +433,9 @@ pub struct MemberInfo {
     /// "away" or "busy" while they are connected and chose so.
     #[serde(default)]
     pub availability: Option<String>,
+    /// A program runs this account ([`ServerRequest::SayProgram`]). Unlike `is_bot`, which is one the server itself runs.
+    #[serde(default)]
+    pub program: bool,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1052,6 +1058,10 @@ pub enum ServerRequest {
     SetMessageHidden { message_id: u64, hidden: bool },
     /// The messages moderators hid, newest first, where the caller has MANAGE_MESSAGES. Answer: `HiddenMessages`.
     ListHiddenMessages,
+    // --- programs (MIN_VERSION_FOR_PROGRAMS) ---
+    /// The caller is run by a program, not by a person. Everybody sees it, and it cannot be taken back. It gives no powers.
+    /// Not for the owner. Answer: `Ok`; the others get `MemberProfileUpdated`.
+    SayProgram,
 }
 
 /// The largest [`ServerRequest::CallLetter`].

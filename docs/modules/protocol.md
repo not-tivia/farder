@@ -251,6 +251,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `GetWordFilter` / `SetWordFilter` | — / `filter: WordFilter { words, links, invites }` | What members may not write (`server-safety.md`). Needs `MANAGE_SERVER`. Answered with `WordFilter { filter }`, as it is stored. Protocol version 9. |
 | `SetMessageHidden` | `message_id: u64`, `hidden: bool` | Out of sight without deleting it, or back (`server-safety.md`): its author, or `MANAGE_MESSAGES`. The others get `MessageDeleted`, or the event `MessageRestored { message }`. Protocol version 9. |
 | `ListHiddenMessages` | — | What moderators hid, answered with `HiddenMessages { messages: Vec<HiddenMessage { message, hidden_by, hidden_at }> }`. Protocol version 9. |
+| `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
 ### File transfer

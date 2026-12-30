@@ -56,6 +56,7 @@ Data crosses several hard boundaries; each is a place bugs hide.
 | `crates/farder-tls/` | How every program checks the certificate at the other end (`docs/modules/tls.md`). |
 | `crates/farder-gateway/` | Browser gateway: WebSocket in, the server's QUIC main stream out (guest links; `docs/modules/gateway.md`). |
 | `crates/farder-replica/` | Keeps a verified copy of a server's database on another machine (owner-allowed); served with `farder-server --read-only` while the host is off, and the client fails over to it. **Promotion:** the owner signs a `HostTerm` (`farder-crypto/src/host_term.rs`) that makes a copy the writable host (`PromoteToHost`); apps keep the highest verified term, try its host first, and only read from a replaced host (`get_moved_host`), which is also told (`NotifyHostTerm`) and goes read-only (`docs/modules/replica.md`, `docs/specs/2026-11-27-promotion-design.md`). |
+| `crates/farder-program/` | An account that somebody's own program runs: JSON lines in and out, sound in calls. Outside the workspace (`docs/modules/programs.md`). |
 | `crates/farder-notify/` | Desktop notifications helper. |
 
 **Outside chats:** connectors in `client/src/lib/connectors/` bring other services'

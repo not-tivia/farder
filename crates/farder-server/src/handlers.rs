@@ -125,6 +125,7 @@ pub fn build_member_info(
         session_id: crate::sessions::open_session_id(conn, pk),
         online: Some(record.is_bot || state.online.read().unwrap().contains(pk.as_bytes())),
         availability: state.availabilities.read().unwrap().get(pk.as_bytes()).cloned(),
+        program: members::is_program(conn, pk),
     })
 }
 
@@ -2059,6 +2060,7 @@ fn handle_request_inner(
                 let online = Some(is_bot || state.online.read().unwrap().contains(m.public_key.as_bytes()));
                 let session_id = crate::sessions::open_session_id(conn, &m.public_key);
                 let availability = state.availabilities.read().unwrap().get(m.public_key.as_bytes()).cloned();
+                let program = members::is_program(conn, &m.public_key);
                 member_infos.push(MemberInfo {
                     public_key: m.public_key,
                     display_name: m.display_name,
@@ -2072,6 +2074,7 @@ fn handle_request_inner(
                     session_id,
                     online,
                     availability,
+                    program,
                 });
             }
             ok(ServerResponse::Members {
@@ -2091,6 +2094,7 @@ fn handle_request_inner(
             for pk in pending_pks {
                 if let Ok(Some(rec)) = members::get_member(conn, &pk) {
                     members_out.push(MemberInfo {
+                        program: members::is_program(conn, &pk),
                         public_key: pk,
                         display_name: rec.display_name,
                         joined_at: rec.joined_at,
@@ -2392,6 +2396,7 @@ fn handle_request_inner(
                     session_id: None,
                     online: Some(other_record.is_bot || state.online.read().unwrap().contains(other_key.as_bytes())),
                     availability: state.availabilities.read().unwrap().get(other_key.as_bytes()).cloned(),
+                    program: members::is_program(conn, &other_key),
                 };
                 let ch_id = ch.id;
                 let last_msgs = messages::fetch_history(conn, ch_id, None, 1, member)?;
@@ -3047,6 +3052,16 @@ fn handle_request_inner(
                     },
                 }],
             )
+        }
+
+        ServerRequest::SayProgram => {
+            if is_owner { return err("the owner of a server is a person"); }
+            members::set_program(conn, member)?;
+            let profile_hash = members::get_member(conn, member)?.and_then(|m| m.profile_hash);
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent {
+                target: EventTarget::All,
+                event: ServerEvent::MemberProfileUpdated { public_key: member.clone(), profile_hash },
+            }])
         }
 
         ServerRequest::GetMemberProfile { member_key } => {
@@ -7263,6 +7278,26 @@ mod tests {
             other => panic!("expected MemberProfileUpdated, got {:?}", other),
         }
         assert_eq!(members::get_member_profile(&conn, &kp.public_key()).unwrap().as_deref(), Some(&blob[..]));
+    }
+
+    #[test]
+    fn an_account_can_say_that_a_program_runs_it_and_stays_marked() {
+        let (conn, owner) = setup();
+        let bot = add_member(&conn, "Radio");
+        let state = fake_state();
+        let marked = |who: &PublicKey| {
+            let ServerResponse::Members { members } = handle_request(&conn, &owner, true, ServerRequest::GetMembers, "", &state).unwrap().response else { panic!() };
+            members.iter().find(|m| &m.public_key == who).unwrap().program
+        };
+        assert!(!marked(&bot));
+        let r = handle_request(&conn, &bot, false, ServerRequest::SayProgram, "", &state).unwrap();
+        assert!(matches!(r.response, ServerResponse::Ok));
+        assert!(matches!(&r.events[..], [BroadcastEvent { event: ServerEvent::MemberProfileUpdated { public_key, .. }, .. }] if public_key == &bot));
+        assert!(marked(&bot) && !marked(&owner));
+        // Again, and by the owner.
+        assert!(matches!(handle_request(&conn, &bot, false, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Ok));
+        assert!(matches!(handle_request(&conn, &owner, true, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Error { .. }));
+        assert!(marked(&bot) && !marked(&owner));
     }
 
     #[test]
@@ -11778,6 +11813,7 @@ mod tests {
                 | ServerRequest::SetWordFilter { .. }
                 | ServerRequest::SetMessageHidden { .. }
                 | ServerRequest::ListHiddenMessages
+                | ServerRequest::SayProgram
                 | ServerRequest::CallLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }

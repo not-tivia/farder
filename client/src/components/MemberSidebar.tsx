@@ -79,7 +79,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
           <Icon name="key" />{deviceCount > 1 && deviceCount}
         </span>
       )}
-      {member.is_bot && <span className="member-bot-badge">BOT</span>}
+      {(member.is_bot || member.program) && <span className="member-bot-badge" title={member.program ? "A program runs this account" : undefined}>BOT</span>}
       {member.session_id != null && <span className="message-edited" title="In a temporary session: signed out when it ends">⏱ session</span>}
       {showModBadges && (
         <TimedOutBadge untilMs={member.timeout_until} reason={member.timeout_reason} />

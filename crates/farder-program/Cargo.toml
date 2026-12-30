@@ -1,0 +1,26 @@
+# An account that a program runs (docs/modules/programs.md). OUTSIDE the workspace on purpose, like scripts/selftest/voice-peer:
+# `audiopus` builds libopus with cmake, which `cargo test --workspace` should not need.
+[package]
+name = "farder-program"
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-or-later"
+publish = false
+description = "Lets a program of your own take part in a Farder server: read and write messages, and play sound in a call"
+
+[workspace]
+
+[dependencies]
+farder-crypto = { path = "../farder-crypto" }
+farder-protocol = { path = "../farder-protocol" }
+farder-replica = { path = "../farder-replica" }
+audiopus = "0.3.0-rc.0"
+quinn = "0.11"
+tokio = { version = "1", features = ["full"] }
+anyhow = "1"
+serde_json = "1"
+clap = { version = "4", features = ["derive"] }
+bytes = "1"
+
+[dev-dependencies]
+tempfile = "3"

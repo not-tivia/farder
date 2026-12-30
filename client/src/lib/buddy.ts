@@ -185,7 +185,7 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
       });
     }
     if (everybody) for (const [key, m] of byKey) {
-      if (key === ownPk || known.has(key) || m.is_bot || isDeletedUser(m.public_key)) continue;
+      if (key === ownPk || known.has(key) || m.is_bot || m.program || isDeletedUser(m.public_key)) continue;
       known.add(key);
       fresh.push({
         server_id: sid, channel_id: 0, label: memberDisplayName(m.display_name), kind: "person", server_name: v.serverName, unread: 0, encrypted: false,

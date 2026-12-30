@@ -62,6 +62,8 @@ export interface MemberInfo {
   online?: boolean | null;
   /** "away" or "busy" while they are connected and chose so (`availabilityOf`). */
   availability?: string | null;
+  /** A program runs this account (docs/modules/programs.md). */
+  program?: boolean;
 }
 
 export interface AttachmentInfo {

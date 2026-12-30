@@ -22,12 +22,11 @@ use tokio::sync::mpsc;
 pub static HEARD: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, u64>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// The same for the sound of a shared screen or program, but only the frames that were not silence.
-static SHARED: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, u64>>> = std::sync::LazyLock::new(Default::default);
+/// The same for shared sound (of a screen, a program, or an account that a program runs), whoever it is from, but only the frames
+/// that were not silence.
+static SHARED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-pub fn shared_heard(session: &SessionId) -> u64 {
-    SHARED.lock().unwrap().get(session).copied().unwrap_or(0)
-}
+pub fn shared_heard() -> u64 { SHARED.load(Ordering::Relaxed) }
 
 /// How many frames from `session` were decrypted and decoded so far.
 pub fn frames_heard(session: &SessionId) -> u64 {
@@ -150,7 +149,7 @@ pub async fn run(cfg: RecvTaskConfig) {
                         tidy(&mut pcm);
                         if crate::voice::apm::rms(&pcm) >= TALKING {
                             if cfg.voice { TALKED.lock().unwrap().insert(cfg.session_id, Instant::now()); }
-                            else { *SHARED.lock().unwrap().entry(cfg.session_id).or_default() += 1; }
+                            else { SHARED.fetch_add(1, Ordering::Relaxed); }
                         }
                         cfg.pcm_ring.push_frame(&pcm);
                         *HEARD.lock().unwrap().entry(cfg.session_id).or_default() += 1;

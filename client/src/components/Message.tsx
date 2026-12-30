@@ -698,6 +698,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
           {message.author_name_override && (
             <span className="message-webhook-badge">{message.author_badge ?? "WEBHOOK"}</span>
           )}
+          {!message.author_name_override && member?.program && <span className="message-webhook-badge" title="A program runs this account">BOT</span>}
           {showModBadges && member && (
             <TimedOutBadge untilMs={member.timeout_until} reason={member.timeout_reason} />
           )}

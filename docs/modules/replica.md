@@ -51,6 +51,7 @@ pull is already consistent.
 | `verify_copy(path, size, sha)` | The checks a copy must pass before it replaces `latest.db` (`farder_server::copy_check::check`, also `farder-server --check-copy FILE`). |
 | `load_or_create_key(path)` | The replica's own identity key (file mode 0600 on Unix). |
 | `sync_files(session, out_dir) -> FileSync` | Make `out_dir/files` match the attachments `latest.db` lists (fetch, check, remove). |
+| `Session::into_parts()`, `read_frame`, `write_frame` | The login itself, for `farder-program` (`programs.md`). |
 | `Session::set_name(key, name)` | Signed profile with that name (what the member list shows). |
 | `Session::download(file_id)` | One file on its own stream; `None` when the server says "not available". |
 | `invite_from_link(s) -> (Option<SocketAddr>, code)` | Parse the three invite forms above. |

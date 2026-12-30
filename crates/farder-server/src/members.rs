@@ -108,6 +108,16 @@ pub fn guest_expiry(conn: &Connection, pk: &PublicKey) -> Option<u64> {
         .ok().flatten().map(|v| v as u64)
 }
 
+/// This account said that a program runs it. There is no way back.
+pub fn set_program(conn: &Connection, pk: &PublicKey) -> Result<()> {
+    conn.execute("UPDATE members SET program = 1 WHERE public_key = ?1", params![pk.as_bytes().as_slice()])?;
+    Ok(())
+}
+
+pub fn is_program(conn: &Connection, pk: &PublicKey) -> bool {
+    conn.query_row("SELECT program FROM members WHERE public_key = ?1", params![pk.as_bytes().as_slice()], |r| r.get::<_, i64>(0)).unwrap_or(0) != 0
+}
+
 /// Register a server-managed bot as a member (is_bot = 1).
 pub fn register_bot_member(conn: &Connection, pk: &PublicKey, display_name: &str) -> Result<()> {
     conn.execute(

@@ -46,7 +46,7 @@ pub struct Session {
     next_id: u32,
 }
 
-async fn read_frame(r: &mut RecvStream) -> Result<Vec<u8>> {
+pub async fn read_frame(r: &mut RecvStream) -> Result<Vec<u8>> {
     let mut len = [0u8; 4];
     r.read_exact(&mut len).await.context("read frame length")?;
     let n = u32::from_be_bytes(len) as usize;
@@ -55,7 +55,7 @@ async fn read_frame(r: &mut RecvStream) -> Result<Vec<u8>> {
     r.read_exact(&mut b).await.context("read frame")?;
     Ok(b)
 }
-async fn write_frame(s: &mut SendStream, b: &[u8]) -> Result<()> {
+pub async fn write_frame(s: &mut SendStream, b: &[u8]) -> Result<()> {
     s.write_all(&(b.len() as u32).to_be_bytes()).await?;
     s.write_all(b).await?;
     Ok(())
@@ -110,11 +110,14 @@ impl Session {
         write_frame(&mut send, &codec::encode(&auth)?).await?;
         let relay_session = match codec::decode(&read_frame(&mut recv).await?)? {
             ServerFrame::Authenticated { session_token } => matches!(route, Route::Relay { .. }).then_some(session_token),
-            ServerFrame::AuthError { reason } => bail!("the server refused this replica: {reason}"),
+            ServerFrame::AuthError { reason } => bail!("the server refused this login: {reason}"),
             other => bail!("unexpected {other:?}"),
         };
         Ok(Session { relay_session, conn, send, recv, next_id: 100 })
     }
+
+    /// The login itself, for a program that does more than ask one thing after the other (`farder-program`).
+    pub fn into_parts(self) -> (quinn::Connection, SendStream, RecvStream) { (self.conn, self.send, self.recv) }
 
     pub async fn ask(&mut self, body: ServerRequest) -> Result<ServerResponse> {
         let id = self.next_id;

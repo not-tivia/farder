@@ -31,9 +31,6 @@ pub struct VoicePeer {
     /// their sound actually arrives, which the roster alone does not show.
     #[serde(default)]
     pub frames_heard: u64,
-    /// How many of them were shared sound, and not silence.
-    #[serde(default)]
-    pub shared_heard: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -66,6 +63,9 @@ pub struct VoiceState {
     pub frames_made: u64,
     #[serde(default)]
     pub frames_sent: u64,
+    /// Pieces of shared sound that arrived since Farder started and were not silence, whoever they are from (filled by `state()`).
+    #[serde(default)]
+    pub shared_heard: u64,
     pub peers: Vec<VoicePeer>,
 }
 
@@ -659,6 +659,7 @@ impl VoiceController {
                     camera: false,
                 frames_made: 0,
                 frames_sent: 0,
+                shared_heard: 0,
                     peers: vec![],
                 },
                 muted: Arc::new(AtomicBool::new(false)),
@@ -691,11 +692,11 @@ impl VoiceController {
         let inner = self.inner.lock().await;
         let mut st = inner.state.clone();
         (st.frames_made, st.frames_sent) = crate::voice::send::frames();
+        st.shared_heard = crate::voice::recv::shared_heard();
         if let Some(call) = inner.active.as_ref() {
             for (sid, peer) in call.peers.iter() {
                 if let Some(p) = st.peers.iter_mut().find(|p| p.pubkey == peer.pubkey) {
                     p.frames_heard = crate::voice::recv::frames_heard(sid);
-                    p.shared_heard = crate::voice::recv::shared_heard(sid);
                 }
             }
         }
@@ -986,6 +987,7 @@ impl VoiceController {
                     camera: false,
                 frames_made: 0,
                 frames_sent: 0,
+                shared_heard: 0,
                 peers: vec![],
             };
             inner.muted.store(false, Ordering::Release);
@@ -1436,7 +1438,6 @@ impl VoiceController {
                 muted: m,
                 deafened: d,
                 frames_heard: 0,
-                shared_heard: 0,
             });
         }
         let snap = inner.state.clone();

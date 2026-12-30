@@ -1,0 +1,67 @@
+# Accounts that a program runs (crates/farder-program)
+
+> **File(s):** `crates/farder-program/src/{lib,main,sound}.rs`, `ServerRequest::SayProgram` in `farder-server`
+> **Layer:** a program of its own
+> **Last reviewed:** 2026-12-29
+
+## Purpose
+
+Lets somebody write a bot for a Farder server in any language. `farder-program` does the login, the encryption and the sound;
+the bot starts it, reads one JSON line for each thing that happens, and writes one JSON line for each thing to do. Farder brings
+no bot of its own here, only the way in.
+
+It is a crate outside the workspace, because Opus is built with cmake: `cd crates/farder-program && cargo build --release`.
+
+## Start
+
+`farder-program --invite LINK [--dir FOLDER] [--name NAME] [--status TEXT]`
+
+An ordinary invite link lets it in, the first time only. The folder holds its key: one folder is one account. Whoever has
+the folder is that account, so keep it private. When the connection is lost it comes back by itself. Exit code 2: the server refuses it, or
+is too old (protocol version 10 is needed).
+
+## What it writes (`event`)
+
+| Line | When |
+|---|---|
+| `{"event":"ready","me":KEY,"name":..,"server":NAME,"channels":[{"id":1,"name":"general","kind":"text"}]}` | Logged in, also after coming back. `kind`: `text`, `voice` or `thread` |
+| `{"event":"message","channel":1,"message":7,"from":{"key":..,"name":..,"program":false},"text":..,"reply_to":null}` | Somebody else wrote. Its own messages are not told back |
+| `{"event":"joined_call","channel":5,"who":{..}}`, `left_call` | Somebody joined or left a voice channel |
+| `{"event":"played"}` | The sound came to its end by itself |
+| `{"event":"stopped","why":..}` | Sharing sound was forbidden meanwhile |
+| `{"event":"out_of_call","channel":5}` | It was taken out of the call |
+| `{"event":"channels","channels":[..]}` | The channels it can see changed |
+| `{"event":"offline","why":..}` | No connection; it keeps trying |
+| `{"event":"answer","id":..,"ok":true}` or `{.., "ok":false,"why":..}` | One for every line it was given, with the `id` of that line |
+
+## What it reads (`do`)
+
+| Line | |
+|---|---|
+| `{"do":"say","channel":1,"text":"..","reply_to":7}` | The answer has the number of the new `message`. `reply_to` may be left out |
+| `{"do":"join","channel":"Lounge"}`, `{"do":"leave"}` | A voice channel |
+| `{"do":"play","file":"bell.wav"}` | WAV: 16 bit, 24 bit or float, any rate. Another `play` takes its place |
+| `{"do":"play","raw":"/path"}` | 48 kHz, one channel, 16 bit little-endian, from a file or a named pipe, so another program can feed it |
+| `{"do":"stop"}`, `{"do":"channels"}`, `{"do":"quit"}` | Closing its input is `quit` too |
+
+A channel is given by its number or its name; any line may have an `id`, which comes back in the answer.
+Example: `crates/farder-program/examples/greeter.py`.
+
+## Rules
+
+- **Always marked.** It says `SayProgram` at every login, before it takes its name. The server keeps that (`members.program`), it cannot be
+  taken back, and the app shows BOT next to the name in the member list, in a call and at every message (the page in a browser does not show it yet). The owner of a server cannot be a program.
+- **No powers of its own.** It is a member like any other: roles, slow mode, the limit on fast writing, the word filter, kick and ban all apply.
+  Playing sound needs the same permission as sharing a screen.
+- **It is not told what the server cannot read.** Encrypted channels are not in its list, nothing of them is passed on, and it cannot write there. Private messages are not passed on either.
+- **It does not listen in calls.** It opens none of the sound of the others.
+- Its sound goes out as shared sound (`TrackKind::ScreenAudio`), encrypted for each person in the call, with a new key for every sound. So people
+  see SOUND at its name and can turn it down for themselves (`voice-video-transport.md`).
+- A person who writes a bot is responsible for what it plays and for the terms of the services it uses.
+
+## Tests
+
+`cargo build -p farder-server`, then `cd crates/farder-program && cargo test` (`FARDER_SERVER` names another server file). The real program
+against the real server: a member opens what it plays, also after coming later; `stop`, a forbidden share, and coming back without the invite.
+
+With the real apps, on Windows: `driver.mjs program` (part of the self-test).
