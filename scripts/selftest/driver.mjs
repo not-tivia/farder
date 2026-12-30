@@ -5930,7 +5930,8 @@ async function counting() {
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
   await call(A.page, "create_channel", { serverId, name, channelType: "Text", categoryId: null });
   const line = (c, text) => c.page.locator(".message-content").filter({ hasText: text }).first(), number = (c, n) => c.page.locator(".message-content").filter({ hasText: new RegExp(`^${n}$`) }).last();
-  const says = async (from, to, n) => { await sendText(from, String(n)); await number(to, n).waitFor({ timeout: 10000 }); };
+  // The newest line of both, because an older one can have the same number.
+  const says = async (from, to, n) => { await sendText(from, String(n)); for (const c of [from, to]) await c.page.waitForFunction((x) => [...document.querySelectorAll(".message-list .message-content")].at(-1)?.textContent.trim() === x, String(n), { timeout: 10000 }); };
   const refused = async (c, text, why) => { await sendText(c, text); await c.page.locator(".error-text").filter({ hasText: why }).waitFor({ timeout: 8000 }); await c.page.locator("textarea").first().fill(""); };
   const settings = async () => { await A.page.getByTitle("Server Settings").first().click(); await A.page.locator(".modal-dialog .settings-nav-item", { hasText: "Helpers" }).click(); const f = A.page.locator(".server-settings details.helper", { hasText: "Counting together" }); await f.locator("summary").click(); return f; };
   await check("A picks a channel to count in; the server explains it there, and a word, a wrong start and two in a row are refused with the reason", async () => {
