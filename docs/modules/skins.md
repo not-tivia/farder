@@ -12,7 +12,7 @@
 
 **A new element:** its rule goes in `finish.css` (or `base.css` with a name), in the variables of the skins, once. A colour written out goes in a skin and nowhere else.
 
-Variables `finish.css` adds: `--f-ink` words, `--f-dim` quiet words, `--f-head` headings, `--f-box` a box in the page, `--f-line` its line, `--f-hover`, `--f-on` words on the accent colour (dark or light by itself),
+Variables `finish.css` adds: `--f-ink` words, `--f-dim` quiet words, `--f-head` headings, `--f-link` words in the accent colour (not `--xp-blue` itself), `--f-box` a box in the page, `--f-line` its line, `--f-hover`, `--f-on` words on the accent colour (dark or light by itself),
 `--f-soft` how round corners are (1 as drawn, Visor 0.2; write a radius as `calc(10px * var(--f-soft, 1))`).
 
 ## People's own skins and backgrounds
