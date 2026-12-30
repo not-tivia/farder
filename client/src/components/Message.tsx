@@ -30,7 +30,7 @@ import { TranslationDownloadDialog } from "./TranslationDownloadDialog";
 import { translateMessage, subscribe as subscribeTranslation, dismiss as dismissTranslation } from "../lib/translation/store";
 import { getTranslationSettings } from "../lib/translation/api";
 import InviteEmbed from "./InviteEmbed";
-import { parseInviteLink } from "../lib/invite";
+import { invitesIn, isWholeInvite, parseInviteLink, splitAtInvites } from "../lib/invite";
 import LinkEmbed from "./LinkEmbed";
 import { detectEmbedUrls } from "../lib/linkEmbed";
 import PollWidget from "./PollWidget";
@@ -46,10 +46,8 @@ import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { displayGarble } from "../lib/garble";
 import { attachLimiter } from "../lib/audioLimiter";
 
-const INVITE_REGEX = /(?:https?:\/\/)?farder\.gg\/join\/[A-Za-z0-9_-]+|farder:\/\/[^\s]+/gi;
-
 // Shareable widget links: farder://widget/(poll|giveaway|event)/<channel_id>/<widget_id>.
-// They share the farder:// scheme, so INVITE_REGEX / INVITE_SPLIT_REGEX already
+// They share the farder:// scheme, so `invitesIn` / `splitAtInvites` already
 // match and tokenize them — every invite-side consumer must exclude the
 // farder://widget/ prefix first (isInviteLink, the invite-embeds IIFE) or a
 // widget link would render as a bogus invite pill / garbage join card.
@@ -125,10 +123,6 @@ function loadBookIndex(): Promise<void> {
   return bookIndexLoadPromise;
 }
 
-// Capturing-group variant of INVITE_REGEX: split() keeps the matched links.
-// Fresh non-global tester per call below — a shared /g regex is stateful.
-const INVITE_SPLIT_REGEX = /((?:https?:\/\/)?farder\.gg\/join\/[A-Za-z0-9_-]+|farder:\/\/[^\s]+)/gi;
-
 /** Prefix test: is this token in the widget-link namespace (even if malformed)?
  *  Used to keep widget links out of the invite pipeline. */
 function isWidgetSchemeLink(s: string): boolean {
@@ -182,10 +176,10 @@ function parseChannelLink(s: string): number | null {
 
 function isInviteLink(s: string): boolean {
   // farder://widget/... and farder://channel/... are never invites — both match
-  // INVITE_REGEX's farder:// alternative, so they must be excluded here or a
+  // the farder:// alternative, so they must be excluded here or a
   // reminder DM / widget link renders a bogus join card.
   if (isWidgetSchemeLink(s) || isChannelSchemeLink(s)) return false;
-  return /^(?:(?:https?:\/\/)?farder\.gg\/join\/[A-Za-z0-9_-]+|farder:\/\/[^\s]+)$/i.test(s);
+  return isWholeInvite(s);
 }
 
 function copyInviteLink(link: string) {
@@ -234,7 +228,7 @@ function renderContent(
   // Farder invite URLs display as a compact pill (the invite card below the
   // message carries the details); clicking the pill copies the full link.
   // The underlying message content is untouched — only the display changes.
-  const segments = text.split(INVITE_SPLIT_REGEX);
+  const segments = splitAtInvites(text);
   return segments.map((seg, si) => {
     // Widget check FIRST: widget links match the invite split's farder://
     // alternative, so they arrive here as tokens too.
@@ -904,12 +898,12 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       {showWidget && widgetNode}
 
       {!deleted && (() => {
-        const rawMatches = openContent.match(INVITE_REGEX) ?? [];
+        const rawMatches = invitesIn(openContent);
         const seen = new Set<string>();
         const embeds: string[] = [];
         for (const m of rawMatches) {
           if (embeds.length >= 3) break;
-          // Widget and channel links match INVITE_REGEX's farder:// alternative
+          // Widget and channel links match the farder:// alternative
           // — keep them out of parseInviteLink (they'd misparse into a garbage
           // join card).
           if (isWidgetSchemeLink(m) || isChannelSchemeLink(m)) continue;

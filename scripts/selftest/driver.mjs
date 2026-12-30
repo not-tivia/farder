@@ -427,13 +427,13 @@ async function dropped() {
     await seesOldText(A, "hello from A " + stamp); await general(A, first);
   });
   await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
-    const link = await makeInvite(A); let again = 0;
+    const link = await makeInvite(A), servers = await B.page.locator(".server-icon[title]").count(); let again = 0;
     const count = (r) => { if (/\/connect_server$/.test(r.url())) again++; }; B.page.on("request", count);
     await sendText(A, `${link} ${run}`); await B.page.locator(".invite-embed-join").last().click();
     await B.page.getByRole("button", { name: "Join", exact: true }).last().click();
     await B.page.getByText(/You are already in/).first().waitFor({ timeout: 15000 });
     await sendText(A, "still here " + run); await seesText(B, "still here " + run); B.page.off("request", count);
-    if (again) throw new Error("connected again: " + again);
+    if (again || await B.page.locator(".server-icon[title]").count() !== servers) throw new Error(`connected again: ${again}, or the server is in the list twice`);
   });
   await check("a new connection in place of one that worked: B asks for messages again", async () => {
     await B.page.evaluate(async (nm) => { // what `connectServer` in tauri-bridge.ts does

@@ -1,7 +1,7 @@
 // Invite and setup links, especially the ones that go through the relay.
 import test from "node:test";
 import assert from "node:assert/strict";
-const { parseInviteLink } = await import(process.env.INVITE_JS);
+const { parseInviteLink, invitesIn, splitAtInvites, isWholeInvite, serverKey, WEB_INVITE_HOST } = await import(process.env.INVITE_JS);
 
 const SID = "ab".repeat(32);
 const FP = "cd".repeat(32);
@@ -45,4 +45,20 @@ test("a link from another host is not borrowed", () => {
   const evil = parseInviteLink(`https://evil.example/farder.xyz/join/${Buffer.from("1.2.3.4:4435/setup:aa").toString("base64url")}`);
   assert.equal(evil.address, undefined, "must not be read as a join link for our host");
   assert.equal(evil.setupToken, undefined);
+});
+
+test("the links Farder makes are found in a text, wherever they stand; the same words on another site are not", () => {
+  const web = `https://${WEB_INVITE_HOST}/join/ZmFyZGVy_-9`, deep = `farder://relayd/${SID}/CODE`;
+  assert.deepEqual(invitesIn(`come here: ${web} or (${web}), ${WEB_INVITE_HOST}/join/abc and ${deep}`), [web, web, `${WEB_INVITE_HOST}/join/abc`, deep]);
+  assert.deepEqual(invitesIn(`https://evil.example/${WEB_INVITE_HOST}/join/abc https://not-${WEB_INVITE_HOST}/join/abc`), []);
+  assert.deepEqual(splitAtInvites(`a ${web} b`), ["a ", web, " b"]);
+  assert.ok(isWholeInvite(web) && !isWholeInvite(`a ${web}`));
+});
+
+test("two invites to one relayed server lead to the same server; two servers are two", () => {
+  const key = serverKey(`farder://relayd/${SID}/CODE1`);
+  assert.equal(serverKey(`farder://relayd/${SID.toUpperCase()}/CODE2`), key);
+  assert.equal(serverKey(`farder://relay/1.2.3.4:4433/${SID}/${FP}/CODE3`), key);
+  assert.notEqual(serverKey(`farder://relayd/${FP}/CODE1`), key);
+  assert.equal(serverKey("10.0.0.5:4435"), "10.0.0.5:4435");
 });

@@ -7,7 +7,11 @@ no security weakness that is not fixed yet. Started 2026-12-26 from the changelo
 
 ## After opening an invite link to a server one is already in, no new messages come (2026-12-30)
 
-Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it.
+Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it, whichever invite code it has (`serverKey`): a relayed server's address contains the code, so a second invite put the same server in the list twice.
+
+## An invite link in a chat is plain text: no card, no Join button (2026-12-30)
+
+Cause: the messages looked for the web address used before farder.xyz. Fix: `lib/invite.ts` finds them with the same host it makes them for (`invitesIn`).
 
 ## Scrolling up loads no older messages, after looking at another server (2026-12-30)
 
