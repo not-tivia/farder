@@ -18,7 +18,7 @@ use farder_protocol::{
     messages::Message,
     server::{ClientFrame, DownloadRequest, DownloadResponse, RelayStreamRole, ServerFrame, ServerRequest, ServerResponse},
 };
-use quinn::{Endpoint, RecvStream, SendStream};
+use quinn::{RecvStream, SendStream};
 use sha2::{Digest, Sha256};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -81,7 +81,7 @@ impl Session {
     }
 
     async fn open_one(route: &Route, key: &Keypair, invite: Option<String>, setup_token: Option<String>) -> Result<Session> {
-        let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
+        let mut ep = farder_tls::calling("0.0.0.0:0".parse().unwrap())?;
         let (Route::Direct { addr, cert_fp } | Route::Relay { addr, cert_fp, .. }) = route;
         ep.set_default_client_config(farder_tls::client_config(cert_fp.clone())?);
         let (conn, mut send, mut recv, to) = match route {
