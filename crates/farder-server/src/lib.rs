@@ -24,6 +24,7 @@ pub mod levels;
 pub mod statistics;
 pub mod misuse;
 pub mod trash;
+pub mod games;
 pub mod helpers;
 pub mod image_validation;
 pub mod connection;

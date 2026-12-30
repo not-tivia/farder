@@ -5998,6 +5998,49 @@ async function levels() {
 }
 
 // People count together in one channel. After `core`.
+async function games() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  }
+  const box = (c) => c.page.getByPlaceholder(/Type a message/i).first(), type = async (c, words) => { await box(c).fill(words); await box(c).press("Enter"); };
+  const card = (c, words) => c.page.locator(".server-card", { hasText: words }).last(), status = (c, words, s) => card(c, words).getByText(s, { exact: true }).waitFor({ timeout: 10000 });
+  await check("B sees the dice after typing /ro and rolls; A sees the same numbers, and they add up", async () => {
+    await box(B).fill("/ro"); await B.page.getByText("Roll dice: /roll 2d6+3").first().waitFor({ timeout: 10000 });
+    await type(B, "/roll 3d6+2"); await card(A, "Bob rolled 3d6+2").waitFor({ timeout: 10000 }); await card(B, "Bob rolled 3d6+2").waitFor();
+    const read = async (c) => (await card(c, "Bob rolled 3d6+2").locator(".server-card-text").innerText()).trim(), a = await read(A), m = a.match(/^(\d) \+ (\d) \+ (\d) \+ 2 = (\d+)$/);
+    if (a !== await read(B) || !m || +m[1] + +m[2] + +m[3] + 2 !== +m[4]) throw new Error(a);
+    await type(A, "/pick tea, coffee"); const p = await card(B, "Alice asked to pick from 2").locator(".server-card-text").innerText(); if (!/Picked: (tea|coffee)/.test(p)) throw new Error(p);
+    return a;
+  });
+  await check("B starts tic-tac-toe, A joins, they take turns, a press out of turn does nothing, and B wins", async () => {
+    await type(B, "/tictactoe"); const b = card(B, "Tic-tac-toe"), a = card(A, "Tic-tac-toe"); await a.getByRole("button", { name: "Join" }).click(); await status(B, "Tic-tac-toe", "Bob (X) is next");
+    await a.getByRole("button", { name: "Square 9, empty" }).click(); await a.getByText("it is not your turn").waitFor();
+    for (const [w, n, other, next] of [[b, 1, A, "Alice (O) is next"], [a, 4, B, "Bob (X) is next"], [b, 2, A, "Alice (O) is next"], [a, 5, B, "Bob (X) is next"]]) { await w.getByRole("button", { name: `Square ${n}, empty` }).click(); await status(other, "Tic-tac-toe", next); }
+    await shot(A.page, "A-tictactoe"); await b.getByRole("button", { name: "Square 3, empty" }).click();
+    for (const c of [A, B]) await status(c, "Tic-tac-toe", "Bob (X) won"); await b.getByRole("button", { name: "Play again" }).waitFor();
+  });
+  await check("four in a row: discs fall down, and A gives up", async () => {
+    await type(A, "/four"); const b = card(B, "Four in a row"), a = card(A, "Four in a row"); await b.getByRole("button", { name: "Join" }).click(); await status(A, "Four in a row", "Alice (X) is next");
+    for (const [w, n, now, other, next] of [[a, 4, "empty", B, "Bob (O) is next"], [b, 4, "from below: X", A, "Alice (X) is next"], [a, 3, "empty", B, "Bob (O) is next"]]) { await w.getByRole("button", { name: `Column ${n}, ${now}` }).click(); await status(other, "Four in a row", next); }
+    await b.getByRole("button", { name: "Column 4, from below: X, O" }).waitFor(); await shot(B.page, "B-four"); await shot(A.page, "A-four");
+    await a.getByRole("button", { name: "Give up" }).click(); await status(B, "Four in a row", "Alice (X) gave up");
+  });
+  await check("rock, paper, scissors: A does not see what B has chosen before choosing too", async () => {
+    await type(B, "/rps"); const b = card(B, "Rock, paper, scissors"), a = card(A, "Rock, paper, scissors"); await b.getByRole("button", { name: "Paper" }).click(); await status(A, "Rock, paper, scissors", "Bob has chosen");
+    if (await a.locator('[aria-pressed="true"]').count() || await b.locator('[aria-pressed="true"]').count() !== 1) throw new Error("the wrong one sees it"); await shot(A.page, "A-rps");
+    await a.getByRole("button", { name: "Scissors" }).click(); for (const c of [A, B]) await status(c, "Rock, paper, scissors", "Alice won");
+  });
+  await check("A switches the games off: /coin is then an ordinary message, and on again", async () => {
+    const set = async (on) => { await A.page.getByTitle(/server settings/i).first().click(); const s = A.page.locator(".settings-modal"); await s.getByText("Helpers", { exact: true }).first().click(); const d = s.locator("details.helper", { hasText: "Dice and games" }); await d.locator("summary").click(); const tick = d.getByRole("checkbox"); await tick.click(); await d.locator(on ? "input:checked:not(:disabled)" : "input:not(:checked):not(:disabled)").waitFor({ timeout: 5000 }); if (!on) await shot(A.page, "A-games-switch"); await A.page.locator(".modal-close:visible").first().click(); };
+    await set(false); await box(B).fill("/co"); await nap(1500); if (await B.page.getByText("Flip a coin").count()) throw new Error("still offered");
+    await box(B).fill(""); await set(true); await box(B).fill("/co"); await B.page.getByText("Flip a coin").first().waitFor({ timeout: 10000 }); await box(B).fill("");
+  });
+}
+
 async function counting() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36), name = "count" + t;
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
@@ -7168,6 +7211,7 @@ try {
   else if (scenario === "rules") await rules();
   else if (scenario === "polls") await polls();
   else if (scenario === "giveaways") await giveaways();
+  else if (scenario === "games") await games();
   else if (scenario === "counting") await counting();
   else if (scenario === "levels") await levels();
   else if (scenario === "wishes") await wishes();

@@ -694,8 +694,11 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
         return;
       }
       if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey)) {
+        const chosen = filteredCommands[Math.min(commandIndex, filteredCommands.length - 1)];
+        // Written out in full, and nothing has to follow it: Enter sends it, like everywhere else.
+        const whole = e.key === "Enter" && chosen.trigger === commandPrefix && (chosen.kind === "game" || chosen.kind === "text");
         e.preventDefault();
-        insertCommand(filteredCommands[Math.min(commandIndex, filteredCommands.length - 1)]);
+        if (whole) void handleSend(); else insertCommand(chosen);
         return;
       }
     }

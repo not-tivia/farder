@@ -40,6 +40,8 @@ export default function BotsTab({ serverId }: Props) {
   // Commands state
   const [ownPk, setOwnPk] = useState<string | null>(null);
   const [commands, setCommands] = useState<CommandInfo[]>([]);
+  // Dice and games are there without anybody making them, and are switched off elsewhere (Helpers).
+  const own = commands.filter((c) => c.kind !== "game");
   const [cmdName, setCmdName] = useState("");
   const [cmdTrigger, setCmdTrigger] = useState("");
   const [cmdDescription, setCmdDescription] = useState("");
@@ -468,12 +470,12 @@ export default function BotsTab({ serverId }: Props) {
         {cmdError && <div className="error-text" style={{ marginBottom: 6 }}>{cmdError}</div>}
 
         {/* Existing commands */}
-        {commands.length === 0 && (
+        {own.length === 0 && (
           <div style={{ color: "var(--xp-text-muted)", marginBottom: 8, fontSize: 13 }}>
             No commands on this server yet.
           </div>
         )}
-        {commands.map((cmd) => (
+        {own.map((cmd) => (
           <div key={cmd.id} className="organizer-row">
             <span className="organizer-name" style={{ fontSize: 13 }}>
               <code>/{cmd.trigger}</code>

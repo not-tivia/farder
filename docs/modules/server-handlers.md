@@ -1120,7 +1120,7 @@ CRUD arms run synchronously inside the standard `handle_request` dispatch. `RunC
 
 | `ServerRequest` | Permission | Action |
 |---|---|---|
-| `ListCommands {}` | none (any member) | Calls `commands::list_infos(conn)`; returns `Commands { commands }`. `takes_arg` is `true` for kinds `"api"`, `"poll"`, `"giveaway"`, `"event"`, `"reminder"`. |
+| `ListCommands {}` | none (any member) | Calls `commands::list_infos(conn)`, adds `games::commands()`; returns `Commands { commands }`. `takes_arg` is `true` for kinds `"api"`, `"poll"`, `"giveaway"`, `"event"`, `"reminder"`. |
 | `AddCommand { ... }` | `MANAGE_SERVER` | Validates all fields; checks trigger uniqueness via `find_by_trigger`; calls `commands::create`; returns `Ok`. Interactive kinds (`"poll"`, `"giveaway"`, `"event"`, `"reminder"`) accept no kind-specific fields — the arg string is parsed at dispatch ("kind must be 'text', 'api', 'poll', 'giveaway', 'event' or 'reminder'" otherwise). |
 | `DeleteCommand { id }` | `MANAGE_SERVER` | Calls `commands::delete(conn, id)`; returns `Ok`. |
 | `RunCommand { .. }` | — | Stub arm — returns `Error("RunCommand must be handled at the connection level")`. See the `RunCommand` dispatch note below. |

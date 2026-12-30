@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A command written out in full needs Enter twice (2026-12-30)
+Cause: the list of suggestions took the first Enter to fill in what was there already. Fix: `MessageInput.tsx` sends a command that is complete and needs nothing after it.
+
 ## Of two quick changes of a profile card the others see only the first (2026-12-30)
 Cause: both had the same time in seconds, and a change is sent only when it is newer than what the server has. Fix: `set_about_fields` (`commands.rs`) gives each change a later time than the one before.
 

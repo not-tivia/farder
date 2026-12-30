@@ -723,7 +723,7 @@ export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<Wo
 export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
 /** Asked of people who come with an invite that needs approval. */
 export interface JoinQuestions { text: string; questions: string[] }
-export interface Helpers { welcome: Welcome; questions: JoinQuestions; /** Not from an older server. */ message_log?: { days: number; since: number }; crowd?: Crowd; misuse?: Misuse; counting?: Counting; levels?: LevelSettings }
+export interface Helpers { welcome: Welcome; questions: JoinQuestions; /** Not from an older server. */ message_log?: { days: number; since: number }; crowd?: Crowd; misuse?: Misuse; counting?: Counting; /** Null from an older server. */ games?: boolean | null; levels?: LevelSettings }
 /** Levels for writing. `roles`: from this level on, this role. `quiet`: channels that do not count. */
 export interface LevelSettings { on: boolean; channel: number | null; text: string; roles: [number, number][]; quiet: number[] }
 export interface LevelRow { who: { bytes: number[] }; points: number; level: number; place: number; /** Points for the next level. */ next: number }
@@ -742,7 +742,7 @@ export interface Crowd { most: number; minutes: number; close_minutes: number; c
 /** A timeout by itself after `most` stopped messages within `minutes`; 0: never. */
 export interface Misuse { most: number; minutes: number; timeout_minutes: number }
 /** One helper at a time. */
-export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions } | { MessageLog: { days: number } } | { Crowd: { most: number; minutes: number; close_minutes: number } } | { Door: { closed_minutes: number } } | { Misuse: Misuse } | { Counting: { channel: number | null; start_again: boolean } } | { Levels: LevelSettings } | "LevelsStartOver";
+export type HelperChange = { Games: { on: boolean } } | { Welcome: Welcome } | { Questions: JoinQuestions } | { MessageLog: { days: number } } | { Crowd: { most: number; minutes: number; close_minutes: number } } | { Door: { closed_minutes: number } } | { Misuse: Misuse } | { Counting: { channel: number | null; start_again: boolean } } | { Levels: LevelSettings } | "LevelsStartOver";
 export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
 /** For somebody who waits to be let in. `answered` is empty until they have sent their answers. */
 export const getJoinQuestions = (serverId: string) => invoke<JoinQuestions & { answered: string[] }>("get_join_questions", { serverId });
