@@ -5851,6 +5851,20 @@ async function helpers() {
     } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); }
     await settings(A, "Helpers"); await skinShots(A, "A-helpers"); await close(A);
   });
+  await check("a check for newcomers: B leaves and comes back, can read but not write, answers wrong, then right, and writes", async () => {
+    await settings(A, "Helpers"); const d = A.page.locator("details.helper", { hasText: "A check before somebody new can write" });
+    await d.getByLabel("Your rules").fill(`Be **kind** ${t}`); await d.getByLabel("A question (if you like)").fill("Which game?"); await d.getByLabel("Right answers").fill("Chess, the game of chess");
+    await d.getByRole("button", { name: "Save" }).click(); await d.getByText("Saved! It is on.").waitFor(); await shot(A.page, "A-check-settings"); await close(A); await general(A);
+    if (await B.page.locator(".newcomer-check").count()) throw new Error("B was here before and is asked"); await sendText(B, `before-${t}`); await seesText(A, `before-${t}`);
+    await icon(B).click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon(B).waitFor({ state: "detached", timeout: 15000 });
+    const link = await makeInvite(A); if (!(await B.page.getByText("Join a Server").count())) await B.page.getByTitle("Add Server").click();
+    await joinWithLink(B, link); await icon(B).click(); await general(B); const f = B.page.locator(".newcomer-check"); await f.locator("strong", { hasText: "kind" }).waitFor({ timeout: 20000 }); await seesText(B, `before-${t}`);
+    const box = B.page.getByPlaceholder(/Type a message/i).first(); await box.fill(`early-${t}`); await box.press("Enter"); await B.page.getByText("this server asks something before you can write").first().waitFor({ timeout: 10000 }); if (await said(A, `early-${t}`)) throw new Error("A got it");
+    await f.getByLabel("Which game?").fill("Go"); await f.getByRole("button", { name: "Answer" }).click(); await f.getByText("that is not the right answer").waitFor(); const over = await f.boundingBox(), under = await box.boundingBox(); if (over.y + over.height > under.y + 1) throw new Error("it is not above the place to write"); await shot(B.page, "B-check");
+    await f.getByLabel("Which game?").fill("CHESS!"); await f.getByRole("button", { name: "Answer" }).click(); await f.waitFor({ state: "detached", timeout: 10000 });
+    await box.fill(`after-${t}`); await box.press("Enter"); await seesText(A, `after-${t}`);
+    await settings(A, "Helpers"); const e = A.page.locator("details.helper", { hasText: "A check before somebody new can write" }); await e.getByLabel("Your rules").fill(""); await e.getByLabel("A question (if you like)").fill(""); await e.getByRole("button", { name: "Save" }).click(); await e.getByText("Saved! It is off.").waitFor(); await close(A); await general(A);
+  });
 }
 
 /** "When this happens, do that": A puts rules together, B sets them off. Needs `core`. */

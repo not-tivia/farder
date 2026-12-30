@@ -51,6 +51,7 @@ in words as the message's text, for apps that know no cards. All helpers use thi
 
 - `info` works out what everybody sees (`CardInfo`: title, text, status, buttons with a number of people), each time from what is true now.
 - `mine` says which buttons are on for one person. It is only in the answer to them, never in the event `CardUpdated`.
+- `rev` goes up with every change. Answers and events can overtake each other; an app shows nothing with a lower number than it has.
 - `press` does what a button is for. The rate limit is that of the other widgets; somebody in a timeout cannot press.
 - A card is there for whoever may see its channel. One that is deleted, hidden or not for you gives the same answer.
 
@@ -169,6 +170,10 @@ Tested by `counting.rs`, `handlers.rs` (`a_wrong_number_starts_the_counting_agai
 ## When somebody's messages keep being stopped
 
 `HelperChange::Misuse` (how many messages, within how long, how long the timeout is), protocol 21. What it does: [server-safety.md](server-safety.md).
+
+## A check before somebody new can write
+
+`HelperChange::Check` (rules, a question, its right answers), protocol 28. What it does: [server-safety.md](server-safety.md).
 
 ## When too many people join at once
 

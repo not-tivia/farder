@@ -296,8 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 27;
+pub const SERVER_PROTOCOL_VERSION: u32 = 28;
 
+/// The first version with a check before somebody new can write (`HelperChange::Check`, `GetCheck`, `PassCheck`).
+pub const MIN_VERSION_FOR_CHECK: u32 = 28;
 /// The first version with dice and games (`HelperChange::Games`).
 pub const MIN_VERSION_FOR_GAMES: u32 = 27;
 /// The first version in which a program can put buttons below its messages (`PostButtons`).
@@ -1206,6 +1208,10 @@ pub enum ServerRequest {
     GetJoinQuestions,
     /// Their answers, one for each question; they can be sent again until somebody decides. Answer: `Ok`.
     AnswerJoinQuestions { answers: Vec<String> },
+    /// Whether the caller has to pass a check before writing. Answer: `Check`. This and the next: MIN_VERSION_FOR_CHECK.
+    GetCheck,
+    /// The answer to its question; anything when it has none. Answer: `Check`, or an error when it is wrong.
+    PassCheck { answer: String },
     /// What the people who wait have answered. Needs KICK_MEMBERS, like `GetPendingMembers`. Answer: `JoinAnswers`.
     GetJoinAnswers,
     /// The tickets the caller is in. Answer: `Tickets`.
@@ -1532,6 +1538,20 @@ pub struct JoinQuestions {
     pub questions: Vec<String>,
 }
 
+/// What somebody new has to do before writing: agree to `text`, or answer `question` with one of `answers`. Off when both are empty.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct NewcomerCheck {
+    pub text: String,
+    pub question: String,
+    pub answers: Vec<String>,
+    /// Whoever came before this moment (Unix seconds) is not asked. The server sets it.
+    pub since: u64,
+}
+
+/// The same for the person who is asked. All empty when they are not.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct CheckInfo { pub needed: bool, pub text: String, pub question: String }
+
 /// What the server does by itself. Each part does nothing until it is filled in.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Helpers {
@@ -1552,6 +1572,9 @@ pub struct Helpers {
     /// Whether members can roll dice and play games. None: the server is too old for them.
     #[serde(default)]
     pub games: Option<bool>,
+    /// None: the server is too old for it.
+    #[serde(default)]
+    pub check: Option<NewcomerCheck>,
 }
 
 /// Levels for writing (docs/modules/levels.md).
@@ -1700,6 +1723,8 @@ pub enum HelperChange {
     LevelsStartOver,
     /// MIN_VERSION_FOR_GAMES.
     Games { on: bool },
+    /// MIN_VERSION_FOR_CHECK.
+    Check(NewcomerCheck),
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
@@ -1745,6 +1770,9 @@ pub struct CardInfo {
     #[serde(default)]
     pub status: Option<String>,
     pub buttons: Vec<CardButton>,
+    /// Goes up with every change. Answers and events can overtake each other: one with a lower number than what is shown is old news.
+    #[serde(default)]
+    pub rev: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -2019,6 +2047,8 @@ pub enum ServerResponse {
     Statistics { statistics: Statistics },
     /// Answer to `GetJoinQuestions`. `answered`: what the caller has sent, empty when nothing yet.
     JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
+    /// Answer to `GetCheck` and `PassCheck`.
+    Check { check: CheckInfo },
     /// Answer to `GetJoinAnswers`.
     JoinAnswers { people: Vec<JoinAnswer> },
     /// Answer to `ListTickets`.

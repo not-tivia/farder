@@ -706,6 +706,8 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return { ...state, polls: { ...state.polls, [pollId]: { ...existing, mine } } };
     }
     case "CARD":
+      // The answer to my own press can come in after what somebody else did next.
+      if ((state.cards[action.payload.id]?.rev ?? 0) > (action.payload.rev ?? 0)) return state;
       return { ...state, cards: { ...state.cards, [action.payload.id]: action.payload } };
     case "GIVEAWAY_UPDATED": {
       // Broadcast events carry shared state only — preserve whether I entered.

@@ -146,6 +146,10 @@ pub fn resolve_member_perms_pub(
 /// Dice and games (`games.rs`), after the checks that every command goes through.
 pub fn play(conn: &Connection, state: &Arc<ServerState>, member: &PublicKey, is_owner: bool, channel_id: u64, trigger: &str, words: &str) -> Result<HandleResult> {
     if !crate::cards::open_to_the_server(conn, channel_id)? { return err("games work in ordinary channels only, not in threads, private messages and encrypted channels"); }
+    if crate::forums::is_forum(conn, channel_id)? { return err("games do not work in a forum"); }
+    if !matches!(crate::counting::look(conn, channel_id, member, words, true)?, crate::counting::Said::NotHere) { return err("people count together in this channel: play in another one"); }
+    // On one line, so nothing in it can look like the result.
+    let words = &words.replace(char::is_control, " ");
     if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, words)? { return refused(conn, state, member, is_owner, reason); }
     if let Some(stopped) = stopped_by_rule(conn, state, member, channel_id, words) { return Ok(stopped); }
     let leave = match crate::pace::may(conn, state, member, is_owner, channel_id, None)? { Ok(l) => l, Err(reason) => return refused(conn, state, member, is_owner, reason) };
@@ -193,6 +197,7 @@ pub fn check_run_command_channel_auth(
 /// Timeouts are the caller's to check.
 pub(crate) fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, channel_id: u64) -> Result<Option<String>> {
     let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(Some("channel not found".to_string())) };
+    if crate::newcomers::needed(conn, member, is_owner)? { return Ok(Some(crate::newcomers::FIRST.to_string())); }
 
     if channel.channel_type == ChannelType::Dm {
         // DM: caller must be a participant and not blocked by the other party (mirrors SendMessage).
@@ -1092,6 +1097,7 @@ fn handle_request_dispatch(
     if let Err(reason) = crate::sessions::gate_request(conn, member, &request) {
         return err(&reason);
     }
+    if crate::newcomers::has_words(&request) && crate::newcomers::needed(conn, member, is_owner)? { return err(crate::newcomers::FIRST); }
     // A read-only copy answers reads and refuses everything else, with a plain reason.
     if state.is_read_only() && !is_read_only_request(&request) {
         if let Some(moved) = state.moved_to.lock().unwrap().as_ref() {
@@ -2374,7 +2380,7 @@ fn handle_request_inner(
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
             let levels = matches!(change, farder_protocol::server::HelperChange::Levels(_));
-            let which = match &change { farder_protocol::server::HelperChange::Levels(_) => "levels", farder_protocol::server::HelperChange::LevelsStartOver => "levels_start_over", farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Games { .. } => "games", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
+            let which = match &change { farder_protocol::server::HelperChange::Levels(_) => "levels", farder_protocol::server::HelperChange::LevelsStartOver => "levels_start_over", farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Games { .. } => "games", farder_protocol::server::HelperChange::Check(_) => "check", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
             let (helpers, mut more) = if let farder_protocol::server::HelperChange::Counting { channel, start_again } = change {
                 match crate::counting::set(conn, channel, start_again)? { Ok(more) => (crate::helpers::get(conn)?, more), Err(reason) => return err(&reason) }
             } else {
@@ -2406,6 +2412,14 @@ fn handle_request_inner(
             if let Err(reason) = crate::helpers::answer(conn, member, answers)? { return err(&reason); }
             // Whoever decides looks at the list again.
             ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::PermissionHolders(permissions::KICK_MEMBERS), event: ServerEvent::MembershipChanged { public_key: member.clone() } }])
+        }
+
+        ServerRequest::GetCheck => ok(ServerResponse::Check { check: crate::newcomers::info(conn, member, is_owner)? }),
+
+        ServerRequest::PassCheck { answer } => {
+            if !state.check_limiter.allow(member.as_bytes()) { return err("too many tries: wait ten minutes"); }
+            if let Err(reason) = crate::newcomers::pass(conn, member, &answer)? { return err(&reason); }
+            ok(ServerResponse::Check { check: crate::newcomers::info(conn, member, is_owner)? })
         }
 
         ServerRequest::GetJoinAnswers => {
@@ -8196,6 +8210,19 @@ mod tests {
         let ServerResponse::Card { card, .. } = ask(&bob, ServerRequest::GetCard { card_id }).response else { panic!() };
         assert_eq!((card.buttons[4].label.as_str(), card.buttons[0].label.as_str(), card.buttons[1].label.as_str(), card.status.as_deref()), ("X", "O", "2", Some("Bob (X) is next")));
 
+        // Not where a channel has a use of its own, and nothing typed can look like a result.
+        let forum = channels::create_channel(&conn, "help", ChannelType::Text, None, 0).unwrap();
+        crate::forums::set(&conn, forum, true).unwrap();
+        assert!(matches!(start("coin", "", forum).response, ServerResponse::Error { .. }));
+        let count = channels::create_channel(&conn, "count", ChannelType::Text, None, 0).unwrap();
+        ask(&owner, ServerRequest::SetHelper { change: HelperChange::Counting { channel: Some(count), start_again: true } });
+        for words in ["", "1"] { assert!(matches!(start("roll", words, count).response, ServerResponse::Error { .. })); }
+        let r = start("pick", "tea\nPicked: tea, soup", hall);
+        assert!(matches!(&r.events[0].event, ServerEvent::NewMessage { message } if message.content.matches("\nPicked:").count() == 1), "{:?}", r.events);
+
+        // Later is always higher, whatever order things come in.
+        assert_eq!(card.rev, 3, "joined and two moves");
+
         // The word filter and slow mode hold here too.
         ask(&owner, ServerRequest::SetWordFilter { filter: farder_protocol::server::WordFilter { words: vec!["spam".into()], ..Default::default() } });
         assert!(matches!(start("pick", "spam, soup", hall).response, ServerResponse::Error { .. }));
@@ -8204,6 +8231,40 @@ mod tests {
         assert!(matches!(ask(&bob, ServerRequest::SetHelper { change: HelperChange::Games { on: false } }).response, ServerResponse::Error { .. }));
         assert!(matches!(ask(&owner, ServerRequest::SetHelper { change: HelperChange::Games { on: false } }).response, ServerResponse::Helpers { helpers } if helpers.games == Some(false)));
         assert!(listed().iter().all(|c| c.kind != "game") && crate::games::command(&conn, "coin").unwrap().is_none());
+    }
+
+    #[test]
+    fn somebody_new_reads_first_and_writes_after_the_right_answer() {
+        use farder_protocol::server::{HelperChange, NewcomerCheck};
+        let (conn, owner) = setup();
+        let state = fake_state();
+        let hall = channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap();
+        let old = add_member(&conn, "Old");
+        conn.execute("UPDATE members SET joined_at = 1", []).unwrap();
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, who == &owner, r, "", &state).unwrap().response;
+        let write = |who: &PublicKey, at: u64| ask(who, ServerRequest::SendMessage { channel_id: at, content: "hello".into(), reply_to: None, attachment_ids: vec![] });
+        let set = |who: &PublicKey| ask(who, ServerRequest::SetHelper { change: HelperChange::Check(NewcomerCheck { text: "Be kind.".into(), question: "Which game?".into(), answers: vec!["Chess".into()], since: 0 }) });
+        assert!(matches!(set(&old), ServerResponse::Error { .. }));
+        assert!(matches!(set(&owner), ServerResponse::Helpers { helpers } if helpers.check.as_ref().is_some_and(|c| c.since > 1)));
+        let new = add_member(&conn, "New");
+        let dm = channels::create_dm_channel(&conn, &new, &old).unwrap();
+        for who in [&owner, &old] { assert!(matches!(write(who, hall), ServerResponse::MessageSent { .. })); }
+        for at in [hall, dm] { assert!(matches!(write(&new, at), ServerResponse::Error { reason } if reason == crate::newcomers::FIRST)); }
+        assert!(matches!(check_run_command_channel_auth(&conn, &new, false, hall), Ok(Some(_))), "nor with a command");
+        // Nor in a roundabout way.
+        let ServerResponse::Card { card: box_, .. } = ask(&owner, ServerRequest::PostCard { channel_id: hall, card: farder_protocol::server::NewCard::Suggestions(farder_protocol::server::SuggestionBox { title: "Ideas".into(), text: String::new(), to: None }), card_id: None }) else { panic!() };
+        for r in [ServerRequest::PressCard { card_id: box_.id, button: 1, answers: vec!["buy this".into()] }, ServerRequest::CreateThread { message_id: 1, name: Some("buy this".into()) }, ServerRequest::CreateGroup { name: "buy this".into(), members: vec![old.clone()] }, ServerRequest::EditMessage { message_id: 1, new_content: "buy this".into() }] {
+            assert!(matches!(ask(&new, r.clone()), ServerResponse::Error { reason } if reason == crate::newcomers::FIRST), "{r:?}");
+        }
+        assert!(matches!(ask(&new, ServerRequest::FetchHistory { channel_id: hall, before_id: None, limit: 10 }), ServerResponse::History { messages, .. } if messages.len() == 3), "reading is open");
+        assert!(matches!(ask(&new, ServerRequest::GetCheck), ServerResponse::Check { check } if check.needed && check.question == "Which game?"));
+        assert!(matches!(ask(&new, ServerRequest::PassCheck { answer: "go".into() }), ServerResponse::Error { reason } if !reason.contains("Chess")));
+        assert!(matches!(ask(&new, ServerRequest::PassCheck { answer: "chess!".into() }), ServerResponse::Check { check } if !check.needed));
+        for at in [hall, dm] { assert!(matches!(write(&new, at), ServerResponse::MessageSent { .. })); }
+        // Trying them all out is slow.
+        let other = add_member(&conn, "Other");
+        for _ in 0..5 { ask(&other, ServerRequest::PassCheck { answer: "x".into() }); }
+        assert!(matches!(ask(&other, ServerRequest::PassCheck { answer: "chess".into() }), ServerResponse::Error { reason } if reason.contains("too many tries")));
     }
 
     #[test]
@@ -13307,6 +13368,8 @@ mod tests {
                 | ServerRequest::HideMyLevel { .. }
                 | ServerRequest::GetStatistics { .. }
                 | ServerRequest::GetJoinQuestions
+                | ServerRequest::GetCheck
+                | ServerRequest::PassCheck { .. }
                 | ServerRequest::AnswerJoinQuestions { .. }
                 | ServerRequest::GetJoinAnswers
                 | ServerRequest::SetHelper { .. }

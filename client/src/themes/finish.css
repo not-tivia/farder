@@ -73,7 +73,8 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .reaction { background: var(--f-box); }
 
 /* the box to write in: one frame, the same six buttons inside */
-.message-input-area { background: transparent; border-top: none; box-shadow: none; padding: 4px 14px 14px; }
+/* What is said about writing goes above the place where one writes. */
+.message-input-area { flex-direction: column; align-items: stretch; background: transparent; border-top: none; box-shadow: none; padding: 4px 14px 14px; }
 .message-input-row {
   align-items: flex-end; gap: 1px; padding: 4px; border-radius: calc(14px * var(--f-soft, 1));
   background: var(--f-box); border: 1px solid var(--f-line);
@@ -98,7 +99,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .composer-send:disabled { background: transparent; color: var(--xp-text-muted); }
 
 /* Too narrow for all of it on one line: the words get their own. */
-.message-input-wrapper { container-type: inline-size; min-width: 0; }
+.message-input-wrapper { flex: none; container-type: inline-size; min-width: 0; }
 @container (max-width: 400px) {
   .message-input-row { flex-wrap: wrap; }
   .message-input-textwrap { order: -1; flex: 1 0 100% !important; }
@@ -633,6 +634,11 @@ summary.connect-label { display: list-item; cursor: pointer; }
 .levels-bar { height: 4px; border-radius: 2px; background: var(--f-line); overflow: hidden; }
 .levels-bar > span { display: block; height: 100%; background: var(--xp-blue); }
 .levels-level { flex: none; font-weight: 600; }
+.newcomer-check { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; padding: 10px 12px; max-height: 40vh; overflow-y: auto; border: 1px solid var(--f-line); border-left: 3px solid var(--xp-blue); border-radius: var(--f-radius, 6px); background: var(--xp-panel-bg); color: var(--xp-text-normal); }
+.newcomer-check-title { font-weight: 600; }
+.newcomer-check-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.newcomer-check-row { display: flex; align-items: flex-end; gap: 8px; }
+.newcomer-check-row label { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .join-questions { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 440px; min-height: 0; overflow-y: auto; }
 .join-questions-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--xp-text-normal); }
 .pending-answers { margin: 0 10px 6px; font-size: 12px; }

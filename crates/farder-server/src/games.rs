@@ -259,7 +259,7 @@ mod tests {
         let conn = crate::db::open_in_memory().unwrap();
         let (a, b, c) = people();
         for (p, n) in [(&a, "Alice"), (&b, "Bob")] { members::register_member(&conn, p, n).unwrap(); }
-        let blank = || CardInfo { id: 1, channel_id: 1, kind: String::new(), title: String::new(), text: String::new(), status: None, buttons: vec![] };
+        let blank = || CardInfo { id: 1, channel_id: 1, kind: String::new(), title: String::new(), text: String::new(), status: None, buttons: vec![], rev: 0 };
         let g = press(&new(Kind::Rps, &a), &b, 2).unwrap();
         assert_eq!((mine(&g, &b), mine(&g, &a), mine(&g, &c)), (vec![2], vec![], vec![]));
         let i = info(&conn, &g, blank()).unwrap();

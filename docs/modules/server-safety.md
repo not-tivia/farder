@@ -1,6 +1,6 @@
 # Safety: pace, word filter, hiding and undoing
 
-> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `crates/farder-server/src/crowd.rs`, `crates/farder-server/src/trash.rs`, `crates/farder-server/src/messages.rs` (`set_hidden`), `client/src/components/{WordFilterTab,HiddenMessages,ReportsTab}.tsx`, `client/src/lib/{slowMode,deleteMessage}.ts`
+> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `crates/farder-server/src/crowd.rs`, `crates/farder-server/src/newcomers.rs`, `crates/farder-server/src/trash.rs`, `crates/farder-server/src/messages.rs` (`set_hidden`), `client/src/components/{WordFilterTab,HiddenMessages,ReportsTab}.tsx`, `client/src/lib/{slowMode,deleteMessage}.ts`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
@@ -56,6 +56,19 @@ MANAGE_SERVER (at most 20), and puts `too_many_joined` into the audit log. Off u
 - **What counts:** `members.joined_at`, also of people who were banned in the meantime, not of bots. People who come with the link of a temporary session, or as a guest, count and wait like others. After the door is opened, or the time is over, only who comes from then on counts.
 - **What it does not do:** it removes nobody. It does not tell accounts of one person from real people.
 - Kept in the helpers setting (`Helpers.crowd`); `HelperChange::Crowd` and `Door`, MANAGE_SERVER, protocol 20.
+
+## A check before somebody new can write (`newcomers.rs`)
+
+Whoever joins can read at once, and write only after agreeing to the rules (a text) or answering a question. No person has to let them in. It is off until somebody sets it (Server
+Settings, Helpers, `CheckSettings.tsx`); the app shows it above the place where one writes (`NewcomerCheck.tsx`).
+
+- **Where:** `handlers::may_write`, which messages (signed ones too), commands and private messages on this server ask. `newcomers::has_words` lists the requests that put words in front of others
+  without it (suggestions, threads, groups, plans, edits), and fetching a picture from an address asks by itself. A new request of that kind has to go on the list.
+- **Who:** everybody whose `members.joined_at` is not before the moment it was switched on (`since`), until they have a row in `checks_passed`. Not the owner, guests from a link and people who are
+  here for one session: somebody let those in for a while. Programs are asked too (`check` in [programs.md](programs.md)), because every account can say it is one.
+- **Answers:** capital letters, punctuation and spaces do not matter. Five tries in ten minutes. What is right is told only to people with MANAGE_SERVER.
+- **What it does not do:** somebody new can still react, join calls, press buttons that ask nothing (a ticket) and read. A person who wants to send spam can answer too. While the host is off nobody can pass it.
+- `HelperChange::Check`, `GetCheck`, `PassCheck`; protocol 28. An older app gets the refusal in words.
 
 ## A timeout by itself (`misuse.rs`)
 

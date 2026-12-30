@@ -348,6 +348,9 @@ async fn handle_fetch_url(
         if !permissions::has(perms, permissions::SEND_MESSAGES) {
             return Err("missing SEND_MESSAGES permission".to_string());
         }
+        if crate::newcomers::needed(&db, member, is_owner).map_err(|e| e.to_string())? {
+            return Err(crate::newcomers::FIRST.to_string());
+        }
         // Class gate BEFORE the outbound HTTP fetch: the blob the server
         // downloads and stores is server-visible by construction, and the
         // client's legacy auto-attach fallback would put it in the channel

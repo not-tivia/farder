@@ -18,7 +18,7 @@ It is a crate outside the workspace, because Opus is built with cmake: `cd crate
 
 An ordinary invite link lets it in, the first time only. The folder holds its key: one folder is one account. Whoever has
 the folder is that account, so keep it private. When the connection is lost it comes back by itself. Exit code 2: the server refuses it, or
-is too old (protocol version 10 is needed, 26 for buttons).
+is too old (protocol version 10 is needed, 26 for buttons, 28 for the check).
 
 ## What it writes (`event`)
 
@@ -52,6 +52,7 @@ is too old (protocol version 10 is needed, 26 for buttons).
 | `{"do":"people"}` | The answer has `people` (with `roles` and `online`) and the server's `roles` (`id`, `name`) |
 | `{"do":"give_role","who":KEY,"role":"Friend"}`, `take_role` | Needs the permission to manage roles, and a role above that one |
 | `{"do":"timeout","who":KEY,"minutes":10,"why":".."}` | Up to 28 days; 0 ends it. Needs the permission for time-outs |
+| `{"do":"check"}` | Whether the server wants something before the program can write (`needed`, `text`, `question`); with `"answer":".."` it answers. The person who runs the program decides what to agree to |
 | `{"do":"join","channel":"Lounge"}`, `{"do":"leave"}` | A voice channel |
 | `{"do":"play","file":"bell.wav"}` | WAV: 16 bit, 24 bit or float, any rate. Another `play` takes its place |
 | `{"do":"play","raw":"/path"}` | 48 kHz, one channel, 16 bit little-endian, from a file or a named pipe, so another program can feed it |

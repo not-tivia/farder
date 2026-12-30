@@ -24,6 +24,7 @@ import BookBrowser from "./BookBrowser";
 import GifPicker from "./GifPicker";
 import GifSearchOptIn from "./GifSearchOptIn";
 import TimeoutBanner from "./TimeoutBanner";
+import NewcomerCheck from "./NewcomerCheck";
 import PollBuilderModal from "./PollBuilderModal";
 import GiveawayBuilderModal from "./GiveawayBuilderModal";
 import EventBuilderModal from "./EventBuilderModal";
@@ -810,6 +811,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
           </button>
         </div>
       )}
+      <NewcomerCheck serverId={serverId} />
       <div className="message-input-wrapper">
         {showMentions && filteredMembers.length > 0 && (
           <div className="mention-autocomplete">
@@ -905,7 +907,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
                 <div className="mention-autocomplete">
                   {filteredCommands.map((cmd, i) => (
                     <div
-                      key={cmd.id}
+                      key={cmd.trigger}
                       className={`mention-autocomplete-item${i === Math.min(commandIndex, filteredCommands.length - 1) ? " active" : ""}`}
                       onMouseDown={(e) => { e.preventDefault(); insertCommand(cmd); }}
                     >

@@ -26,6 +26,7 @@ pub mod misuse;
 pub mod trash;
 pub mod games;
 pub mod helpers;
+pub mod newcomers;
 pub mod image_validation;
 pub mod connection;
 pub mod db;

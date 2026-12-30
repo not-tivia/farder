@@ -5,6 +5,12 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A vote or a move in a card is gone again a moment later (2026-12-30)
+Cause: the answer to one's own press and the event about somebody else's next press came in the other way round, and the older one was shown last. Fix: `CardInfo.rev` goes up with every change (`cards::updated`), and `ServerContext` leaves out a lower one.
+
+## The line about speaking garbled squeezes the message box to half its width (2026-12-30)
+Cause: `.message-input-area` puts what is in it side by side. Fix: `finish.css` puts it one below the other.
+
 ## A command written out in full needs Enter twice (2026-12-30)
 Cause: the list of suggestions took the first Enter to fill in what was there already. Fix: `MessageInput.tsx` sends a command that is complete and needs nothing after it.
 
