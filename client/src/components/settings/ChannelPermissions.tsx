@@ -1,3 +1,4 @@
+import { roleInk } from "../../lib/roleInk";
 import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
 import type { ChannelInfo, RoleInfo } from "../../lib/types";
@@ -57,7 +58,7 @@ export default function ChannelPermissions({ serverId, channel, roles }: { serve
         const name = role === everyone ? "Everyone" : role.name;
         return (
           <div key={role.id} className="permission-row channel-rule">
-            <div className="permission-role-name" style={{ color: role.color ?? undefined }}>{name}</div>
+            <div className="permission-role-name" style={{ color: roleInk(role.color) }}>{name}</div>
             {all ? <span className="settings-help">Administrators may do everything.</span> : (
               <div className="permission-checks">
                 {powers.map(({ bits, label }) => (

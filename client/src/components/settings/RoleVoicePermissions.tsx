@@ -1,3 +1,4 @@
+import { roleInk } from "../../lib/roleInk";
 import type { RoleInfo } from "../../lib/types";
 import { hasPermission, PERMISSIONS } from "../../lib/permissions";
 
@@ -21,7 +22,7 @@ export default function RoleVoicePermissions({ roles, onChange }: { roles: RoleI
       </p>
       {rows.map((r) => (
         <div key={r.id} className="organizer-row">
-          <span className="organizer-name" style={{ color: r.color ?? undefined }}>{r === everyone ? "Everyone" : r.name}</span>
+          <span className="organizer-name" style={{ color: roleInk(r.color) }}>{r === everyone ? "Everyone" : r.name}</span>
           <div className="role-voice-checks">
             {POWERS.map(({ bit, label }) => {
               const own = BigInt(r.permissions);

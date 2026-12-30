@@ -1,3 +1,4 @@
+import { roleInk } from "../lib/roleInk";
 import RolePowers from "./settings/RolePowers";
 import DeletedChannels, { DeletedChannelText } from "./DeletedChannels";
 import { useState, useEffect } from "react";
@@ -509,7 +510,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                 .sort((a, b) => b.position - a.position);
               return sortedRoles.map((r, index) => (
                 <div key={r.id} className="organizer-row">
-                  <span className="organizer-name" style={{ color: r.color ?? undefined }}>
+                  <span className="organizer-name" style={{ color: roleInk(r.color) }}>
                     {r.name}
                   </span>
                   <div className="organizer-actions">
