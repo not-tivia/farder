@@ -102,6 +102,7 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
             <select
               className="connect-input"
               value={duration}
+              aria-label="Duration"
               onChange={(e) => setDuration(e.target.value)}
             >
               {DURATIONS.map((d) => (
@@ -117,6 +118,7 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
                   max={9999}
                   step={1}
                   value={customAmount}
+                  aria-label="How long"
                   placeholder="90"
                   onChange={(e) => setCustomAmount(e.target.value)}
                   style={{ width: 80 }}
@@ -124,6 +126,7 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
                 <select
                   className="connect-input"
                   value={customUnit}
+                  aria-label="Unit"
                   onChange={(e) => setCustomUnit(e.target.value)}
                 >
                   <option value="m">minutes</option>

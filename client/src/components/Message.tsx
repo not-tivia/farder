@@ -46,6 +46,8 @@ import { imageIsGated, needsDownloadConsent } from "../lib/dataSaver";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { displayGarble } from "../lib/garble";
 import { attachLimiter } from "../lib/audioLimiter";
+import { menuItem, pressable } from "../lib/pressable";
+import { useEscape } from "../hooks/useEscape";
 
 const INVITE_REGEX = /(?:https?:\/\/)?farder\.gg\/join\/[A-Za-z0-9_-]+|farder:\/\/[^\s]+/gi;
 
@@ -243,7 +245,7 @@ function renderContent(
       return (
         <span
           key={`wpill-${si}`}
-          className="widget-link-pill"
+          className="widget-link-pill" {...pressable}
           title={seg}
           onClick={(e) => {
             e.stopPropagation();
@@ -263,7 +265,7 @@ function renderContent(
         return (
           <span
             key={`cpill-${si}`}
-            className="widget-link-pill"
+            className="widget-link-pill" {...pressable}
             title={seg}
             onClick={(e) => {
               e.stopPropagation();
@@ -279,7 +281,7 @@ function renderContent(
       return (
         <span
           key={`pill-${si}`}
-          className="invite-link-pill"
+          className="invite-link-pill" {...pressable}
           title={seg}
           onClick={(e) => {
             e.stopPropagation();
@@ -314,6 +316,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const [ownDisplayName, setOwnDisplayName] = useState(cachedOwnDisplayName);
   const [bookIndex, setBookIndex] = useState<BookItem[]>(cachedBookIndex);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  useEscape(!!contextMenu, () => setContextMenu(null));
   const [memberMenu, setMemberMenu] = useState<{ x: number; y: number } | null>(null);
   const [editing, setEditing] = useState(false);
   // Widget fallback signal: when the widget's data can't be fetched (deleted/
@@ -1018,7 +1021,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       </div>
 
       {message.thread_id !== null && (
-        <div className="thread-link" onClick={handleThreadClick}>
+        <div className="thread-link" {...pressable} onClick={handleThreadClick}>
           &gt; {message.thread_message_count > 0 ? `${message.thread_message_count} replies` : "View thread"}
         </div>
       )}
@@ -1026,13 +1029,13 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       {contextMenu && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setContextMenu(null)} />
-          <div ref={contextMenuRef} className="context-menu" style={contextMenuPos}>
+          <div ref={contextMenuRef} className="context-menu" role="menu" style={contextMenuPos}>
             {/* The ONE list of message actions (also used by the attachment menu). This menu used to be a
                 hand-made copy that lacked Pin and Report, so neither could be reached from a right-click. */}
             {messageActions.map((action) => (
               <div
                 key={action.label}
-                className={`context-menu-item${action.label === "Delete Message" ? " delete" : ""}`}
+                className={`context-menu-item${action.label === "Delete Message" ? " delete" : ""}`} {...menuItem}
                 onClick={() => { setContextMenu(null); action.onClick(); }}
               >{action.label}</div>
             ))}
@@ -1260,6 +1263,7 @@ function AttachmentDisplay({
   const [big, setBig] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; isRightClick: boolean } | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  useEscape(!!menu, () => setMenu(null));
   const attachMenuPos = useClickAnchoredPosition(attachMenuRef, menu ?? { x: 0, y: 0 }, { anchor: "auto" });
   const isImage = attachment.mime_type.startsWith("image/");
   const isAudio = attachment.mime_type.startsWith("audio/");
@@ -1422,14 +1426,14 @@ function AttachmentDisplay({
         {menu && (
           <>
             <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setMenu(null)} />
-            <div ref={attachMenuRef} className="context-menu" style={attachMenuPos}>
-              <div className="context-menu-item" onClick={() => { setMenu(null); setBig(true); }}>See it big</div>
-              <div className="context-menu-item" onClick={handleCopyLink}>Copy Image Link</div>
+            <div ref={attachMenuRef} className="context-menu" role="menu" style={attachMenuPos}>
+              <div className="context-menu-item" {...menuItem} onClick={() => { setMenu(null); setBig(true); }}>See it big</div>
+              <div className="context-menu-item" {...menuItem} onClick={handleCopyLink}>Copy Image Link</div>
               {/* "Favorite" was removed: it wrote to a legacy favorites store
                   nothing in the UI reads anymore — the book replaced it. */}
-              <div className="context-menu-item" onClick={() => { void handleSaveToBook(); }}>Save to book</div>
+              <div className="context-menu-item" {...menuItem} onClick={() => { void handleSaveToBook(); }}>Save to book</div>
               {logServerId && attachment.redacted_by_moderator == null && attachment.content_hash && (isOwnMessage || canTakeDown) && (
-                <div className="context-menu-item" onClick={async () => {
+                <div className="context-menu-item" {...menuItem} onClick={async () => {
                   try { await api.redactAttachment(serverId, logServerId, attachment.content_hash!); }
                   catch (e) { console.error("[attachment:redact]", e); }
                   setMenu(null);
@@ -1443,7 +1447,7 @@ function AttachmentDisplay({
                   {messageActions.map((action) => (
                     <div
                       key={action.label}
-                      className="context-menu-item"
+                      className="context-menu-item" {...menuItem}
                       onClick={() => { setMenu(null); action.onClick(); }}
                     >
                       {action.label}

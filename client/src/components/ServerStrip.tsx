@@ -7,6 +7,7 @@ import { selectServer } from "../lib/selectServer";
 import AddServerModal from "./AddServerModal";
 import LeaveServer, { LeaveServers } from "./LeaveServer";
 import { PointMenu } from "./ChannelMenu";
+import { menuItem, pressable } from "../lib/pressable";
 
 export default function ServerStrip() {
   const { state, dispatch } = useApp();
@@ -46,7 +47,7 @@ export default function ServerStrip() {
         return (
           <div
             key={s.id}
-            className={`server-icon${isActive ? " active" : ""}`}
+            className={`server-icon${isActive ? " active" : ""}`} {...pressable} aria-label={s.name} aria-current={isActive || undefined}
             onClick={() => handleSelectServer(s.id)}
             onContextMenu={(e) => { e.preventDefault(); if (canLeave(s.id)) setMenu({ x: e.clientX, y: e.clientY, id: s.id }); }}
             title={s.name}
@@ -62,9 +63,9 @@ export default function ServerStrip() {
         );
       })}
       <div className="server-strip-separator" />
-      <div className="server-icon add-server" onClick={() => setShowAdd(true)} title="Add Server"><Icon name="plus" slot="add-server" /></div>
-      {menu && <PointMenu at={menu} label="This server" onClose={() => setMenu(null)}><button role="menuitem" className="context-menu-item" onClick={() => { setLeaving(menu.id); setMenu(null); }}>Leave server</button>
-        {canGo.length > 1 && <button role="menuitem" className="context-menu-item" onClick={() => { setLeavingSeveral(true); setMenu(null); }}>Leave several servers…</button>}</PointMenu>}
+      <div className="server-icon add-server" {...pressable} aria-label="Add Server" onClick={() => setShowAdd(true)} title="Add Server"><Icon name="plus" slot="add-server" /></div>
+      {menu && <PointMenu at={menu} label="This server" onClose={() => setMenu(null)}><button {...menuItem} className="context-menu-item" onClick={() => { setLeaving(menu.id); setMenu(null); }}>Leave server</button>
+        {canGo.length > 1 && <button {...menuItem} className="context-menu-item" onClick={() => { setLeavingSeveral(true); setMenu(null); }}>Leave several servers…</button>}</PointMenu>}
       {leaving && <LeaveServer serverId={leaving} onClose={() => setLeaving(null)} />}
       {leavingSeveral && <LeaveServers ids={canGo} onClose={() => setLeavingSeveral(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}

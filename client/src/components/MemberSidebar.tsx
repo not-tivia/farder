@@ -16,6 +16,7 @@ import PresenceLine from "./PresenceLine";
 import StatusDot from "./StatusDot";
 import { availabilityOf } from "../lib/myStatus";
 import Icon from "./Icon";
+import { pressable } from "../lib/pressable";
 
 // Module-level cache for own public key
 let cachedOwnPk: string | null = null;
@@ -50,7 +51,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
   const pkStr = publicKeyToString(member.public_key);
   const { status } = useMemberProfile(serverId, pkStr, member.profile_hash);
   return (
-    <div className={`member-item${member.online === false ? " offline" : ""}`} onClick={onClick} onContextMenu={onContextMenu}>
+    <div className={`member-item${member.online === false ? " offline" : ""}`} {...pressable} onClick={onClick} onContextMenu={onContextMenu}>
       <MemberAvatar
         className="member-avatar-mini"
         serverId={serverId}

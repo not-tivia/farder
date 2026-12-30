@@ -25,7 +25,7 @@
 .connect-input { padding: 7px 10px; border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); border: 1px solid var(--f-line); }
 .connect-input::placeholder { color: var(--f-dim); opacity: 1; }
 .buddy-unread { background: var(--f-badge, var(--xp-blue)); color: var(--f-badge-ink, var(--f-on)); }
-:where(input, textarea, select, button):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
+:where(input, textarea, select, button, [role="button"], [role^="menuitem"]):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
 
 /* icons */
 .ico { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; line-height: 0; border-radius: calc(4px * var(--f-soft, 1)); }

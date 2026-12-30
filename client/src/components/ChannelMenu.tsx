@@ -4,6 +4,7 @@ import { setMark, usePrefs } from "../lib/channelMarks";
 import { isMuted, isPinned } from "../lib/notifyRules";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { toast } from "../lib/toast";
+import { menuItem } from "../lib/pressable";
 
 /** Pin and mute, for a channel or a private chat. Only for you: nobody is told, and the server does not know. */
 export function MarkItems({ serverId, channelId, onDone }: { serverId: string; channelId: number; onDone: () => void }) {
@@ -11,8 +12,8 @@ export function MarkItems({ serverId, channelId, onDone }: { serverId: string; c
   const set = (what: "mute" | "pin", on: boolean) => { onDone(); void setMark(what, serverId, channelId, on).catch((e) => toast.error(`That was not saved: ${e}`)); };
   return (
     <>
-      <button role="menuitem" className="context-menu-item" onClick={() => set("pin", !pinned)}>{pinned ? "Unpin from the top" : "Pin to the top"}</button>
-      <button role="menuitem" className="context-menu-item" title={muted ? undefined : "No pop-ups, no sound and no bright mark for new messages"} onClick={() => set("mute", !muted)}>{muted ? "Unmute" : "Mute"}</button>
+      <button {...menuItem} className="context-menu-item" onClick={() => set("pin", !pinned)}>{pinned ? "Unpin from the top" : "Pin to the top"}</button>
+      <button {...menuItem} className="context-menu-item" title={muted ? undefined : "No pop-ups, no sound and no bright mark for new messages"} onClick={() => set("mute", !muted)}>{muted ? "Unmute" : "Mute"}</button>
     </>
   );
 }

@@ -223,7 +223,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
         <div className="organizer-actions">
           <button className="organizer-btn" disabled={index === 0} onClick={() => swapChannels(siblings, index, -1)} title="Move up"><Icon name="up" /></button>
           <button className="organizer-btn" disabled={index === siblings.length - 1} onClick={() => swapChannels(siblings, index, 1)} title="Move down"><Icon name="down" /></button>
-          <select className="organizer-move" value="" onChange={(e) => {
+          <select className="organizer-move" aria-label="Move to a category" value="" onChange={(e) => {
             if (e.target.value === "__none__") moveChannelToCategory(ch.id, null);
             else if (e.target.value) moveChannelToCategory(ch.id, Number(e.target.value));
           }}>
@@ -422,13 +422,13 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                 <label className="connect-label">New Channel</label>
                 <input className="connect-input" value={newChName} onChange={(e) => setNewChName(e.target.value)} placeholder="Channel name" />
               </div>
-              <select className="connect-input" style={{ width: 100 }} value={newChType} disabled={newChE2ee} title={newChE2ee ? "Encrypted channels are text-only" : undefined} onChange={(e) => setNewChType(e.target.value)}>
+              <select className="connect-input" aria-label="Kind of channel" style={{ width: 100 }} value={newChType} disabled={newChE2ee} title={newChE2ee ? "Encrypted channels are text-only" : undefined} onChange={(e) => setNewChType(e.target.value)}>
                 <option value="Text">Text</option>
                 <option value="Announcement">Announce</option>
                 <option value="Voice">Voice</option>
                 <option value="Forum">Forum</option>
               </select>
-              <select className="connect-input" style={{ width: 120 }} value={newChCatId ?? ""} disabled={newChE2ee} title={newChE2ee ? "Encrypted channels can't be categorized yet" : undefined} onChange={(e) => setNewChCatId(e.target.value ? Number(e.target.value) : undefined)}>
+              <select className="connect-input" aria-label="Category" style={{ width: 120 }} value={newChCatId ?? ""} disabled={newChE2ee} title={newChE2ee ? "Encrypted channels can't be categorized yet" : undefined} onChange={(e) => setNewChCatId(e.target.value ? Number(e.target.value) : undefined)}>
                 <option value="">No category</option>
                 {sortedCategories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
               </select>
@@ -578,7 +578,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
               </div>
               <div>
                 <label className="connect-label">Color</label>
-                <input type="color" value={newRoleColor} onChange={(e) => setNewRoleColor(e.target.value)} style={{ width: 30, height: 24, padding: 0, border: "1px solid var(--xp-border)" }} />
+                <input type="color" aria-label="Colour of the role" value={newRoleColor} onChange={(e) => setNewRoleColor(e.target.value)} style={{ width: 30, height: 24, padding: 0, border: "1px solid var(--xp-border)" }} />
               </div>
               <button className="xp-button" onClick={handleCreateRole} disabled={!newRoleName.trim()}>Add</button>
             </div>
