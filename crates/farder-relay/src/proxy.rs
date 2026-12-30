@@ -115,7 +115,7 @@ pub fn cache_key(target: &PreviewTarget, code: &str) -> (String, String) {
 /// if this is ever upgraded to a dual-stack (`[::]`) socket.
 pub fn outbound_endpoint() -> Result<Endpoint> {
     let cfg = farder_tls::client_config(None)?;
-    let mut ep = Endpoint::client("0.0.0.0:0".parse()?)?;
+    let mut ep = farder_tls::calling("0.0.0.0:0".parse()?)?;
     ep.set_default_client_config(cfg);
     Ok(ep)
 }

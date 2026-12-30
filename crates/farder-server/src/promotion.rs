@@ -213,7 +213,7 @@ async fn fetch_term(address: &str) -> anyhow::Result<Option<HostTerm>> {
     // Any certificate will do: the answer is an owner-signed term, which the caller verifies itself.
     let cfg = farder_tls::client_config(None)?;
     let bind = if addr.is_ipv4() { "0.0.0.0:0" } else { "[::]:0" };
-    let mut ep = quinn::Endpoint::client(bind.parse().unwrap())?;
+    let mut ep = farder_tls::calling(bind.parse().unwrap())?;
     ep.set_default_client_config(cfg);
     let conn = ep.connect(addr, "farder-server")?.await?;
     let (mut send, mut recv) = conn.accept_bi().await?;

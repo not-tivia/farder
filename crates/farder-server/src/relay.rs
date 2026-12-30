@@ -42,7 +42,7 @@ fn relay_client_endpoint() -> Result<Endpoint> {
     let mut transport = farder_tls::transport();
     transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
     cfg.transport_config(Arc::new(transport));
-    let mut ep = Endpoint::client("0.0.0.0:0".parse()?)?;
+    let mut ep = farder_tls::calling("0.0.0.0:0".parse()?)?;
     ep.set_default_client_config(cfg);
     Ok(ep)
 }

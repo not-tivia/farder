@@ -11,6 +11,9 @@ The cards of giveaways and events ask once and have the same small gap.
 
 ## A new slash command does not show up for people who are in the server already (2026-12-29)
 Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.
+## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
+Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
+Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.
 
 ## A downloaded file replaces one that was there, or would land somewhere else (2026-12-29, 5b8db99a)
 Cause: the name came from the other side and was used as it was. Fix: `downloads.rs`, a plain file name only, "name (2)" when it is taken. Every new way to save a file goes through it.
