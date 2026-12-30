@@ -23,6 +23,8 @@ import AccountMenu from "./AccountMenu";
 import StatusDot from "./StatusDot";
 import { useMyStatus } from "../lib/myStatus";
 import SettingsModal from "./settings/SettingsModal";
+import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
+import { DeletedChannelText } from "./DeletedChannels";
 import { ConfirmDialog } from "./ConfirmDialog";
 import VoiceControlBar from "./VoiceControlBar";
 import { endCallFirst } from "../hooks/useCalls";
@@ -183,6 +185,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   // Own pubkey, to identify our own row in the voice participant list (our
   // speaking comes from voice.localSpeaking, not voice.peers which is others).
   const [ownPk, setOwnPk] = useState<string | null>(null);
+  // What a menu offers. The server has the last word.
+  const bits = activeServer && ownPk ? getActorPermissions(activeServer.members, activeServer.roles, ownPk, activeServer.ownerPublicKey).bits : 0n;
+  const may = (power: bigint) => hasPermission(bits, power), mayEdit = may(PERMISSIONS.EDIT_CHANNELS);
   useEffect(() => { void api.getPublicKey().then(setOwnPk).catch(() => {}); }, []);
 
   // Outside Windows the talk key is only heard here, in Farder's own window (voice/keys.rs has the rest).
@@ -585,7 +590,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           onMouseDown={(e) => startDrag(e, "category", cat.id)}
           onContextMenu={(e) => {
             e.preventDefault();
-            setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "category", categoryId: cat.id });
+            if (may(PERMISSIONS.MANAGE_SERVER)) setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "category", categoryId: cat.id });
           }}
         ><ServerText serverId={serverId} text={cat.name} /></div>
         {catChannels.map(renderChannel)}
@@ -635,11 +640,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
             ? `Delete #${pendingDelete.name}?`
             : `Delete the category "${pendingDelete.name}"?`}
           consequence={pendingDelete.kind === "channel" ? (
-            <>
-              <strong>This cannot be undone.</strong> Every message, file and
-              thread in <strong>#{pendingDelete.name}</strong> goes with it, for
-              everyone on the server — not just for you.
-            </>
+            <DeletedChannelText serverId={serverId!} name={pendingDelete.name} />
           ) : (
             <>
               The category <strong>{pendingDelete.name}</strong> is removed.
@@ -684,6 +685,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
               return (
                 <>
                   {serverId && <MarkItems serverId={serverId} channelId={contextMenu.channelId} onDone={() => setContextMenu(null)} />}
+                  {mayEdit && <>
                   <div className="context-menu-separator" />
                   <div className="context-menu-item" onClick={() => { if (ch) setEditChannel(ch); setContextMenu(null); }}>Edit Channel</div>
                   {currentIndex > 0 && (
@@ -736,11 +738,12 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                       )}
                     </>
                   )}
-                  <div className="context-menu-separator" />
+                  </>}
+                  {may(PERMISSIONS.DELETE_CHANNELS) && <><div className="context-menu-separator" />
                   <div className="context-menu-item delete" onClick={() => {
                     setPendingDelete({ kind: "channel", id: contextMenu.channelId, name: ch?.name ?? "this channel" });
                     setContextMenu(null);
-                  }}>Delete Channel</div>
+                  }}>Delete Channel</div></>}
                 </>
               );
             })()}

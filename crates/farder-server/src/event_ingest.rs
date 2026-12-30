@@ -727,6 +727,10 @@ pub fn reconcile_messages(conn: &Connection, log_state: Option<&LogState>) -> Re
         if let EventPayload::MessagePosted { channel_id, .. } = &event.core.payload {
             if conn.query_row("SELECT 1 FROM channels WHERE id = ?1 AND channel_type = 'thread' AND deleted = 1", [*channel_id as i64], |_| Ok(())).optional()?.is_some() { continue; }
         }
+        // So did what was in a channel that is erased.
+        if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. } = &event.core.payload {
+            if crate::trash::is_erased(conn, *channel_id)? { continue; }
+        }
         if derive_message_row(conn, &event)?.is_some() {
             repaired += 1;
             // A re-derived row must come back drawn the way the fold says it was.
@@ -2285,6 +2289,16 @@ mod tests {
         // events are the second, independent source (fail-closed union).
         assert_eq!(reconcile_messages(&f.conn, None).unwrap(), 0);
         assert_eq!(f.message_count(), 1);
+
+        // A whole channel that is erased (`trash.rs`): its lines stay away too, though the log says nothing about it.
+        crate::trash::put(&f.conn, SEALED_CH, 1).unwrap();
+        crate::trash::sweep(&f.conn, crate::db::now()).unwrap();
+        assert_eq!(f.message_count(), 0);
+        assert_eq!(reconcile_messages(&f.conn, Some(&st)).unwrap(), 0);
+        assert_eq!(f.message_count(), 0, "a restart does not bring an erased channel's lines back");
+        f.conn.execute("DELETE FROM deleted_channels", []).unwrap();
+        f.conn.execute("UPDATE channels SET deleted = 0", []).unwrap();
+        assert_eq!(reconcile_messages(&f.conn, Some(&st)).unwrap(), 1, "only the mark kept it away");
 
         // Drift the other way — a restored snapshot in which the row is back
         // (written through the legitimate sealed door, so this is exactly the

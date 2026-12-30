@@ -1,3 +1,5 @@
+import RolePowers from "./settings/RolePowers";
+import DeletedChannels, { DeletedChannelText } from "./DeletedChannels";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
@@ -256,11 +258,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             }
             consequence={
               pendingDelete.kind === "channel" ? (
-                <>
-                  <strong>This cannot be undone.</strong> Every message, file and
-                  thread in <strong>#{pendingDelete.name}</strong> goes with it,
-                  for everyone on the server.
-                </>
+                <DeletedChannelText serverId={serverId!} name={pendingDelete.name} />
               ) : pendingDelete.kind === "category" ? (
                 <>
                   The category is removed. Channels inside it are <em>not</em>
@@ -416,6 +414,8 @@ export default function ServerSettingsDialog({ onClose }: Props) {
             })}
           </div>
 
+          {serverId && <DeletedChannels serverId={serverId} version={channels.length} />}
+
           <div className="organizer-create connect-section">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginBottom: 8, alignItems: "flex-end" }}>
               <div style={{ flex: "1 1 160px" }}>
@@ -491,6 +491,10 @@ export default function ServerSettingsDialog({ onClose }: Props) {
 
           </>}
           {activeTab === "roles" && <>
+          {serverId && <RolePowers serverId={serverId} roles={activeServer?.roles ?? []} mine={bits} signed={!!logServerId} onChange={(r, permissions) => {
+            setError(null);
+            return api.updateRole(serverId, r.id, { permissions }).catch((e) => { setError(String(e)); throw e; });
+          }} />}
           <RoleVoicePermissions roles={activeServer?.roles ?? []} onChange={(r, permissions) => {
             if (!serverId) return;
             setError(null);

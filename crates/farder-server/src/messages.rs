@@ -518,7 +518,7 @@ fn delete_thread_of(conn: &Connection, id: u64) -> Result<Vec<u64>> {
     let lines: Vec<i64> = conn.prepare("SELECT id FROM messages WHERE channel_id = ?1")?.query_map([thread.id as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
     let mut orphans = Vec::new();
     for line in lines { orphans.extend(delete_message(conn, line as u64)?); }
-    crate::forums::set_closed(conn, thread.id, None)?;
+    crate::forums::post_gone(conn, thread.id, id)?;
     crate::channels::soft_delete_channel(conn, thread.id)?;
     Ok(orphans)
 }

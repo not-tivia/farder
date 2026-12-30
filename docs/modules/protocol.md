@@ -195,7 +195,8 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 |---|---|---|
 | `CreateChannel` | `name: String`, `channel_type: ChannelType`, `category_id: Option<u64>`, `position: Option<u32>` | Create a new channel of the given type, optionally inside a category. |
 | `UpdateChannel` | `channel_id: u64`, `name: Option<String>`, `topic: Option<String>`, `nsfw: Option<bool>`, `slow_mode_secs: Option<u32>`, `retention_secs: Option<Option<u64>>`, `category_id: Option<Option<u64>>`, `position: Option<u32>` | Patch any subset of a channel's settings; fields that are `None` are left unchanged. `retention_secs` and `category_id` use `Option<Option<T>>` so the caller can explicitly clear them. |
-| `DeleteChannel` | `channel_id: u64` | Permanently delete a channel and all its messages. |
+| `DeleteChannel` | `channel_id: u64` | Delete a channel. It can come back for 30 days ([server-safety.md](server-safety.md)). |
+| `GetDeletedChannels` / `RestoreChannel` / `EraseChannel` | none / `channel_id: u64` | Protocol 20. The deleted channels that can come back (`DeletedChannels`), bringing one back, erasing one now. |
 | `CreateCategory` | `name: String`, `position: Option<u32>` | Create a new category for grouping channels. |
 | `UpdateCategory` | `category_id: u64`, `name: Option<String>`, `position: Option<u32>` | Rename or reposition a category. |
 | `DeleteCategory` | `category_id: u64` | Delete a category (channels are not deleted with it). |
@@ -265,12 +266,16 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `MakePlan` / `ListPlans` / `StopPlan` | `channel_id: u64`, `what: PlanWhat`, `every: Every`, `times: Vec<u64>` / — / `id: i64` | Something the server does at each of those moments. Answered with `Plans { plans }`. Protocol 13. See helpers.md. |
 | `GetSetup` / `AddSetup` | — / `setup: String`, `everybody: bool`, `look: bool` | Roles, channels and rights as text (`server-setup.md`). The owner only. Answered with `Setup { setup }` and `SetupAdded { added: AddedSetup }`. Protocol 16. |
 | `ListForums` / `CreateForum` / `SetForum` | — / `name: String`, `category_id: Option<u64>` / `channel_id: u64`, `on: bool` | Forum channels (`forums.md`). The first is answered with `Forums { channels }`, the others need `MANAGE_CHANNEL`. Protocol 15. |
-| `ListPosts` / `SetPostClosed` | `channel_id: u64`, `newest: bool`, `skip: u32`, `limit: u32` / `thread_id: u64`, `closed: bool` | The posts of one, answered with `Posts { posts: Vec<PostInfo> }`, and ending one. Protocol 15. |
+| `ListPosts` / `SetPostClosed` | `channel_id: u64`, `newest: bool`, `skip: u32`, `limit: u32`, `label: Option<i64>` (protocol 20) / `thread_id: u64`, `closed: bool` | The posts of one, answered with `Posts { posts: Vec<PostInfo> }`, and ending one. Protocol 15. |
+| `GetForum` / `ChangeForum` | `channel_id: u64` / also `forum: ForumInfo` | The labels of a forum and who may start posts, answered with `Forum { forum }`. Protocol 20. |
+| `GetPost` / `LabelPost` / `FollowPost` | `thread_id: u64` / `message_id: u64`, `labels: Vec<i64>` / `thread_id: u64`, `on: bool` | One post (`Posts`), its labels, and hearing of new answers. Protocol 20. |
 | `ListFollows` / `AddFollow` / `RemoveFollow` / `SetTwitchKey` | — / `follow: NewFollow` / `id: i64` / `client_id: String`, `secret: Secret` | Alerts for new videos and live streams. `MANAGE_SERVER`. Answered with `Follows { follows, twitch_ready }`. Protocol 14. See helpers.md. |
 | `ListRules` / `SaveRule` / `SwitchRule` / `RemoveRule` | — / `id: Option<i64>`, `rule: Rule` / `id: i64`, `on: bool` / `id: i64` | Rules people make themselves (`rules.md`). `MANAGE_SERVER`. Answered with `Rules { rules }`. Protocol 17 (`MIN_VERSION_FOR_RULES`). |
 | `GetMessageLog` / `GetKept` | `before: Option<i64>` / — | Edited and deleted messages, for `MANAGE_MESSAGES`, answered with `MessageLog { days, entries }`; whether they are kept, for every member, answered with `Kept { message_log_days }`. Protocol 13. |
 | `ListTickets` / `SetTicket` | — / `channel_id: u64`, `open: bool` | The tickets the caller is in, answered with `Tickets { tickets }`; closing one or opening it again. Protocol 12. |
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
+| `SetAbout` | `about: Vec<u8>` | What the caller says about themselves, a `farder_crypto::about::SignedAbout`. Refused if it is older than the one there. Protocol 20 (`MIN_VERSION_FOR_ABOUT`). |
+| `GetAbout` | `member_key: PublicKey` | The same of a member, as it was signed, and the time of the first private message between them and the caller: `About { about, writing_since }`. Protocol 20. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
 ### File transfer

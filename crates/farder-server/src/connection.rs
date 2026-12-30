@@ -645,6 +645,8 @@ pub(crate) async fn authenticate(
             if state.is_read_only() {
                 // A saved copy cannot take on new people (the refusal is sent below like any other).
                 Err(crate::handlers::READ_ONLY_COPY.to_string())
+            } else if let Some(why) = crate::crowd::shut(&conn_db, crate::db::now())?.filter(|_| setup_token.is_none()) {
+                Err(why)
             } else {
             let display_name = format!("vk_{}", hex::encode(&pk_bytes[..4]));
             let active_setup_token = *state.setup_token.lock().unwrap();
@@ -658,6 +660,7 @@ pub(crate) async fn authenticate(
             )? {
                 Ok(claimed) => {
                     auto_claimed = claimed;
+                    if let Err(e) = crate::crowd::came_in(&conn_db, state.owner_now().as_ref(), crate::db::now()) { tracing::warn!("counting who joins failed: {e}"); }
                     if setup_token.is_some() {
                         drop(conn_db);
                         let mut st = state.setup_token.lock().unwrap();
@@ -2070,8 +2073,15 @@ mod class_gate_tests {
             .expect_err("a sealed channel must refuse");
         assert_eq!(e, crate::channel_class::E2EE_REFUSED);
 
-        // Fail closed: a channel that does not exist answers IDENTICALLY, so
-        // the refusal is not an existence oracle.
+        // Fail closed: a channel that does not exist answers like one the member may not
+        // see, so the refusal is not an existence oracle.
+        {
+            let conn = state.db.lock().unwrap();
+            let everyone: i64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone'", [], |r| r.get(0)).unwrap();
+            crate::channels::set_channel_override(&conn, plain, everyone as u64, 0, crate::permissions::VIEW_CHANNEL | crate::permissions::SEND_MESSAGES).unwrap();
+        }
+        let e = handle_fetch_url(&state, &member, false, "http://192.0.2.1/x.png", plain).await.expect_err("nor into a hidden one");
+        crate::channels::set_channel_override(&state.db.lock().unwrap(), plain, 1, 0, 0).unwrap();
         let e2 = handle_fetch_url(&state, &member, false, "http://192.0.2.1/x.png", 999_999)
             .await
             .expect_err("an unresolvable channel must refuse too");

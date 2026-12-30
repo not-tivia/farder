@@ -1,3 +1,4 @@
+import { wordsOf } from "../lib/replies";
 import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
@@ -84,7 +85,7 @@ export function getOwnPk(): Promise<string | null> {
  */
 function notifyIfWanted(serverId: string, message: MessageInfo, text: string, answerIn: number | null = null, onlySound = false): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
-  const said = text;
+  const said = text = wordsOf(text);
   text = hideSpoilers(text) || "(spoiler)"; // a pop-up cannot be clicked open
   const isDm = !!serverLookup?.(serverId)?.dms.some((d) => d.channel.id === message.channel_id);
   if (notifPrefs && !shouldNotify({ serverId, channelId: message.channel_id, author: publicKeyToString(message.author), content: said, isDm }, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/channel/user"); return; }

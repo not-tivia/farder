@@ -23,7 +23,7 @@ All flags are `u64` bit constants defined in `permissions.rs`. Each is a distinc
 | `CONNECT` | 1 << 4 | Joining a voice channel lobby (`JoinChannelMedia`) *(Phase 4)* |
 | `SPEAK` | 1 << 5 | Sending one's voice in a voice channel (`EnableTrack(Audio)`). Without it one can join and listen |
 | `STREAM` | 1 << 6 | Sending a picture and the sound with it (`EnableTrack(Video)`, `EnableTrack(ScreenAudio)`, `EnableTrack(Camera)`) |
-| `MANAGE_CHANNEL` | 1 << 7 | Creating, editing, deleting channels; setting channel overrides |
+| `MANAGE_CHANNEL` | 1 << 7 | Bits 15 to 17, and setting channel overrides |
 | `MANAGE_ROLES` | 1 << 8 | Creating, editing, deleting roles; assigning/removing roles from members |
 | `MANAGE_SERVER` | 1 << 9 | Creating/editing/deleting categories; setting category overrides; viewing audit log |
 | `KICK_MEMBERS` | 1 << 10 | Removing a member from the server (`KickMember`) |
@@ -31,6 +31,13 @@ All flags are `u64` bit constants defined in `permissions.rs`. Each is a distinc
 | `ADMIN` | 1 << 12 | Grants all permissions; overrides cannot remove it from a member who has it via a role |
 | `CREATE_INVITES` | 1 << 13 | Generating invite codes (`CreateInvite`) |
 | `TIMEOUT_MEMBERS` | 1 << 14 | Silencing a member for up to 28 days (`TimeoutMember`/`RemoveTimeout`) |
+| `CREATE_CHANNELS` | 1 << 15 | Making channels and forums. This and the next three: protocol 20 |
+| `EDIT_CHANNELS` | 1 << 16 | `UpdateChannel`, `SetForum` |
+| `DELETE_CHANNELS` | 1 << 17 | `DeleteChannel`, `GetDeletedChannels`, `RestoreChannel`, `EraseChannel` |
+| `PIN_MESSAGES` | 1 << 18 | `PinMessage`, `UnpinMessage` |
+
+Who has `MANAGE_CHANNEL` has bits 15 to 17 with it, who has `MANAGE_MESSAGES` has `PIN_MESSAGES`, and `ADMIN` has everything (`with_parts`, at the end of `resolve` and of `resolve_base_perms`). So roles from before those bits, and apps that do not know them, keep working.
+Nobody can put a power into a role that they do not have themselves (`require_own_powers`; what is in it already may stay). In the app: Server Settings, Roles, "What each role may do" (`settings/RolePowers.tsx`).
 
 `ALL_PERMISSIONS` is the OR of every flag above. `DEFAULT_EVERYONE` pre-grants `VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK | STREAM` (`permissions.rs`) — this is the initial permission set assigned to the built-in `@everyone` role on a fresh server.
 
@@ -140,7 +147,7 @@ Additionally:
 | `Search` (channel-scoped) | channel-scoped | `READ_MESSAGES` |
 | `Typing` | channel-scoped | `SEND_MESSAGES` |
 | `CreateChannel` | base | `MANAGE_CHANNEL` |
-| `UpdateChannel` / `DeleteChannel` | channel-scoped | `MANAGE_CHANNEL` |
+| `UpdateChannel` / `DeleteChannel` | channel-scoped | `EDIT_CHANNELS` / `DELETE_CHANNELS` |
 | `SetChannelOverride` | channel-scoped | `MANAGE_CHANNEL` |
 | `CreateCategory` / `UpdateCategory` / `DeleteCategory` | base | `MANAGE_SERVER` |
 | `SetCategoryOverride` | base | `MANAGE_SERVER` |

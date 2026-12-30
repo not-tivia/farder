@@ -30,6 +30,7 @@ import { toast } from "../lib/toast";
 import { postText } from "../lib/forum";
 import { garbleText, makeTransform, MODE_LABELS } from "../lib/garble";
 import { GARBLE_CHANGED, getGarble, setGarble } from "../lib/garbleSettings";
+import { withReplies } from "../lib/replies";
 import { chooseReplyTarget, REPLY_TOO_OLD_NOTE } from "../lib/replyTarget";
 import { useGarbleState } from "../hooks/useGarbleState";
 
@@ -37,12 +38,14 @@ interface MessageInputProps {
   channelId: number;
   serverId: string;
   replyTo?: number;
+  /** The others it answers (`lib/replies.ts`). */
+  replyAlso?: { id: number; name: string }[];
   onSent?: () => void;
   /** A new post in a forum: its title, which goes on a line of its own above the text. */
   title?: string;
 }
 
-export default function MessageInput({ channelId, serverId, replyTo, onSent, title }: MessageInputProps) {
+export default function MessageInput({ channelId, serverId, replyTo, replyAlso = [], onSent, title }: MessageInputProps) {
   const [content, setContent] = useState("");
   const [sending, setSending] = useState(false);
   // The sender's own garbler choice; the badge below shows while it is on.
@@ -435,7 +438,7 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent, tit
     // (sealed, direct, mesh) so all of them carry the same words.
     const g = getGarble();
     if (g.enabled) text = garbleText(text, makeTransform(g.mode, g.phrase));
-    text = markFiles(text, spoiler && !!attachedFileId, imageUrlRegex);
+    text = withReplies(replyAlso, markFiles(text, spoiler && !!attachedFileId, imageUrlRegex));
 
     // Sealed branch (T10): an E2EE channel routes to the seal-and-submit
     // command instead of the legacy submitEvent/sendMessage paths. The legacy

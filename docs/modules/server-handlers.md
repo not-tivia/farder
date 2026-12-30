@@ -179,7 +179,8 @@ record of who called whom is a call-detail record and not the server's business.
 |---|---|---|---|---|
 | `CreateChannel` | Create a text, voice, or thread channel | `MANAGE_CHANNEL` (base) | `channels::create_channel` | `ChannelCreated` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
 | `UpdateChannel` | Rename, change topic/NSFW/slow-mode/retention/category/position | `MANAGE_CHANNEL` (channel) | `channels::update_channel` | `ChannelUpdated` → `All`; `AuditEventCreated` on actual rename → `PermissionHolders(MANAGE_SERVER)` |
-| `DeleteChannel` | Soft-delete a channel | `MANAGE_CHANNEL` (channel) | `channels::soft_delete_channel` | `ChannelDeleted` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
+| `GetDeletedChannels`, `RestoreChannel`, `EraseChannel` | Deleted channels: list, bring back, erase now | `MANAGE_CHANNEL` + `VIEW_CHANNEL` (channel) | `trash::*` | `ChannelCreated` / `ChannelCreatedV2` → those who may see it; audit |
+| `DeleteChannel` | Soft-delete a channel | `MANAGE_CHANNEL` (channel) | `trash::put` | `ChannelDeleted` → `All`; `AuditEventCreated` → `PermissionHolders(MANAGE_SERVER)` |
 | `CreateCategory` | Create a channel category | `MANAGE_SERVER` (base) | `channels::create_category` | `CategoryCreated` → `All` |
 | `UpdateCategory` | Rename/reposition a category | `MANAGE_SERVER` (base) | `channels::update_category` | `CategoryUpdated` → `All` |
 | `DeleteCategory` | Delete a category | `MANAGE_SERVER` (base) | `channels::delete_category` | `CategoryDeleted` → `All` |
@@ -196,6 +197,10 @@ record of who called whom is a call-detail record and not the server's business.
 | `CreateForum` / `SetForum` | A forum channel | `MANAGE_CHANNEL` | `forums::set` | `ChannelCreated`, `ForumChanged`, `AuditEventCreated` |
 | `ListPosts` | The posts of one | reading that channel | `forums::posts` | — |
 | `SetPostClosed` | No more answers | having written it, or `MANAGE_MESSAGES` | `forums::set_closed` | `PostChanged` |
+| `GetForum`, `GetPost` | Labels and who starts posts; one post | `READ_MESSAGES` | `forums::info`, `post` | |
+| `ChangeForum` | Sets both | `EDIT_CHANNELS` | `forums::change` | `PostChanged`, audit |
+| `LabelPost` | The labels of a post | having written it, or `MANAGE_MESSAGES` | `forums::label` | `PostChanged` |
+| `FollowPost` | Hear of answers or not | `READ_MESSAGES` | `forums::follow` | |
 | `ListFollows` / `AddFollow` / `RemoveFollow` / `SetTwitchKey` | Alerts for videos and streams | `MANAGE_SERVER` | `follows::list` / `add` / `remove` / `set_twitch_key` | `AuditEventCreated` when something changed |
 | `ListRules` / `SaveRule` / `SwitchRule` / `RemoveRule` | Rules: when this happens, do that (`rules.md`) | `MANAGE_SERVER`, and what the rule does | `rules::list` / `save` / `switch` / `remove` | `AuditEventCreated` on a change |
 | `GetMessageLog` | Edited and deleted messages | `MANAGE_MESSAGES`, also in each channel | `message_log::list` | — |

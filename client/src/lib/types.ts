@@ -72,7 +72,13 @@ export interface PostInfo {
   /** Of the newest answer, or of the post itself. Seconds. */
   last_at: number;
   closed: boolean;
+  labels: number[];
+  /** Do I hear of new answers? */
+  following: boolean;
 }
+
+export interface PostLabel { id: number; name: string; /** Only moderators give it. */ staff: boolean }
+export interface ForumInfo { labels: PostLabel[]; /** Only moderators start posts. */ staff_posts: boolean }
 
 export interface AttachmentInfo {
   id: number;

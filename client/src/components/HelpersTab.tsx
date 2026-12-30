@@ -4,6 +4,7 @@ import { useApp } from "../context/ServerContext";
 import Icon from "./Icon";
 import RoleChecks from "./RoleChecks";
 import CardForm from "./CardForm";
+import Crowd from "./Crowd";
 import RepeatingPosts from "./RepeatingPosts";
 import Follows from "./Follows";
 import Rules from "./Rules";
@@ -20,9 +21,10 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [posted, setPosted] = useState<string | null>(null);
   const [ask, setAsk] = useState<api.JoinQuestions | null>(null);
   const [log, setLog] = useState<{ days: number; said: { ok: boolean; text: string } | null } | null>(null);
+  const [crowd, setCrowd] = useState<api.Crowd | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -106,6 +108,8 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       {askSaid && <div className={askSaid.ok ? "success-text" : "error-text"}>{askSaid.text}</div>}
 
       </details>
+
+      {crowd && <details className="helper"><summary className="helper-title">When too many people join at once</summary><Crowd serverId={serverId} start={crowd} /></details>}
 
       <details className="helper"><summary className="helper-title">Roles people pick themselves</summary>
       <p className="settings-help">Posts a message with a button for each role. People press a button to get the role, and again to give it back. To change the menu later, press the gear on it in the channel.</p>

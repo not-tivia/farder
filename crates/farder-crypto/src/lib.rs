@@ -1,3 +1,4 @@
+pub mod about;
 pub mod identity;
 pub mod key_exchange;
 pub mod file_policy;

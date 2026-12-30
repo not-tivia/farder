@@ -65,11 +65,14 @@ export function useClickAnchoredPosition(
   // getBoundingClientRect() returns screen px; offsetWidth returns CSS px.
   // Running after every render (no dep array) keeps it fresh if zoom changes.
   const [scale, setScale] = useState(1);
+  // Its height too: content that arrives later makes it taller, and it must still fit.
+  const [height, setHeight] = useState(0);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
     const measured = el.getBoundingClientRect().width / (el.offsetWidth || 1);
     if (measured > 0.1 && Math.abs(measured - scale) > 0.01) setScale(measured);
+    if (el.offsetHeight !== height) setHeight(el.offsetHeight);
   });
 
   const vw = document.documentElement.clientWidth || window.innerWidth;   // screen px
@@ -78,7 +81,7 @@ export function useClickAnchoredPosition(
   // Element dimensions in screen px (use measured if available, else fallback).
   const el = ref.current;
   const elCssW = el ? (el.offsetWidth || fallbackW) : fallbackW;
-  const elCssH = el ? (el.offsetHeight || fallbackH) : fallbackH;
+  const elCssH = height || fallbackH;
   const elScreenW = elCssW * scale;
   const elScreenH = elCssH * scale;
 

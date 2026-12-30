@@ -296,7 +296,18 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 19;
+pub const SERVER_PROTOCOL_VERSION: u32 = 20;
+
+/// The first version that keeps what people say about themselves (`SetAbout`).
+pub const MIN_VERSION_FOR_ABOUT: u32 = 20;
+/// ... that can stop letting people in when too many come at once.
+pub const MIN_VERSION_FOR_CROWD: u32 = 20;
+/// ... that can bring a deleted channel back.
+pub const MIN_VERSION_FOR_TRASH: u32 = 20;
+/// ... that knows the parts of managing channels and messages (`permissions.rs`, bits 15 to 18).
+pub const MIN_VERSION_FOR_FINER_POWERS: u32 = 20;
+/// ... with labels on posts, forums where only moderators start posts, and following a post (`GetForum`).
+pub const MIN_VERSION_FOR_POST_LABELS: u32 = 20;
 
 /// The first version with polls where one can pick several answers, or where everybody sees who voted for what (`GetPollMore`).
 pub const MIN_VERSION_FOR_POLL_MORE: u32 = 19;
@@ -739,6 +750,15 @@ pub enum ServerRequest {
     UpdatePresence { presence: Option<Presence>, #[serde(default)] availability: Option<String> },
     /// Fetch a member's stored signed profile blob.
     GetMemberProfile { member_key: PublicKey },
+    /// What the caller says about themselves (`farder_crypto::about::SignedAbout`), in place of an older one. MIN_VERSION_FOR_ABOUT.
+    SetAbout { about: Vec<u8> },
+    /// The same of a member. Answered with `About`. MIN_VERSION_FOR_ABOUT.
+    GetAbout { member_key: PublicKey },
+    /// Deleted channels that can still come back, of those the caller may manage. Answered with `DeletedChannels`. This and the next two: MIN_VERSION_FOR_TRASH.
+    GetDeletedChannels,
+    RestoreChannel { channel_id: u64 },
+    /// Do not wait: a deleted channel cannot come back after this.
+    EraseChannel { channel_id: u64 },
     SetChannelOverride { channel_id: u64, role_id: u64, allow: u64, deny: u64 },
     SetCategoryOverride { category_id: u64, role_id: u64, allow: u64, deny: u64 },
     CreateThread { message_id: u64, name: Option<String> },
@@ -1168,10 +1188,22 @@ pub enum ServerRequest {
     /// Makes a forum of a text channel, or an ordinary channel again. Needs MANAGE_CHANNEL there. Nothing is lost either way. Answer: `Ok`.
     SetForum { channel_id: u64, on: bool },
     /// Pinned ones first, then where somebody wrote last, or (`newest`) the newest posts. At most 50. Answer: `Posts`.
-    ListPosts { channel_id: u64, newest: bool, skip: u32, limit: u32 },
+    /// `label`: only posts with this one (MIN_VERSION_FOR_POST_LABELS).
+    ListPosts { channel_id: u64, newest: bool, skip: u32, limit: u32, #[serde(default)] label: Option<i64> },
     /// No more answers, but from who has MANAGE_MESSAGES. For them and for whoever wrote the post; who wrote it cannot open what somebody
     /// else closed. Answer: `Ok`.
     SetPostClosed { thread_id: u64, closed: bool },
+    // --- MIN_VERSION_FOR_POST_LABELS ---
+    /// For whoever may read the forum. Answer: `Forum`.
+    GetForum { channel_id: u64 },
+    /// Needs EDIT_CHANNELS there. A label with id 0 is new, one that is left out goes, from the posts too. Answer: `Forum`.
+    ChangeForum { channel_id: u64, forum: ForumInfo },
+    /// One post as `ListPosts` shows it. Answer: `Posts` with that one.
+    GetPost { thread_id: u64 },
+    /// The labels of a post. For whoever wrote it and for MANAGE_MESSAGES; `staff` labels only for the latter. Answer: `Ok`.
+    LabelPost { message_id: u64, labels: Vec<i64> },
+    /// Hear of new answers without having written there, or stop hearing of them. Answer: `Ok`.
+    FollowPost { thread_id: u64, on: bool },
     // --- MIN_VERSION_FOR_RULES. All need MANAGE_SERVER, and are answered with `Rules`. ---
     ListRules,
     /// Makes a rule, or (`id`) puts this one in its place. It may do no more than the caller.
@@ -1210,6 +1242,28 @@ pub struct PostInfo {
     /// Of the newest answer, or of the post itself. Seconds.
     pub last_at: u64,
     pub closed: bool,
+    #[serde(default)]
+    pub labels: Vec<i64>,
+    /// Does the caller hear of new answers? Who wrote there does, unless they said no.
+    #[serde(default)]
+    pub following: bool,
+}
+
+/// How a forum is set up.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct ForumInfo {
+    /// In the order they are shown.
+    pub labels: Vec<PostLabel>,
+    /// Only MANAGE_MESSAGES starts posts. Everybody who may write there answers.
+    pub staff_posts: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PostLabel {
+    pub id: i64,
+    pub name: String,
+    /// Only MANAGE_MESSAGES gives it or takes it away.
+    pub staff: bool,
 }
 
 /// What sets a rule off, or one thing it does. `kind` says which, and the rest is there for the kinds that need it, so new kinds need no
@@ -1426,6 +1480,37 @@ pub struct Helpers {
     pub questions: JoinQuestions,
     #[serde(default)]
     pub message_log: MessageLogSetting,
+    #[serde(default)]
+    pub crowd: Crowd,
+}
+
+/// A channel somebody deleted. It can come back until `erase_at` (Unix seconds).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeletedChannel {
+    pub id: u64,
+    pub name: String,
+    pub channel_type: ChannelType,
+    pub deleted_at: u64,
+    pub erase_at: u64,
+}
+
+/// When too many people join at once, nobody new comes in for a while (docs/modules/server-safety.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Crowd {
+    /// This many new people within `minutes` are too many. 0: never.
+    pub most: u32,
+    pub minutes: u32,
+    /// For how long nobody new comes in then.
+    pub close_minutes: u32,
+    /// Nobody new comes in until then (Unix seconds), whether by itself or by hand.
+    pub closed_until: u64,
+    /// Who came before this moment is not counted: somebody opened the door again.
+    pub counted_from: u64,
+}
+
+impl Default for Crowd {
+    fn default() -> Self { Crowd { most: 0, minutes: 10, close_minutes: 60, closed_until: 0, counted_from: 0 } }
 }
 
 /// One helper at a time, so an app that does not know another one cannot erase it.
@@ -1435,6 +1520,10 @@ pub enum HelperChange {
     Questions(JoinQuestions),
     /// MIN_VERSION_FOR_PLANS. At most 30 days; 0 also deletes what was kept.
     MessageLog { days: u32 },
+    /// MIN_VERSION_FOR_CROWD. `most` 0: off.
+    Crowd { most: u32, minutes: u32, close_minutes: u32 },
+    /// Nobody new for so many minutes, starting now; 0: people can join again. MIN_VERSION_FOR_CROWD.
+    Door { closed_minutes: u32 },
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
@@ -1530,6 +1619,8 @@ impl ServerRequest {
                 | ServerRequest::GetServerInfoV2
                 | ServerRequest::GetMembers
                 | ServerRequest::GetMemberProfile { .. }
+                | ServerRequest::GetAbout { .. }
+                | ServerRequest::GetDeletedChannels
                 | ServerRequest::GetMembershipStatus
                 | ServerRequest::FetchHistory { .. }
                 | ServerRequest::FetchHistoryV2 { .. }
@@ -1586,6 +1677,9 @@ pub enum ServerResponse {
         server_id: Option<String>,
     },
     Members { members: Vec<MemberInfo> },
+    /// `about`: a `SignedAbout`, if they ever wrote one. `writing_since`: the first private message between them and the caller (Unix seconds).
+    About { about: Option<Vec<u8>>, writing_since: Option<u64> },
+    DeletedChannels { channels: Vec<DeletedChannel> },
     MemberProfile { member_key: PublicKey, #[serde(default)] profile: Option<Vec<u8>> },
     BannedMembers {
         entries: Vec<BannedMember>,
@@ -1758,6 +1852,8 @@ pub enum ServerResponse {
     Follows { follows: Vec<FollowInfo>, twitch_ready: bool },
     /// Answer to `ListForums`.
     Forums { channels: Vec<u64> },
+    /// Answer to `GetForum` and `ChangeForum`.
+    Forum { forum: ForumInfo },
     /// Answer to `ListPosts`.
     Posts { posts: Vec<PostInfo> },
     Rules { rules: Vec<RuleInfo> },

@@ -14,6 +14,10 @@ export const PERMISSIONS = {
   BAN_MEMBERS: 1n << 11n,
   ADMIN: 1n << 12n,
   TIMEOUT_MEMBERS: 1n << 14n,
+  CREATE_CHANNELS: 1n << 15n,
+  EDIT_CHANNELS: 1n << 16n,
+  DELETE_CHANNELS: 1n << 17n,
+  PIN_MESSAGES: 1n << 18n,
 } as const;
 
 /** What everybody can do on a new server: look, read, write, invite, and take part in calls (`DEFAULT_EVERYONE`). */
@@ -22,6 +26,14 @@ const ORDINARY = 0b10000001110111n;
 /** A role that gives no power over others, so people may take it themselves. The server also looks at single channels (`cards.rs`). */
 export function isFreeRole(role: RoleInfo): boolean {
   return role.name !== "@everyone" && (BigInt(role.permissions) & ~ORDINARY) === 0n;
+}
+
+/** What these bits come to (`permissions.rs::with_parts`): an administrator may do everything, and the whole has its parts. */
+export function withParts(bits: bigint): bigint {
+  if (hasPermission(bits, PERMISSIONS.ADMIN)) return bits | ALL_BITS;
+  if (hasPermission(bits, PERMISSIONS.MANAGE_CHANNEL)) bits |= PERMISSIONS.CREATE_CHANNELS | PERMISSIONS.EDIT_CHANNELS | PERMISSIONS.DELETE_CHANNELS;
+  if (hasPermission(bits, PERMISSIONS.MANAGE_MESSAGES)) bits |= PERMISSIONS.PIN_MESSAGES;
+  return bits;
 }
 
 /** Compute the bitwise OR of all role permissions for the given member. */
@@ -33,7 +45,7 @@ export function resolveMemberPermissions(member: MemberInfo, roles: RoleInfo[]):
     if (!role) continue;
     bits |= BigInt(role.permissions);
   }
-  return bits;
+  return withParts(bits);
 }
 
 export function hasPermission(bits: bigint, perm: bigint): boolean {

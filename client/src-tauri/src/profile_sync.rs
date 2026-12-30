@@ -191,6 +191,53 @@ pub(crate) async fn push_profile_everywhere(state: &Arc<AppState>) {
     }
 }
 
+pub(crate) fn now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+/// What this device has about me: text, colour, and when it was written. One from before it was sent anywhere has no time: 1, older than any.
+fn own_about() -> Option<(String, String, u64)> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(farder_data_dir().join("profile.json")).ok()?).ok()?;
+    let field = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+    let (text, colour, at) = (field("bio"), Some(field("banner_color")).filter(|c| farder_crypto::about::is_colour(c)).unwrap_or_default(), v["about_at"].as_u64());
+    if at.is_none() && text.is_empty() && colour.is_empty() { return None; }
+    Some((text.chars().take(farder_crypto::about::MOST_TEXT).collect(), colour, at.unwrap_or(1)))
+}
+
+/// What I say about myself is the same everywhere: the newest wins. Sent if this device has the newer one, taken over if the server has.
+pub(crate) async fn sync_about(state: &AppState, server_id: &str) -> Result<(), String> {
+    use farder_crypto::about::SignedAbout;
+    if state.get_server(server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed) < farder_protocol::server::MIN_VERSION_FOR_ABOUT { return Ok(()); }
+    let Some(key) = *state.signing_key_bytes.lock().map_err(|e| e.to_string())? else { return Ok(()) };
+    let me = Keypair::from_signing_key_bytes(&key);
+    let theirs = match crate::bridge::send_request(state, server_id, ServerRequest::GetAbout { member_key: me.public_key() }).await.map_err(|e| e.to_string())? {
+        ServerResponse::About { about, .. } => about.and_then(|b| SignedAbout::read(&b, &me.public_key()).ok()),
+        ServerResponse::Error { reason } => return Err(reason),
+        other => return Err(format!("unexpected response: {other:?}")),
+    };
+    // Read after the answer: it may have been changed while we asked.
+    let mine = own_about();
+    let (our_time, their_time) = (mine.as_ref().map_or(0, |m| m.2), theirs.as_ref().map_or(0, |t| t.at));
+    if their_time > our_time {
+        let t = theirs.expect("it has a time");
+        return crate::commands::set_profile_fields(&[("bio", t.text.into()), ("banner_color", t.colour.into()), ("about_at", t.at.into())]);
+    }
+    let Some((text, colour, at)) = mine.filter(|_| our_time > their_time) else { return Ok(()) };
+    let about = SignedAbout::new(&me, text, colour, at).to_bytes();
+    match crate::bridge::send_request(state, server_id, ServerRequest::SetAbout { about }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {other:?}")),
+    }
+}
+
+pub(crate) async fn sync_about_everywhere(state: &Arc<AppState>) {
+    let ids: Vec<String> = state.servers.lock().unwrap().keys().cloned().collect();
+    for id in ids {
+        if let Err(e) = sync_about(state, &id).await { eprintln!("[profile-sync] about me, at {id}: {e}"); }
+    }
+}
+
 /// Connect-time push: consult the SERVER's stored hash for our own key (ground
 /// truth) rather than trusting the local pushed-map — a server whose DB was
 /// wiped would otherwise never receive our profile again. Falls back to the

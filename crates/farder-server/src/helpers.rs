@@ -13,7 +13,20 @@ pub fn get(conn: &Connection) -> Result<Helpers> {
     Ok(db::get_setting(conn, KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
 }
 
+/// Nobody new for so many minutes from `now` (`crowd.rs`).
+pub fn shut_door(conn: &Connection, minutes: u32, now: u64) -> Result<Helpers> {
+    let mut all = get(conn)?;
+    all.crowd.closed_until = if minutes == 0 { 0 } else { now + minutes as u64 * 60 };
+    all.crowd.counted_from = all.crowd.closed_until.max(now);
+    db::set_setting(conn, KEY, &serde_json::to_string(&all)?)?;
+    Ok(all)
+}
+
 pub fn set(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChange) -> Answer<Helpers> {
+    set_at(conn, by, is_owner, change, db::now())
+}
+
+pub(crate) fn set_at(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChange, at: u64) -> Answer<Helpers> {
     let mut now = get(conn)?;
     match change {
         HelperChange::Welcome(mut w) => {
@@ -45,6 +58,17 @@ pub fn set(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChan
             if now.message_log.days == 0 { now.message_log.since = db::now(); }
             now.message_log.days = days;
             crate::message_log::forget_old(conn, days, db::now())?;
+        }
+        HelperChange::Crowd { most, minutes, close_minutes } => {
+            if most == 1 || most > 1000 { return Ok(Err("choose from 2 to 1000 people".into())); }
+            if !(1..=1440).contains(&minutes) || !(1..=10_080).contains(&close_minutes) { return Ok(Err("choose at least a minute, and at most a day to count and a week to stay shut".into())); }
+            // Who is here already is no crowd.
+            if now.crowd.most == 0 { now.crowd.counted_from = at; }
+            (now.crowd.most, now.crowd.minutes, now.crowd.close_minutes) = (most, minutes, close_minutes);
+        }
+        HelperChange::Door { closed_minutes } => {
+            if closed_minutes > 10_080 { return Ok(Err("at most a week".into())); }
+            return Ok(Ok(shut_door(conn, closed_minutes, at)?));
         }
     }
     db::set_setting(conn, KEY, &serde_json::to_string(&now)?)?;

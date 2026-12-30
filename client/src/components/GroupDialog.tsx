@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { groupName } from "../lib/buddy";
 import { GROUP_MAX } from "../lib/privateChat";
 import { openPrivateChat } from "../lib/openPrivateChat";
 import { isDeletedUser, memberDisplayName, publicKeyToString, type DmEntry, type MemberInfo } from "../lib/types";
@@ -19,7 +20,7 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
   const server = state.servers[serverId];
   const group = channelId === null ? undefined : server?.dms.find((d) => d.channel.id === channelId && d.group)?.group;
   const [name, setName] = useState(group?.name ?? ""), [picked, setPicked] = useState<string[]>([]), [find, setFind] = useState("");
-  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [leaving, setLeaving] = useState(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [leaving, setLeaving] = useState(false), [alsoLeave, setAlsoLeave] = useState<string[]>([]);
   if (channelId !== null && !group) return <Dialog title="Group chat" onClose={onClose}><p className="settings-help">You are not in this group any more.</p></Dialog>;
 
   const inside = new Set(group?.members.map((m) => publicKeyToString(m.public_key)) ?? (own ? [own] : []));
@@ -75,12 +76,25 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
   );
 
   const mine = group.owner === group.me, ticket = !inside.has(group.owner); // a ticket belongs to nobody in it (TicketBar.tsx)
+  // Other groups to leave in one go, on any server. Not tickets: those are closed, not left.
+  const more = servers.flatMap((s) => (state.servers[s.id]?.dms ?? []).flatMap((d) => d.group && !(s.id === serverId && d.channel.id === channelId) && d.group.members.some((m) => key(m) === d.group!.owner)
+    ? [{ id: `${s.id} ${d.channel.id}`, server: s, channel: d.channel.id, me: d.group.me, name: groupName(d.group) }] : []));
+  const leave = async () => {
+    for (const g of more.filter((x) => alsoLeave.includes(x.id))) {
+      await api.changeGroup(g.server.id, g.channel, { remove: g.me }); setAlsoLeave((all) => all.filter((id) => id !== g.id));
+      if (g.server.id !== serverId) dispatch({ type: "SET_DMS", serverId: g.server.id, payload: await api.listDms(g.server.id) });
+    }
+    return api.changeGroup(serverId, channelId!, { remove: group.me });
+  };
   if (leaving) return (
     <Dialog title="Leave this group?" onClose={() => setLeaving(false)}>
       <div className="group-dialog">
         <p>It goes away from your list and you cannot read it any more. Somebody in it can add you again; you will then see only what is written after that.</p>
+        {more.length > 0 && <><h3>Leave others too</h3><div className="leave-list">{more.map((g) => (
+          <label key={g.id} className="tick-row"><input type="checkbox" disabled={busy} checked={alsoLeave.includes(g.id)} onChange={(e) => setAlsoLeave(e.target.checked ? [...alsoLeave, g.id] : alsoLeave.filter((x) => x !== g.id))} />
+            <span>{g.name}{servers.length > 1 && ` (${g.server.name})`}</span></label>))}</div></>}
         {error && <div className="error-text" role="alert">{error}</div>}
-        <div className="group-foot"><button className="xp-button quiet" disabled={busy} onClick={() => setLeaving(false)}>Stay</button><button className="xp-button" disabled={busy} onClick={() => run(() => api.changeGroup(serverId, channelId!, { remove: group.me }), onClose)}>Leave</button></div>
+        <div className="group-foot"><button className="xp-button quiet" disabled={busy} onClick={() => setLeaving(false)}>Stay</button><button className="xp-button" disabled={busy} onClick={() => run(leave, onClose)}>{alsoLeave.length > 0 ? `Leave ${alsoLeave.length + 1} groups` : "Leave"}</button></div>
       </div>
     </Dialog>
   );

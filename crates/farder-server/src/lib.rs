@@ -18,6 +18,8 @@ pub mod cards;
 pub mod channel_class;
 pub mod channel_events;
 pub mod channels;
+pub mod crowd;
+pub mod trash;
 pub mod helpers;
 pub mod image_validation;
 pub mod connection;

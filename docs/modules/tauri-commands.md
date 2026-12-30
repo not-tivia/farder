@@ -197,20 +197,26 @@ All commands in this group read/write `~/.farder/profile.json` (JSON blob) or
 
 ---
 
-### `set_bio(bio) -> Result<(), String>` / `get_bio() -> Option<String>`
+### `set_bio(state, bio)` / `get_bio()`, `set_profile_color(state, color)` / `get_profile_color()`
 
-**What it does:** persists / reads the `bio` field in `profile.json`.
-**invoke names:** `"set_bio"` / `"get_bio"`.
+**What they do:** keep what I say about myself (up to 1000 characters) and the colour of my profile card (`"#rrggbb"`) in `profile.json` (`bio`, `banner_color`, `about_at`: when), and send both, signed, to every server I am in (`profile_sync::sync_about`, [`profile-sync.md`](profile-sync.md)). Reading is local.
+**invoke names:** `"set_bio"` / `"get_bio"`, `"set_profile_color"` / `"get_profile_color"`.
 
 ---
 
-### `set_profile_color(color) -> Result<(), String>` / `get_profile_color() -> Option<String>`
+### `get_about(state, server_id, public_key) -> Result<AboutView, String>`
 
-**What it does:** persists / reads the `banner_color` field (stored as
-`"banner_color"` internally despite the command name `profile_color`).
-**Gotcha:** the JSON key is `"banner_color"`, not `"profile_color"`. Both sides
-agree on the command name; only the storage key differs.
-**invoke names:** `"set_profile_color"` / `"get_profile_color"`.
+**What it does:** what a member says about themselves: `{ text, colour, writing_since }`, only if they signed it; all empty from a server before protocol 20. `writing_since` is the time of the first private message between them and me there.
+**Side effects:** sends `ServerRequest::GetAbout`.
+**invoke name:** `"get_about"` → `getAbout(serverId, publicKey)`.
+
+---
+
+### `get_deleted_channels(state, server_id) -> Result<Vec<DeletedChannel>, String>` / `settle_deleted_channel(state, server_id, channel_id, erase) -> Result<(), String>`
+
+**What they do:** the deleted channels that can still come back (empty from a server before protocol 20), and bringing one back or, with `erase`, having it erased now ([server-safety.md](server-safety.md)).
+**Side effects:** send `GetDeletedChannels`, `RestoreChannel` or `EraseChannel`.
+**invoke names:** `"get_deleted_channels"` → `getDeletedChannels(serverId)`; `"settle_deleted_channel"` → `settleDeletedChannel(serverId, channelId, erase)`.
 
 ---
 
@@ -730,10 +736,20 @@ another server. `look`: only say what would be added.
 Which channels are forums (`forums.md`; none on a server older than protocol 15), a new one, and switching a text channel to and fro. The last two need MANAGE_CHANNEL.
 **invoke names:** `"list_forums"`, `"create_forum"`, `"set_forum"` → `listForums()`, `createForum()`, `setForum()`. Used by `useForums.ts`, `ServerSettingsDialog.tsx`, `ChannelSettingsDialog.tsx`.
 
-### `list_posts(state, server_id, channel_id, newest, skip, limit) -> Result<Vec<PostInfo>, String>` / `set_post_closed(state, server_id, thread_id, closed)`
+### `list_posts(state, server_id, channel_id, newest, skip, limit, label) -> Result<Vec<PostInfo>, String>` / `set_post_closed(state, server_id, thread_id, closed)`
 
 The posts of a forum, at most 50 at a time, and ending one or opening it again.
 **invoke names:** `"list_posts"`, `"set_post_closed"` → `listPosts()`, `setPostClosed()`. Used by `ForumView.tsx`, `ThreadPanel.tsx`.
+
+### `get_forum(state, server_id, channel_id)` / `change_forum(state, server_id, channel_id, forum)` `-> Result<ForumInfo, String>`
+
+The labels of a forum and whether only moderators start posts. Empty on a server older than protocol 20. Changing needs EDIT_CHANNELS.
+**invoke names:** `"get_forum"`, `"change_forum"` → `getForum()`, `changeForum()`. Used by `ForumView.tsx`, `PostLabels.tsx`.
+
+### `get_post(state, server_id, thread_id) -> Result<Option<PostInfo>, String>` / `label_post(state, server_id, message_id, labels)` / `follow_post(state, server_id, thread_id, on)`
+
+One post as the list shows it, its labels, and hearing of new answers.
+**invoke names:** `"get_post"`, `"label_post"`, `"follow_post"` → `getPost()`, `labelPost()`, `followPost()`. Used by `PostLabels.tsx`, `ForumView.tsx`.
 
 ### `list_rules(state, server_id)` / `save_rule(state, server_id, id, rule)` / `switch_rule(state, server_id, id, on)` / `remove_rule(state, server_id, id)` `-> Result<Vec<RuleInfo>, String>`
 The rules of a server, when this happens, do that (`rules.md`). `id: None` makes a new one. All answer with how they are now; an error is the server's reason in words. Refused for a server older than protocol 17.
@@ -759,7 +775,7 @@ The tickets we are in, and closing one or opening it again.
 
 Stops being a member: signs `MemberRemoved` of ourselves into the server's history, then `LeaveServer`. The owner is refused. Taking the server off the list is
 `disconnect_server`, afterwards. A server older than protocol 12 only gets the first part, and goes on listing us.
-**invoke name:** `"leave_server"` → `leaveServer()`. Used by `LeaveServer.tsx` (right-click on the server, and Server Settings, General).
+**invoke name:** `"leave_server"` → `leaveServer()`. Used by `LeaveServer.tsx` (right-click on the server, also for several at once, and Server Settings, General).
 
 ### `get_channel_overrides(state, server_id, channel_id) -> Result<Vec<OverrideInfo>, String>`
 
@@ -1101,7 +1117,7 @@ than an address.
 ### `set_profile_effect(effect)` / `get_profile_effect()`
 
 **What they do:** store and read the bundled profile-effect this identity has
-chosen, in `profile.json` beside the display name and banner colour.
+chosen, in `profile.json` beside the display name and banner colour. Setting it sends the profile to every server I am in.
 **It is an ID, never an asset** — `"bats"`, not a URL or a blob. The client draws
 every effect itself from shapes and keyframes (`ProfileEffect.tsx`), which is
 what makes opening someone's profile fetch NOTHING: a profile cannot make your
@@ -2751,7 +2767,8 @@ directory (`pgrep -af` on Unix; a PowerShell `Get-CimInstance` + `Stop-Process`
 on Windows, `server_manager::reap_orphans_windows`), respawns each local server,
 and updates `servers.json`. A direct server tries its previous port first
 (`server_manager::pick_port`), so its address stays the same across restarts;
-it only changes if that port is taken. Remote servers are passed through unchanged,
+it only changes if that port is taken. A server this app still runs (only its page was loaded again) is
+ended first and says goodbye. Remote servers are passed through unchanged,
 and so is a local server that could not be started this time.
 **Side effects:** may kill orphan OS processes; spawns child processes;
 rewrites `servers.json`.
@@ -2890,8 +2907,8 @@ will exit and no further `screenshare:frame` events will be emitted.
   pair of `static` variables (`AtomicBool` + `Mutex<Option<String>>`). Only one
   recording can be active at a time across the whole app; calling `start_recording`
   twice returns an error.
-- **`restart_local_servers` rewrites ports:** local servers get a new port on
-  each restart. Any in-flight `server_id` strings (which are `"ip:port"`) from a
+- **`restart_local_servers` may rewrite ports:** a direct server gets another port when its old
+  one is taken. Any in-flight `server_id` strings (which are `"ip:port"`) from a
   previous session become stale after this call.
 - **Public-key format in member/moderation commands:** `parse_public_key` strips
   a `"vk_"` prefix if present. Always pass keys in `"vk_<hex>"` format from the
@@ -3441,6 +3458,14 @@ All answers I pick, in place of the ones before; an empty list takes my vote bac
 The protocol version the server speaks, for leaving out what it cannot do. No request: it is known since connecting.
 
 **invoke name:** `"server_version"` → `serverVersion(serverId)`.
+
+---
+
+### `save_calendar_file(name, text) -> Result<String, String>`
+
+Puts an event into the downloads folder as an `.ics` file (made by `calendarFile` in `client/src/lib/calendar.ts`) and returns the path. The name goes through `downloads::save` like any other; the ending is always `.ics`. Nothing is sent.
+
+**invoke name:** `"save_calendar_file"` → `saveCalendarFile(name, text)`.
 
 ---
 

@@ -3,6 +3,7 @@
 // A forwarded message is an ordinary one whose text begins with a mark, so it works everywhere (locked channels, private chats,
 // older apps, which show the mark as words). It does not say whose words they were: nobody could check that.
 
+import { wordsOf } from "./replies";
 import * as api from "./tauri-bridge";
 import { displayGarble } from "./garble";
 import { NOT_FOR_YOU, peerOf, refOf, sendLocked } from "./privateChat";
@@ -41,6 +42,7 @@ export function forwardOf(serverId: string, m: MessageInfo, own: boolean, sealed
   if (m.garble && !own) text = displayGarble(text, m.garble, m.event_hash ?? `m${m.id}`);
   // The picture itself goes along; its address would fetch it once more.
   if (files.length > 0) text = text.replace(IMAGE_URL, "").trim();
+  text = wordsOf(text);
   text = unmark(text) ?? text;
   return text || files.length > 0 ? { server_id: serverId, text, files, locked: dm || !!m.is_e2ee } : null;
 }

@@ -133,6 +133,7 @@ pub fn sweep_once(conn: &mut rusqlite::Connection, now: u64) -> SweepOutcome {
         })),
         Err(e) => tracing::warn!("widget sweeper: old tickets failed: {e}"),
     }
+    if let Err(e) = crate::trash::sweep(conn, now) { tracing::warn!("widget sweeper: erasing deleted channels failed: {e}"); }
     match crate::helpers::take_outbox(conn) {
         Ok(waiting) => out.dms.extend(waiting.into_iter().map(|(recipient, text)| PendingDm { recipient, text })),
         Err(e) => tracing::warn!("widget sweeper: outbox failed: {e}"),

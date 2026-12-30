@@ -1,3 +1,4 @@
+import { splitReplies, wordsOf } from "../lib/replies";
 import { peerOf, sendLocked } from "../lib/privateChat";
 import { useState, useEffect, useMemo, useRef } from "react";
 import Icon from "./Icon";
@@ -61,6 +62,9 @@ interface MessageProps {
   serverId: string;
   highlighted?: boolean;
   onReply?: (message: MessageInfo) => void;
+  /** While a reply is being written: answer this one too, or (`replyPicked`) not any more. */
+  onReplyAlso?: (message: MessageInfo) => void;
+  replyPicked?: boolean;
   /** The terminal decrypt result for this sealed row (decrypted plaintext or
    *  the undecryptable marker). Absent = decrypt not yet run (T5 placeholder). */
   sealedDecrypt?: SealedDecryptEntry;
@@ -289,7 +293,7 @@ function renderContent(
   });
 }
 
-export default function Message({ message, memberNames, grouped: groupedProp = false, serverId, highlighted = false, onReply, sealedDecrypt }: MessageProps) {
+export default function Message({ message, memberNames, grouped: groupedProp = false, serverId, highlighted = false, onReply, onReplyAlso, replyPicked, sealedDecrypt }: MessageProps) {
   // The dense layouts show the name on every line instead of folding repeats.
   const density = useDensity();
   const grouped = groupedProp && foldsRepeatedAuthors(density);
@@ -372,7 +376,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     if (!override || override === translationSettings.default_target) return;
     translateMessage({
       messageId: String(message.id),
-      content: hideSpoilers(message.content),
+      content: hideSpoilers(wordsOf(message.content)),
       defaultTarget: translationSettings.default_target,
       authorPublicKeyHex: pkStr,
       confirmDownload: async (pair) =>
@@ -410,16 +414,17 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const canHide = !message.is_e2ee && !message.widget;
   const messageActions: { label: string; onClick: () => void }[] = [
     ...(onReply ? [{ label: "Reply", onClick: () => { if (onReply) onReply(message); } }] : []),
+    ...(onReplyAlso ? [{ label: replyPicked ? "Do not reply to this" : "Reply to this too", onClick: () => onReplyAlso(message) }] : []),
     ...(forward ? [{ label: "Forward", onClick: () => showForward({ forward }) }] : []),
-    ...(isOwnMessage ? [{ label: "Edit Message", onClick: () => { setEditing(true); setEditContent(message.content); } }] : []),
-    { label: "Copy Text", onClick: () => { navigator.clipboard.writeText(message.content); } },
+    ...(isOwnMessage ? [{ label: "Edit Message", onClick: () => { setEditing(true); setEditContent(wordsOf(message.content)); } }] : []),
+    { label: "Copy Text", onClick: () => { navigator.clipboard.writeText(wordsOf(message.content)); } },
     ...(translationSettings?.enabled ? [{
       label: "Translate",
       onClick: () => {
         if (!translationSettings) return;
         void translateMessage({
           messageId: String(message.id),
-          content: hideSpoilers(message.content),
+          content: hideSpoilers(wordsOf(message.content)),
           defaultTarget: translationSettings.default_target,
           authorPublicKeyHex: pkStr,
           confirmDownload: async (pair) =>
@@ -439,7 +444,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       label: "Report Message",
       onClick: () => setReporting(true),
     }] : []),
-    ...(canManageMessages ? [{
+    ...(hasPermission(viewerBits, PERMISSIONS.PIN_MESSAGES) ? [{
       label: message.pinned ? "Unpin Message" : "Pin Message",
       onClick: () => {
         // The state comes back as a broadcast, so both this client and everyone
@@ -586,13 +591,13 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const sealedAttachmentsUnpairable = isSealedRow && sealedRefs.length > 0 && !sealedAttachmentsPair;
 
   // Strip image URLs from message text when there are image attachments
-  const displayContent = deleted
+  const { also, text: displayContent } = splitReplies(deleted
     ? message.content
     : decryptedContent !== null
       ? decryptedContent
       : message.attachments.length > 0
         ? message.content.replace(/https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s|]*)?/gi, "").trim()
-        : message.content;
+        : message.content);
 
   // Speech garbling: when a garble rule covered this author as the message was
   // accepted, other people's copy is DRAWN garbled (the stored words are never
@@ -606,7 +611,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   // From the words as they came: garbled ones may have lost the mark, and that must not uncover the pictures.
   const filesCovered = coversFiles(displayContent);
   // What the previews below may know of the words.
-  const openContent = hideSpoilers(message.content);
+  const openContent = hideSpoilers(wordsOf(message.content));
 
   async function handleReactionClick(emoji: string, alreadyMe: boolean, fileId?: number) {
     if (reacting) return;
@@ -660,7 +665,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   async function handleSaveEdit() {
     if (!editContent.trim()) return;
     try {
-      const dm = activeServer?.dms.find((d) => d.channel.id === message.channel_id), text = editContent.trim();
+      const dm = activeServer?.dms.find((d) => d.channel.id === message.channel_id), text = splitReplies(message.content).head + editContent.trim();
       // A private message leaves this computer locked, the changed one too.
       const save = (words: string) => api.editMessage(serverId, message.id, words);
       await (dm ? sendLocked(serverId, peerOf(dm), text, message.attachments.flatMap((a) => a.key ?? []), save) : save(text));
@@ -741,16 +746,17 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
           onClose={() => setMemberMenu(null)}
         />
       )}
-      {message.reply_to && (() => {
+      {(message.reply_to || also.length > 0) && !deleted && [...(message.reply_to ? [message.reply_to] : []), ...also].map((answered) => {
         // Who and what this answers, and a click to jump to it (it used to say only
         // "Replying to a message"). The target may not be loaded (older history).
-        const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === message.reply_to);
-        if (!target) return <div className="message-reply-context">&#8618; Replying to an earlier message</div>;
+        const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === answered);
+        if (!target) return <div key={answered} className="message-reply-context">&#8618; Replying to an earlier message</div>;
         const who = memberNames[publicKeyToString(target.author)] ?? "someone";
-        const words = target.content ? hideSpoilers(target.content) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
+        const words = target.content ? hideSpoilers(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
         return (
           <div
+            key={answered}
             className="message-reply-context"
             role="button"
             tabIndex={0}
@@ -762,7 +768,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
             &#8618; Replying to <strong>{who}</strong>: {snippet}
           </div>
         );
-      })()}
+      })}
       {/* Attachment-only messages (voice notes, captionless images) have empty
           content — the body must still render so the attachments do. */}
       {(deleted || isSealed || undecryptable || displayContent || message.attachments.length > 0) && !showWidget && (

@@ -1,3 +1,4 @@
+import { togglePicked, wordsOf } from "../lib/replies";
 import { hideSpoilers } from "../lib/spoiler";
 import { NOT_FOR_YOU, chatName, peerOf, readPage } from "../lib/privateChat";
 import { showGroup } from "./GroupHost";
@@ -36,7 +37,7 @@ export default function ChatPanel() {
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [loadingMore, setLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(true);
-  const [replyTo, setReplyTo] = useState<MessageInfo | null>(null);
+  const [replyTo, setReplyTo] = useState<MessageInfo[]>([]);
 
   const members = activeServer?.members ?? [];
   const channels = activeServer?.channels ?? [];
@@ -126,7 +127,7 @@ export default function ChatPanel() {
 
   useEffect(() => {
     setHasMore(true);
-    setReplyTo(null);
+    setReplyTo([]);
   }, [currentChannelId]);
 
   async function handleScroll(e: React.UIEvent<HTMLDivElement>) {
@@ -313,7 +314,7 @@ export default function ChatPanel() {
               {before.map((n) => (
                 <E2eeLeafNotice key={n.id} notice={n} memberName={memberNames[n.identity]} />
               ))}
-              <Message message={msg} memberNames={memberNames} grouped={grouped} serverId={serverId} highlighted={msg.id === highlightMessageId} sealedDecrypt={activeServer.sealedDecrypts?.[msg.id]} onReply={(msg) => setReplyTo(msg)} />
+              <Message message={msg} memberNames={memberNames} grouped={grouped} serverId={serverId} highlighted={msg.id === highlightMessageId} sealedDecrypt={activeServer.sealedDecrypts?.[msg.id]} onReply={(msg) => setReplyTo([msg])} onReplyAlso={replyTo.length > 0 ? (msg) => setReplyTo((all) => togglePicked(all, msg)) : undefined} replyPicked={replyTo.some((m) => m.id === msg.id)} />
             </React.Fragment>
           );
         })}
@@ -339,14 +340,15 @@ export default function ChatPanel() {
           }
         </div>
       )}
-      {replyTo && (
-        <div className="reply-preview">
-          <span>Replying to <strong>{memberNames[publicKeyToString(replyTo.author)] ?? "someone"}</strong></span>
-          <span className="reply-preview-text">{hideSpoilers(replyTo.content).slice(0, 80)}{replyTo.content.length > 80 ? "..." : ""}</span>
-          <button className="reply-cancel" onClick={() => setReplyTo(null)}>X</button>
-        </div>
-      )}
-      <MessageInput channelId={currentChannelId} serverId={serverId} replyTo={replyTo?.id} onSent={() => setReplyTo(null)} />
+      {replyTo.length > 0 && <div className="reply-list">{replyTo.map((r, i) => {
+        const words = hideSpoilers(wordsOf(r.content));
+        return <div className="reply-preview" key={r.id}>
+          <span>{i === 0 ? "Replying to" : "and to"} <strong>{memberNames[publicKeyToString(r.author)] ?? "someone"}</strong></span>
+          <span className="reply-preview-text">{words.slice(0, 80)}{words.length > 80 ? "..." : ""}</span>
+          <button className="reply-cancel" aria-label="Do not reply to this" title="Do not reply to this" onClick={() => setReplyTo((all) => all.filter((x) => x.id !== r.id))}><Icon name="leave" slot="close" /></button>
+        </div>;
+      })}</div>}
+      <MessageInput channelId={currentChannelId} serverId={serverId} replyTo={replyTo[0]?.id} replyAlso={replyTo.slice(1).map((r) => ({ id: r.id, name: memberNames[publicKeyToString(r.author)] ?? "someone" }))} onSent={() => setReplyTo([])} />
     </div>
   );
 }

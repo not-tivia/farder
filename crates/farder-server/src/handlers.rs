@@ -202,6 +202,9 @@ pub(crate) fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, c
         if !permissions::has(perms, permissions::MANAGE_MESSAGES) && crate::forums::closed_by(conn, channel_id)?.is_some() {
             return Ok(Some(crate::forums::CLOSED.to_string()));
         }
+        if !permissions::has(perms, permissions::MANAGE_MESSAGES) && crate::forums::staff_posts(conn, channel_id)? {
+            return Ok(Some(crate::forums::STAFF_POSTS.to_string()));
+        }
     }
 
     Ok(None)
@@ -279,30 +282,29 @@ fn resolve_member_perms(
     is_owner: bool,
 ) -> Result<u64> {
     // A private conversation is only for its people. No role and no owner of the server gets into it.
-    if channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type == ChannelType::Dm) && !channels::is_dm_participant(conn, channel_id, member)? {
+    // What was deleted is gone for everybody, the owner too (`trash.rs` is the way back).
+    let Some(channel) = channels::get_channel(conn, channel_id)? else { return Ok(0) };
+    if channel.channel_type == ChannelType::Dm && !channels::is_dm_participant(conn, channel_id, member)? {
         return Ok(0);
-    }
-    if is_owner {
-        return Ok(permissions::ALL_PERMISSIONS);
     }
 
     // A thread has no rules of its own: whoever may read or write the channel it hangs under may do so in it.
     // No parent (its message is gone) means nobody can tell whose rules apply, so nobody gets in.
-    let mut channel = channels::get_channel(conn, channel_id)?;
-    let channel_id = match channel.as_ref().filter(|c| c.channel_type == ChannelType::Thread) {
-        None => channel_id,
-        Some(thread) => {
-            let parent = match thread.thread_parent_message_id {
-                Some(mid) => messages::channel_of(conn, mid)?,
-                None => None,
-            };
-            channel = match parent { Some(id) => channels::get_channel(conn, id)?, None => None };
-            match channel.as_ref() {
-                Some(p) if p.channel_type != ChannelType::Dm && p.channel_type != ChannelType::Thread => p.id,
-                _ => return Ok(0),
-            }
-        }
+    if channel.channel_type != ChannelType::Thread { return perms_in(conn, member, &channel, is_owner); }
+    let parent = match channel.thread_parent_message_id {
+        Some(mid) => messages::channel_of(conn, mid)?,
+        None => None,
     };
+    match match parent { Some(id) => channels::get_channel(conn, id)?, None => None } {
+        Some(p) if p.channel_type != ChannelType::Dm && p.channel_type != ChannelType::Thread => perms_in(conn, member, &p, is_owner),
+        _ => Ok(0),
+    }
+}
+
+/// What the roles of a member allow in this channel, whether it is deleted or not.
+fn perms_in(conn: &Connection, member: &PublicKey, channel: &ChannelInfo, is_owner: bool) -> Result<u64> {
+    if is_owner { return Ok(permissions::ALL_PERMISSIONS); }
+    let channel_id = channel.id;
 
     // 1. Get member's role IDs.
     let role_ids = members::get_member_role_ids(conn, member)?;
@@ -320,7 +322,7 @@ fn resolve_member_perms(
     let role_perms = members::get_member_role_permissions(conn, member)?;
 
     // 4. The channel's category.
-    let category_id = channel.and_then(|ch| ch.category_id);
+    let category_id = channel.category_id;
 
     // 5. Get category overrides for member's roles (if channel has a category).
     let category_overrides = if let Some(cat_id) = category_id {
@@ -373,7 +375,7 @@ pub(crate) fn resolve_base_perms(conn: &Connection, member: &PublicKey, is_owner
     for rp in &role_perms {
         base |= rp;
     }
-    Ok(cap_session(conn, member, None, cap_guest(conn, member, base)))
+    Ok(cap_session(conn, member, None, cap_guest(conn, member, permissions::with_parts(base))))
 }
 
 fn require_base_perm(
@@ -394,6 +396,12 @@ fn require_base_perm(
         }));
     }
     Ok(None)
+}
+
+/// Nobody gives a role a power they do not have themselves. (What a role has already may stay, or be taken away.)
+fn require_own_powers(conn: &Connection, member: &PublicKey, is_owner: bool, given: u64) -> Result<Option<HandleResult>> {
+    if permissions::has(resolve_base_perms(conn, member, is_owner)?, given & permissions::ALL_PERMISSIONS) { return Ok(None); }
+    Ok(Some(HandleResult { response: ServerResponse::Error { reason: "you can only give powers that you have yourself".into() }, events: Vec::new(), orphaned_file_ids: vec![] }))
 }
 
 /// Check that the actor's highest role position is above the target position.
@@ -957,6 +965,7 @@ fn is_destructive(req: &ServerRequest) -> bool {
     matches!(
         req,
         ServerRequest::DeleteChannel { .. }
+            | ServerRequest::EraseChannel { .. }
             | ServerRequest::DeleteCategory { .. }
             | ServerRequest::DeleteRole { .. }
             | ServerRequest::KickMember { .. }
@@ -964,6 +973,11 @@ fn is_destructive(req: &ServerRequest) -> bool {
             | ServerRequest::RemoveBot { .. }
             | ServerRequest::DeleteWebhook { .. }
     )
+}
+
+/// A deleted channel is shown to who could see and manage it.
+fn may_bring_back(conn: &Connection, member: &PublicKey, channel: &ChannelInfo, is_owner: bool) -> Result<bool> {
+    Ok(permissions::has(perms_in(conn, member, channel, is_owner)?, permissions::DELETE_CHANNELS | permissions::VIEW_CHANNEL))
 }
 
 /// The channel an event addresses, when its payload names one (ids only; never content).
@@ -1409,8 +1423,8 @@ fn handle_request_inner(
             };
             let channel_id = msg.channel_id;
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-            if !permissions::has(perms, permissions::MANAGE_MESSAGES) {
-                return err("missing MANAGE_MESSAGES permission");
+            if !permissions::has(perms, permissions::PIN_MESSAGES) {
+                return err("missing PIN_MESSAGES permission");
             }
             messages::pin_message(conn, message_id)?;
             let event = BroadcastEvent {
@@ -1430,8 +1444,8 @@ fn handle_request_inner(
             };
             let channel_id = msg.channel_id;
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-            if !permissions::has(perms, permissions::MANAGE_MESSAGES) {
-                return err("missing MANAGE_MESSAGES permission");
+            if !permissions::has(perms, permissions::PIN_MESSAGES) {
+                return err("missing PIN_MESSAGES permission");
             }
             messages::unpin_message(conn, message_id)?;
             let event = BroadcastEvent {
@@ -1477,7 +1491,7 @@ fn handle_request_inner(
             category_id,
             position,
         } => {
-            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_CHANNEL, "MANAGE_CHANNEL")? {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::CREATE_CHANNELS, "CREATE_CHANNELS")? {
                 return Ok(denied);
             }
             let pos = position.unwrap_or(0);
@@ -1512,8 +1526,8 @@ fn handle_request_inner(
             position,
         } => {
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-            if !permissions::has(perms, permissions::MANAGE_CHANNEL) {
-                return err("missing MANAGE_CHANNEL permission");
+            if !permissions::has(perms, permissions::EDIT_CHANNELS) {
+                return err("missing EDIT_CHANNELS permission");
             }
             // Capture pre-update name so we can detect actual rename for audit.
             let (prev_name, prev_slow) = channels::get_channel(conn, channel_id)?
@@ -1565,17 +1579,14 @@ fn handle_request_inner(
         }
 
         ServerRequest::DeleteChannel { channel_id } => {
+            // A channel that is already gone is refused (an Error costs no brake budget, so a stale retry is harmless).
+            let Some(prev_channel) = channels::get_channel(conn, channel_id)? else { return err("that channel no longer exists") };
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
-            if !permissions::has(perms, permissions::MANAGE_CHANNEL) {
-                return err("missing MANAGE_CHANNEL permission");
+            if !permissions::has(perms, permissions::DELETE_CHANNELS) {
+                return err("missing DELETE_CHANNELS permission");
             }
-            // Capture name BEFORE delete so the audit row has it. A channel that is already gone
-            // is refused (an Error costs no brake budget, so a stale retry is harmless).
-            let Some(prev_channel) = channels::get_channel(conn, channel_id)? else {
-                return err("that channel no longer exists");
-            };
             let prev_channel_name = prev_channel.name;
-            channels::soft_delete_channel(conn, channel_id)?;
+            crate::trash::put(conn, channel_id, crate::db::now())?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::All,
                 event: ServerEvent::ChannelDeleted { channel_id },
@@ -1659,6 +1670,7 @@ fn handle_request_inner(
             if let Some(denied) = require_role_hierarchy(conn, member, is_owner, pos)? {
                 return Ok(denied);
             }
+            if let Some(denied) = require_own_powers(conn, member, is_owner, perms_bits)? { return Ok(denied); }
             let role_id = members::create_role(
                 conn,
                 &name,
@@ -1688,6 +1700,7 @@ fn handle_request_inner(
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_ROLES, "MANAGE_ROLES")? { return Ok(denied); }
             let Some(from) = members::get_role(conn, role_id)? else { return err("this role is not there any more") };
             if let Some(denied) = require_role_hierarchy(conn, member, is_owner, from.position)? { return Ok(denied); }
+            if let Some(denied) = require_own_powers(conn, member, is_owner, from.permissions)? { return Ok(denied); }
             let name = format!("{} (copy)", from.name);
             let id = members::create_role(conn, &name, from.permissions, from.color.as_deref(), from.position, false, from.hoist)?;
             members::copy_overrides(conn, role_id, id)?;
@@ -1720,6 +1733,7 @@ fn handle_request_inner(
             }
             // Capture prior permissions BEFORE update so we can detect a real change.
             let prev_perms = target_role.permissions;
+            if let Some(denied) = require_own_powers(conn, member, is_owner, perms_bits.unwrap_or(0) & !prev_perms)? { return Ok(denied); }
             // color field in UpdateRole is Option<String> (not Option<Option<String>>),
             // so we pass it as Some(color.as_deref()) when present, None when absent.
             let color_param: Option<Option<&str>> = color.as_ref().map(|c| Some(c.as_str()));
@@ -1793,6 +1807,7 @@ fn handle_request_inner(
             if let Some(denied) = require_role_hierarchy(conn, member, is_owner, target_role.position)? {
                 return Ok(denied);
             }
+            if members::get_member(conn, &member_key)?.is_none() { return ok(ServerResponse::Error { reason: "That person is not on this server.".into() }); }
             let had = members::get_member_role_ids(conn, &member_key)?.contains(&role_id);
             members::assign_role(conn, &member_key, role_id)?;
             let role_name = target_role.name.clone();
@@ -2326,7 +2341,7 @@ fn handle_request_inner(
 
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
-            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log" };
+            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
             let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
             let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
             ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
@@ -2516,8 +2531,27 @@ fn handle_request_inner(
             ok(ServerResponse::Forums { channels: seen })
         }
 
+        ServerRequest::GetDeletedChannels => {
+            let mut seen = Vec::new();
+            for (channel, shown) in crate::trash::list(conn, crate::db::now())? {
+                if may_bring_back(conn, member, &channel, is_owner)? { seen.push(shown); }
+            }
+            ok(ServerResponse::DeletedChannels { channels: seen })
+        }
+
+        ServerRequest::RestoreChannel { channel_id } | ServerRequest::EraseChannel { channel_id } => {
+            let bring_back = matches!(request, ServerRequest::RestoreChannel { .. });
+            let found = match crate::trash::waiting(conn, channel_id, crate::db::now())? {
+                Some((c, _)) if may_bring_back(conn, member, &c, is_owner)? => c,
+                _ => return err("that channel cannot come back any more"),
+            };
+            let mut events = if bring_back { crate::trash::restore(conn, channel_id, state.owner_now().as_ref())? } else { crate::trash::erase(conn, channel_id, crate::db::now())?; vec![] };
+            events.extend(audit_emit(conn, member, None, if bring_back { "channel_restored" } else { "channel_erased" }, json!({ "channel_id": channel_id, "channel_name": found.name })));
+            ok_with(ServerResponse::Ok, events)
+        }
+
         ServerRequest::CreateForum { name, category_id } => {
-            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_CHANNEL, "MANAGE_CHANNEL")? { return Ok(denied); }
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::CREATE_CHANNELS, "CREATE_CHANNELS")? { return Ok(denied); }
             let id = channels::create_channel(conn, &name, ChannelType::Text, category_id, 0)?;
             crate::forums::set(conn, id, true)?;
             let channel = channels::get_channel(conn, id)?.unwrap();
@@ -2530,7 +2564,7 @@ fn handle_request_inner(
         }
 
         ServerRequest::SetForum { channel_id, on } => {
-            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::MANAGE_CHANNEL) { return err("missing MANAGE_CHANNEL permission"); }
+            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::EDIT_CHANNELS) { return err("missing EDIT_CHANNELS permission"); }
             let Some(channel) = channels::get_channel(conn, channel_id)? else { return err("channel not found") };
             if channel.channel_type != ChannelType::Text { return err("only a text channel can be a forum"); }
             // The threads of a forum are readable for the server; an encrypted channel has none.
@@ -2541,11 +2575,54 @@ fn handle_request_inner(
             ok_with(ServerResponse::Ok, events)
         }
 
-        ServerRequest::ListPosts { channel_id, newest, skip, limit } => {
+        ServerRequest::ListPosts { channel_id, newest, skip, limit, label } => {
             let needs = permissions::VIEW_CHANNEL | permissions::READ_MESSAGES;
             if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, needs) { return err("missing READ_MESSAGES permission"); }
             if !crate::forums::is_forum(conn, channel_id)? { return err("this channel is not a forum"); }
-            ok(ServerResponse::Posts { posts: crate::forums::posts(conn, channel_id, newest, skip, limit, member)? })
+            ok(ServerResponse::Posts { posts: crate::forums::posts(conn, channel_id, newest, skip, limit, label, member)? })
+        }
+
+        ServerRequest::GetForum { channel_id } => {
+            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) { return err("missing READ_MESSAGES permission"); }
+            if !crate::forums::is_forum(conn, channel_id)? { return err("this channel is not a forum"); }
+            ok(ServerResponse::Forum { forum: crate::forums::info(conn, channel_id)? })
+        }
+
+        ServerRequest::GetPost { thread_id } => {
+            let Some((forum, start)) = crate::forums::of_thread(conn, thread_id)? else { return err("this post is gone") };
+            if !permissions::has(resolve_member_perms(conn, member, forum, is_owner)?, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) { return err("this post is gone"); }
+            ok(ServerResponse::Posts { posts: crate::forums::post(conn, forum, start, member)? })
+        }
+
+        ServerRequest::ChangeForum { channel_id, forum } => {
+            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::EDIT_CHANNELS) { return err("missing EDIT_CHANNELS permission"); }
+            let Some(channel) = channels::get_channel(conn, channel_id)?.filter(|_| crate::forums::is_forum(conn, channel_id).unwrap_or(false)) else { return err("this channel is not a forum") };
+            if let Err(why) = crate::forums::change(conn, channel_id, &forum)? { return err(why); }
+            let forum = crate::forums::info(conn, channel_id)?;
+            let mut events = vec![BroadcastEvent { target: EventTarget::Subscribers(channel_id), event: ServerEvent::PostChanged { channel_id, thread_id: 0, closed: false } }];
+            let names: Vec<&str> = forum.labels.iter().map(|l| l.name.as_str()).collect();
+            events.extend(audit_emit(conn, member, None, "forum_settings", json!({ "channel_id": channel_id, "channel_name": channel.name, "labels": names, "staff_posts": forum.staff_posts })));
+            ok_with(ServerResponse::Forum { forum }, events)
+        }
+
+        ServerRequest::LabelPost { message_id, labels } => {
+            let Some(post) = messages::get_message(conn, message_id, member)? else { return err("this post is gone") };
+            let forum = post.channel_id;
+            let perms = resolve_member_perms(conn, member, forum, is_owner)?;
+            if !crate::forums::is_forum(conn, forum)? || !permissions::has(perms, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) { return err("this post is gone"); }
+            let moderates = permissions::has(perms, permissions::MANAGE_MESSAGES);
+            if !moderates && post.author != *member { return err("missing MANAGE_MESSAGES permission"); }
+            if let Err(why) = crate::forums::label(conn, forum, message_id, &labels, moderates)? { return err(why); }
+            let thread_id = post.thread_id.unwrap_or(0);
+            let closed = crate::forums::closed_by(conn, thread_id)?.is_some();
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id, closed } }])
+        }
+
+        ServerRequest::FollowPost { thread_id, on } => {
+            let Some((forum, _)) = crate::forums::of_thread(conn, thread_id)? else { return err("this post is gone") };
+            if !permissions::has(resolve_member_perms(conn, member, forum, is_owner)?, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) { return err("this post is gone"); }
+            crate::forums::follow(conn, thread_id, member, on)?;
+            ok(ServerResponse::Ok)
         }
 
         ServerRequest::SetPostClosed { thread_id, closed } => {
@@ -3500,6 +3577,25 @@ fn handle_request_inner(
         ServerRequest::GetMemberProfile { member_key } => {
             let profile = members::get_member_profile(conn, &member_key)?;
             ok(ServerResponse::MemberProfile { member_key, profile })
+        }
+
+        ServerRequest::SetAbout { about } => {
+            use farder_crypto::about::SignedAbout;
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many changes"); }
+            let new = match SignedAbout::read(&about, member) { Ok(a) => a, Err(e) => return err(&format!("about you: {e}")) };
+            if new.at > crate::db::now() + 86_400 { return err("about you: the clock of that device is wrong"); }
+            // An older one, from another device of theirs that did not hear of the change yet.
+            let had = members::about(conn, member)?.and_then(|b| SignedAbout::read(&b, member).ok());
+            if had.is_some_and(|h| h.at > new.at) { return err("about you: there is a newer one"); }
+            members::set_about(conn, member, &about)?;
+            ok(ServerResponse::Ok)
+        }
+        ServerRequest::GetAbout { member_key } => {
+            let since = match channels::find_dm_channel(conn, member, &member_key)? {
+                Some(c) => conn.query_row("SELECT MIN(timestamp) FROM messages WHERE channel_id = ?1", [c.id as i64], |r| r.get::<_, Option<i64>>(0))?,
+                None => None,
+            };
+            ok(ServerResponse::About { about: members::about(conn, &member_key)?, writing_since: since.map(|t| t as u64) })
         }
 
         // ----------------------------------------------------------------
@@ -5856,6 +5952,8 @@ mod tests {
         assert_eq!(said(&ask(&owner, ServerRequest::AssignRole { member_key: bob.clone(), role_id: role })), ["Bob is a fan"]);
         assert!(said(&ask(&owner, ServerRequest::AssignRole { member_key: bob.clone(), role_id: role })).is_empty());
         assert_eq!(said(&ask(&owner, ServerRequest::RemoveRole { member_key: bob.clone(), role_id: role })), ["Bob was a fan"]);
+        let gone = ask(&owner, ServerRequest::AssignRole { member_key: Keypair::generate().public_key(), role_id: role }).response;
+        assert!(matches!(&gone, ServerResponse::Error { reason } if reason.contains("not on this server")), "{gone:?}");
         let card = NewCard::Roles(RoleMenu { title: "Pick".into(), text: String::new(), roles: vec![role], one_only: false });
         let ServerResponse::Card { card, .. } = ask(&owner, ServerRequest::PostCard { channel_id: hall, card, card_id: None }).response else { panic!() };
         assert_eq!(said(&ask(&bob, ServerRequest::PressCard { card_id: card.id, button: role, answers: vec![] })), ["Bob is a fan"]);
@@ -5874,14 +5972,14 @@ mod tests {
         let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, *who == owner, r, "", &state).unwrap();
         let no = |who: &PublicKey, r: ServerRequest| match ask(who, r).response { ServerResponse::Error { reason } => reason, other => panic!("{other:?}") };
         let new = || ServerRequest::CreateForum { name: "help".into(), category_id: None };
-        assert!(no(&bob, new()).contains("MANAGE_CHANNEL"));
+        assert!(no(&bob, new()).contains("CREATE_CHANNELS"));
         let made = ask(&owner, new());
         let ServerEvent::ForumChanged { channel_id: forum, on: true } = made.events[1].event else { panic!("{:?}", made.events) };
         let forums = |who: &PublicKey| match ask(who, ServerRequest::ListForums).response { ServerResponse::Forums { channels } => channels, other => panic!("{other:?}") };
         assert_eq!(forums(&bob), [forum]);
         let say = |channel_id: u64, content: &str| ServerRequest::SendMessage { channel_id, content: content.into(), reply_to: None, attachment_ids: vec![] };
         ask(&ann, say(forum, "Question\nmore"));
-        let list = |who: &PublicKey| match ask(who, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).response { ServerResponse::Posts { posts } => posts, other => panic!("{other:?}") };
+        let list = |who: &PublicKey| match ask(who, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50, label: None }).response { ServerResponse::Posts { posts } => posts, other => panic!("{other:?}") };
         let thread = list(&bob)[0].message.thread_id.unwrap();
         assert!(matches!(ask(&bob, say(thread, "answer")).response, ServerResponse::MessageSent { .. }));
 
@@ -5897,18 +5995,43 @@ mod tests {
         ask(&owner, close(true));
         assert_eq!(no(&ann, close(false)), "a moderator closed this post");
 
+        // Labels, and a forum where only moderators start posts.
+        use farder_protocol::server::{ForumInfo, PostLabel};
+        let labels = |staff_posts| ServerRequest::ChangeForum { channel_id: forum, forum: ForumInfo { labels: vec![PostLabel { id: 0, name: "Bug".into(), staff: false }], staff_posts } };
+        assert!(no(&bob, labels(true)).contains("EDIT_CHANNELS"));
+        let ServerResponse::Forum { forum: set_up } = ask(&owner, labels(true)).response else { panic!() };
+        let ServerResponse::Forum { forum: seen } = ask(&bob, ServerRequest::GetForum { channel_id: forum }).response else { panic!() };
+        assert_eq!((set_up.labels.len(), &seen), (1, &set_up));
+        let post = list(&bob)[0].message.id;
+        let give = || ServerRequest::LabelPost { message_id: post, labels: vec![set_up.labels[0].id] };
+        assert!(no(&bob, give()).contains("MANAGE_MESSAGES"));
+        assert!(matches!(ask(&ann, give()).response, ServerResponse::Ok));
+        assert_eq!(list(&bob)[0].labels, [set_up.labels[0].id]);
+        let one = |who: &PublicKey| ask(who, ServerRequest::GetPost { thread_id: thread }).response;
+        assert!(matches!(one(&bob), ServerResponse::Posts { posts } if posts == vec![list(&bob).remove(0)]));
+        ask(&owner, close(false));
+        assert_eq!(no(&bob, say(forum, "another")), crate::forums::STAFF_POSTS);
+        for who in [&bob, &ann] { assert!(matches!(ask(who, say(thread, "answering is fine")).response, ServerResponse::MessageSent { .. })); }
+        assert!(matches!(ask(&owner, say(forum, "news")).response, ServerResponse::MessageSent { .. }));
+        assert!(matches!(ask(&bob, ServerRequest::FollowPost { thread_id: thread, on: false }).response, ServerResponse::Ok));
+        assert!(!list(&bob).iter().find(|p| p.message.id == post).unwrap().following);
+
         // Voice channels are no forums, and an ordinary channel has no posts.
         let voice = channels::create_channel(&conn, "talk", ChannelType::Voice, None, 0).unwrap();
         assert!(no(&owner, ServerRequest::SetForum { channel_id: voice, on: true }).contains("text channel"));
-        assert!(no(&bob, ServerRequest::SetForum { channel_id: forum, on: false }).contains("MANAGE_CHANNEL"));
+        assert!(no(&bob, ServerRequest::SetForum { channel_id: forum, on: false }).contains("EDIT_CHANNELS"));
 
         let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone' AND builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
         channels::set_channel_override(&conn, forum, everyone, 0, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES | permissions::SEND_MESSAGES).unwrap();
         assert!(forums(&bob).is_empty());
-        assert!(no(&bob, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).contains("READ_MESSAGES"));
+        assert!(no(&bob, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50, label: None }).contains("READ_MESSAGES"));
+        assert_eq!(no(&ann, give()), "this post is gone");
+        assert!(matches!(one(&bob), ServerResponse::Error { .. }));
+        assert_eq!(no(&bob, ServerRequest::FollowPost { thread_id: thread, on: true }), "this post is gone");
+        assert!(no(&bob, ServerRequest::GetForum { channel_id: forum }).contains("READ_MESSAGES"));
         assert_eq!(no(&ann, close(true)), "this post is gone");
         ask(&owner, ServerRequest::SetForum { channel_id: forum, on: false });
-        assert!(no(&owner, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).contains("not a forum"));
+        assert!(no(&owner, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50, label: None }).contains("not a forum"));
     }
 
     /// A thread under a private channel is as private as that channel: its name (the start of the message), its
@@ -7931,6 +8054,31 @@ mod tests {
         assert!(matches!(handle_request(&conn, &bot, false, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Ok));
         assert!(matches!(handle_request(&conn, &owner, true, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Error { .. }));
         assert!(marked(&bot) && !marked(&owner));
+    }
+
+    #[test]
+    fn what_people_say_about_themselves_is_theirs_and_the_newest_wins() {
+        use farder_crypto::about::SignedAbout;
+        let (conn, _owner) = setup();
+        let (me, other) = (farder_crypto::identity::Keypair::generate(), farder_crypto::identity::Keypair::generate());
+        for k in [&me, &other] { members::register_member(&conn, &k.public_key(), "Somebody").unwrap(); }
+        let ask = |who: &farder_crypto::identity::Keypair, r| handle_request(&conn, &who.public_key(), false, r, "", &fake_state()).unwrap().response;
+        let set = |who, about: SignedAbout| ask(who, ServerRequest::SetAbout { about: about.to_bytes() });
+        let get = |who| match ask(who, ServerRequest::GetAbout { member_key: me.public_key() }) { ServerResponse::About { about, writing_since } => (about, writing_since), o => panic!("{o:?}") };
+        assert_eq!(get(&other), (None, None));
+        let tea = SignedAbout::new(&me, "tea".into(), "#112233".into(), 100);
+        assert!(matches!(set(&me, tea.clone()), ServerResponse::Ok));
+        assert!(matches!(set(&other, tea.clone()), ServerResponse::Error { .. }), "somebody else's words");
+        assert!(matches!(set(&me, SignedAbout::new(&me, "older".into(), String::new(), 99)), ServerResponse::Error { reason } if reason.contains("newer")));
+        assert!(matches!(set(&me, SignedAbout::new(&me, "far".into(), String::new(), crate::db::now() + 200_000)), ServerResponse::Error { reason } if reason.contains("clock")));
+        let dm = channels::create_dm_channel(&conn, &me.public_key(), &other.public_key()).unwrap();
+        assert_eq!(get(&other), (Some(tea.to_bytes()), None), "a chat with nothing in it is no date");
+        for (said, at) in [("hi", 500), ("again", 700)] { messages::insert_message_with_ts(&conn, dm, &me.public_key(), said, None, at).unwrap(); }
+        assert_eq!(get(&other).1, Some(500));
+        let third = add_member(&conn, "Third");
+        match handle_request(&conn, &third, false, ServerRequest::GetAbout { member_key: me.public_key() }, "", &fake_state()).unwrap().response {
+            ServerResponse::About { writing_since: None, .. } => {} o => panic!("that is between the two: {o:?}"),
+        }
     }
 
     #[test]
@@ -12809,6 +12957,8 @@ mod tests {
                 | ServerRequest::CreateWebhook { .. }
                 | ServerRequest::DeleteCategory { .. }
                 | ServerRequest::DeleteChannel { .. }
+                | ServerRequest::RestoreChannel { .. }
+                | ServerRequest::EraseChannel { .. }
                 | ServerRequest::DeleteCommand { .. }
                 | ServerRequest::DeleteMessage { .. }
                 | ServerRequest::DeleteRole { .. }
@@ -12827,6 +12977,8 @@ mod tests {
                 | ServerRequest::GetGiveaway { .. }
                 | ServerRequest::GetMediaState { .. }
                 | ServerRequest::GetMemberProfile { .. }
+                | ServerRequest::GetAbout { .. }
+                | ServerRequest::GetDeletedChannels
                 | ServerRequest::GetMembers
                 | ServerRequest::GetPendingMembers
                 | ServerRequest::GetPoll { .. }
@@ -12893,6 +13045,11 @@ mod tests {
                 | ServerRequest::SetForum { .. }
                 | ServerRequest::ListPosts { .. }
                 | ServerRequest::SetPostClosed { .. }
+                | ServerRequest::GetForum { .. }
+                | ServerRequest::GetPost { .. }
+                | ServerRequest::ChangeForum { .. }
+                | ServerRequest::LabelPost { .. }
+                | ServerRequest::FollowPost { .. }
                 | ServerRequest::GetSetup
                 | ServerRequest::AddSetup { .. }
                 | ServerRequest::SendMessage { .. }
@@ -12914,6 +13071,7 @@ mod tests {
                 | ServerRequest::UpdateChannel { .. }
                 | ServerRequest::UpdatePresence { .. }
                 | ServerRequest::UpdateProfile { .. }
+                | ServerRequest::SetAbout { .. }
                 | ServerRequest::UpdateRole { .. }
                 | ServerRequest::GetPollMore { .. }
                 | ServerRequest::VotePollFor { .. }
@@ -14719,6 +14877,45 @@ mod tests {
         assert!(crate::account_backup::status(&conn, &bob.public_key()).unwrap().is_none());
         assert!(!members::is_replica(&conn, &bob.public_key()), "nor may he keep a copy any more");
         assert!(crate::account_backup::status(&conn, &owner.public_key()).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_part_of_a_power_is_enough_the_whole_has_its_parts_and_nobody_gives_more_than_they_have() {
+        use permissions as p;
+        let (conn, owner) = setup();
+        let st = fake_state();
+        let room = channels::create_channel(&conn, "room", ChannelType::Text, None, 0).unwrap();
+        let ask = |who: &PublicKey, r: ServerRequest| !matches!(handle_request(&conn, who, who == &owner, r, "", &st).unwrap().response, ServerResponse::Error { .. });
+        let with = |bits: u64, at: u32| {
+            let k = Keypair::generate().public_key();
+            members::register_member(&conn, &k, "x").unwrap();
+            let r = members::create_role(&conn, "r", bits | p::VIEW_CHANNEL | p::READ_MESSAGES, None, at, false, false).unwrap();
+            members::assign_role(&conn, &k, r).unwrap();
+            (k, r)
+        };
+        let post = || messages::insert_message_with_ts(&conn, room, &owner, "x", None, 1).unwrap();
+        // Create, edit, delete, pin, delete a message, set who may what there: who may which?
+        let may = |who: &PublicKey| {
+            let spare = channels::create_channel(&conn, "spare", ChannelType::Text, None, 0).unwrap();
+            let edit = ServerRequest::UpdateChannel { channel_id: room, name: Some("room".into()), topic: None, nsfw: None, slow_mode_secs: None, retention_secs: None, category_id: None, position: None };
+            [ask(who, ServerRequest::CreateChannel { name: "new".into(), channel_type: ChannelType::Text, category_id: None, position: None }), ask(who, edit),
+             ask(who, ServerRequest::DeleteChannel { channel_id: spare }) && ask(who, ServerRequest::RestoreChannel { channel_id: spare }), ask(who, ServerRequest::PinMessage { message_id: post() }),
+             ask(who, ServerRequest::DeleteMessage { message_id: post() }), ask(who, ServerRequest::GetChannelOverrides { channel_id: room })]
+        };
+        let (t, f) = (true, false);
+        for (bits, expected) in [(0, [f; 6]), (p::CREATE_CHANNELS, [t, f, f, f, f, f]), (p::EDIT_CHANNELS, [f, t, f, f, f, f]), (p::DELETE_CHANNELS, [f, f, t, f, f, f]), (p::PIN_MESSAGES, [f, f, f, t, f, f]),
+            (p::MANAGE_CHANNEL, [t, t, t, f, f, t]), (p::MANAGE_MESSAGES, [f, f, f, t, t, f]), (p::ADMIN, [t; 6])] {
+            assert_eq!(may(&with(bits, 1).0), expected, "{bits:#x}");
+        }
+
+        let (boss, _) = with(p::MANAGE_ROLES | p::PIN_MESSAGES, 9);
+        let (_, low) = with(p::KICK_MEMBERS, 2);
+        let set = |bits: u64| ServerRequest::UpdateRole { role_id: low, name: None, permissions: Some(bits), color: None, position: None, hoist: None };
+        let make = |bits: u64| ServerRequest::CreateRole { name: "n".into(), permissions: bits, color: None, position: Some(1), hoist: None };
+        for bits in [p::ADMIN, p::MANAGE_SERVER, p::MANAGE_MESSAGES] { assert!(!ask(&boss, set(bits)) && !ask(&boss, make(bits)), "{bits:#x}"); }
+        assert!(!ask(&boss, ServerRequest::CopyRole { role_id: low }), "a copy is a new role with that power");
+        assert!(ask(&boss, set(p::KICK_MEMBERS | p::PIN_MESSAGES)), "what it has may stay");
+        assert!(ask(&boss, set(p::PIN_MESSAGES)) && ask(&boss, make(p::PIN_MESSAGES)) && ask(&owner, set(p::ADMIN)));
     }
 
     #[test]
