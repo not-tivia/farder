@@ -1247,6 +1247,7 @@ async function buddy() {
     await sendText(B, "live to the mini " + stamp);
     const t0 = Date.now();
     await chat.locator(".mini-chat-text", { hasText: "live to the mini " + stamp }).first().waitFor({ timeout: 90000 });
+    await chat.locator(".only-heard p", { hasText: "Bob: live to the mini " + stamp }).waitFor({ state: "attached", timeout: 5000 }); // for a screen reader
     return `after ${Math.round((Date.now() - t0) / 1000)}s`;
   });
   await A.browser.close().catch(() => {});
