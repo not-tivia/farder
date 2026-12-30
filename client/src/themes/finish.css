@@ -10,6 +10,8 @@
   --f-dim: color-mix(in srgb, var(--f-ink) 72%, transparent);
   --f-shade: rgba(0, 0, 0, 0.75);
   --f-head: color-mix(in srgb, var(--xp-blue) 30%, var(--f-ink));
+  /* Words in the accent colour. The accent alone is too close to the background in half of the skins. */
+  --f-link: color-mix(in srgb, var(--xp-blue) 55%, var(--f-ink));
   --f-round: 10px;
   /* Text on the accent colour, also on one that somebody picked. */
   --f-on: #f7f7f7;
@@ -549,6 +551,7 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .server-card-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .server-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; font-size: 0.85em; opacity: 0.8; }
 .role-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.attachment-item, .attachment-preview, .thread-link, .embed-open-external, .giveaway-action-link, .event-happening, .connect-pubkey, .mention, .learn-more-toggle { color: var(--f-link); }
 .error-text, .pending-deny-btn { color: var(--f-danger); }
 .success-text, .pending-approve-btn { color: var(--f-good); }
 .helper-line { display: flex; gap: 6px; align-items: center; }

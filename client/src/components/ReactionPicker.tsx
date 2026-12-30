@@ -146,7 +146,7 @@ export default function ReactionPicker({
             paddingTop: 6,
             borderTop: "1px solid var(--xp-border, #ddd)",
             fontSize: 10,
-            color: "var(--xp-blue, #0058E6)",
+            color: "var(--f-link)",
             cursor: "pointer",
             textDecoration: "underline",
             textAlign: "center",

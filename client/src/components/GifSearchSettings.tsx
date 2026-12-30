@@ -94,7 +94,7 @@ export default function GifSearchSettings() {
                   e.preventDefault();
                   window.open(TENOR_DOCS_URL, "_blank");
                 }}
-                style={{ color: "var(--xp-blue, #0058E6)" }}
+                style={{ color: "var(--f-link)" }}
               >
                 How to get a Tenor API key
               </a>
