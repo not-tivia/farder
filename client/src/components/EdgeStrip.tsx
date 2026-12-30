@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
 import { useReplySender } from "../hooks/useReplySender";
 import { MAX_REPLY_CHARS } from "../lib/quickReply";

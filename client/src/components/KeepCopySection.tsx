@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
 import { describeCopy } from "../lib/serverCopy";
 import { useActiveServer } from "../context/ServerContext";

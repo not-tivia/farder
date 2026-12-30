@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { emit, listen } from "@tauri-apps/api/event";
+import { emit } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
 import { getOwnPk } from "../hooks/useServerEvents";
 import type { MessengerScreen } from "../lib/buddy";

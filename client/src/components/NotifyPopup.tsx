@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
 import { directMediaKind } from "../lib/autoplay";

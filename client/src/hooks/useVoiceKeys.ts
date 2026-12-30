@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { getVoiceKeys, type VoiceKeys } from "../lib/tauri-bridge";
 
 const FIRST: VoiceKeys = { talk: "Backquote", mute: null, deafen: null, everywhere: true };

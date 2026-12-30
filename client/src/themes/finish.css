@@ -274,6 +274,7 @@ button.context-menu-item { display: block; width: 100%; background: none; border
 .buddy-me-words:hover, .buddy-group:hover, .buddy-bar button:hover, .buddy-bar button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
 .buddy-me .connect-input { width: 100%; box-sizing: border-box; margin: 2px 0 0; padding: 3px 7px; font-size: 12px; }
 .buddy-group { display: flex; align-items: center; gap: 4px; width: calc(100% - 12px); margin: 8px 6px 2px; padding: 4px 6px; border: none; border-radius: calc(6px * var(--f-soft, 1)); background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.giveaway-prize .ico, .event-title .ico, .event-location .ico, .widget-link-pill .ico, .widget-copy-link .ico, .widget-chip .ico { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
 .buddy-group .ico { width: 14px; height: 14px; opacity: 0.75; }
 .buddy-list .connect-input { font-size: 13px; }
 .buddy-list .channel-item, .buddy-list .channel-item.unread { color: inherit; }
