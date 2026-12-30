@@ -163,6 +163,9 @@ Cause: `connect_server` saved "last server" on every connection, including the s
 ## A kicked or banned member still sees the server (2026-06-28, 85c2c8bb)
 Fix: disconnect, leave voice and remove the server as soon as the event arrives.
 
+## An open menu or profile card ends below the edge after the window was made smaller (2026-12-30)
+Cause: `useClickAnchoredPosition` read the size of the window only when its component rendered. Fix: it renders again on `resize`.
+
 ## A menu or profile card opens off-screen (2026-06-27 to 28, 6720f7a2, b8a40a3a)
 Cause: the webview multiplies `position: fixed` coordinates by the display scale (125 %). Fix: always use `client/src/lib/useClickAnchoredPosition.ts`.
 

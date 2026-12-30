@@ -27,7 +27,7 @@
  *   clamp on first render). Supply the measured offsetHeight for accurate clamping.
  */
 
-import { useState, useLayoutEffect, type RefObject, type CSSProperties } from "react";
+import { useState, useEffect, useLayoutEffect, type RefObject, type CSSProperties } from "react";
 
 export interface ClickAnchoredPositionOpts {
   /** Horizontal anchor strategy. Default: "auto" */
@@ -74,6 +74,14 @@ export function useClickAnchoredPosition(
     if (measured > 0.1 && Math.abs(measured - scale) > 0.01) setScale(measured);
     if (el.offsetHeight !== height) setHeight(el.offsetHeight);
   });
+
+  // A window made smaller while this is open: work it out again, or it ends below the edge.
+  const [, resized] = useState(0);
+  useEffect(() => {
+    const again = () => resized((n) => n + 1);
+    window.addEventListener("resize", again);
+    return () => window.removeEventListener("resize", again);
+  }, []);
 
   const vw = document.documentElement.clientWidth || window.innerWidth;   // screen px
   const vh = document.documentElement.clientHeight || window.innerHeight; // screen px
