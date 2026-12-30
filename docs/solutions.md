@@ -13,6 +13,18 @@ Cause: names were only looked up among the people who are in the server now. Fix
 
 Cause: part of a window that closes right after it opened ends its event listener before the page has written it down; Tauri's own code throws, and the listener stays and goes on running. Fix: `lib/events.ts` `listen`, which tries again until it has ended and passes nothing on meanwhile. Import `listen` from there, not from Tauri.
 
+## After opening an invite link to a server one is already in, no new messages come (2026-12-30)
+
+Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it, whichever invite code it has (`serverKey`): a relayed server's address contains the code, so a second invite put the same server in the list twice.
+
+## An invite link in a chat is plain text: no card, no Join button (2026-12-30)
+
+Cause: the messages looked for the web address used before farder.xyz. Fix: `lib/invite.ts` finds them with the same host it makes them for (`invitesIn`).
+
+## Scrolling up loads no older messages, after looking at another server (2026-12-30)
+
+Cause: "there is nothing older" was forgotten only when the number of the channel changed, and #general has the same number on every server. A chosen reply stayed the same way. Fix: `ChatPanel.tsx` looks at the server too.
+
 ## A reaction, an edit or a deletion never shows after the app was loaded again or reconnected (2026-12-30)
 
 Cause: between reading a channel's history and the server knowing that we want its news, changes are pushed to nobody; `catchUp` asked again but took over only new messages. Fix: `lib/refreshed.ts` brings the messages already there up to date too, and `lib/history.ts` asks once more when a change came while an answer was on its way (`noteTouched`).
@@ -43,6 +55,14 @@ The cards of giveaways and events ask once and have the same small gap.
 
 ## A new slash command does not show up for people who are in the server already (2026-12-29)
 Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.
+
+## In a call through an online relay one piece of sound in ten is missing, though ping and speed are fine (2026-12-30)
+Cause: the internet between the house and the relay loses packets for SOME connections only, always the same ones while it lasts: six of twelve
+sent side by side lost 2.5% each, the others none; at worst 146 of 500 in ten seconds. No Farder app was involved, and what reaches the relay leaves it.
+A piece crosses that stretch four times when the server is in the same house. One `ping` cannot see it: count several connections at once.
+Fix: a lost piece is played from the copy in the next packet. Opus had been asked for copies, but without `set_packet_loss_perc` it makes none, and
+nothing ever read them. Test: `a_lost_piece_is_played_from_the_copy_in_the_next_one`.
+Not a loss: gaps of 0.6 s every 7 s in a recording of the selftest are the pause in its test sentence.
 
 ## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
 Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.

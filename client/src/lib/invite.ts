@@ -13,6 +13,19 @@ export const WEB_INVITE_HOST = "farder.xyz";
  *  character, or `farderaxyz/join/...` would parse as ours). */
 const HOST_PATTERN = WEB_INVITE_HOST.replace(/\./g, "\\.");
 
+/** An invite inside a text: the web form on our host (not as a path on somebody else's), or any farder:// link. */
+const INVITE = `(?<![\\w./@-])(?:https?://)?${HOST_PATTERN}/join/[A-Za-z0-9_-]+|farder://[^\\s]+`;
+export const invitesIn = (text: string): string[] => text.match(new RegExp(INVITE, "gi")) ?? [];
+/** The text in pieces: every second one is an invite. */
+export const splitAtInvites = (text: string): string[] => text.split(new RegExp(`(${INVITE})`, "gi"));
+export const isWholeInvite = (s: string): boolean => new RegExp(`^(?:${INVITE})$`, "i").test(s);
+
+/** The same for every address of one server: a relayed one's address carries the invite code one came with. */
+export function serverKey(address: string): string {
+  const relayed = /^farder:\/\/relayd\/([0-9a-f]+)/i.exec(address) ?? /^farder:\/\/relay\/[^/]+\/([0-9a-f]+)\//i.exec(address);
+  return relayed ? relayed[1].toLowerCase() : address;
+}
+
 /** A web name as the server's host may have given it to the gateway: letters, numbers, - and _. */
 export const toWebName = (s: string) => s.toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
 

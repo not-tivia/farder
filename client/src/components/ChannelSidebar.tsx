@@ -28,6 +28,7 @@ import { DeletedChannelText } from "./DeletedChannels";
 import { ConfirmDialog } from "./ConfirmDialog";
 import VoiceControlBar from "./VoiceControlBar";
 import { endCallFirst } from "../hooks/useCalls";
+import { enterVoice } from "../lib/enterVoice";
 import VoiceParticipantContextMenu from "./VoiceParticipantContextMenu";
 import { getLastChannel } from "../lib/lastChannel";
 import { selectChannel } from "../lib/selectChannel";
@@ -441,31 +442,13 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
             if (isInThisChannel) {
               await leaveVoiceChannel(ch.id);
             } else {
-              // Register presence, then start the audio engine. Only commit the
-              // "you're in this channel" UI state AFTER audio actually starts --
-              // otherwise a silent audio failure leaves a zombie: marked in the
-              // channel, on everyone's roster, but with no working control bar.
               try {
                 await endCallFirst();
-                await api.joinVoice(serverId, ch.id);
-                await voice.join(serverId, ch.id);
+                await enterVoice(dispatch, serverId, ch.id);
               } catch (err) {
                 console.error("[voice] join failed", err);
-                // Roll back so we don't appear as a ghost on the server roster.
-                await api.leaveVoice(serverId, ch.id).catch(() => {});
-                await voice.leave().catch(() => {});
                 toast.error(`Couldn't join voice channel: ${err}`);
-                return;
               }
-              dispatch({ type: "JOIN_VOICE_CHANNEL", serverId, payload: ch.id });
-              try {
-                const vs = await api.getVoiceState(serverId, ch.id);
-                const simplified = (vs || []).filter((v: any) => v && v.public_key).map((v: any) => ({
-                  publicKey: typeof v.public_key === "string" ? v.public_key : publicKeyToString(v.public_key),
-                  displayName: v.display_name || "Unknown",
-                }));
-                dispatch({ type: "SET_VOICE_STATE", serverId, payload: { channelId: ch.id, participants: simplified } });
-              } catch {}
             }
           }}
           onMouseDown={(e) => startDrag(e, "channel", ch.id)}

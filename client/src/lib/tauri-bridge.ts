@@ -18,12 +18,17 @@ export interface AttachmentCapInput {
 
 // ── Server management (no serverId needed) ───────────────────────────────────
 
+/** Fires with the server's id after every new connection to it. The server knows nothing yet of what this app wants to hear. */
+export const CONNECTED_EVENT = "farder:connected";
+
 export async function connectServer(address: string, inviteCode?: string, setupToken?: string): Promise<ConnectResult> {
-  return invoke<ConnectResult>("connect_server", {
+  const result = await invoke<ConnectResult>("connect_server", {
     address,
     inviteCode: inviteCode ?? null,
     setupToken: setupToken ?? null,
   });
+  window.dispatchEvent(new CustomEvent<string>(CONNECTED_EVENT, { detail: address }));
+  return result;
 }
 
 /** Owner only: allow or stop a member keeping a full copy of the server. A replica sees EVERYTHING the

@@ -170,13 +170,16 @@ list, was missed: it is loaded (`CATCH_UP_MESSAGES`), which makes the channel un
 
 Reconnects every server whose connection dropped (`connectionLost`), not only the one on screen, then reloads its info,
 members and DMs. The one on screen is retried every 3 s (after a minute every 10 s), the others with growing pauses up to 30 s; opening a server
-tries it at once. Ends a voice call on a lost server. A temporary member whose session is over is told and the server
+tries it at once. Ends a voice call on a lost server, and enters that voice channel again (`lib/enterVoice.ts`, as a click does) when the
+server is back within two minutes, muted or deafened as before. Not after the computer slept, so that no microphone comes on when nobody expects it
+(`lib/rejoin.ts`); not when one has joined another call meanwhile, pressed "Don't" on the notice, or the channel is gone. Calls in private and group chats are not
+taken up again: `useCalls` ends those. A temporary member whose session is over is told and the server
 leaves the list. The same for a ban.
 
 At the start `App.tsx` puts every saved server in the list first (`SERVER_OFFLINE`), tries them all at once and waits at most 6 s; this
 hook goes on with whichever did not answer. Until such a server is reached, `AppShell` shows `UnreachableServer` in place of the chat
 (with "Remove it from my list", not for servers on this computer). `lib/connectOnce.ts` keeps it to one attempt at a time per server.
-Pinned by the selftests `offline-start` and `dropped` (B's app is frozen until the servers drop it).
+Pinned by the selftests `offline-start`, `voice` and `dropped` (B's app is frozen until the servers drop it).
 
 ## Gotchas
 

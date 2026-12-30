@@ -393,14 +393,20 @@ async function livegap() {
 // B's computer "sleeps" (its app is frozen until the servers drop it), A writes meanwhile, B wakes up (run after
 // `core` and `direct`). B must reconnect by itself, show what it missed in the channel on screen without a click, and
 // get live messages again -- also from the server B was NOT looking at.
+/** Stops B's whole app for a while and lets it go on: what a sleeping computer or a lost internet connection looks like to everybody. */
+async function freezer() {
+  const { execFileSync } = await import("node:child_process"), pathMod = await import("node:path");
+  const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[1];
+  return (on) => execFileSync("powershell.exe", ["-NoProfile", "-Command",
+    `Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'; $r = [S.N]::${on ? "NtSuspendProcess" : "NtResumeProcess"}((Get-Process -Id ${pid}).Handle); if ($r -ne 0) { throw "failed: $r" }`]);
+}
+
 async function dropped() {
   const { execFileSync } = await import("node:child_process");
   const pathMod = await import("node:path");
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const run = Date.now().toString(36);          // its own words each time: a rerun must not find an older run's message
-  const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[1];
-  const freeze = (on) => execFileSync("powershell.exe", ["-NoProfile", "-Command",
-    `Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'; $r = [S.N]::${on ? "NtSuspendProcess" : "NtResumeProcess"}((Get-Process -Id ${pid}).Handle); if ($r -ne 0) { throw "failed: $r" }`]);
+  const freeze = await freezer();
   const first = `.server-icon[title="SelfTest ${stamp}"]`, second = `.server-icon[title="Direct ${stamp}"]`;
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
@@ -414,6 +420,35 @@ async function dropped() {
     await general(c, first);
     await seesOldText(c, "hello from A " + stamp);
   }
+  await check("at the top of a short channel, then the same channel number on another server: older messages still load there", async () => {
+    await A.page.evaluate(async ([nm, run]) => { // more than one page of them
+      const inv = window.__TAURI_INTERNALS__.invoke, serverId = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
+      const have = (await inv("fetch_history", { serverId, channelId: 1, beforeId: null, limit: 100 })).length;
+      for (let i = have; i < 65; i++) { await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); await new Promise((r) => setTimeout(r, 1100)); }
+    }, ["SelfTest " + stamp, run]);
+    await general(A, second); await A.page.locator(".message").first().waitFor();
+    for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
+    await general(A, first); await wait(1000);
+    if (await A.page.locator(".message-content", { hasText: "hello from A " + stamp }).count()) throw new Error("it is on the first page: this shows nothing");
+    await seesOldText(A, "hello from A " + stamp); await general(A, first);
+  });
+  await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
+    const link = await makeInvite(A), servers = await B.page.locator(".server-icon[title]").count(); let again = 0;
+    const count = (r) => { if (/\/connect_server$/.test(r.url())) again++; }; B.page.on("request", count);
+    await sendText(A, `${link} ${run}`); await B.page.locator(".invite-embed-join").last().click();
+    await B.page.getByRole("button", { name: "Join", exact: true }).last().click();
+    await B.page.getByText(/You are already in/).first().waitFor({ timeout: 15000 });
+    await sendText(A, "still here " + run); await seesText(B, "still here " + run); B.page.off("request", count);
+    if (again || await B.page.locator(".server-icon[title]").count() !== servers) throw new Error(`connected again: ${again}, or the server is in the list twice`);
+  });
+  await check("a new connection in place of one that worked: B asks for messages again", async () => {
+    await B.page.evaluate(async (nm) => { // what `connectServer` in tauri-bridge.ts does
+      const inv = window.__TAURI_INTERNALS__.invoke, address = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
+      await inv("connect_server", { address, inviteCode: null, setupToken: null });
+      window.dispatchEvent(new CustomEvent("farder:connected", { detail: address }));
+    }, "SelfTest " + stamp);
+    await wait(3000); await sendText(A, "on the new line " + run); await seesText(B, "on the new line " + run);
+  });
   await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" }));
   await A.page.locator(".member-item .online-dot.is-busy").waitFor({ timeout: 15000 });
   let connects = 0;
@@ -3043,7 +3078,7 @@ async function voice() {
     }
   });
   await check("soundboard: B, muted, plays a sound that A hears; Stop ends it; one added from a file plays too", async () => {
-    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
+    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
     const p = B.page, box = p.getByRole("dialog", { name: "Sounds" }), key = (name) => box.locator(".sound-key", { hasText: name });
     await call(p, "voice_set_mute", { muted: true });
     try {
@@ -3076,11 +3111,13 @@ async function voice() {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
     const ways = []; let lost = false;
     const hears = async () => {
-      const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+      // Pieces the internet lost and Farder played from the copy in the next one count too, and are named in the result.
+      let mended = 0;
+      const count = async () => { const ps = (await call(A.page, "voice_get_state", {})).peers, sum = (k) => ps.reduce((n, p) => n + (p[k] || 0), 0); mended = sum("frames_repaired"); return sum("frames_heard") + mended; };
       const own = async () => { const s = await call(B.page, "voice_get_state", {}); return [s.frames_made, s.frames_sent]; };
-      const n = await count(), was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
+      const n = await count(), had = mended, was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
       if (got < (is[1] - was[1]) * 0.9) lost = true;
-      ways.push(`${got} heard of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
+      ways.push(`${got} heard (${mended - had} of them repaired) of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
     };
     // The test microphone reads its recording when a call starts.
     const again = async (sound) => {
@@ -3235,6 +3272,40 @@ async function voice() {
     for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
     await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
   }
+  await check("B, muted in the call, is cut off for 40 s: B is back in the call without a click, still muted, and is heard once unmuted", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {}), freeze = await freezer();
+    const roster = async () => (await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA })).length;
+    const aHears = async (ms = 3000) => { const n = async () => (await state(A)).peers.reduce((s, p) => s + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const was = await n(); await nap(ms); return (await n()) - was; };
+    await call(B.page, "voice_set_mute", { muted: true }); await nap(500);
+    freeze(true); try { await nap(40000); } finally { freeze(false); }
+    const woke = Date.now(); let gone = false, sent = 0;
+    for (;; await nap(100)) {
+      const s = await state(B); if (s.channel_id === null) gone = true; else if (gone) { sent = s.frames_sent; break; }
+      if (Date.now() - woke > 60000) throw new Error(`after a minute: the call was ${gone ? "" : "never "}lost, B is ${s.channel_id === null ? "not " : ""}in it`);
+    }
+    const took = Math.round((Date.now() - woke) / 1000), quiet = await aHears(), after = await state(B), inIt = await roster();
+    if (!after.muted || quiet || after.frames_sent !== sent || inIt !== 2) throw new Error(`muted ${after.muted}, A hears ${quiet}, B sent ${after.frames_sent - sent}, in the call ${inIt}`);
+    await B.page.getByTitle("Disconnect").waitFor({ timeout: 5000 });
+    await call(B.page, "voice_set_mute", { muted: false }); await nap(500);
+    const loud = await aHears(); if (loud < 75) throw new Error("unmuted, A hears " + loud);
+    return `back ${took} s after waking; muted A hears ${quiet}, unmuted ${loud}`;
+  });
+  await check("B's app connects to the server again during the call (as after a reload): the call goes on, or it is over for both and no microphone runs", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
+    const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
+    const before = [await heard(A), await heard(B)]; if (before.some((n) => n < 80)) throw new Error("they do not hear each other before it: " + before);
+    // What `connectServer` in tauri-bridge.ts does: the page has to ask for messages again on the new connection.
+    await call(B.page, "connect_server", { address: bSid, inviteCode: null, setupToken: null });
+    await B.page.evaluate((detail) => { window.dispatchEvent(new CustomEvent("farder:connected", { detail })); }, bSid);
+    await nap(6000);
+    const a = await heard(A), b = await heard(B), st = await state(B), roster = await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA }), sent = st.frames_sent; await nap(1000);
+    const sends = (await state(B)).frames_sent - sent, bar = await B.page.getByTitle("Disconnect").count(), said = JSON.stringify({ a, b, inCall: st.in_call ?? st.channel_id, sends, bar, roster: roster.length });
+    if (a >= 80 && b >= 80) { await B.page.keyboard.press("Escape"); return "it goes on: " + said; }
+    if (a || b || sends || bar || roster.length !== 1) throw new Error("neither: " + said);
+    await B.page.locator(`.voice-channel[data-drag-id="${chB}"]`).click(); await B.page.getByTitle("Disconnect").waitFor(); await nap(3000);
+    const again = await heard(A); if (again < 80) throw new Error(`it ended, and after joining again A hears ${again}`);
+    return "it ended cleanly, and B can join again: " + said;
+  });
   await check("B leaves: A's roster drops to one", async () => {
     await B.page.getByTitle("Disconnect").click();
     await new Promise((r) => setTimeout(r, 2500));
