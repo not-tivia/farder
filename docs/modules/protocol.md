@@ -343,6 +343,8 @@ A poll/giveaway is **created** by `RunCommand` on a command of kind `"poll"` / `
 | `LeaveGiveaway` | `giveaway_id: i64` | Leave an open giveaway (idempotent). Broadcasts `GiveawayUpdated`. |
 | `CancelGiveaway` | `giveaway_id: i64` | Cancel an open giveaway — no draw, no announcement. **Creator-or-MANAGE_SERVER.** Broadcasts `GiveawayUpdated` (`status = "cancelled"`). |
 | `RerollGiveaway` | `giveaway_id: i64` | Redraw the winner of an `"ended"` giveaway that has one, from the still-eligible entrants. **Creator-or-MANAGE_SERVER.** Broadcasts `GiveawayUpdated` then a winner-announcement `NewMessage`. |
+| `RerollGiveawayFor` | `giveaway_id: i64`, `winner: PublicKey` | Somebody else in place of this one winner. Otherwise as `RerollGiveaway`. Protocol 22 (`MIN_VERSION_FOR_GIVEAWAY_MORE`). |
+| `GetGiveawayMore` | `giveaway_id: i64` | What `GetGiveaway` leaves out: `GiveawayMore { more: GiveawayMore }` (`giveaway_id`, `winners`, `role`, `role_name`, `days`, `won: Vec<GiveawayWinner { public_key, name }>`). Protocol 22. |
 | `ListActiveWidgets` | `channel_id: u64` | List a channel's OPEN widgets (read; not rate-limited; allowed while timed out). Visibility-checked on `channel_id` itself with an opaque `Error { "channel not found" }` for both a missing channel and one the caller cannot see. Returns `ActiveWidgets { polls, giveaways, events }` — each list oldest-first, **20 combined** by `created_at` (three-way merge, ties ordered poll → giveaway → event); no per-viewer fields. No broadcasts. |
 
 ### Events (RSVP cards)

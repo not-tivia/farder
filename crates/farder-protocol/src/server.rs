@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 21;
+pub const SERVER_PROTOCOL_VERSION: u32 = 22;
+
+/// The first version with giveaways for several winners, or only for a role or for people who are here for a while (`GetGiveawayMore`).
+pub const MIN_VERSION_FOR_GIVEAWAY_MORE: u32 = 22;
 
 /// The first version that times people out by itself when their messages keep being stopped.
 pub const MIN_VERSION_FOR_MISUSE: u32 = 21;
@@ -583,6 +586,24 @@ pub struct GiveawayInfo {
     pub winner_name: Option<String>,
 }
 
+/// What `GiveawayInfo` does not say. MIN_VERSION_FOR_GIVEAWAY_MORE.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GiveawayMore {
+    pub giveaway_id: i64,
+    /// How many people win.
+    pub winners: u32,
+    /// Only who has this role may enter. The name is `None` when the role was deleted.
+    pub role: Option<u64>,
+    pub role_name: Option<String>,
+    /// Only who has been a member for so many days may enter. 0: everybody.
+    pub days: u32,
+    /// Who won, with the name to show.
+    pub won: Vec<GiveawayWinner>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct GiveawayWinner { pub public_key: PublicKey, pub name: String }
+
 /// Live event state, broadcast whole on every change (`EventUpdated`) and
 /// returned by `GetEvent`. Carries the RSVP roster as SERVER-RESOLVED DISPLAY
 /// NAMES ONLY, capped at 10 per option — attendee public keys never leave the
@@ -867,6 +888,10 @@ pub enum ServerRequest {
     /// Redraw an ended-with-winner giveaway among still-eligible entrants
     /// (creator or MANAGE_SERVER).
     RerollGiveaway { giveaway_id: i64 },
+    /// Everything `GetGiveaway` leaves out. MIN_VERSION_FOR_GIVEAWAY_MORE.
+    GetGiveawayMore { giveaway_id: i64 },
+    /// Somebody else in place of this one winner. As for `RerollGiveaway`. MIN_VERSION_FOR_GIVEAWAY_MORE.
+    RerollGiveawayFor { giveaway_id: i64, winner: PublicKey },
     /// Read full giveaway state (membership-gated; visibility-checked; allowed while timed out).
     GetGiveaway { giveaway_id: i64 },
     /// List a channel's OPEN widgets (membership-gated; visibility-checked;
@@ -1880,6 +1905,8 @@ pub enum ServerResponse {
     Rules { rules: Vec<RuleInfo> },
     /// Answer to `GetPollMore`. `mine`: what the caller picked.
     PollMore { more: PollMore, mine: Vec<u32> },
+    /// Answer to `GetGiveawayMore`.
+    GiveawayMore { more: GiveawayMore },
     /// Answer to `GetSetup`.
     Setup { setup: String },
     /// Answer to `AddSetup`.

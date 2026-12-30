@@ -55,6 +55,7 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [more, setMore] = useState<api.GiveawayMore | null>(null);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   const fetchedRef = useRef(false);
 
@@ -106,6 +107,15 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
   // A fresh GiveawayUpdated/getGiveaway snapshot supersedes any stale race error.
   useEffect(() => { setError(null); }, [giveaway]);
 
+  // What it asks for never changes, who won does: with the draw, and with every new one.
+  const winners = giveaway ? `${giveaway.status} ${giveaway.winner_name}` : null;
+  useEffect(() => {
+    if (winners === null) return;
+    let gone = false;
+    api.getGiveawayMore(serverId, giveawayId).then((m) => { if (!gone) setMore(m); }).catch(() => {});
+    return () => { gone = true; };
+  }, [serverId, giveawayId, winners]);
+
   if (!giveaway) return null; // still fetching (or unavailable — parent handles fallback)
 
   const creatorStr = publicKeyToString(giveaway.creator);
@@ -152,12 +162,12 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
     }
   }
 
-  async function handleReroll() {
+  async function handleReroll(winner?: string) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
-      await api.rerollGiveaway(serverId, giveawayId); // GiveawayUpdated + announcement follow
+      await (winner ? api.rerollGiveawayFor(serverId, giveawayId, winner) : api.rerollGiveaway(serverId, giveawayId)); // GiveawayUpdated + announcement follow
       if (refetch === "interval") fetchGiveaway(); // no broadcast off-channel — refresh now
     } catch (e) {
       setError(String(e));
@@ -176,10 +186,18 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
   }
 
   const entries = giveaway.entry_count;
+  const several = more && more.won.length > 1 && giveaway.status === "ended" ? more.won : null;
+  const asks = more ? [
+    more.winners > 1 && `${more.winners} winners`,
+    more.role !== null && (more.role_name ? `only for the role ${more.role_name}` : "only for a role that was deleted"),
+    more.days > 0 && `only for who has been here ${more.days} day${more.days === 1 ? "" : "s"} or longer`,
+  ].filter(Boolean) : [];
 
   return (
     <div className="giveaway-widget">
       <div className="giveaway-prize"><Icon name="gift" slot="giveaway" /> {giveaway.prize}</div>
+
+      {asks.length > 0 && <ul className="giveaway-asks">{asks.map((a) => <li key={String(a)}>{a}</li>)}</ul>}
 
       {giveaway.status === "open" && (
         <>
@@ -205,15 +223,18 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
 
       {giveaway.status === "ended" && (
         <>
-          <div className="giveaway-winner">
+          {several ? <ul className="giveaway-winners" aria-label="Winners">
+            {several.map((w) => { const key = publicKeyToString(w.public_key); return <li key={key}><span>{w.name}</span>
+              {canModerate && <button className="giveaway-action-link" title={`Draw somebody else in place of ${w.name}`} onClick={() => void handleReroll(key)} disabled={busy}>Replace</button>}</li>; })}
+          </ul> : <div className="giveaway-winner">
             {giveaway.winner
               ? `Winner: ${giveaway.winner_name ?? shortKey(giveaway.winner)}`
               : "No entries."}
-          </div>
+          </div>}
           {canModerate && giveaway.winner && (
             <div className="giveaway-actions">
-              <button className="giveaway-action-link" onClick={handleReroll} disabled={busy}>
-                Reroll
+              <button className="giveaway-action-link" onClick={() => void handleReroll()} disabled={busy}>
+                {several ? "Draw all again" : "Reroll"}
               </button>
             </div>
           )}

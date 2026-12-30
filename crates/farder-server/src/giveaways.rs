@@ -8,8 +8,8 @@
 
 use anyhow::Result;
 use farder_crypto::identity::{Keypair, PublicKey};
-use farder_protocol::server::{GiveawayInfo, MessageInfo};
-use rand::Rng;
+use farder_protocol::server::{GiveawayInfo, GiveawayMore, GiveawayWinner, MessageInfo};
+use rand::seq::SliceRandom;
 use rusqlite::{params, Connection, OptionalExtension};
 
 pub const GIVEAWAY_USAGE: &str =
@@ -58,6 +58,102 @@ pub fn parse_giveaway_args(args: &str) -> Result<(u64, String), String> {
         return Err("prize must be 1–200 characters".to_string());
     }
     Ok((duration_secs, prize.to_string()))
+}
+
+/// What a giveaway may ask for besides how long and what: how many win, and who may enter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Kind {
+    pub winners: u32,
+    /// As written: the number of a role, or its name.
+    pub role: Option<String>,
+    pub days: u32,
+}
+
+impl Default for Kind {
+    fn default() -> Self { Kind { winners: 1, role: None, days: 0 } }
+}
+
+const MOST_WINNERS: u32 = 20;
+
+/// `<duration> <prize> [| winners:<n>] [| role:<role>] [| days:<n>]`. Only these stand for something: any other `|` belongs to the prize.
+pub fn parse_giveaway(args: &str) -> Result<(u64, String, Kind), String> {
+    let (mut rest, mut kind) = (args, Kind::default());
+    while let Some((before, last)) = rest.rsplit_once('|') {
+        let Some((what, value)) = last.trim().split_once(':') else { break };
+        let value = value.trim();
+        match what.trim().to_lowercase().as_str() {
+            "winners" => kind.winners = value.parse().ok().filter(|n| (1..=MOST_WINNERS).contains(n)).ok_or("winners: a number from 1 to 20")?,
+            "days" => kind.days = value.parse().ok().filter(|n| *n <= 3650).ok_or("days: a number from 0 to 3650")?,
+            "role" if !value.is_empty() => kind.role = Some(value.to_string()),
+            _ => break,
+        }
+        rest = before;
+    }
+    let (secs, prize) = parse_giveaway_args(rest)?;
+    Ok((secs, prize, kind))
+}
+
+/// The role somebody wrote: by its number, else by its name.
+fn find_role(conn: &Connection, written: &str) -> Result<Option<u64>> {
+    let roles = crate::members::list_roles(conn)?;
+    let name = written.trim_start_matches('@').to_lowercase();
+    Ok(roles.iter().find(|r| r.id.to_string() == written).or_else(|| roles.iter().find(|r| r.name.to_lowercase() == name)).map(|r| r.id))
+}
+
+/// Winners, role and days of a giveaway; a plain one has no row.
+fn kind_of(conn: &Connection, id: i64) -> Result<(u32, Option<u64>, u32)> {
+    Ok(conn.query_row("SELECT winners, role_id, days FROM giveaway_kinds WHERE giveaway_id = ?1", [id], |r| Ok((r.get(0)?, r.get::<_, Option<i64>>(1)?.map(|n| n as u64), r.get(2)?)))
+        .optional()?.unwrap_or((1, None, 0)))
+}
+
+/// Why this person may not enter, in words for them.
+pub fn why_not(conn: &Connection, id: i64, member: &PublicKey, now: i64) -> Result<Option<String>> {
+    let (_, role, days) = kind_of(conn, id)?;
+    if let Some(role) = role {
+        if !crate::members::get_member_role_ids(conn, member)?.contains(&role) {
+            return Ok(Some(match crate::members::get_role(conn, role)? {
+                Some(r) => format!("only people with the role {} can enter", r.name),
+                None => "the role that was needed to enter does not exist any more".into(),
+            }));
+        }
+    }
+    if days > 0 {
+        let since: i64 = conn.query_row("SELECT joined_at FROM members WHERE public_key = ?1", [member.as_bytes().as_slice()], |r| r.get(0)).optional()?.unwrap_or(now);
+        if now - since < days as i64 * 86_400 {
+            return Ok(Some(format!("only people who have been here for {days} day{} can enter", if days == 1 { "" } else { "s" })));
+        }
+    }
+    Ok(None)
+}
+
+/// Everybody who won, the one in the giveaway's own row first.
+fn won(conn: &Connection, row: &GiveawayRow) -> Result<Vec<PublicKey>> {
+    let mut all: Vec<PublicKey> = row.winner.iter().cloned().collect();
+    let mut more = conn.prepare("SELECT member FROM giveaway_more_winners WHERE giveaway_id = ?1 ORDER BY place")?;
+    for b in more.query_map([row.id], |r| pk_from_blob(r.get(0)?))? { all.push(b?); }
+    Ok(all)
+}
+
+fn write_winners(conn: &Connection, id: i64, winners: &[PublicKey]) -> Result<()> {
+    conn.execute("UPDATE giveaways SET winner = ?2 WHERE id = ?1", params![id, winners.first().map(|w| w.as_bytes().to_vec())])?;
+    conn.execute("DELETE FROM giveaway_more_winners WHERE giveaway_id = ?1", [id])?;
+    for (place, w) in winners.iter().enumerate().skip(1) {
+        conn.execute("INSERT INTO giveaway_more_winners (giveaway_id, place, member) VALUES (?1, ?2, ?3)", params![id, place as i64, w.as_bytes().as_slice()])?;
+    }
+    Ok(())
+}
+
+pub fn more(conn: &Connection, row: &GiveawayRow) -> Result<GiveawayMore> {
+    let (winners, role, days) = kind_of(conn, row.id)?;
+    let role_name = match role { Some(r) => crate::members::get_role(conn, r)?.map(|r| r.name), None => None };
+    let won = won(conn, row)?.into_iter().map(|k| GiveawayWinner { name: display_name_for(conn, &k), public_key: k }).collect();
+    Ok(GiveawayMore { giveaway_id: row.id, winners, role, role_name, days, won })
+}
+
+/// "Ann", "Ann and Bo", "Ann, Bo and Cy".
+fn names(conn: &Connection, who: &[PublicKey]) -> String {
+    let all: Vec<String> = who.iter().map(|k| display_name_for(conn, k)).collect();
+    match all.split_last() { Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")), Some((last, _)) => last.clone(), None => String::new() }
 }
 
 // ---------------------------------------------------------------------------
@@ -146,7 +242,10 @@ pub fn build_info(conn: &Connection, row: &GiveawayRow) -> Result<GiveawayInfo> 
         params![row.id],
         |r| r.get(0),
     )?;
+    let all = won(conn, row)?;
     let winner_name = match &row.winner {
+        // Also for apps that know of one winner only.
+        Some(_) if all.len() > 1 => Some(names(conn, &all)),
         Some(pk) => crate::members::get_member(conn, pk)?.map(|m| m.display_name),
         None => None,
     };
@@ -222,15 +321,6 @@ pub fn list_open_in_channel(conn: &Connection, channel_id: i64, limit: u32) -> R
     Ok(out)
 }
 
-/// Update the winner of an already-ended giveaway (reroll — status stays 'ended').
-pub fn reroll(conn: &Connection, giveaway_id: i64, winner: &PublicKey) -> Result<()> {
-    conn.execute(
-        "UPDATE giveaways SET winner = ?2 WHERE id = ?1 AND status = 'ended'",
-        params![giveaway_id, winner.as_bytes().as_slice()],
-    )?;
-    Ok(())
-}
-
 pub fn my_entered(conn: &Connection, giveaway_id: i64, member: &PublicKey) -> Result<bool> {
     let n: i64 = conn.query_row(
         "SELECT COUNT(*) FROM giveaway_entries WHERE giveaway_id = ?1 AND member = ?2",
@@ -245,12 +335,14 @@ pub fn my_entered(conn: &Connection, giveaway_id: i64, member: &PublicKey) -> Re
 // ---------------------------------------------------------------------------
 
 /// Entrants still eligible to win: member row exists and is neither banned nor
-/// revoked (membership is re-checked at draw time, not entry time).
+/// revoked, and still has the role it takes, unless that role was deleted (all
+/// re-checked at draw time, not entry time).
 pub fn eligible_entrants(conn: &Connection, giveaway_id: i64) -> Result<Vec<PublicKey>> {
     let mut stmt = conn.prepare(
         "SELECT member FROM giveaway_entries WHERE giveaway_id = ?1 ORDER BY entered_at, member",
     )?;
     let blobs = stmt.query_map(params![giveaway_id], |r| r.get::<_, Vec<u8>>(0))?;
+    let role = match kind_of(conn, giveaway_id)?.1 { Some(r) if crate::members::get_role(conn, r)?.is_some() => Some(r), _ => None };
     let mut eligible = Vec::new();
     for b in blobs {
         let arr: [u8; 32] = match b?.try_into() {
@@ -259,7 +351,7 @@ pub fn eligible_entrants(conn: &Connection, giveaway_id: i64) -> Result<Vec<Publ
         };
         let pk = PublicKey::from_bytes(arr);
         if let Some(m) = crate::members::get_member(conn, &pk)? {
-            if !m.banned && !m.revoked {
+            if !m.banned && !m.revoked && (role.is_none() || crate::members::get_member_role_ids(conn, &pk)?.contains(&role.unwrap())) {
                 eligible.push(pk);
             }
         }
@@ -299,32 +391,24 @@ fn insert_announcement(
         .ok_or_else(|| anyhow::anyhow!("giveaway announcement vanished after insert"))
 }
 
-/// Sweeper draw: inside one transaction, pick a winner uniformly among still-
-/// eligible entrants (None when empty), flip open→ended under the
+/// Sweeper draw: inside one transaction, pick the winners uniformly among still-
+/// eligible entrants (none when empty), flip open→ended under the
 /// `AND status='open'` single-shot guard, and insert the announcement message.
 /// Everything commits BEFORE the caller broadcasts — a crash after commit never
 /// redraws; a crash before commit leaves the row open for the next tick.
 pub fn close_and_draw(conn: &Connection, row: &GiveawayRow) -> Result<(GiveawayInfo, MessageInfo)> {
     let tx = conn.unchecked_transaction()?;
-    let eligible = eligible_entrants(&tx, row.id)?;
-    let winner = if eligible.is_empty() {
-        None
-    } else {
-        Some(eligible[rand::thread_rng().gen_range(0..eligible.len())].clone())
-    };
-    let n = tx.execute(
-        "UPDATE giveaways SET status = 'ended', winner = ?2 WHERE id = ?1 AND status = 'open'",
-        params![row.id, winner.as_ref().map(|w| w.as_bytes().to_vec())],
-    )?;
+    let mut winners = eligible_entrants(&tx, row.id)?;
+    winners.shuffle(&mut rand::thread_rng());
+    winners.truncate(kind_of(&tx, row.id)?.0 as usize);
+    let n = tx.execute("UPDATE giveaways SET status = 'ended' WHERE id = ?1 AND status = 'open'", [row.id])?;
     if n == 0 {
         // Lost the open→ended transition (e.g. concurrent cancel won the lock
         // first): nothing to draw. Transaction drops → rollback, no announcement.
         anyhow::bail!("giveaway {} is no longer open", row.id);
     }
-    let text = match &winner {
-        Some(w) => format!("🎉 {} won: {}", display_name_for(&tx, w), row.prize),
-        None => format!("🎉 Giveaway ended — no entries: {}", row.prize),
-    };
+    write_winners(&tx, row.id, &winners)?;
+    let text = if winners.is_empty() { format!("🎉 Giveaway ended — no entries: {}", row.prize) } else { format!("🎉 {} won: {}", names(&tx, &winners), row.prize) };
     let msg = insert_announcement(&tx, row.channel_id as u64, row.message_id as u64, &text)?;
     let updated = get(&tx, row.id)?
         .ok_or_else(|| anyhow::anyhow!("giveaway row vanished during draw"))?;
@@ -333,22 +417,30 @@ pub fn close_and_draw(conn: &Connection, row: &GiveawayRow) -> Result<(GiveawayI
     Ok((info, msg))
 }
 
-/// Reroll draw (handler core): recompute the eligible set; `Ok(None)` when it is
-/// empty (previous winner stands, nothing written). Otherwise draw uniformly,
-/// update the winner (status stays 'ended') and insert a fresh announcement —
-/// one transaction, committed before the caller broadcasts.
+/// Reroll draw (handler core): draw again among who is still eligible. Who won
+/// before wins again only when there are not enough others. With `instead_of`
+/// only that winner is replaced, always by somebody who has not won. `Ok(None)`
+/// when nobody is left (the winners stand, nothing written). One transaction,
+/// with a fresh announcement, committed before the caller broadcasts.
 pub fn reroll_and_announce(
     conn: &Connection,
     row: &GiveawayRow,
+    instead_of: Option<&PublicKey>,
 ) -> Result<Option<(GiveawayInfo, MessageInfo)>> {
     let tx = conn.unchecked_transaction()?;
-    let eligible = eligible_entrants(&tx, row.id)?;
-    if eligible.is_empty() {
+    let before = won(&tx, row)?;
+    let (mut again, mut others): (Vec<PublicKey>, Vec<PublicKey>) = eligible_entrants(&tx, row.id)?.into_iter().partition(|k| before.contains(k));
+    others.shuffle(&mut rand::thread_rng());
+    let new = match instead_of {
+        Some(out) => others.into_iter().take(before.iter().filter(|k| *k == out).count()).collect(),
+        None => { again.shuffle(&mut rand::thread_rng()); others.extend(again); others.truncate(kind_of(&tx, row.id)?.0 as usize); others }
+    };
+    if new.is_empty() {
         return Ok(None); // tx drops → rollback (nothing was written)
     }
-    let winner = eligible[rand::thread_rng().gen_range(0..eligible.len())].clone();
-    reroll(&tx, row.id, &winner)?;
-    let text = format!("🎉 Reroll — {} won: {}", display_name_for(&tx, &winner), row.prize);
+    let all: Vec<PublicKey> = match instead_of { Some(out) => before.iter().map(|k| if k == out { new[0].clone() } else { k.clone() }).collect(), None => new.clone() };
+    write_winners(&tx, row.id, &all)?;
+    let text = format!("🎉 Reroll — {} won: {}", names(&tx, &new), row.prize);
     let msg = insert_announcement(&tx, row.channel_id as u64, row.message_id as u64, &text)?;
     let updated = get(&tx, row.id)?
         .ok_or_else(|| anyhow::anyhow!("giveaway row vanished during reroll"))?;
@@ -390,13 +482,21 @@ pub fn create_giveaway_card(
     invoker: &PublicKey,
     prize: &str,
     duration_secs: u64,
+    kind: &Kind,
     now: u64,
-) -> Result<(MessageInfo, GiveawayInfo)> {
+) -> Result<Result<(MessageInfo, GiveawayInfo), String>> {
     let tx = conn.transaction()?;
+    let role = match &kind.role {
+        Some(written) => match find_role(&tx, written)? { Some(r) => Some(r), None => return Ok(Err(format!("there is no role called {written} here"))) },
+        None => None,
+    };
     let ends_at = now + duration_secs;
     let content = format!("🎉 Giveaway: {prize} — ends {}", format_utc(ends_at));
     let mid = crate::messages::insert_message(&tx, channel_id, invoker, &content, None)?;
     let gid = create(&tx, channel_id as i64, mid as i64, invoker, prize, ends_at as i64)?;
+    if kind.winners > 1 || role.is_some() || kind.days > 0 {
+        tx.execute("INSERT INTO giveaway_kinds (giveaway_id, winners, role_id, days) VALUES (?1, ?2, ?3, ?4)", params![gid, kind.winners, role.map(|r| r as i64), kind.days])?;
+    }
     crate::messages::set_widget(&tx, mid, &format!(r#"{{"type":"giveaway","id":{gid}}}"#))?;
     let msg = crate::messages::get_message(&tx, mid, invoker)?
         .ok_or_else(|| anyhow::anyhow!("giveaway card message vanished after insert"))?;
@@ -404,7 +504,7 @@ pub fn create_giveaway_card(
         .ok_or_else(|| anyhow::anyhow!("giveaway row vanished after insert"))?;
     let info = build_info(&tx, &row)?;
     tx.commit()?;
-    Ok((msg, info))
+    Ok(Ok((msg, info)))
 }
 
 // ---------------------------------------------------------------------------
@@ -673,7 +773,7 @@ mod tests {
         // Sole entrant becomes ineligible → reroll finds nobody; winner stands.
         crate::members::ban_member(&conn, &a, None).unwrap();
         let ended = get(&conn, id).unwrap().unwrap();
-        assert!(reroll_and_announce(&conn, &ended).unwrap().is_none());
+        assert!(reroll_and_announce(&conn, &ended, None).unwrap().is_none());
         assert_eq!(get(&conn, id).unwrap().unwrap().winner, Some(a));
     }
 
@@ -686,7 +786,7 @@ mod tests {
         let row = get(&conn, id).unwrap().unwrap();
         close_and_draw(&conn, &row).unwrap();
         let ended = get(&conn, id).unwrap().unwrap();
-        let (info, msg) = reroll_and_announce(&conn, &ended).unwrap().expect("rerolled");
+        let (info, msg) = reroll_and_announce(&conn, &ended, None).unwrap().expect("rerolled");
         assert_eq!(info.status, "ended");
         assert_eq!(info.winner, Some(a));
         assert!(msg.content.starts_with("🎉 Reroll — "));
@@ -698,8 +798,8 @@ mod tests {
     fn create_giveaway_card_links_message_giveaway_and_widget() {
         let (mut conn, cid, pk) = setup();
         let (msg, info) =
-            create_giveaway_card(&mut conn, cid as u64, &pk, "Steam key", 24 * 3_600, 1_000_000)
-                .unwrap();
+            create_giveaway_card(&mut conn, cid as u64, &pk, "Steam key", 24 * 3_600, &Kind::default(), 1_000_000)
+                .unwrap().unwrap();
         // Plain invoker authorship — no override, no badge.
         assert_eq!(msg.author, pk);
         assert_eq!(msg.author_name_override, None);
@@ -717,6 +817,67 @@ mod tests {
         assert_eq!(info.entry_count, 0);
         let row = get(&conn, info.id).unwrap().unwrap();
         assert_eq!(row.message_id as u64, msg.id);
+    }
+
+    #[test]
+    fn what_a_giveaway_asks_for_stands_behind_the_prize() {
+        let kind = |winners, role: Option<&str>, days| Kind { winners, role: role.map(Into::into), days };
+        assert_eq!(parse_giveaway("1h Key").unwrap(), (3600, "Key".into(), kind(1, None, 0)));
+        assert_eq!(parse_giveaway("1h Key | winners:3 | Role: Old friends| days:7").unwrap(), (3600, "Key".into(), kind(3, Some("Old friends"), 7)));
+        assert_eq!(parse_giveaway("1h red | blue: one of them | winners:2").unwrap(), (3600, "red | blue: one of them".into(), kind(2, None, 0)));
+        for bad in ["1h Key | winners:0", "1h Key | winners:21", "1h Key | days:x", "1h | winners:2", "Key | winners:2"] { assert!(parse_giveaway(bad).is_err(), "{bad}"); }
+    }
+
+    #[test]
+    fn several_winners_all_different_one_replaced_and_all_drawn_again() {
+        let (mut conn, cid, host) = setup();
+        let people: Vec<PublicKey> = (0..6).map(|i| add_member(&conn, &format!("P{i}"))).collect();
+        let kind = Kind { winners: 3, ..Default::default() };
+        let (_, info) = create_giveaway_card(&mut conn, cid as u64, &host, "Keys", 60, &kind, 1_000_000).unwrap().unwrap();
+        for p in &people { enter(&conn, info.id, p, 1).unwrap(); }
+        let row = get(&conn, info.id).unwrap().unwrap();
+        let (ended, msg) = close_and_draw(&conn, &row).unwrap();
+        let now = || { let r = get(&conn, info.id).unwrap().unwrap(); let m = more(&conn, &r).unwrap(); (r, m.won.into_iter().map(|w| w.public_key).collect::<Vec<_>>()) };
+        let (row, first) = now();
+        let differ = |v: &[PublicKey]| v.iter().enumerate().all(|(i, k)| people.contains(k) && !v[..i].contains(k));
+        assert!(first.len() == 3 && differ(&first));
+        assert!(ended.winner_name.as_ref().unwrap().contains(" and ") && msg.content.contains(ended.winner_name.as_ref().unwrap()), "{msg:?}");
+
+        assert!(reroll_and_announce(&conn, &row, Some(&host)).unwrap().is_none(), "the host did not win");
+        let (_, msg) = reroll_and_announce(&conn, &row, Some(&first[1])).unwrap().unwrap();
+        let (row, second) = now();
+        assert!((&second[0], &second[2]) == (&first[0], &first[2]) && !first.contains(&second[1]), "only that one, by somebody new");
+        assert!(!msg.content.contains(" and "));
+
+        reroll_and_announce(&conn, &row, None).unwrap().unwrap();
+        let (_, third) = now();
+        assert!(third.len() == 3 && differ(&third) && third.iter().all(|k| !second.contains(k)), "six entered: the three others");
+    }
+
+    #[test]
+    fn only_a_role_and_only_who_is_here_for_a_while() {
+        let (mut conn, cid, host) = setup();
+        let (a, b) = (add_member(&conn, "A"), add_member(&conn, "B"));
+        let role = crate::members::create_role(&conn, "Regulars", 0, None, 1, false, false).unwrap();
+        let mut make = |role: Option<&str>, days| create_giveaway_card(&mut conn, cid as u64, &host, "Key", 60, &Kind { winners: 1, role: role.map(Into::into), days }, 1_000_000).unwrap();
+        assert!(make(Some("Nobody"), 0).unwrap_err().contains("no role"));
+        let (by_name, by_number, old) = (make(Some("@regulars"), 0).unwrap().1.id, make(Some(&role.to_string()), 0).unwrap().1.id, make(None, 7).unwrap().1.id);
+        crate::members::assign_role(&conn, &a, role).unwrap();
+        for id in [by_name, by_number] {
+            assert_eq!(why_not(&conn, id, &a, 0).unwrap(), None);
+            assert!(why_not(&conn, id, &b, 0).unwrap().unwrap().contains("Regulars"));
+        }
+        let day = 86_400;
+        conn.execute("UPDATE members SET joined_at = 1000", []).unwrap();
+        assert!(why_not(&conn, old, &b, 1000 + 7 * day - 1).unwrap().unwrap().contains("7 days"));
+        assert_eq!(why_not(&conn, old, &b, 1000 + 7 * day).unwrap(), None);
+        // Checked again when it is drawn; a role that is gone keeps nobody out who is in.
+        enter(&conn, by_name, &a, 1).unwrap(); enter(&conn, by_number, &a, 1).unwrap();
+        crate::members::unassign_role(&conn, &a, role).unwrap();
+        assert_eq!(close_and_draw(&conn, &get(&conn, by_name).unwrap().unwrap()).unwrap().0.winner, None);
+        crate::members::delete_role(&conn, role).unwrap();
+        assert_eq!(close_and_draw(&conn, &get(&conn, by_number).unwrap().unwrap()).unwrap().0.winner, Some(a));
+        assert!(why_not(&conn, by_number, &b, 0).unwrap().unwrap().contains("does not exist"));
     }
 
     #[test]

@@ -4811,6 +4811,12 @@ fn handle_request_inner(
             ok(ServerResponse::Giveaway { giveaway: info, my_entered: mine })
         }
 
+        ServerRequest::GetGiveawayMore { giveaway_id } => {
+            let Some(row) = crate::giveaways::get(conn, giveaway_id)? else { return err("giveaway not found") };
+            if !widget_channel_visible(conn, member, row.channel_id as u64, is_owner)? { return err("giveaway not found"); }
+            ok(ServerResponse::GiveawayMore { more: crate::giveaways::more(conn, &row)? })
+        }
+
         ServerRequest::EnterGiveaway { giveaway_id } => {
             if !state.widget_limiter.allow(member.as_bytes()) {
                 return err("slow down — too many interactions");
@@ -4834,6 +4840,7 @@ fn handle_request_inner(
             if row.status != "open" || now >= row.ends_at {
                 return err("this giveaway has ended");
             }
+            if let Some(reason) = crate::giveaways::why_not(conn, giveaway_id, member, now)? { return err(&reason); }
             if !crate::giveaways::enter(conn, giveaway_id, member, now)? {
                 // Idempotent: already entered → plain Ok, no broadcast noise.
                 return ok(ServerResponse::Ok);
@@ -4918,7 +4925,12 @@ fn handle_request_inner(
             )
         }
 
-        ServerRequest::RerollGiveaway { giveaway_id } => {
+        request @ (ServerRequest::RerollGiveaway { .. } | ServerRequest::RerollGiveawayFor { .. }) => {
+            let (giveaway_id, instead_of) = match request {
+                ServerRequest::RerollGiveawayFor { giveaway_id, winner } => (giveaway_id, Some(winner)),
+                ServerRequest::RerollGiveaway { giveaway_id } => (giveaway_id, None),
+                _ => unreachable!(),
+            };
             if let Some(denied) = require_not_timed_out(conn, member)? {
                 return Ok(denied);
             }
@@ -4939,7 +4951,7 @@ fn handle_request_inner(
             if row.status != "ended" || row.winner.is_none() {
                 return err("can only reroll a finished giveaway with a winner");
             }
-            match crate::giveaways::reroll_and_announce(conn, &row)? {
+            match crate::giveaways::reroll_and_announce(conn, &row, instead_of.as_ref())? {
                 // Eligible set empty → previous winner stands, nothing written.
                 None => err("no eligible entries to reroll"),
                 Some((info, msg)) => ok_with(
@@ -10974,6 +10986,8 @@ mod tests {
             ServerRequest::LeaveGiveaway { giveaway_id: gid },
             ServerRequest::CancelGiveaway { giveaway_id: gid },
             ServerRequest::RerollGiveaway { giveaway_id: gid },
+            ServerRequest::GetGiveawayMore { giveaway_id: gid },
+            ServerRequest::RerollGiveawayFor { giveaway_id: gid, winner: outsider.clone() },
         ] {
             let r = handle_request(&conn, &outsider, false, req, "", &state).unwrap();
             expect_err(&r, "giveaway not found"); // opaque — no existence oracle
@@ -11111,9 +11125,9 @@ mod tests {
         let (mut conn, owner_pk) = setup();
         let channel_id = make_channel(&conn);
         let (msg, info) = crate::giveaways::create_giveaway_card(
-            &mut conn, channel_id, &owner_pk, "prize", 3_600, crate::db::now(),
+            &mut conn, channel_id, &owner_pk, "prize", 3_600, &Default::default(), crate::db::now(),
         )
-        .unwrap();
+        .unwrap().unwrap();
         let entrant = add_member(&conn, "Entrant");
         crate::giveaways::enter(&conn, info.id, &entrant, 1).unwrap();
 
@@ -11140,9 +11154,9 @@ mod tests {
         let (mut conn, owner_pk) = setup();
         let channel_id = make_channel(&conn);
         let (msg, info) = crate::giveaways::create_giveaway_card(
-            &mut conn, channel_id, &owner_pk, "prize", 3_600, crate::db::now(),
+            &mut conn, channel_id, &owner_pk, "prize", 3_600, &Default::default(), crate::db::now(),
         )
-        .unwrap();
+        .unwrap().unwrap();
         let entrant = add_member(&conn, "Entrant");
         crate::giveaways::enter(&conn, info.id, &entrant, 1).unwrap();
         let row = crate::giveaways::get(&conn, info.id).unwrap().unwrap();
@@ -12442,6 +12456,8 @@ mod tests {
             (ServerRequest::LeaveGiveaway { giveaway_id }, "giveaway not found"),
             (ServerRequest::CancelGiveaway { giveaway_id }, "giveaway not found"),
             (ServerRequest::RerollGiveaway { giveaway_id }, "giveaway not found"),
+            (ServerRequest::GetGiveawayMore { giveaway_id }, "giveaway not found"),
+            (ServerRequest::RerollGiveawayFor { giveaway_id, winner: Keypair::generate().public_key() }, "giveaway not found"),
             (ServerRequest::GetEvent { event_id }, EVENT_NOT_FOUND),
             (
                 ServerRequest::RsvpEvent { event_id, response: "going".to_string() },
@@ -13026,6 +13042,8 @@ mod tests {
                 | ServerRequest::RemoveTimeout { .. }
                 | ServerRequest::RequestDeletion
                 | ServerRequest::RerollGiveaway { .. }
+                | ServerRequest::RerollGiveawayFor { .. }
+                | ServerRequest::GetGiveawayMore { .. }
                 | ServerRequest::RetractVote { .. }
                 | ServerRequest::RsvpEvent { .. }
                 | ServerRequest::RunCommand { .. }
@@ -13128,6 +13146,8 @@ mod tests {
             ServerRequest::LeaveGiveaway { giveaway_id: 1 },
             ServerRequest::CancelGiveaway { giveaway_id: 1 },
             ServerRequest::RerollGiveaway { giveaway_id: 1 },
+            ServerRequest::GetGiveawayMore { giveaway_id: 1 },
+            ServerRequest::RerollGiveawayFor { giveaway_id: 1, winner: pk.clone() },
             ServerRequest::GetEvent { event_id: 1 },
             ServerRequest::RsvpEvent { event_id: 1, response: "going".into() },
             ServerRequest::ClearRsvp { event_id: 1 },

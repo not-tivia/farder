@@ -89,7 +89,18 @@ Timed only; `status` is `open` → `ended` (drawn) or `cancelled`. Broadcasts ca
 
 Parses `<duration> <prize>` (duration first token, 1m–30d; rest is the prize, 1–200 chars). Pure. `GIVEAWAY_USAGE` const is the usage error string. `parse_giveaway_duration(s) -> Option<u64>` is the shared duration token parser.
 
-### `create_giveaway_card(conn: &mut Connection, channel_id: u64, invoker: &PublicKey, prize: &str, duration_secs: u64, now: u64) -> Result<(MessageInfo, GiveawayInfo)>`
+### `parse_giveaway(args: &str) -> Result<(u64, String, Kind), String>`
+
+What the command uses: the same, and behind the prize any of `| winners:<1-20>`, `| role:<number or name>`, `| days:<0-3650>`. Any other `|` belongs to the prize. A giveaway that is not the plain kind has a row in `giveaway_kinds`.
+
+- `why_not(conn, giveaway_id, member, now) -> Result<Option<String>>` - why this person may not enter (role, days since they joined), in words for them; asked by `EnterGiveaway`.
+- `more(conn, row) -> Result<GiveawayMore>` - for `GetGiveawayMore`: winners, role, days, everybody who won with a name.
+- The first winner is `giveaways.winner`, the others are in `giveaway_more_winners`. `GiveawayInfo.winner_name` has all names, so apps older than protocol 22 show them too.
+- The role is checked again when it is drawn. If the role was deleted meanwhile, nobody new can enter and who had entered can win.
+
+### `create_giveaway_card(conn: &mut Connection, channel_id: u64, invoker: &PublicKey, prize: &str, duration_secs: u64, kind: &Kind, now: u64) -> Result<Result<(MessageInfo, GiveawayInfo), String>>`
+
+The inner error is for the person who wrote the command: no such role.
 
 The whole giveaway-kind `RunCommand` transaction (creation is **MANAGE_SERVER-gated at dispatch**): inserts the fallback card ("🎉 Giveaway: <prize> — ends <UTC time>"), the `giveaways` row, and the widget JSON. Dispatch broadcasts `NewMessage` then `GiveawayUpdated`.
 
@@ -97,9 +108,9 @@ The whole giveaway-kind `RunCommand` transaction (creation is **MANAGE_SERVER-ga
 
 Sweeper half for one due giveaway, in one transaction (`unchecked_transaction`): flip `status='open'` → `ended` (bails and rolls back if the guarded UPDATE hits 0 rows — never double-draws), draw a random eligible winner (or end winnerless), insert the announcement message. Announcement author is a **fresh throwaway keypair** (secret discarded, can never authenticate), display override "Giveaway", badge "BOT", reply-to the card.
 
-### `reroll_and_announce(conn: &Connection, row: &GiveawayRow) -> Result<Option<(GiveawayInfo, MessageInfo)>>`
+### `reroll_and_announce(conn: &Connection, row: &GiveawayRow, instead_of: Option<&PublicKey>) -> Result<Option<(GiveawayInfo, MessageInfo)>>`
 
-Redraw for an `ended` giveaway with a winner; `None` when the eligible set is empty (handler maps it to "no eligible entries to reroll"). Same transaction + announcement shape as `close_and_draw`.
+Redraw for an `ended` giveaway with a winner. Who won before wins again only when there are not enough others. With `instead_of` only that winner is replaced, by somebody who has not won; `None` when the eligible set is empty (handler maps it to "no eligible entries to reroll"). Same transaction + announcement shape as `close_and_draw`.
 
 ### Row-level fns
 
@@ -109,7 +120,7 @@ Redraw for an `ended` giveaway with a winner; `None` when the eligible set is em
 - `cancel(conn, giveaway_id) -> Result<bool>` — `open` → `cancelled`; no draw, no announcement.
 - `list_due(conn, now: i64) -> Result<Vec<GiveawayRow>>` — open rows past `ends_at`, for the sweeper.
 - `list_open_in_channel(conn, channel_id: i64, limit: u32) -> Result<Vec<GiveawayRow>>` — the channel's `status='open'` giveaways, oldest-first (`id ASC`), for `ListActiveWidgets`. A due-but-unswept giveaway may appear for ≤15 s; its Enter is still rejected by the handler's `ends_at` check.
-- `eligible_entrants(conn, giveaway_id) -> Result<Vec<PublicKey>>` — entrants still in the roster and not banned.
+- `eligible_entrants(conn, giveaway_id) -> Result<Vec<PublicKey>>` — entrants still in the roster, not banned, and with the role it takes.
 
 ---
 
@@ -191,7 +202,7 @@ Parses the `RunCommand` arg string `<duration> <text>` — `args.trim().splitn(2
 |---|---|---|
 | `RunCommand` (kind `poll`/`giveaway`) | handlers.rs dispatch | `create_poll_card` / `create_giveaway_card` |
 | `GetPoll`/`GetPollMore`/`VotePoll`/`VotePollFor`/`RetractVote`/`ClosePoll` | handlers.rs | row fns above; visibility + timeout + rate-limit checks stay in handlers |
-| `EnterGiveaway`/`LeaveGiveaway`/`CancelGiveaway`/`RerollGiveaway`/`GetGiveaway` | handlers.rs | ditto |
+| `EnterGiveaway`/`LeaveGiveaway`/`CancelGiveaway`/`RerollGiveaway`/`RerollGiveawayFor`/`GetGiveaway`/`GetGiveawayMore` | handlers.rs | ditto |
 | `ListActiveWidgets` | handlers.rs | `polls::list_open_in_channel` + `giveaways::list_open_in_channel` (each `LIMIT 20`), merged by `created_at` asc, 20 combined; visibility on the requested `channel_id` with opaque `"channel not found"`; read — no limiter, no broadcasts, no per-viewer fields |
 | `DeleteMessage` on a widget card | handlers.rs hook | open poll → `close`; open giveaway → `cancel` (no draw, no announcement) |
 | `RunCommand` (kind `reminder`) | connection.rs dispatch | after every existing gate (`content_block_reason` → `command_limiter` → `check_run_command_channel_auth`): pure `parse_reminder_args`, one scoped lock doing `count_pending` (cap) + `create`, then an invoker-only `ServerResponse::Notice`. Nothing posts, nothing broadcasts. |

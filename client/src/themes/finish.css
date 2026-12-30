@@ -633,3 +633,6 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .label-line { flex-wrap: wrap; margin-bottom: 6px; }
 .label-line .settings-check { width: auto; margin: 0; }
 .forum-settings .settings-help { display: block; }
+.giveaway-asks, .giveaway-winners { margin: 0; padding: 0; list-style: none; }
+.giveaway-asks { color: var(--f-dim); font-size: 12px; }
+.giveaway-asks li, .giveaway-winners li { display: flex; align-items: baseline; gap: 10px; overflow-wrap: anywhere; }

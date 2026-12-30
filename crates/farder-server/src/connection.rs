@@ -1383,8 +1383,8 @@ async fn request_loop(
                                         }
                                         Ok(_) => {}
                                     }
-                                    let (duration_secs, prize) =
-                                        match crate::giveaways::parse_giveaway_args(&args) {
+                                    let (duration_secs, prize, kind) =
+                                        match crate::giveaways::parse_giveaway(&args) {
                                             Err(reason) => {
                                                 // Parse failure → error to the invoker only; nothing posts.
                                                 let response = ServerFrame::Response {
@@ -1404,10 +1404,14 @@ async fn request_loop(
                                             &member_key,
                                             &prize,
                                             duration_secs,
+                                            &kind,
                                             crate::db::now(),
                                         )
                                     }; // MutexGuard dropped here — before any .await
                                     match created {
+                                        Ok(Err(reason)) => {
+                                            send_server_frame(send, &ServerFrame::Response { request_id: id, body: ServerResponse::Error { reason } }).await?;
+                                        }
                                         Err(e) => {
                                             let response = ServerFrame::Response {
                                                 request_id: id,
@@ -1417,7 +1421,7 @@ async fn request_loop(
                                             };
                                             send_server_frame(send, &response).await?;
                                         }
-                                        Ok((msg, info)) => {
+                                        Ok(Ok((msg, info))) => {
                                             broadcast_event(
                                                 &state,
                                                 EventTarget::Subscribers(channel_id),

@@ -5867,6 +5867,53 @@ async function polls() {
   await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
 }
 
+/** Giveaways with several winners, for a role, for people who are here for a while. Waits for one draw: about 75 seconds. Run after `core`. */
+async function giveaways() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, trigger = "give" + t, regulars = "Regulars" + t;
+  await call(A.page, "add_command", { serverId, name: "Giveaway", trigger, description: "a giveaway", kind: "giveaway", bodyText: null, urlTemplate: null, valuePath: null, responseTemplate: null, unit: null });
+  await call(A.page, "create_role", { serverId, name: regulars, permissions: 0, color: null, position: null });
+  const roleId = (await call(A.page, "get_server_info_v2", { serverId })).roles.find((r) => r.name === regulars).id;
+  const card = (c, prize) => c.page.locator(".message .giveaway-widget", { hasText: prize }).last();
+  const make = async (prize, fill) => {
+    await A.page.locator("textarea").first().fill("/" + trigger); await A.page.locator(".mention-autocomplete-item", { hasText: "/" + trigger }).click();
+    const d = A.page.locator(".modal-dialog", { hasText: "Start Giveaway" }); await d.getByPlaceholder("What are you giving away?").fill(prize); await fill(d);
+    await d.getByRole("button", { name: "Create", exact: true }).click(); await d.waitFor({ state: "detached" }); for (const c of [A, B]) await card(c, prize).waitFor({ timeout: 15000 });
+  };
+  const keys = `Two keys ${t}`, old = `Old friends ${t}`;
+  await check("A gives something away to two people with a role; both see what it asks for, and B, who has not got the role, is told so", async () => {
+    await make(keys, async (d) => {
+      await d.getByLabel("Duration", { exact: true }).selectOption("custom"); await d.getByLabel("How long").fill("1"); await d.getByLabel("Winners").fill("2"); await d.getByLabel("Who can enter").selectOption({ label: "Only " + regulars }); await skinShots(A, "A-giveaway-form");
+    });
+    for (const c of [A, B]) { await card(c, keys).getByText("2 winners").waitFor({ timeout: 8000 }); await card(c, keys).getByText("only for the role " + regulars).waitFor(); }
+    await card(B, keys).getByRole("button", { name: "Enter" }).click(); await card(B, keys).getByText(`only people with the role ${regulars} can enter`).waitFor({ timeout: 8000 }); await shot(B.page, "B-giveaway-refused");
+  });
+  await check("with the role both enter; both win, and only A can draw again", async () => {
+    for (const m of await call(A.page, "get_members", { serverId })) if (["Alice", "Bob"].includes(m.display_name)) await call(A.page, "assign_role", { serverId, memberKey: "vk_" + m.public_key.bytes.map((x) => x.toString(16).padStart(2, "0")).join(""), roleId });
+    for (const c of [A, B]) { await card(c, keys).getByRole("button", { name: "Enter" }).click(); await card(c, keys).getByRole("button", { name: "Leave" }).waitFor({ timeout: 8000 }); }
+    const winners = (c) => card(c, keys).getByLabel("Winners").locator("li");
+    for (const c of [A, B]) { await winners(c).nth(1).waitFor({ timeout: 95000 }); const all = (await winners(c).locator("span").allTextContents()).sort().join(); if (all !== "Alice,Bob") throw new Error(all); }
+    await seesText(B, "won: " + keys, 10000);
+    if (await card(B, keys).getByRole("button", { name: /Replace|again/ }).count()) throw new Error("B can draw again");
+    await skinShots(A, "A-giveaway-won");
+    await winners(A).filter({ hasText: "Bob" }).getByRole("button", { name: "Replace" }).click(); await card(A, keys).getByText("no eligible entries to reroll").waitFor({ timeout: 8000 });
+    await card(A, keys).getByRole("button", { name: "Draw all again" }).click(); await B.page.getByText(/Reroll/).last().waitFor({ timeout: 8000 });
+  });
+  await check("one only for people who have been here for a week: B came today", async () => {
+    await make(old, async (d) => { await d.getByLabel("Member for at least").selectOption({ label: "7 days" }); });
+    await card(B, old).getByText("only for who has been here 7 days or longer").waitFor({ timeout: 8000 }); await card(B, old).getByRole("button", { name: "Enter" }).click();
+    await card(B, old).getByText("only people who have been here for 7 days can enter").waitFor({ timeout: 8000 }); if (await card(B, old).getByText("2 winners").count()) throw new Error("it says two winners");
+    await card(A, old).getByRole("button", { name: "Cancel" }).click(); await card(B, old).getByText("Giveaway cancelled.").waitFor({ timeout: 8000 });
+  });
+  await A.browser.close().catch(() => {}); await B.browser.close().catch(() => {});
+}
+
 /** Small wishes from the list: what people say about themselves, an event for the calendar. Run after `core`. */
 async function wishes() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36), nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -6922,6 +6969,7 @@ try {
   else if (scenario === "helpers") await helpers();
   else if (scenario === "rules") await rules();
   else if (scenario === "polls") await polls();
+  else if (scenario === "giveaways") await giveaways();
   else if (scenario === "wishes") await wishes();
   else if (scenario === "keyboard") await keyboard();
   else if (scenario === "forum") await forum();

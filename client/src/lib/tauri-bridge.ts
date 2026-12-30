@@ -2135,6 +2135,14 @@ export async function rerollGiveaway(serverId: string, giveawayId: number): Prom
   return invoke<void>("reroll_giveaway", { serverId, giveawayId });
 }
 
+/** The first server version with giveaways for several winners, a role, or people who are here for a while. */
+export const GIVEAWAY_MORE_VERSION = 22;
+export interface GiveawayMore { giveaway_id: number; winners: number; role: number | null; role_name: string | null; days: number; won: { public_key: { bytes: number[] }; name: string }[] }
+/** What a giveaway asks for and everybody who won; null from an older server. */
+export const getGiveawayMore = (serverId: string, giveawayId: number) => invoke<GiveawayMore | null>("get_giveaway_more", { serverId, giveawayId });
+/** Somebody else in place of one winner ("vk_..."). */
+export const rerollGiveawayFor = (serverId: string, giveawayId: number, winner: string) => invoke<void>("reroll_giveaway_for", { serverId, giveawayId, winner });
+
 // ── Event widgets ────────────────────────────────────────────────────────────
 
 /** Fetch an event's current state plus my own RSVP — the widget's

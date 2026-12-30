@@ -3411,7 +3411,7 @@ Invoke a slash command in a channel. Available to all members; per-user rate-lim
 
 ## Group 26 — Poll & giveaway widget interactions
 
-Ten commands backing the live message widgets (`PollWidget.tsx` / `GiveawayWidget.tsx`) and the active-widgets bar (`ActiveWidgetsBar.tsx`). A poll or giveaway is created by **running** a slash command of kind `"poll"` / `"giveaway"` (Group 25 `run_command` — the server posts a card message whose `MessageInfo.widget` JSON carries `{ "type": "poll" | "giveaway", "id": <i64> }`); these commands only *interact* with an existing widget by its id. All are membership-gated server-side; `vote_poll`, `retract_vote`, `enter_giveaway`, and `leave_giveaway` share the server's widget rate limit (10 interactions / 10 s per member). Authorization is always the authenticated connection key — no command carries a member identity. Visibility failures return opaque `"poll not found"` / `"giveaway not found"`.
+Twelve commands backing the live message widgets (`PollWidget.tsx` / `GiveawayWidget.tsx`) and the active-widgets bar (`ActiveWidgetsBar.tsx`). A poll or giveaway is created by **running** a slash command of kind `"poll"` / `"giveaway"` (Group 25 `run_command` — the server posts a card message whose `MessageInfo.widget` JSON carries `{ "type": "poll" | "giveaway", "id": <i64> }`); these commands only *interact* with an existing widget by its id. All are membership-gated server-side; `vote_poll`, `retract_vote`, `enter_giveaway`, and `leave_giveaway` share the server's widget rate limit (10 interactions / 10 s per member). Authorization is always the authenticated connection key — no command carries a member identity. Visibility failures return opaque `"poll not found"` / `"giveaway not found"`.
 
 ### `get_poll(state, server_id, poll_id) -> Result<PollState, String>`
 
@@ -3540,6 +3540,14 @@ Redraw a finished giveaway's winner from the still-eligible entrants. **Creator-
 **Side effects:** sends `ServerRequest::RerollGiveaway { giveaway_id }`; on success the server persists the new winner, broadcasts `GiveawayUpdated`, and posts a fresh winner-announcement message (`NewMessage`, BOT-badged throwaway author, reply to the card).
 
 **invoke name:** `"reroll_giveaway"` → `rerollGiveaway(serverId, giveawayId)`.
+
+### `reroll_giveaway_for(state, server_id, giveaway_id, winner: String) -> Result<(), String>`
+
+Somebody else in place of one winner (`"vk_..."`). `rerollGiveawayFor`. Refused before protocol 22.
+
+### `get_giveaway_more(state, server_id, giveaway_id) -> Result<Option<GiveawayMore>, String>`
+
+How many win, who may enter and everybody who won; `None` from a server before protocol 22. `getGiveawayMore`.
 
 ---
 
