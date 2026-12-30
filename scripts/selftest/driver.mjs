@@ -5814,6 +5814,16 @@ async function keyboard() {
     for (let i = 1; i < n; i++) await p.keyboard.press("ArrowDown"); if (n > 1 && await focused() !== first) throw new Error("it does not go round");
     await p.keyboard.press("Escape"); await items.first().waitFor({ state: "detached", timeout: 3000 }); await nap(200); if (!/^channel-item/.test(await focused())) throw new Error("afterwards the focus is on " + await focused());
   });
+  await check("the messages by keyboard: the arrows go from one to the next, Enter opens the menu, Escape goes back; what B writes is there to be read out, what was there before is not", async () => {
+    const t = Date.now().toString(36); for (const n of ["one", "two"]) { await sendText(A, `keys ${n} ${t}`); await seesText(A, `keys ${n} ${t}`); }
+    const list = p.locator(".message-list"); await p.keyboard.press("Tab"); await list.focus(); await p.keyboard.press("ArrowUp"); if (!(await focused()).includes(`keys two ${t}`)) throw new Error("the focus is on " + await focused());
+    await p.keyboard.press("ArrowUp"); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("the focus is on " + await focused()); await shot(p, "A-keyboard-message");
+    await p.keyboard.press("Enter"); await p.locator('.context-menu[role="menu"] .context-menu-item', { hasText: "Reply" }).first().waitFor({ timeout: 5000 }); if (!/^context-menu-item/.test(await focused())) throw new Error("the menu has not got the focus: " + await focused());
+    await p.keyboard.press("Escape"); await nap(300); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("afterwards the focus is on " + await focused());
+    const B = await attach(PORT_B, "B"); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click(); await sendText(B, `heard ${t} ||but not this||`);
+    const heard = p.locator('.only-heard[aria-live="polite"]').first(); await heard.getByText(`Bob: heard ${t} (spoiler)`).waitFor({ state: "attached", timeout: 10000 }); if ((await heard.textContent()).includes("keys one")) throw new Error("it reads out one's own"); await B.browser.close().catch(() => {});
+  });
   await check("Enter on a person opens the card beside them, not in the corner", async () => {
     const row = p.locator(".member-item").first(), at = await row.boundingBox(); await row.focus(); await p.keyboard.press("Enter"); const card = p.locator(".profile-card").first(); await card.waitFor({ timeout: 5000 });
     const box = await card.boundingBox(); if (box.x + box.width < at.x - 80) throw new Error(`the card is at ${box.x}, the person at ${at.x}`); await p.keyboard.press("Escape"); await p.mouse.click(600, 20);

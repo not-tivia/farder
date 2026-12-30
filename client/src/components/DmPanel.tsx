@@ -4,6 +4,7 @@ import { useApp, useActiveServer, useActiveServerId } from "../context/ServerCon
 import { publicKeyToString } from "../lib/types";
 import { loadHistory } from "../lib/history";
 import Message from "./Message";
+import { messageList } from "../lib/aloud";
 import MessageInput from "./MessageInput";
 import Icon from "./Icon";
 
@@ -45,7 +46,7 @@ export default function DmPanel() {
         <span>{chatName(dm)}</span>
         <button className="modal-close" onClick={() => dispatch({ type: "CLOSE_DM_PANEL", serverId: serverId! })} aria-label="Close"><Icon name="leave" slot="close" /></button>
       </div>
-      <div className="dm-panel-messages">
+      <div className="dm-panel-messages" {...messageList}>
         {dmMessages.map((msg, i) => {
           const prev = i > 0 ? dmMessages[i - 1] : null;
           const sameAuthor = prev && JSON.stringify(prev.author.bytes) === JSON.stringify(msg.author.bytes);
