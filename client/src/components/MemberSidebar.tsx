@@ -1,3 +1,4 @@
+import { roleInk } from "../lib/roleInk";
 import { useState, useEffect, useRef, Fragment } from "react";
 import { getMemberSidebarWidth, setMemberSidebarWidth, clampMemberWidth, MEMBER_SIDEBAR_DEFAULT } from "../lib/memberWidth";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
@@ -62,7 +63,7 @@ function MemberRow({ member, serverId, roles, showModBadges, deviceCount, onClic
       />
       {member.online && <StatusDot is={availabilityOf(member.availability)} className="online-dot" />}
       <span className="member-text">
-        <span className="member-name" style={{ color: nameColor(member, roles) }}>{memberDisplayName(member.display_name)}</span>
+        <span className="member-name" style={{ color: roleInk(nameColor(member, roles)) }}>{memberDisplayName(member.display_name)}</span>
         {member.presence
           ? <span className="member-presence" title={formatPresence(member.presence)}><PresenceLine presence={member.presence} /></span>
           : member.is_bot

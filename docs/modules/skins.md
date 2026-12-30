@@ -52,4 +52,6 @@ Velvet: a warm light from the corner. Nocturne: neon, the chosen things glow. Da
 Bubblegum: Luna's window in hot pink. Visor: olive armour, a gold visor, nearly square corners (its own design, no names or art of a game in it). Messenger 2005: lavender frames, indigo bars,
 light lists, after the mock-up Farder started from (the feel only, none of its pictures or logos).
 That lives in the skin's own `theme.css` (backgrounds of the lists, `.channel-item.active`, `.xp-button`); sizes and places are the same in all of them and belong in `finish.css`.
-Words on the accent colour take `--f-on`, never white: on the pinks white cannot be read.
+Words on the accent colour take `--f-on`, never white: on the pinks white cannot be read. Words on the title bars and the server's name take `--f-bar` where a skin sets it (Candy, Hello Kitty).
+A role's colour for words goes through `roleInk()` (`lib/roleInk.ts`): people pick yellow for a light skin and navy for a dark one.
+`client/tests/skins.test.mjs` calculates the skin's own colours; the self-test `themes` measures every text on screen and lists what is below 4.5.

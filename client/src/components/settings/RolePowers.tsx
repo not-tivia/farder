@@ -1,3 +1,4 @@
+import { roleInk } from "../../lib/roleInk";
 import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
 import type { RoleInfo } from "../../lib/types";
@@ -53,7 +54,7 @@ export default function RolePowers({ serverId, roles, mine, signed, onChange }: 
       {rows.map((r) => {
         const own = BigInt(asked[r.id] ?? r.permissions), comes = withParts(own);
         return <details key={r.id} className="helper role-powers">
-          <summary className="helper-title" style={{ color: r.color ?? undefined }}>{r === everyone ? "Everyone" : r.name}</summary>
+          <summary className="helper-title" style={{ color: roleInk(r.color) }}>{r === everyone ? "Everyone" : r.name}</summary>
           {POWERS.map((g) => <div key={g.name} role="group" aria-label={g.name}>
             <div className="role-powers-group">{g.name}</div>
             {[...g.powers, ...(g.name === "People" && !signed ? OLD_SERVER : [])].filter((p) => !p.fine || version >= api.KNOWS_FINER_POWERS).map((p) => {
