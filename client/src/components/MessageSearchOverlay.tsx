@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useActiveServer, useActiveServerId, useApp } from "../context/ServerContext";
 import { publicKeyToString, isE2eeChannel } from "../lib/types";
+import { knownNames } from "../lib/knownNames";
 import * as api from "../lib/tauri-bridge";
 import type { MessageInfo, ChannelInfo } from "../lib/types";
 import Message from "./Message";
@@ -376,7 +377,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
             )}
             {results.map((msg, i) => {
               const ch = channelsById.get(msg.channel_id);
-              const authorName = memberNames[publicKeyToString(msg.author)] ?? "unknown";
+              const authorName = memberNames[publicKeyToString(msg.author)] ?? (serverId ? knownNames(serverId)[publicKeyToString(msg.author)] : undefined) ?? "unknown";
               const isSelected = i === selectedIndex;
               return (
                 <div

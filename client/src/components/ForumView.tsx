@@ -8,6 +8,7 @@ import * as api from "../lib/tauri-bridge";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import { toast } from "../lib/toast";
 import type { ChannelInfo, ForumInfo, PostInfo } from "../lib/types";
+import { knownNames } from "../lib/knownNames";
 import { publicKeyToString } from "../lib/types";
 import { openMessageSearch } from "./AppShell";
 import ChatNotices from "./ChatNotices";
@@ -68,7 +69,7 @@ export default function ForumView({ serverId, channel }: { serverId: string; cha
   }, [load, tick, server?.connectionLost]);
   useEffect(() => () => { latest.current++; }, []);
 
-  const nameOf = (p: PostInfo) => p.message.author_name_override ?? server?.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(p.message.author))?.display_name ?? "Somebody";
+  const nameOf = (p: PostInfo) => p.message.author_name_override ?? server?.members.find((m) => publicKeyToString(m.public_key) === publicKeyToString(p.message.author))?.display_name ?? knownNames(serverId)[publicKeyToString(p.message.author)] ?? "Somebody";
 
   /** Sending does not say which post it became: it is my newest one with this title. */
   async function sent() {
