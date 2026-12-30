@@ -159,6 +159,10 @@ impl ServerSession for QuinnServerSession {
         self.conn.connection.send_datagram(bytes).map_err(|e| e.to_string())
     }
 
+    fn waiting(&self) -> usize {
+        self.line.waiting().unwrap_or_else(|| farder_tls::waiting(&self.conn.connection))
+    }
+
     fn my_keypair(&self) -> Arc<Keypair> {
         self.keypair.clone()
     }

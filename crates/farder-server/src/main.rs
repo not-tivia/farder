@@ -108,11 +108,9 @@ fn make_server_endpoint(bind_addr: SocketAddr) -> Result<(Endpoint, farder_tls::
         quinn::crypto::rustls::QuicServerConfig::try_from(server_crypto)?,
     ));
     // Enable QUIC datagrams (used by voice calls in v1).
-    let mut transport = quinn::TransportConfig::default();
-    transport.datagram_receive_buffer_size(Some(1 << 20));
-    transport.datagram_send_buffer_size(1 << 20);
+    let mut transport = farder_tls::transport();
     server_config.transport_config(Arc::new(transport));
-    Ok((Endpoint::server(server_config, bind_addr)?, cert_fp))
+    Ok((farder_tls::listening(server_config, bind_addr)?, cert_fp))
 }
 
 /// The name this server shows. A copy (`--read-only`) uses the name the host saved, so friends who fall

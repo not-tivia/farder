@@ -28,46 +28,61 @@ export interface ShareSetup {
   setShareFps: (fps: number) => void;
   shareResId: "720" | "1080" | "source";
   setShareResId: (id: "720" | "1080" | "source") => void;
+  /** Share only sound, no picture. Whose sound is then `shareSound`: "others" or a window. */
+  shareSoundOnly: boolean;
+  setShareSoundOnly: (on: boolean) => void;
   startShare: () => Promise<void>;
 }
 
 export function useShareSetup(): ShareSetup {
   const [audioDevices, setAudioDevices] = useState<api.AudioOutputDevice[]>([]);
   const [shareSound, setShareSound] = useState<string | null>(null);
+  const [shareSoundOnly, setOnly] = useState(false);
   const [shareNote, setShareNote] = useState<string | null>(null);
   useEffect(() => {
     api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
   }, []);
   const [displaySources, setDisplaySources] = useState<api.DisplaySource[]>([]);
-  const [sourceId, setSourceId] = useState<string | null>(null);
+  const [sourceId, setSource] = useState<string | null>(null);
+  // The sound of one program goes with a shared screen; a shared window has its own.
+  const setSourceId = useCallback((id: string | null) => {
+    setSource(id);
+    if (id?.startsWith("window:")) setShareSound((s) => (s?.startsWith("window:") ? null : s));
+  }, []);
   useEffect(() => {
     api.listDisplaySources().then((s) => {
       setDisplaySources(s);
-      setSourceId((cur) => cur ?? s[0]?.id ?? null);
+      setSource((cur) => cur ?? s[0]?.id ?? null);
     }).catch(() => {});
   }, []);
   const refreshDisplaySources = useCallback(async () => {
     try {
       const s = await api.listDisplaySources();
       setDisplaySources(s);
-      setSourceId((cur) => (cur && s.some((x) => x.id === cur)) ? cur : (s[0]?.id ?? null));
+      setSource((cur) => (cur && s.some((x) => x.id === cur)) ? cur : (s[0]?.id ?? null));
+      // Its window was closed.
+      setShareSound((cur) => (cur?.startsWith("window:") && !s.some((x) => x.id === cur) ? null : cur));
     } catch { /* ignore */ }
   }, []);
   // User-selectable quality (the share popover sets these). Resolution maps to a
   // max width/height the backend downscales to; "source" = no downscale.
   const [shareFps, setShareFps] = useState(30);
   const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
+  const setShareSoundOnly = useCallback((on: boolean) => {
+    setOnly(on);
+    setShareSound(on && sourceId?.startsWith("window:") ? sourceId : null);
+  }, [sourceId]);
   const startShare = useCallback(async () => {
     setShareNote(null);
     const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
     try {
-      const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSound);
+      const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSoundOnly ? shareSound ?? "others" : shareSound, !shareSoundOnly);
       if (silent) setShareNote(`You are sharing without sound: ${silent}.`);
     } catch (e) {
       setShareNote(`Sharing did not start. ${e}`);
     }
-  }, [shareFps, shareResId, sourceId, shareSound]);
-  return { audioDevices, shareSound, setShareSound, shareNote, setShareNote, displaySources, sourceId, setSourceId, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId, startShare };
+  }, [shareFps, shareResId, sourceId, shareSound, shareSoundOnly]);
+  return { audioDevices, shareSound, setShareSound, shareNote, setShareNote, displaySources, sourceId, setSourceId, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId, shareSoundOnly, setShareSoundOnly, startShare };
 }
 
 export interface UseVoice extends ShareSetup {
@@ -89,6 +104,14 @@ export interface UseVoice extends ShareSetup {
   peerVolume: (pubkey: string) => number;
   setPeerVolume: (pubkey: string, v: number) => Promise<void>;
   isSharing: boolean;
+  /** What you share is only sound. */
+  soundOnly: boolean;
+  /** Go on with the sound of what you share, without the picture. */
+  dropPicture: () => Promise<void>;
+  /** Who shares sound, with a picture or without. */
+  soundPeers: Set<string>;
+  /** How loud the shared sound of somebody is here (1: as it comes). */
+  sharedVolume: (pubkey: string) => number;
   stopShare: () => Promise<void>;
   /** The processor does the work of sharing although the graphics card was chosen. */
   shareByProcessor: boolean;
@@ -126,6 +149,9 @@ export function useVoice(): UseVoice {
   const [peerVolumes, setPeerVolumes] = useState<Record<string, number>>({});
   const share = useShareSetup(), { setShareNote } = share, camera = useCamera();
   const [isSharing, setIsSharing] = useState(false);
+  const [soundOnly, setSoundOnly] = useState(false);
+  const [soundPeers, setSoundPeers] = useState<Set<string>>(new Set());
+  const [sharedVolumes, setSharedVolumes] = useState<Record<string, number>>({});
   const [sharingPeers, setSharingPeers] = useState<Set<string>>(new Set());
   const [watching, setWatching] = useState<Set<string>>(new Set());
   const [shareByProcessor, setShareByProcessor] = useState(false);
@@ -141,6 +167,7 @@ export function useVoice(): UseVoice {
     setMayNotSpeak(s.may_not_speak);
     setPeers(n.peers);
     setIsSharing(s.sharing);
+    setSoundOnly(s.sound_only);
     if (!n.inCall) {
       setLocalSpeaking(false);
       setTransmitting(false);
@@ -148,6 +175,8 @@ export function useVoice(): UseVoice {
       setShareNote(null);
       setShareByProcessor(false);
       setSharingPeers(new Set());
+      setSoundPeers(new Set());
+      setSharedVolumes({});
       setWatching(new Set());
     }
   }, []);
@@ -176,6 +205,11 @@ export function useVoice(): UseVoice {
     listen<{ reason?: string }>("voice://share-ended", (e) => {
       void api.voiceStopScreenShare().catch(() => {});
       setShareNote(`Sharing has ended. ${e.payload.reason ?? "What you shared is not open any more."}`);
+    }).then(safePush);
+    listen<{ pubkey: string; sharing: boolean }>("voice://peer-sound-sharing", ({ payload: p }) => {
+      setSoundPeers((prev) => { const next = new Set(prev); if (p.sharing) next.add(p.pubkey); else next.delete(p.pubkey); return next; });
+      // Every sharing begins at full loudness in the core as well.
+      setSharedVolumes(({ [p.pubkey]: _, ...rest }) => rest);
     }).then(safePush);
     listen<{ pubkey: string; sharing: boolean }>("voice://peer-video-sharing", (e) => {
       setSharingPeers((prev) => {
@@ -217,7 +251,10 @@ export function useVoice(): UseVoice {
   const toggleWatch = useCallback((pubkey: string) => {
     setWatching((prev) => (prev.has(pubkey) ? new Set() : new Set([pubkey])));
   }, []);
+  const dropPicture = useCallback(() => api.voiceShareSoundOnly().catch((e) => setShareNote(String(e))), [setShareNote]);
+  const sharedVolume = useCallback((pubkey: string) => sharedVolumes[pubkey] ?? 1, [sharedVolumes]);
   const setGameAudioVolume = useCallback((pubkey: string, gain: number) => {
+    setSharedVolumes((prev) => ({ ...prev, [pubkey]: gain }));
     void api.voiceSetScreenAudioGain(pubkey, gain);
   }, []);
 
@@ -236,5 +273,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, camera, connectionQuality, peerVolume, setPeerVolume, isSharing, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
+  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, camera, connectionQuality, peerVolume, setPeerVolume, isSharing, soundOnly, dropPicture, soundPeers, sharedVolume, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
 }

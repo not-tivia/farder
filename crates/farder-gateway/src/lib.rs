@@ -110,12 +110,10 @@ impl Default for GatewayConfig {
 fn client_endpoint(fp: Option<Vec<u8>>) -> Result<Endpoint> {
     let mut cfg = farder_tls::client_config(fp)?;
     // As the app does: keep-alive, and datagram buffers (voice).
-    let mut transport = quinn::TransportConfig::default();
+    let mut transport = farder_tls::transport();
     transport.keep_alive_interval(Some(Duration::from_secs(15)));
-    transport.datagram_receive_buffer_size(Some(1 << 20));
-    transport.datagram_send_buffer_size(1 << 20);
     cfg.transport_config(Arc::new(transport));
-    let mut ep = Endpoint::client("0.0.0.0:0".parse().unwrap())?;
+    let mut ep = farder_tls::calling("0.0.0.0:0".parse().unwrap())?;
     ep.set_default_client_config(cfg);
     Ok(ep)
 }

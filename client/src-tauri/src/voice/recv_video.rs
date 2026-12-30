@@ -92,10 +92,10 @@ mod tests {
             let mut sent = Vec::new();
             let mut s = crate::voice::send_video::VideoSender::new(farder_protocol::server::TrackKind::Video, key, session, [7; 32]);
             let whole = EncodedFrame { data: vec![3; 40_000], is_keyframe: true, timestamp_ms: 0 };
-            s.send(&whole, |b| sent.push(b));
+            s.send(&whole, 0, |b| sent.push(b));
             let half = sent.len() / 2;
             assert!(half > 20 && sent[0] == sent[half]);
-            s.send(&EncodedFrame { data: vec![4; 10], is_keyframe: false, timestamp_ms: 1 }, |b| sent.push(b));
+            s.send(&EncodedFrame { data: vec![4; 10], is_keyframe: false, timestamp_ms: 1 }, 0, |b| sent.push(b));
             let (tx, rx) = mpsc::unbounded_channel();
             for (i, d) in sent.into_iter().enumerate() {
                 let lost = lossy && i < half * 2 && (i % half) % 10 == if i < half { 3 } else { 7 };

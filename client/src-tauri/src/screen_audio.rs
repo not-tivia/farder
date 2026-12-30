@@ -36,10 +36,12 @@ pub enum Sound {
 }
 
 /// From what the person chose: `null` (the usual: the sound of the shared window, or all but Farder with a screen), "none",
-/// "others", or the id of an output device. `program`: which one the shared window belongs to.
+/// "others", "window:<n>" (only the program of that window), or the id of an output device. `program`: which one the shared window, or
+/// that one, belongs to.
 pub fn choose(choice: Option<&str>, window: bool, program: Option<u32>) -> Sound {
     match choice {
         Some("none") => Sound::Nothing,
+        Some(id) if id.starts_with("window:") => Sound::Program(program.unwrap_or(0)),
         // Not known whose window it is: 0 is no program and gives an error for the person. Never more sound than was asked for.
         None if window => Sound::Program(program.unwrap_or(0)),
         None | Some("others") => Sound::NotFarder,
@@ -129,6 +131,8 @@ mod tests {
         assert_eq!(choose(None, false, None), Sound::NotFarder, "a screen: all but the call");
         assert_eq!(choose(Some("others"), true, Some(7)), Sound::NotFarder);
         assert_eq!(choose(None, true, None), Sound::Program(0), "never more than was asked for");
+        assert_eq!(choose(Some("window:5"), false, Some(9)), Sound::Program(9), "a screen, with the sound of one program");
+        assert_eq!(choose(Some("window:5"), false, None), Sound::Program(0), "its window is gone: never everything instead");
         assert_eq!(choose(Some("none"), true, Some(7)), Sound::Nothing);
         assert_eq!(choose(Some("{0.0.0}.{x}"), true, Some(7)), Sound::Device("{0.0.0}.{x}".into()));
     }

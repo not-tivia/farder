@@ -143,6 +143,11 @@ export function useCalls(voice: UseVoice): void {
         if (r.apart && (r.action === "cameras" || !cam.on)) window.dispatchEvent(new Event(CAMERAS_APART));
         return;
       }
+      if (r.action === "volume" && c.phase === "on") {
+        const v = voiceRef.current;
+        for (const who of v.soundPeers) v.setGameAudioVolume(who, r.volume ?? 1);
+        return;
+      }
       if (r.action === "mute" && c.phase === "on") {
         await api.voiceSetMute(!c.muted).catch(() => {});
         const l = getCall(); if (l?.phase === "on") setCall({ ...l, muted: !c.muted });
@@ -195,7 +200,9 @@ export function useCalls(voice: UseVoice): void {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Who shares, for the call bar in every window.
-  const sharing = voice.isSharing, shared = voice.sharingPeers.size > 0, watching = voice.watching.size > 0;
+  const sharing = voice.isSharing, shared = voice.sharingPeers.size > 0, watching = voice.watching.size > 0, soundOnly = voice.soundOnly;
+  const [heard] = [...voice.soundPeers].filter((p) => !voice.sharingPeers.has(p));
+  const sharedVolume = heard === undefined ? undefined : voice.sharedVolume(heard);
   const camera = voice.camera.on || voice.camera.starting, cameras = voice.camera.peers.size > 0, cameraNote = voice.camera.note;
   useEffect(() => {
     const c = getCall();
@@ -203,8 +210,8 @@ export function useCalls(voice: UseVoice): void {
   }, [camera, cameras, cameraNote, call?.phase]);
   useEffect(() => {
     const c = getCall();
-    if (c?.phase === "on" && (!!c.sharing !== sharing || !!c.shared !== shared || !!c.watching !== watching)) setCall({ ...c, sharing, shared, watching });
-  }, [sharing, shared, watching, call?.phase]);
+    if (c?.phase === "on" && (!!c.sharing !== sharing || !!c.shared !== shared || !!c.watching !== watching || !!c.soundOnly !== soundOnly || c.sharedVolume !== sharedVolume)) setCall({ ...c, sharing, shared, watching, soundOnly, sharedVolume });
+  }, [sharing, shared, watching, soundOnly, sharedVolume, call?.phase]);
 
   useEffect(() => { if (lost) lostRef.current("The connection was lost."); }, [lost]);
   // Left the group, or taken out of it: out of its call too.

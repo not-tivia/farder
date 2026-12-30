@@ -26,6 +26,11 @@ impl VoiceSink {
         }
     }
 
+    /// Waits so much already that more pictures would hold up the voices?
+    pub fn is_behind(&self) -> bool {
+        match self { VoiceSink::Direct(c) | VoiceSink::Relayed { relay: c, .. } => farder_tls::waiting(c) > farder_tls::PICTURES_WAIT }
+    }
+
     pub fn send_datagram(&self, frame: bytes::Bytes) -> Result<(), quinn::SendDatagramError> {
         match self {
             VoiceSink::Direct(c) => c.send_datagram(frame),
@@ -317,9 +322,7 @@ mod voice_sink_tests {
         let key = rustls::pki_types::PrivateKeyDer::try_from(cert.key_pair.serialize_der()).unwrap();
         let mut scfg = quinn::ServerConfig::with_single_cert(vec![cert_der], key).unwrap();
         {
-            let mut t = quinn::TransportConfig::default();
-            t.datagram_receive_buffer_size(Some(1 << 20));
-            t.datagram_send_buffer_size(1 << 20);
+            let mut t = farder_tls::transport();
             scfg.transport_config(std::sync::Arc::new(t));
         }
         let sep = quinn::Endpoint::server(scfg, "127.0.0.1:0".parse().unwrap()).unwrap();
@@ -333,9 +336,7 @@ mod voice_sink_tests {
         }
         let crypto = rustls::ClientConfig::builder().dangerous().with_custom_certificate_verifier(std::sync::Arc::new(Skip)).with_no_client_auth();
         let mut ccfg = quinn::ClientConfig::new(std::sync::Arc::new(quinn::crypto::rustls::QuicClientConfig::try_from(crypto).unwrap()));
-        let mut t = quinn::TransportConfig::default();
-        t.datagram_receive_buffer_size(Some(1 << 20));
-        t.datagram_send_buffer_size(1 << 20);
+        let mut t = farder_tls::transport();
         ccfg.transport_config(std::sync::Arc::new(t));
         let mut cep = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
         cep.set_default_client_config(ccfg);

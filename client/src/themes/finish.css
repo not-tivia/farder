@@ -315,6 +315,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .call-btn.yes { background: #23783f; border-color: transparent; color: #f7f7f7; }
 .call-btn.no { background: #b3363f; border-color: transparent; color: #f7f7f7; }
 .call-btn .ico { width: 14px; height: 14px; }
+.call-sound { display: inline-flex; align-items: center; gap: 5px; flex: none; }
+.call-sound .ico { width: 14px; height: 14px; }
+.call-sound input { width: 90px; accent-color: var(--xp-blue); }
 
 /* the buddy list's tabs, and what can be done with somebody */
 .buddy-tabs { flex: none; display: flex; gap: 2px; padding: 2px 8px 0; border-bottom: 1px solid color-mix(in srgb, currentColor 18%, transparent); }
@@ -377,6 +380,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .share-popover-item { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .vcb-live { flex-direction: row; align-items: center; justify-content: center; gap: 5px; padding: 0 4px; font-size: 11px; font-weight: 700; line-height: 1; }
 
+.voice-live-badge, .voice-join-badge { flex: none; margin-right: 8px; }
+.voice-join-badge, .share-popover-go { color: var(--f-on); }
+
 /* Who is talking, on top of a game. */
 .talk-stack { box-sizing: border-box; width: 100%; padding: 4px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .talk-stack.at-middle { align-items: center; }
@@ -396,7 +402,12 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .game-row > label { display: flex; gap: 8px; align-items: center; }
 .game-row input { flex: 1; min-width: 0; }
 /* In a buddy list or chat window: labelled buttons and notes under the name, and the chooser inside the window. */
-.call-bar:has(.wide, .hold-talk-note):not(:has(+ .main-layout)) { flex-wrap: wrap; }
+/* The small windows: what does not fit goes to a second line, never out of sight. */
+.call-bar:not(:has(+ .main-layout)) { flex-wrap: wrap; }
+.call-bar:not(:has(+ .main-layout)) > .call-words { flex: 1 0 auto; max-width: calc(100% - 24px); }
+.call-bar:not(:has(+ .main-layout)) > .call-btn.no { margin-left: auto; }
+.call-bar:not(:has(+ .main-layout)) > .call-sound { order: 1; flex: 1 0 100%; }
+.call-bar:not(:has(+ .main-layout)) > .call-sound input { flex: 1; min-width: 0; }
 .call-bar:not(:has(+ .main-layout)) > .wide { order: 1; flex: 1 0 100%; justify-content: center; box-sizing: border-box; }
 .share-popover { box-sizing: border-box; max-width: calc(100% - 16px); }
 .share-popover-quality { flex-wrap: wrap; }

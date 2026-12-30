@@ -39,12 +39,10 @@ async fn read_framed(recv: &mut RecvStream) -> Result<Vec<u8>> {
 /// names the one that was shown, so a stranger in between has nothing to use at the real relay.
 fn relay_client_endpoint() -> Result<Endpoint> {
     let mut cfg = farder_tls::client_config(None)?;
-    let mut transport = quinn::TransportConfig::default();
+    let mut transport = farder_tls::transport();
     transport.keep_alive_interval(Some(std::time::Duration::from_secs(15)));
-    transport.datagram_receive_buffer_size(Some(1 << 20));
-    transport.datagram_send_buffer_size(1 << 20);
     cfg.transport_config(Arc::new(transport));
-    let mut ep = Endpoint::client("0.0.0.0:0".parse()?)?;
+    let mut ep = farder_tls::calling("0.0.0.0:0".parse()?)?;
     ep.set_default_client_config(cfg);
     Ok(ep)
 }

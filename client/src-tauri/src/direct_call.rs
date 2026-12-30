@@ -64,6 +64,9 @@ impl Line {
         self.connection().is_some_and(|c| c.send_datagram(datagram.clone()).is_ok())
     }
 
+    /// How much waits on the line that `send` takes, if there is one.
+    pub fn waiting(&self) -> Option<usize> { self.connection().map(|c| farder_tls::waiting(&c)) }
+
     pub fn close(&self) {
         self.over.send_replace(true);
         for c in self.live.lock().unwrap().drain(..) { c.close(0u32.into(), b"the call is over"); }
@@ -89,11 +92,9 @@ pub trait Around: Send + Sync + 'static {
 }
 
 fn transport() -> Arc<quinn::TransportConfig> {
-    let mut t = quinn::TransportConfig::default();
+    let mut t = farder_tls::transport();
     t.keep_alive_interval(Some(Duration::from_secs(1)));
     t.max_idle_timeout(Some(SILENT.try_into().expect("a short time")));
-    t.datagram_receive_buffer_size(Some(1 << 20));
-    t.datagram_send_buffer_size(1 << 20);
     Arc::new(t)
 }
 
@@ -104,7 +105,7 @@ fn open_socket() -> anyhow::Result<(quinn::Endpoint, [u8; 32])> {
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der());
     let mut server = quinn::ServerConfig::with_single_cert(vec![der.clone()], key.into())?;
     server.transport_config(transport());
-    Ok((quinn::Endpoint::server(server, "0.0.0.0:0".parse()?)?, farder_tls::fingerprint(&der)))
+    Ok((farder_tls::listening(server, "0.0.0.0:0".parse()?)?, farder_tls::fingerprint(&der)))
 }
 
 async fn my_address(ep: &quinn::Endpoint, relay: SocketAddr, fp: Vec<u8>) -> anyhow::Result<SocketAddrV4> {

@@ -44,6 +44,8 @@ Only one call or voice channel at a time: a call leaves the channel, joining a c
   and asks there what to share (`useShareSetup`). `VoiceState.sharing` tells every window that something is shared. "Watch" is asked of the main window (`call:do`,
   `watch`); from a small window (`apart`) the picture opens in a window of its own, and closing that stops watching. When what is shared
   is closed, `voice://share-ended` ends the sharing.
+- **Sharing only sound:** `CallView.soundOnly` is ours; `CallView.sharedVolume` is there while they share sound without a picture, and gives
+  the slider in the call bar (`call:do`, `volume`, 0 to 2).
 
 One state (`CallView` in `lib/calls.ts`) lives in the main window; the small windows get it with their own state (`BuddyState.call`, `ChatState.call`) and ask with `call:do`,
 which `parseCallRequest` checks. Tests: `client/tests/calls.test.mjs`, the server's `a_direct_message_is_a_call_between_its_two_people_only`, self-test `messenger`.

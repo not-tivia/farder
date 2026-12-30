@@ -1867,8 +1867,10 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "quinn",
+ "quinn-proto",
  "rustls",
  "sha2 0.10.9",
+ "socket2",
 ]
 
 [[package]]

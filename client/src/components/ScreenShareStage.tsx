@@ -7,6 +7,7 @@ import { memberDisplayName, publicKeyToString } from "../lib/types";
 import { voiceRequestKeyframe } from "../lib/tauri-bridge";
 import { picturePlayer, type PictureFrame } from "../lib/picture";
 import type { UseVoice } from "../hooks/useVoice";
+import Icon from "./Icon";
 
 /** Window event: show what is being watched in its own window, and stop watching when that is closed. */
 export const WATCH_APART = "farder:watch-apart";
@@ -43,7 +44,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
 
   // One sharer per channel: show your self-preview when sharing, else the peer you joined.
   const watchedPubkey = [...voice.watching][0] ?? null;
-  const showSelf = voice.isSharing;
+  const showSelf = voice.isSharing && !voice.soundOnly;
   const showPeer = !showSelf && watchedPubkey != null;
   const visible = showSelf || showPeer;
 
@@ -166,11 +167,12 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
         <span className="screen-stage-title">{title}</span>
         {showPeer && watchedPubkey && (
           <input
-            className="screen-stage-vol" type="range" min={0} max={2} step={0.05} defaultValue={1}
-            title="Game audio volume"
+            className="screen-stage-vol" type="range" min={0} max={2} step={0.05} value={voice.sharedVolume(watchedPubkey)}
+            title="How loud the shared sound is" aria-label="How loud the shared sound is"
             onChange={(e) => voice.setGameAudioVolume(watchedPubkey, Number(e.target.value))}
           />
         )}
+        {showSelf && <button className="screen-stage-min" title="Turn the picture off and go on with the sound" aria-label="Turn the picture off and go on with the sound" onClick={() => void voice.dropPicture()}><Icon name="voice-channel" slot="share-sound" /></button>}
         <button className="screen-stage-min" title="Pop out into a floating window" onClick={() => void openPopout()}>&#x29C9;</button>
         <button className="screen-stage-min" title="Hide preview (keep sharing)" onClick={() => setMinimized(true)}>&#x2013;</button>
         <button
