@@ -59,7 +59,7 @@ pub fn create_endpoint(bind_addr: SocketAddr, data_dir: &Path) -> Result<(Endpoi
             .map_err(|e| anyhow::anyhow!("idle timeout: {:?}", e))?,
     ));
     server_config.transport_config(Arc::new(transport));
-    let endpoint = Endpoint::server(server_config, bind_addr)?;
+    let endpoint = farder_tls::listening(server_config, bind_addr)?;
     info!("Relay listening on {}", bind_addr);
     Ok((endpoint, cert_fp))
 }

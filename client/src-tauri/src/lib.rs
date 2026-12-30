@@ -37,6 +37,7 @@ mod device;
 mod default_relay;
 mod direct_call;
 mod display;
+mod downloads;
 #[cfg(windows)]
 mod display_wgc;
 mod identity;
