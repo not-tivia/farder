@@ -3,8 +3,18 @@ import type { KeyboardEvent } from "react";
 // Lists and menus whose rows are not <button>s: with these they can be reached with Tab and used with Enter or Space, and a screen reader says
 // that they can be pressed. Spread them into the element that has the onClick: <div className="channel-item" {...pressable} onClick=...>.
 
+// A click leaves the focus on the row. The keys must do nothing there: with Space as the key to talk, the voice channel just joined would be
+// left again.
+let byKeyboard = false, reachedByKeyboard = false;
+if (typeof document !== "undefined") {
+  document.addEventListener("keydown", () => { byKeyboard = true; }, true);
+  document.addEventListener("pointerdown", () => { byKeyboard = reachedByKeyboard = false; }, true);
+  document.addEventListener("focusin", () => { reachedByKeyboard = byKeyboard; }, true);
+}
+
 function press(e: KeyboardEvent<HTMLElement>): boolean {
   if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return false; // a button or a box inside the row
+  if (!reachedByKeyboard || e.repeat) return false;
   e.preventDefault();
   // Where the row is: some of them open a card or a menu at the place of the click.
   const r = e.currentTarget.getBoundingClientRect();
@@ -28,12 +38,7 @@ const ITEMS = ".context-menu-item";
 const itemsBeside = (el: Element) => [...(el.closest(".context-menu") ?? el.parentElement ?? el).querySelectorAll<HTMLElement>(ITEMS)];
 
 // Somebody with a mouse keeps the focus where it is; only a menu that was opened with the keyboard takes it, and gives it back.
-let byKeyboard = false;
 let cameFrom: HTMLElement | null = null;
-if (typeof document !== "undefined") {
-  document.addEventListener("keydown", () => { byKeyboard = true; }, true);
-  document.addEventListener("pointerdown", () => { byKeyboard = false; }, true);
-}
 function shown(el: HTMLElement | null): void {
   if (el) {
     const now = document.activeElement;

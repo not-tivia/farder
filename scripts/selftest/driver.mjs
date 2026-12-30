@@ -5707,6 +5707,10 @@ async function keyboard() {
     for (const what of [/^server-icon/, /^channel-item.*general/, /^member-item/]) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
     await general.focus(); await p.keyboard.press("Enter"); await p.locator('.channel-item[aria-current="true"]', { hasText: "general" }).waitFor({ timeout: 5000 });
   });
+  await check("after a click with the mouse, Enter and Space do nothing to the row: Space may be the key to talk", async () => {
+    await general.click(); const clicks = () => p.evaluate(() => window.__rowClicks); await p.evaluate(() => { window.__rowClicks = 0; document.addEventListener("click", () => { window.__rowClicks++; }, true); });
+    await general.focus(); await p.keyboard.press("Space"); await p.keyboard.press("Enter"); if (await clicks()) throw new Error("the keys pressed the row"); await p.keyboard.press("Shift+Tab"); await p.keyboard.press("Tab");
+  });
   await check("the menu of a channel by keyboard: it takes the focus, the arrows go round, Escape closes it and the channel has the focus again", async () => {
     await general.focus(); await p.keyboard.press("Shift+F10"); const items = p.locator('.context-menu[role="menu"] .context-menu-item'); await items.first().waitFor({ timeout: 5000 });
     if (!/^context-menu-item/.test(await focused())) throw new Error("the focus is on " + await focused());
