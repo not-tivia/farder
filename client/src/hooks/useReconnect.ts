@@ -3,6 +3,10 @@ import { useApp, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { connectOnce } from "../lib/connectOnce";
 import { selectServer } from "../lib/selectServer";
+import { getCall, isBusy } from "../lib/calls";
+import { enterVoice, type VoiceWas } from "../lib/enterVoice";
+import { Rejoin } from "../lib/rejoin";
+import { toast } from "../lib/toast";
 
 const ACTIVE_RETRY_MS = 3000;
 /** The one on screen, once it has been away for a minute: a relay counts connections per address, and this address may be shared. */
@@ -14,7 +18,7 @@ const MAX_RETRY_MS = 30000;
  * Brings back EVERY server whose connection dropped (a computer that slept, a network change), not only the one
  * on screen: a server left disconnected sends no messages, unread dots or pop-ups until someone clicks it.
  * The server on screen is tried every 3 s (after a minute every 10 s); the others ever less often, up to every 30 s, since one may be off
- * for good. The same for a server that did not answer when Farder started (`SERVER_OFFLINE`). Channel subscriptions are sent again by `useSubscriptions`. Mounted once, in `AppShell`.
+ * for good. A voice channel one was in is entered again if that takes less than two minutes (`lib/rejoin.ts`). The same for a server that did not answer when Farder started (`SERVER_OFFLINE`). Channel subscriptions are sent again by `useSubscriptions`. Mounted once, in `AppShell`.
  */
 export function useReconnect(): void {
   const { state, dispatch } = useApp();
@@ -33,20 +37,51 @@ export function useReconnect(): void {
 
   useEffect(() => { for (const f of [...wake.current]) f(); }, [activeId]);
 
+  /** The voice channel each lost connection took away. */
+  const wasIn = useRef(new Map<string, { channelId: number; at: number; was: Promise<VoiceWas> }>());
+  const rejoin = useRef(new Rejoin(Date.now()));
+  useEffect(() => {
+    const t = setInterval(() => rejoin.current.tick(Date.now()), 5000);
+    return () => clearInterval(t);
+  }, []);
+
   useEffect(() => {
     for (const { id } of state.serverList) {
       const server = state.servers[id];
       if (!server?.connectionLost) continue;
       // The call is over with its connection: stop the microphone and do not go on showing "in call".
       if (server.currentVoiceChannelId != null) {
-        api.voiceLeave().catch(() => {});
+        // Asked BEFORE leaving, which forgets it. Not known: come back muted, never the other way round.
+        const was = api.voiceGetState().then((s) => ({ muted: s.muted || s.channel_id === null, deafened: s.deafened }), () => ({ muted: true, deafened: false }));
+        const at = Date.now(), name = server.channels.find((c) => c.id === server.currentVoiceChannelId)?.name;
+        wasIn.current.set(id, { channelId: server.currentVoiceChannelId, at, was });
+        void was.then(() => api.voiceLeave()).catch(() => {});
         dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: id });
+        if (name && rejoin.current.may(at, at)) {
+          toast.info(`The connection was lost. Farder goes back into ${name} when it returns.`, { label: "Don't", ms: 15000, run: () => { wasIn.current.delete(id); } });
+        }
       }
       if (trying.current.has(id)) continue;
       trying.current.add(id);
       void bringBack(id).finally(() => trying.current.delete(id));
     }
   }, [state.serverList, state.servers]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function backIntoVoice(serverId: string): Promise<void> {
+    const v = wasIn.current.get(serverId);
+    if (!v) return;
+    try {
+      const was = await v.was, { servers } = now.current.state;
+      // Not when somebody chose otherwise meanwhile, or the channel is gone.
+      if (!wasIn.current.delete(serverId) || !rejoin.current.may(v.at, Date.now()) || isBusy(getCall())) return;
+      if (Object.values(servers).some((s) => s.currentVoiceChannelId != null) || !servers[serverId]?.channels.some((c) => c.id === v.channelId)) return;
+      await enterVoice(dispatch, serverId, v.channelId, was);
+    } catch (e) {
+      wasIn.current.delete(serverId);
+      console.warn("[reconnect] not back in the call:", e);
+      toast.info("The connection is back, but not the call. Click the voice channel to join it again.");
+    }
+  }
 
   async function bringBack(serverId: string): Promise<void> {
     const lost = () => mounted.current && !!now.current.state.servers[serverId]?.connectionLost;
@@ -63,6 +98,7 @@ export function useReconnect(): void {
         } catch { /* a temporary member has none */ }
         // Seen for the first time, and on screen: load the rest too (who is in which voice channel).
         if (fresh && now.current.activeId === serverId) void selectServer(dispatch, serverId);
+        void backIntoVoice(serverId);
         return;
       } catch (e) {
         console.error(`[reconnect] ${serverId}:`, e);
