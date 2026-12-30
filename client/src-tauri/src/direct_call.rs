@@ -105,7 +105,7 @@ fn open_socket() -> anyhow::Result<(quinn::Endpoint, [u8; 32])> {
     let key = rustls::pki_types::PrivatePkcs8KeyDer::from(cert.key_pair.serialize_der());
     let mut server = quinn::ServerConfig::with_single_cert(vec![der.clone()], key.into())?;
     server.transport_config(transport());
-    Ok((quinn::Endpoint::server(server, "0.0.0.0:0".parse()?)?, farder_tls::fingerprint(&der)))
+    Ok((farder_tls::listening(server, "0.0.0.0:0".parse()?)?, farder_tls::fingerprint(&der)))
 }
 
 async fn my_address(ep: &quinn::Endpoint, relay: SocketAddr, fp: Vec<u8>) -> anyhow::Result<SocketAddrV4> {
