@@ -562,6 +562,8 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .levels-list { max-height: 50vh; overflow-y: auto; margin: 0 0 8px; padding: 0; list-style: none; }
 .levels-list li { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: calc(8px * var(--f-soft, 1)); }
 .levels-list li.me { background: var(--f-hover); }
+.levels-list .member-avatar-mini { flex: none; }
+summary.connect-label { display: list-item; cursor: pointer; }
 .levels-place { flex: none; width: 24px; color: var(--f-dim); text-align: right; }
 .levels-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .levels-who > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
