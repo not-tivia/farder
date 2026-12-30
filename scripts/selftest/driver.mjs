@@ -5933,6 +5933,7 @@ async function levels() {
   const shut = async (c) => { await c.page.locator(".modal-close").last().click(); await nap(300); };
   const list = async (c) => { await c.page.getByRole("button", { name: "Levels", exact: true }).click(); const d = c.page.getByRole("dialog"); await d.getByText("Do not count me").waitFor({ timeout: 8000 }); return d; };
   await inGeneral();
+  await call(A.page, "create_role", { serverId: (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, name: "Regular" + t, permissions: 7, color: null, position: null });
   await check("levels are off until A switches them on: no button before, one minute of writing is one point whatever one writes, and both see the list", async () => {
     if (await A.page.getByRole("button", { name: "Levels", exact: true }).count()) throw new Error("the button is there before");
     const f = await settings(); await f.getByText("Levels for writing", { exact: true }).last().click(); await f.getByRole("button", { name: "Add a role" }).click(); await f.getByLabel("Level for role 1").fill("3");
