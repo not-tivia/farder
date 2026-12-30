@@ -846,6 +846,37 @@ fn on_a_server_with_a_signed_history_a_session_guest_joins_it_posts_in_the_sessi
     assert_eq!(reason(&ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code })), ENDED);
 }
 
+/// `misuse.rs`: after enough stopped messages the server gives a timeout; not to who moderates, and only once it is switched on.
+#[test]
+fn who_keeps_writing_what_the_filter_stops_gets_a_timeout() {
+    let (conn, st) = (make_db(permissions::DEFAULT_EVERYONE), state());
+    let (owner, bad, helper) = (add_member(&conn, "Owner"), add_member(&conn, "Bad"), add_member(&conn, "Helper"));
+    *st.owner.try_write().unwrap() = Some(owner.clone());
+    let general = channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
+    let role = members::create_role(&conn, "Mods", permissions::DEFAULT_EVERYONE | permissions::TIMEOUT_MEMBERS, None, 1, false, false).unwrap();
+    members::assign_role(&conn, &helper, role).unwrap();
+    let filter = WordFilter { words: vec!["badger".into()], ..Default::default() };
+    assert!(!is_err(&ask(&conn, &st, &owner, true, ServerRequest::SetWordFilter { filter })));
+    let write = |who: &PublicKey, text: &str| handlers::handle_request(&conn, who, *who == owner, ServerRequest::SendMessage { channel_id: general, content: text.into(), reply_to: None, attachment_ids: vec![] }, "", &st).unwrap();
+    let hit = |r: &handlers::HandleResult| r.events.iter().find_map(|e| match &e.event { ServerEvent::MemberTimeoutChanged { public_key, until_ms: Some(_), .. } => Some(public_key.clone()), _ => None });
+
+    for _ in 0..9 { let r = write(&bad, "a badger"); assert!(is_err(&r.response) && hit(&r).is_none(), "off until somebody sets it"); }
+    assert!(is_err(&ask(&conn, &st, &bad, false, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 0, minutes: 5, timeout_minutes: 5 } })));
+    assert!(is_err(&ask(&conn, &st, &owner, true, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 1, minutes: 5, timeout_minutes: 5 } })));
+    assert!(!is_err(&ask(&conn, &st, &owner, true, ServerRequest::SetHelper { change: HelperChange::Misuse { most: 3, minutes: 5, timeout_minutes: 60 } })));
+
+    for who in [&helper, &owner] { for _ in 0..5 { assert!(hit(&write(who, "a badger")).is_none()); } }
+    assert!(hit(&write(&bad, "a badger")).is_none() && hit(&write(&bad, "a badger")).is_none());
+    assert!(!is_err(&write(&bad, "a fox").response), "what is allowed still goes");
+    let last = write(&bad, "a badger");
+    assert!(reason(&last.response).contains("not allowed"));
+    assert_eq!(hit(&last), Some(bad.clone()));
+    assert!(is_err(&write(&bad, "a fox").response), "and now nothing goes");
+    assert!(members::is_timed_out(&conn, &helper, 0).unwrap().is_none());
+    let rows = farder_server::audit::list(&conn, None, 50).unwrap();
+    assert_eq!(rows.iter().filter(|e| e.action == "auto_timeout").count(), 1);
+}
+
 /// `crowd.rs`: at a real door. The invite is not used up by those who are sent away.
 #[tokio::test]
 async fn over_real_connections_too_many_newcomers_wait_and_come_in_later_with_the_same_invite() {

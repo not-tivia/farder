@@ -1280,7 +1280,9 @@ async fn request_loop(
                                 // What a command posts carries what the person typed. A reminder is only for themselves.
                                 let refused = if cmd.kind == "reminder" { Ok(None) } else { crate::word_filter::not_allowed(&state.db.lock().unwrap(), &member_key, is_owner, channel_id, &args) };
                                 if let Some(reason) = refused.unwrap_or_else(|e| Some(format!("internal error: {e}"))) {
-                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: ServerResponse::Error { reason } }).await?;
+                                    let done = handlers::refused(&state.db.lock().unwrap(), &state, &member_key, is_owner, reason)?;
+                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: done.response }).await?;
+                                    for e in done.events { broadcast_event(&state, e.target, e.event).await; }
                                     continue;
                                 }
                                 let stopped = if cmd.kind == "reminder" { None } else { handlers::stopped_by_rule(&state.db.lock().unwrap(), &state, &member_key, channel_id, &args) };

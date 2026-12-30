@@ -105,6 +105,8 @@ pub struct ServerState {
     pub max_file_size: u64,
     /// Floods and slow mode.
     pub pace: crate::pace::Pace,
+    /// Whose messages were stopped lately.
+    pub misuse: crate::misuse::Stopped,
     pub upload_limiter: RateLimiter,    // 10/min per user
     pub reaction_limiter: RateLimiter,  // 60/min per user
     pub presences: StdRwLock<HashMap<[u8; 32], Presence>>,
@@ -204,6 +206,7 @@ impl ServerState {
             storage_dir,
             max_file_size,
             pace: Default::default(),
+            misuse: Default::default(),
             upload_limiter: RateLimiter::new(10, 60),
             reaction_limiter: RateLimiter::new(60, 60),
             presences: StdRwLock::new(HashMap::new()),

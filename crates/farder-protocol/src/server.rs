@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 20;
+pub const SERVER_PROTOCOL_VERSION: u32 = 21;
+
+/// The first version that times people out by itself when their messages keep being stopped.
+pub const MIN_VERSION_FOR_MISUSE: u32 = 21;
 
 /// The first version that keeps what people say about themselves (`SetAbout`).
 pub const MIN_VERSION_FOR_ABOUT: u32 = 20;
@@ -1482,6 +1485,22 @@ pub struct Helpers {
     pub message_log: MessageLogSetting,
     #[serde(default)]
     pub crowd: Crowd,
+    #[serde(default)]
+    pub misuse: Misuse,
+}
+
+/// A timeout by itself for somebody whose messages the word filter or the limit on floods keeps stopping (docs/modules/server-safety.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Misuse {
+    /// This many stopped messages within `minutes` are too many. 0: never.
+    pub most: u32,
+    pub minutes: u32,
+    pub timeout_minutes: u32,
+}
+
+impl Default for Misuse {
+    fn default() -> Self { Misuse { most: 0, minutes: 10, timeout_minutes: 10 } }
 }
 
 /// A channel somebody deleted. It can come back until `erase_at` (Unix seconds).
@@ -1524,6 +1543,8 @@ pub enum HelperChange {
     Crowd { most: u32, minutes: u32, close_minutes: u32 },
     /// Nobody new for so many minutes, starting now; 0: people can join again. MIN_VERSION_FOR_CROWD.
     Door { closed_minutes: u32 },
+    /// MIN_VERSION_FOR_MISUSE. `most` 0: off.
+    Misuse { most: u32, minutes: u32, timeout_minutes: u32 },
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
