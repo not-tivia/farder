@@ -146,7 +146,7 @@ body {
 /*@ .titlebar-btn.close */
 
 .titlebar-btn.close {
-  background: linear-gradient(to bottom, #f07070, #d04040);
+  background: linear-gradient(to bottom, #d24a4a, #b52f2f);
   color: #fff;
 }
 /*@ .titlebar-btn.close:hover */

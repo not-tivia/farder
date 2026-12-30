@@ -367,7 +367,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     : deleted
       ? "Deleted User"
       : nameOf(pkStr, serverId, memberNames) ?? pkStr.slice(0, 16) + "…";
-  const color = deleted ? "#999" : `color-mix(in srgb, hsl(${hueOf(displayName || "?")} 80% 50%) 50%, var(--xp-text-normal, #1b1b1b))`;
+  const color = deleted ? "#999" : `color-mix(in srgb, hsl(${hueOf(displayName || "?")} 80% 50%) 40%, var(--xp-text-normal, #1b1b1b))`;
   const member = deleted ? null : (activeServer?.members.find((m) => publicKeyToString(m.public_key) === pkStr) ?? null);
   const roles = activeServer?.roles ?? [];
 
