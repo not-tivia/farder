@@ -5882,6 +5882,7 @@ async function polls() {
 /** Giveaways with several winners, for a role, for people who are here for a while. Waits for one draw: about 75 seconds. Run after `core`. */
 // Levels for writing. Reaching level 1 takes ten minutes, so that part is left to the server's own tests. After `core`.
 async function levels() {
+  const nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
