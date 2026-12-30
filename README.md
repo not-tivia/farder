@@ -33,8 +33,11 @@ cargo build --workspace
 # Run tests
 cargo test --workspace
 
-# Build the client (requires Node.js + system GTK/webkit2gtk libs)
+# Build the client (requires Node.js; on Linux also the libraries named in docs/modules/linux.md)
 cd client && npm install && npm run build
+
+# The Linux packages (.deb, .rpm and AppImage), in a container
+scripts/release/build-linux.sh
 ```
 
 ## License

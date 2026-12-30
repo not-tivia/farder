@@ -147,6 +147,17 @@ See `docs/hosting-on-ubuntu.md`.
 | Several accounts on one computer: switch, add, log out from the menu on your own name | VERIFIED | selftest `accounts` (2026-12-25): own key, PIN and servers each; A hosts a server that comes back, and holds the one-Farder lock of a real install. Removing an account is not built |
 | Account recovery with an authenticator app and six words | VERIFIED | selftest `account-setup`, `account-restore` (2026-12-25): B's data deleted, back in with a code and the words. The codes were computed by the test, the QR code read by a decoder; no real phone app yet |
 
+## Linux
+
+| Item | Status | Evidence |
+|---|---|---|
+| Two real apps under X11, in WebKit: chat, a call both ways, sharing a window (also covered), a screen, one program's sound, push-to-talk behind another program, game and music status, idle time, names over a full-screen window, a sound system that dies and comes back | VERIFIED (container) | installed from the `.deb`, and the AppImage, 2026-12-30: 15/15 each |
+| Nine themes at two sizes, moving and resizing by mouse, chat window, pop-up with a reply, tray, second start, new account; a chat service's page (one of ours) | VERIFIED (container) | the same: 7/7 and 2/2, pictures looked at |
+| Wayland (sway): starts, sharing through the desktop's own window, ends with the shared screen | VERIFIED (container) | installed from the `.rpm` in Fedora 43, 2026-12-30: 4/4, also without a video decoder |
+| `.deb` in clean Ubuntu 22.04 and 24.04, `.rpm` in Fedora 43: installs, opens, `farder://`, second start | VERIFIED (container) | `linux-app.sh package`, 2026-12-30 |
+| `.deb` in Debian 13, AppImage in Fedora 43 | VERIFIED (container) with an earlier build | the same, 2026-12-29 |
+| A real computer with Linux, GNOME, KDE, NVIDIA, real sound devices | UNVERIFIED | |
+
 ## Portability (Android / Apple)
 
 | Item | Status | Evidence |

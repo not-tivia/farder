@@ -283,7 +283,7 @@ function renderContent(
             copyInviteLink(seg);
           }}
         >
-          {"\u2709 Server invite"}
+          {"Server invite"}
         </span>
       );
     }
@@ -759,7 +759,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         // Who and what this answers, and a click to jump to it (it used to say only
         // "Replying to a message"). The target may not be loaded (older history).
         const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === answered);
-        if (!target) return <div key={answered} className="message-reply-context">&#8618; Replying to an earlier message</div>;
+        if (!target) return <div key={answered} className="message-reply-context"><Icon name="reply" slot="replying" /> Replying to an earlier message</div>;
         const who = nameOf(publicKeyToString(target.author), serverId, memberNames) ?? "someone";
         const words = target.content ? plainWords(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
@@ -774,7 +774,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
             onClick={() => { if (serverId) dispatch({ type: "HIGHLIGHT_MESSAGE", serverId, payload: { messageId: target.id } }); }}
             onKeyDown={(e) => { if ((e.key === "Enter" || e.key === " ") && serverId) { e.preventDefault(); dispatch({ type: "HIGHLIGHT_MESSAGE", serverId, payload: { messageId: target.id } }); } }}
           >
-            &#8618; Replying to <strong>{who}</strong>: {snippet}
+            <Icon name="reply" slot="replying" /> Replying to <strong>{who}</strong>: {snippet}
           </div>
         );
       })}
@@ -1200,11 +1200,11 @@ function SealedAttachmentDisplay({
       <div className="attachment-item">
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <button className="link-embed-chip" onClick={() => void open()}>
-            {tooBigToAutoLoad
-              ? `\u{1F512} Accept and download (${formatSize(attachment.size)})`
+            <span className="ico-word"><Icon name="lock" />{tooBigToAutoLoad
+              ? `Accept and download (${formatSize(attachment.size)})`
               : gated
-                ? `\u{1F512} Load encrypted image (${formatSize(attachment.size)})`
-                : `\u{1F512} Open encrypted file (${formatSize(attachment.size)})`}
+                ? `Load encrypted image (${formatSize(attachment.size)})`
+                : `Open encrypted file (${formatSize(attachment.size)})`}</span>
           </button>
           {gated && shows && <div className="picture-shows">{shows}</div>}
           {tooBigToAutoLoad && (
@@ -1348,7 +1348,7 @@ function AttachmentDisplay({
     const who = attachment.redacted_by_moderator ? "a moderator" : "the uploader";
     return (
       <div className="attachment-item">
-        <span>&#x1F6AB;</span>
+        <Icon name="block" />
         <span>Removed by {who}</span>
       </div>
     );
@@ -1361,7 +1361,7 @@ function AttachmentDisplay({
       <div className="attachment-item">
         <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
           <div className="attachment-name">
-            &#x1F4E5; {attachment.name} &mdash; {formatSize(attachment.size)}
+            <span className="ico-word"><Icon name="download" />{attachment.name} &mdash; {formatSize(attachment.size)}</span>
           </div>
           <div>
             <button className="link-embed-chip" onClick={() => setUserLoaded(true)}>
@@ -1396,7 +1396,7 @@ function AttachmentDisplay({
         style={{ width: w, height: h, display: "flex", alignItems: "center", justifyContent: "center" }}
       >
         <button className="link-embed-chip" onClick={() => setUserLoaded(true)}>
-          &#11015; Load image ({formatSize(attachment.size)})
+          <Icon name="download" /> Load image ({formatSize(attachment.size)})
         </button>
         {shows && <div className="picture-shows">{shows}</div>}
       </div>

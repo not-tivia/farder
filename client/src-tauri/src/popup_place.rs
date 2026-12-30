@@ -87,7 +87,7 @@ pub mod desktop {
     /// The monitor pop-ups belong on: the one they were dropped on while it is still there, otherwise the main one.
     pub fn monitor(app: &AppHandle, place: Option<&Place>) -> Result<tauri::Monitor, String> {
         if let (false, Some(at)) = (crate::test_window::on(), place.and_then(|p| p.monitor)) {
-            if let Some(m) = app.available_monitors().ok().and_then(|all| all.into_iter().find(|m| (m.position().x, m.position().y) == at)) {
+            if let Some(m) = crate::test_window::screens(app).ok().and_then(|(all, _)| all.into_iter().find(|m| (m.position().x, m.position().y) == at)) {
                 return Ok(m);
             }
         }
@@ -126,7 +126,7 @@ pub mod desktop {
     }
     /// The monitor that a game fills right now, whichever it is.
     pub fn filled(app: &AppHandle) -> Option<tauri::Monitor> {
-        app.available_monitors().ok()?.into_iter().find(|m| something_fills(rect(m)))
+        crate::test_window::screens(app).ok()?.0.into_iter().find(|m| something_fills(rect(m)))
     }
 
     /// Where somebody left a sample they dragged.
@@ -134,13 +134,18 @@ pub mod desktop {
         let (p, s) = (win.outer_position().map_err(|e| e.to_string())?, win.outer_size().map_err(|e| e.to_string())?);
         let at = Rect { x: p.x, y: p.y, w: s.width as i32, h: s.height as i32 };
         let (cx, cy) = (at.x + at.w / 2, at.y + at.h / 2);
-        let all = app.available_monitors().map_err(|e| e.to_string())?;
+        let all = crate::test_window::screens(app)?.0;
         let mon = all.iter().map(rect).find(|m| cx >= m.x && cx < m.x + m.w && cy >= m.y && cy < m.y + m.h)
             .ok_or("it is not on a screen")?;
         Ok(Place::from_drop(at, mon))
     }
 
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    fn something_fills(mon: Rect) -> bool {
+        // A title bar belongs to the desktop here, so a window with one never covers the whole screen by itself.
+        crate::x11::front_place().is_some_and(|(x, y, w, h)| covers(Rect { x, y, w: w as i32, h: h as i32 }, mon))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn something_fills(_mon: Rect) -> bool { false }
 }
 

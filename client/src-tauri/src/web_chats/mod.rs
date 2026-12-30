@@ -926,6 +926,12 @@ mod window {
         static NOTES: std::cell::RefCell<Vec<(String, webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Notification)>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
+    #[cfg(target_os = "linux")]
+    thread_local! {
+        /// The same with WebKit.
+        static NOTES: std::cell::RefCell<Vec<(String, webkit2gtk::Notification)>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
     /// The service's own window, at the message of this notification. If the page has forgotten it: at whatever it shows.
     pub fn open_note(s: S, app: &AppHandle, note: &str) -> Result<(), String> {
         open(s, app, None)?;
@@ -938,6 +944,14 @@ mod window {
             app.run_on_main_thread(move || {
                 let found = NOTES.with(|n| { let n = n.borrow(); n.iter().find(|(i, _)| *i == note).map(|(_, n)| n.clone()) });
                 if let Some(n) = found { if let Err(e) = unsafe { n.ReportClicked() } { eprintln!("[web-chat] the page did not take the click: {e}"); } }
+            }).map_err(|e| e.to_string())?;
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let note = note.to_string();
+            app.run_on_main_thread(move || {
+                use webkit2gtk::NotificationExt;
+                if let Some(n) = NOTES.with(|n| n.borrow().iter().find(|(i, _)| *i == note).map(|(_, n)| n.clone())) { n.clicked(); }
             }).map_err(|e| e.to_string())?;
         }
         Ok(())
@@ -1017,7 +1031,40 @@ mod window {
         if let Err(e) = asked { eprintln!("[web-chat] could not reach the page: {e}"); late(); }
     }
 
-    #[cfg(not(windows))]
+    /// WebKit's way of the same. A click on the pop-up is told to the page as well.
+    #[cfg(target_os = "linux")]
+    fn hear(s: S, w: &WebviewWindow, main_one: bool, then: Url) {
+        use webkit2gtk::{glib::object::Cast, NotificationExt, NotificationPermissionRequest, PermissionRequestExt, SecurityOrigin, WebContextExt, WebViewExt};
+        let win = w.clone();
+        let asked = w.with_webview(move |view| {
+            let view = view.inner();
+            let ours = move |page: &webkit2gtk::WebView| page.uri().and_then(|u| Url::parse(&u).ok()).is_some_and(|u| allowed(s, &u, &home(s)));
+            if let Some(c) = view.context() {
+                c.connect_initialize_notification_permissions(move |c| c.initialize_notification_permissions(&[&SecurityOrigin::for_uri(home(s).as_str())], &[]));
+            }
+            view.connect_permission_request(move |page, asks| {
+                let Some(p) = asks.downcast_ref::<NotificationPermissionRequest>() else { return false };
+                if ours(page) { p.allow() } else { p.deny() }
+                true
+            });
+            let app = win.app_handle().clone();
+            view.connect_show_notification(move |page, n| {
+                // Every open window of the service is told of the same message; only the one that is always there counts.
+                if !main_one || !ours(page) { return true; }
+                static NUMBER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+                let note = format!("n{}", NUMBER.fetch_add(1, Ordering::Relaxed));
+                NOTES.with(|l| { let mut l = l.borrow_mut(); l.push((note.clone(), n.clone())); if l.len() > 60 { l.remove(0); } });
+                *held(&s.live.window.last_note) = Some(Instant::now());
+                let (app, t, b) = (app.clone(), n.title().unwrap_or_default().to_string(), n.body().unwrap_or_default().to_string());
+                tauri::async_runtime::spawn(async move { arrived(s, &app, t, b, note) });
+                true
+            });
+            let _ = win.navigate(then);
+        });
+        if let Err(e) = asked { eprintln!("[web-chat] could not reach the page: {e}"); }
+    }
+
+    #[cfg(not(any(windows, target_os = "linux")))]
     fn hear(_s: S, w: &WebviewWindow, _main_one: bool, then: Url) {
         let _ = w.navigate(then);
     }

@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useRef } from "react";
 import { useMediaPlayers, type PlayerKind } from "../context/MediaPlayersContext";
 import { getAlwaysFloat } from "../lib/floatAnchor";
@@ -59,13 +60,13 @@ export default function MediaSlot({
       {!player && !manualTrigger && (
         <button className="media-slot-poster" onClick={() => openPlayer({ kind, src, hostId, title, float: getAlwaysFloat() })}>
           {thumbUrl && <img className="media-slot-thumb" src={thumbUrl} alt={title} />}
-          <span className="media-slot-play">&#9654; Play</span>
+          <span className="media-slot-play"><Icon name="play" /> Play</span>
         </button>
       )}
       {player && <MediaPlayer player={player} />}
       {player && player.state !== "docked" && (
         <button className="media-slot-chip" onClick={() => setPlayerState(player.id, "docked")}>
-          &#9654; Playing in a floating player &mdash; dock it back
+          <Icon name="play" /> Playing in a floating player &mdash; dock it back
         </button>
       )}
     </div>

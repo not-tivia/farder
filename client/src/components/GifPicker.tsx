@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
 import * as gifApi from "../lib/gifSearch";
@@ -79,7 +80,7 @@ function GifTile({
             fontSize: 14,
           }}
         >
-          📚
+          <Icon name="book" />
         </button>
       )}
     </div>

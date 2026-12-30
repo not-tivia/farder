@@ -79,6 +79,25 @@ tauri-plugin-single-instance = "2"
 webview2-com = "0.38.2"
 windows-core-061 = { package = "windows-core", version = "0.61" }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# Asking an X11 desktop (x11.rs), plain Rust: screens, windows and their pictures, chosen keys, time since the last key.
+x11rb = { version = "0.13", features = ["composite", "randr", "res", "screensaver", "shm", "xfixes", "xinput"] }
+# The sound of programs (screen_audio_pulse.rs); PipeWire answers to it too.
+libpulse-binding = "2.30"
+# What is playing (presence/music_linux.rs) and, on Wayland, how long nobody touched the computer. Not its "tokio" feature: that
+# counts for the whole app, and the file dialogs (rfd, ashpd) then end it, because they ask outside of tokio.
+zbus = { version = "5", default-features = false, features = ["blocking-api", "async-io"] }
+# On Wayland the desktop asks which screen or window is shared (wayland.rs); the version rfd uses. The pictures come through
+# GStreamer, which is there because WebKit needs it: it is opened when somebody shares, not linked.
+ashpd = { version = "0.11", default-features = false, features = ["async-std"] }
+futures-lite = "2"
+libloading = "0.8"
+libc = "0.2"
+tauri-plugin-single-instance = "2"
+# The notifications of the web chats' windows (web_chats). The version wry uses.
+webkit2gtk = { version = "2.0", features = ["v2_40"] }
+gtk = "0.18"
+
 [dev-dependencies]
 tempfile = "3"
 rcgen = "0.13"

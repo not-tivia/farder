@@ -485,9 +485,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                   <span className="voice-participant-name">{p.displayName}</span>
                   {members.some((m) => m.program && publicKeyToString(m.public_key) === p.publicKey) && <span className="member-bot-badge" title="A program runs this account">BOT</span>}
                   {live?.deafened
-                    ? <span className="voice-participant-status" title="Deafened">&#x1F3A7;</span>
+                    ? <span className="voice-participant-status" title="Deafened"><Icon name="headphones" slot="voice-deafened" /></span>
                     : live?.muted
-                    ? <span className="voice-participant-status" title="Muted">&#x1F507;</span>
+                    ? <span className="voice-participant-status" title="Muted"><Icon name="mic-off" slot="voice-muted" /></span>
                     : null}
                   {isSelf && voice.isSharing ? (
                     <span className="voice-live-badge" title={voice.soundOnly ? "You're sharing sound" : "You're sharing"}>{voice.soundOnly ? "SOUND" : "LIVE"}</span>

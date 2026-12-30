@@ -49,8 +49,13 @@ fn idle_for() -> Option<Duration> {
         Some(Duration::from_millis(GetTickCount().wrapping_sub(last.dwTime) as u64))
     }
 }
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
+fn idle_for() -> Option<Duration> { crate::x11::idle().or_else(crate::wayland::idle) }
+#[cfg(not(any(windows, target_os = "linux")))]
 fn idle_for() -> Option<Duration> { None }
+
+/// Does this computer say how long nobody touched it?
+pub fn idle_known() -> bool { idle_for().is_some() }
 
 #[cfg(test)]
 mod tests {

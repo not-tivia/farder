@@ -20,7 +20,7 @@ const WEBVIEW_DATA: &str = "WEBVIEW2_USER_DATA_FOLDER";
 
 /// Does this copy hold the "one Farder per person" lock? Not a copy with its own FARDER_DATA, except the one the
 /// self-test starts with FARDER_ONE_COPY to see an account switch hand the lock over.
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "linux"))]
 pub fn one_copy_only() -> bool {
     std::env::var_os("FARDER_DATA").is_none() || std::env::var_os("FARDER_ONE_COPY").is_some()
 }
@@ -161,6 +161,38 @@ fn browser_of(pid: u32) -> bool {
     }
 }
 
+/// Where Farder's pages keep what they remember (last channel, dismissed notices), if not in the usual place. On Windows
+/// `WEBVIEW2_USER_DATA_FOLDER` says it for all windows; on Linux each window has to be told.
+#[cfg(target_os = "linux")]
+fn page_folder() -> Option<PathBuf> {
+    let id = SELECTED.get().map(String::as_str).unwrap_or_default();
+    if id.is_empty() && std::env::var_os("FARDER_DATA").is_none() { return None; }
+    Some(current_dir(crate::commands::shared_data_dir()).join("webview"))
+}
+
+/// A window of Farder's own, made here: it remembers in the open account's folder.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn apart<'a, R: tauri::Runtime, M: Manager<R>>(w: tauri::WebviewWindowBuilder<'a, R, M>) -> tauri::WebviewWindowBuilder<'a, R, M> {
+    #[cfg(target_os = "linux")]
+    if let Some(d) = page_folder() { return w.data_directory(d); }
+    w
+}
+
+/// The same for the main window. Tauri makes it from its own settings, which take only folders inside a fixed one: so it is made
+/// in `make_main` instead.
+pub fn main_apart(#[allow(unused_mut)] mut context: tauri::Context) -> tauri::Context {
+    #[cfg(target_os = "linux")]
+    if page_folder().is_some() { for w in &mut context.config_mut().app.windows { w.create = false; } }
+    context
+}
+
+#[cfg(target_os = "linux")]
+pub fn make_main(app: &tauri::App) -> tauri::Result<()> {
+    if page_folder().is_none() { return Ok(()); }
+    for w in app.config().app.windows.clone() { apart(tauri::WebviewWindowBuilder::from_config(app, &w)?).build()?; }
+    Ok(())
+}
+
 /// The open account's folder. `base` when `begin` never ran (unit tests).
 pub fn current_dir(base: PathBuf) -> PathBuf {
     match SELECTED.get() {
@@ -235,7 +267,11 @@ fn take_over(_app: &AppHandle) -> Result<(), String> {
 /// be opened again, as the other account) and our environment.
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn take_over(app: &AppHandle) -> Result<(), String> {
+    #[cfg(not(target_os = "linux"))]
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // An AppImage is unpacked for as long as this copy runs: the next one has to come from the file itself.
+    #[cfg(target_os = "linux")]
+    let exe = crate::autostart::program()?;
     let mut cmd = std::process::Command::new(exe);
     cmd.stdin(std::process::Stdio::piped()).env(TAKEOVER, std::process::id().to_string());
     match WEBVIEW_WAS.get().cloned().flatten() {
@@ -243,7 +279,9 @@ fn take_over(app: &AppHandle) -> Result<(), String> {
         None => cmd.env_remove(WEBVIEW_DATA),
     };
     // Else the next copy would find this one, hand over to it and end. (Only registered when `one_copy_only`.)
-    #[cfg(windows)]
+    #[cfg(target_os = "linux")]
+    crate::linux::let_go();
+    #[cfg(any(windows, target_os = "linux"))]
     if one_copy_only() { tauri_plugin_single_instance::destroy(app); }
     let child = cmd.spawn().map_err(|e| format!("could not open Farder again: {e}"))?;
     std::mem::forget(child); // its stdin must stay open until this process ends

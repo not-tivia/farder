@@ -1541,7 +1541,8 @@ releases audio devices.
 **What it does:** enumerates the displays (monitors) available to capture, for the
 video-source picker in the voice control bar (Phase E). Takes no args. Delegates to
 `display::make_display_backend().enumerate_sources()`. Single-window capture is
-deferred — sources are currently all `kind: "Screen"`.
+deferred — sources are currently all `kind: "Screen"`. (Windows and X11 do list windows; under Wayland there is one
+source, `wayland:ask`, because the desktop itself asks: [linux.md](linux.md).)
 **Returns:** a list of `{ id, kind, label, width, height }` (`DisplaySource`;
 `kind` is `"Screen"` or `"Window"`); `id` is the opaque source id passed back as
 `source_id` to `voice_start_screen_share`. On error — a `String`.
@@ -1684,7 +1685,7 @@ audio). Also mutes send when deafened.
 **What it does:** returns a snapshot of the current audio pipeline state:
 active channel id, muted/deafened flags, transmit-active flag, and the list of
 known peers with their speaking/muted/deafened indicators.
-**Returns:** `VoiceState { channel_id, muted, deafened, transmitting, push_to_talk, keys_blocked, peers }`.
+**Returns:** `VoiceState { channel_id, muted, deafened, transmitting, push_to_talk, keys_blocked, sound_problem, peers }`. `sound_problem`: a sentence when no microphone or loudspeaker works.
 **invoke name:** `"voice_get_state"` → `voiceGetState()`.
 
 ---
@@ -1737,6 +1738,13 @@ Purely local settings stored under `~/.farder/settings.json`. Read back at
 `"OpenMic"` (default) and `"PushToTalk"`. Any unknown value passed to
 `set_voice_mode` is normalized to `"OpenMic"`. Works at once, also during a call.
 **invoke names:** `"get_voice_mode"` / `"set_voice_mode"` → `getVoiceMode()` / `setVoiceMode()`.
+
+---
+
+### `auto_away_works() -> bool`
+
+**What it does:** whether this computer tells how long nobody touched it. `false` on most Wayland desktops: the switch "away by itself" is off then and says why.
+**invoke name:** `"auto_away_works"` → `autoAwayWorks()`.
 
 ---
 

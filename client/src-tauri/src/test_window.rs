@@ -33,11 +33,23 @@ fn second_of(all: &[(i32, i32)], primary: Option<(i32, i32)>, only: bool) -> Opt
     all.iter().position(|m| *m != primary)
 }
 
+/// All monitors, and the main one. Ask here and not the app itself: it asks the desktop from whatever thread it is called on, and
+/// only the main thread may do that on Linux. With the X11 library of Ubuntu 22.04 it ended Farder in the middle of a call.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub fn screens<R: Runtime>(app: &AppHandle<R>) -> Result<(Vec<tauri::Monitor>, Option<tauri::Monitor>), String> {
+    let ask = |app: &AppHandle<R>| Ok((app.available_monitors().map_err(|e| e.to_string())?, app.primary_monitor().map_err(|e| e.to_string())?));
+    if cfg!(windows) { return ask(app); }
+    let (tx, rx) = std::sync::mpsc::channel();
+    let main = app.clone();
+    // On the main thread itself this runs at once.
+    app.run_on_main_thread(move || { let _ = tx.send(ask(&main)); }).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|e| e.to_string())?
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 fn second_monitor<R: Runtime>(app: &AppHandle<R>) -> Option<tauri::Monitor> {
     let corner = |m: &tauri::Monitor| (m.position().x, m.position().y);
-    let mut all = app.available_monitors().ok()?;
-    let primary = app.primary_monitor().ok()?;
+    let (mut all, primary) = screens(app).ok()?;
     let only = std::env::var(ENV).as_deref() == Ok("only");
     let i = second_of(&all.iter().map(corner).collect::<Vec<_>>(), primary.as_ref().map(corner), only)?;
     Some(all.swap_remove(i))
@@ -50,9 +62,7 @@ pub fn overlay_monitor<R: Runtime>(app: &AppHandle<R>) -> Result<tauri::Monitor,
     if on() {
         return second_monitor(app).ok_or_else(|| "self-test: no second monitor".to_string());
     }
-    app.primary_monitor()
-        .map_err(|e| e.to_string())?
-        .ok_or_else(|| "no primary monitor".to_string())
+    screens(app)?.1.ok_or_else(|| "no primary monitor".to_string())
 }
 
 /// Give a window the keyboard, except in the self-test.

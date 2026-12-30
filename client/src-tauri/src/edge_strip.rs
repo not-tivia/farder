@@ -114,7 +114,7 @@ pub fn ensure_window(app: &AppHandle) -> Result<bool, String> {
         return Ok(false);
     }
     let s = load();
-    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?strip=1".into()))
+    let win = crate::accounts::apart(WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?strip=1".into())))
         .title("Farder strip")
         .inner_size(s.width as f64, HEIGHT)
         .decorations(false)

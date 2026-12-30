@@ -835,6 +835,12 @@ pub fn get_auto_away() -> bool {
     crate::presence::availability::read_auto_away()
 }
 
+/// Can this computer say how long nobody touched it? (Some Linux desktops do not.)
+#[tauri::command]
+pub async fn auto_away_works() -> bool {
+    crate::presence::availability::idle_known()
+}
+
 #[tauri::command]
 pub fn set_auto_away(enabled: bool) -> Result<(), String> {
     let r = settings_set("auto_away", serde_json::json!(enabled));
@@ -965,7 +971,7 @@ fn read_voice_keys() -> crate::voice::keys::Keys {
 
 #[tauri::command]
 pub fn get_voice_keys() -> VoiceKeys {
-    VoiceKeys { keys: read_voice_keys(), everywhere: crate::voice::keys::EVERYWHERE }
+    VoiceKeys { keys: read_voice_keys(), everywhere: crate::voice::keys::everywhere() }
 }
 
 /// `key: None` takes a key away; push-to-talk goes back to its first one.

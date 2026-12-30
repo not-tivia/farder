@@ -46,6 +46,15 @@ const LINES = {
   back: "M14.500 6l-6 6 6 6",
   right: "M9.500 6l6 6-6 6",
   remove: "M5 7h14M10 7V4.500h4V7M7 7l1 13h8l1-13M10.500 11v5.500M13.500 11v5.500",
+  refresh: "M19 12a7 7 0 1 1-2.050-4.950M19 4v4h-4",
+  "pop-out": "M11 6H5v13h13v-6M14 4h6v6M20 4l-9 9",
+  dock: "M11 6H5v13h13v-6M20 4l-8 8M12 7v5h5",
+  clock: "M12 20.500a8.500 8.500 0 1 0 0-17 8.500 8.500 0 0 0 0 17M12 7.500V12l3 2",
+  download: "M12 4v10M7.500 10l4.500 4.500 4.500-4.500M5 19.500h14",
+  sparkle: "M11 4l1.700 5.300L18 11l-5.300 1.700L11 18l-1.700-5.300L4 11l5.300-1.700zM18.500 15.500v5M16 18h5",
+  play: "M8 5.500l11 6.500-11 6.500z",
+  reply: "M10 6l-5 5 5 5M5 11h9a5 5 0 0 1 5 5v2",
+  pencil: "M5 19l1-4L16 5l3 3L9 18zM14 7l3 3",
 } as const;
 export type IconName = keyof typeof LINES;
 

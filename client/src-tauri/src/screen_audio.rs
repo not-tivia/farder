@@ -1,8 +1,8 @@
 //! Screen-audio (game audio) capture seam. The real implementation is WASAPI
 //! loopback on Windows (screen_audio_wasapi.rs), of one program, of everything but
 //! Farder (so the people in the call do not hear themselves), or of a whole output
-//! device; elsewhere a mock
-//! tone so the pipeline is testable headlessly. Produces 48 kHz MONO PcmChunks
+//! device; on Linux the same through PulseAudio (screen_audio_pulse.rs). A mock tone only
+//! with FARDER_DISPLAY_BACKEND=mock and in tests. Produces 48 kHz MONO PcmChunks
 //! (exactly OPUS_FRAME_SAMPLES_MONO per chunk) on an mpsc channel, matching the
 //! voice send path's contract.
 
@@ -58,33 +58,32 @@ pub fn to_mono(frame: &[f32]) -> f32 {
     (0.5 * (at(0) + at(1) + around) + 0.707 * at(2)).clamp(-1.0, 1.0)
 }
 
+/// Never what a person gets: a tone instead of their sound.
+fn mock() -> bool { cfg!(test) || std::env::var("FARDER_DISPLAY_BACKEND").as_deref() == Ok("mock") }
+
 /// List output devices available for loopback capture (for the picker).
 pub fn list_output_devices() -> Result<Vec<OutputDevice>, String> {
     #[cfg(windows)]
-    {
-        crate::screen_audio_wasapi::list_output_devices()
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(vec![OutputDevice { id: "mock".into(), name: "Mock Output (no WASAPI)".into(), is_default: true }])
-    }
+    if !cfg!(test) { return crate::screen_audio_wasapi::list_output_devices(); }
+    if mock() { return Ok(vec![OutputDevice { id: "mock".into(), name: "Mock Output".into(), is_default: true }]); }
+    #[cfg(target_os = "linux")]
+    { crate::screen_audio_pulse::list_output_devices() }
+    #[cfg(not(target_os = "linux"))]
+    { Ok(vec![]) }
 }
 
 /// Start capturing. An error here is one of the start itself, for the person to see: the sound is never replaced by another one.
 /// Delivers 48 kHz mono PcmChunks of OPUS_FRAME_SAMPLES_MONO samples each.
 pub fn start_capture(sound: Sound) -> Result<(Box<dyn ScreenAudioCapture>, mpsc::Receiver<PcmChunk>), String> {
     #[cfg(windows)]
-    {
-        crate::screen_audio_wasapi::start_capture(sound)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = sound;
-        start_mock_capture()
-    }
+    if !cfg!(test) { return crate::screen_audio_wasapi::start_capture(sound); }
+    if mock() { return start_mock_capture(); }
+    #[cfg(target_os = "linux")]
+    { crate::screen_audio_pulse::start_capture(sound) }
+    #[cfg(not(target_os = "linux"))]
+    { let _ = sound; Err("sound cannot be shared on this computer yet".into()) }
 }
 
-#[cfg(not(windows))]
 fn start_mock_capture() -> Result<(Box<dyn ScreenAudioCapture>, mpsc::Receiver<PcmChunk>), String> {
     use crate::opus_codec::{OPUS_FRAME_SAMPLES_MONO, OPUS_SAMPLE_RATE};
     use std::sync::atomic::{AtomicBool, Ordering};

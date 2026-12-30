@@ -2,7 +2,7 @@
 
 **What it does:** Settings -> Buddy list -> "Show Signal in the buddy list" links Farder to the person's phone, as Signal's own program for computers is.
 Their Signal people and groups are rows in the buddy list and open in Farder's own chat windows (own messages right, in another tint).
-Off by default. Windows on 64-bit Intel/AMD only.
+Off by default. Windows and Linux on 64-bit Intel/AMD only.
 
 **Files:** `client/src-tauri/src/signal.rs` (everything but the drawing), `client/src/lib/connectors/signal.ts` (`connectors.md`),
 `components/settings/SignalSettings.tsx`, `SquareCode.tsx`.

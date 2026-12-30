@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import * as bookApi from "../lib/book/client";
 import * as api from "../lib/tauri-bridge";
@@ -112,7 +113,7 @@ export default function BookBrowser({ onClose }: Props) {
               border: "1px solid #fff", padding: "0 6px", cursor: "pointer",
             }}
           >
-            ✕
+            <Icon name="leave" slot="close" />
           </button>
         </div>
 

@@ -311,33 +311,10 @@ impl AudioBackend for MockAudioBackend {
     }
 }
 
-/// Construct an AudioBackend based on the FARDER_AUDIO_BACKEND env var.
-/// - "mock"  → MockAudioBackend (forced)
-/// - "real"  → CpalAudioBackend (forced)
-/// - unset   → auto-detect: CpalAudioBackend if at least one input device
-///             exists, else MockAudioBackend with a one-time warning.
+/// The sound of this computer. The made-up one is only for tests: `FARDER_AUDIO_BACKEND=mock`. A computer without a microphone or
+/// loudspeaker gets the real one too, which says so and keeps looking (`audio_cpal::problem`).
 pub fn make_audio_backend() -> Box<dyn AudioBackend> {
-    use cpal::traits::HostTrait;
-    match std::env::var("FARDER_AUDIO_BACKEND").as_deref() {
-        Ok("mock") => Box::new(MockAudioBackend::new()),
-        Ok("real") => Box::new(crate::audio_cpal::CpalAudioBackend::new()),
-        _ => {
-            // Auto-detect: real if there's at least one input device, else mock.
-            let host = cpal::default_host();
-            let has_input = host.input_devices()
-                .map(|mut it| it.next().is_some())
-                .unwrap_or(false);
-            if has_input {
-                Box::new(crate::audio_cpal::CpalAudioBackend::new())
-            } else {
-                log_once(
-                    "audio.no_input_devices",
-                    "[audio] no input devices found; falling back to mock",
-                );
-                Box::new(MockAudioBackend::new())
-            }
-        }
-    }
+    if std::env::var("FARDER_AUDIO_BACKEND").as_deref() == Ok("mock") { Box::new(MockAudioBackend::new()) } else { Box::new(crate::audio_cpal::CpalAudioBackend::new()) }
 }
 
 #[cfg(test)]

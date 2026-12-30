@@ -23,4 +23,4 @@ people at once, and next to a shared screen.
   sends no camera event or picture to an older app; the app tells its user when the server is too old.
 - **Permission:** STREAM, the same as a shared screen. The server lets a camera use at most 1 MB a second.
 - **Choice of camera:** Settings > Voice > Camera, kept in the web view's storage because the numbers are this computer's own.
-- **Linux:** the web view there has no such encoder; the button says that this computer cannot send a camera picture.
+- **Linux:** the web view there has no such encoder; the button says that this computer cannot send a camera picture ([linux.md](linux.md)).

@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { toast } from "../lib/toast";
 import { useSessions } from "../hooks/useSessions";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -274,7 +275,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
     rows.push({ kind: "separator" });
     rows.push({
       kind: "item",
-      label: isSubscribed ? "\u{1F515} Unsubscribe" : "\u{1F514} Notify me",
+      label: isSubscribed ? "Unsubscribe" : "Notify me",
       onClick: () => void toggleBotSubscription(),
     });
   }
@@ -286,7 +287,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
   // bounds non-owners by role hierarchy). Kick/Ban/Timeout stay self-gated below.
   if (canManageRoles && roles.length > 0) {
     rows.push({ kind: "separator" });
-    rows.push({ kind: "submenu", label: "Assign Role…  ▶" });
+    rows.push({ kind: "submenu", label: "Assign Role…" });
   }
   // Encryption devices (sub-5b G3). Only meaningful inside an ENCRYPTED
   // channel, because a leaf belongs to a channel's group — "which of Alice's
@@ -303,7 +304,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
     const trusted = autoplay.trusted.includes(targetPk);
     rows.push({
       kind: "item",
-      label: trusted ? "\u2713 Autoplay their media" : "Autoplay their media",
+      label: trusted ? "Do not autoplay their media" : "Autoplay their media",
       // Trusting someone also switches autoplay on, or the click would seem to do nothing.
       onClick: () => { setAutoplay(setTrusted({ ...autoplay, enabled: trusted ? autoplay.enabled : true }, targetPk, !trusted)); onClose(); },
     });
@@ -344,7 +345,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
   rows.push({ kind: "separator" });
   rows.push({ kind: "item", label: "Copy ID", onClick: copyId });
   rows.push({ kind: "item", label: "Copy mention", onClick: copyMention });
-  rows.push({ kind: "submenu", label: "Set language…  ▶", submenuKind: "language" });
+  rows.push({ kind: "submenu", label: "Set language…", submenuKind: "language" });
 
   // Drop leading separator and consecutive separators.
   const cleaned: Row[] = [];
@@ -387,7 +388,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
                   style={itemStyle}
                   onClick={() => setIsOpen((s) => !s)}
                 >
-                  {row.label}
+                  <span className="ico-word">{row.label}<Icon name="right" slot="submenu" /></span>
                 </button>
                 {isOpen && (
                   <div style={submenuStyle}>
@@ -446,7 +447,7 @@ export default function MemberContextMenu({ target, serverId, position, ownPk, o
                               void toggleRole(r.id);
                             }}
                           >
-                            {has ? "✓ " : "  "}
+                            <span style={{ display: "inline-block", width: 18 }}>{has && <Icon name="check" />}</span>
                             <span style={{ color: r.color ?? "inherit" }}>●</span> {r.name}
                           </button>
                         );

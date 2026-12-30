@@ -104,7 +104,7 @@ a row comes from what Farder may see: the address and title of a conversation th
 
 - The unread number is Discord's total. Per person only **new** is known, not how many.
 - Whether Discord raises a notification is its decision: its own settings (Notifications -> Desktop Notifications), muted chats, Do Not Disturb.
-- Pop-ups and **new** exist on Windows only (WebView2 1.0.2849 or newer).
+- Pop-ups and **new** need WebView2 1.0.2849 or newer on Windows. On Linux they come from WebKit's own notifications (tested with a page of our own only).
 - Not on phones.
 
 ## Tested

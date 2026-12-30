@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
 import { editIcons } from "../lib/iconPictures";
@@ -292,7 +293,7 @@ export default function AppearanceSettings({ onClose }: { onClose: () => void })
                               color: "var(--xp-text-muted, #666)",
                             }}
                           >
-                            &#x270E;
+                            <Icon name="pencil" />
                           </div>
                         )}
                       </>

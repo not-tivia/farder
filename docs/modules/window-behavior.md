@@ -16,7 +16,9 @@ pop-up shows, you reply from it -- so closing the window must not mean "stop".
   start never flashes a window.
 - **Start with Windows (opt-in):** one value in the user's own `Run` key whose data is
   `"<exe>" --minimized`. Turning it off deletes that value. Only in an installed
-  build (a dev build's path would break at the next sign-in).
+  build (a dev build's path would break at the next sign-in). On Linux: the file `~/.config/autostart/farder.desktop`.
+- **Tray on Linux** (`linux::tray_library`, `linux::tray_shown`): asked each time, because GNOME shows none by itself and the panel may start after Farder.
+  A start in the tray shows the window after 20 seconds if no panel came.
 
 ## Safety rules (tested)
 - No tray => never start hidden, never hide on close (`decide_close`,
@@ -26,9 +28,9 @@ pop-up shows, you reply from it -- so closing the window must not mean "stop".
   quoted so spaces cannot split it (the stored command was round-tripped through
   Windows on a throwaway key).
 
-## One copy only (Windows)
-`tauri-plugin-single-instance` (Tauri's own plugin, Windows builds only, registered
-first). Launching Farder again while it is running -- typically from the shortcut while
+## One copy only (Windows, Linux)
+`tauri-plugin-single-instance` (Tauri's own plugin, registered first; on Linux it needs the session bus, so the data folder
+is locked as well: `linux::first_copy`). Launching Farder again while it is running -- typically from the shortcut while
 it sits in the tray -- starts a process that exits at once and hands over to the first:
 
 A copy started with the `FARDER_DATA` environment variable set is NOT folded into the first: that variable gives it a separate data folder, i.e. a separate identity, and `scripts/second-identity.ps1` uses it to run a second identity beside the first. (`FARDER_ONE_COPY` beside it takes the lock anyway: only the self-test sets it, to see an account switch hand it over.)
@@ -41,7 +43,7 @@ A copy started with the `FARDER_DATA` environment variable set is NOT folded int
   forwarded.
 
 The dependency adds one crate (`tauri-plugin-single-instance` 2.4.5, tauri-apps,
-Apache-2.0/MIT); everything it needs was already in the build. Not enabled off Windows.
+Apache-2.0/MIT); everything it needs was already in the build. Not on phones.
 
 ## Verification status
 Unit-tested: the close/start decisions, the registry argument shapes. UNVERIFIED until

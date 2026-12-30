@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import type { CSSProperties } from "react";
 
 interface Props {
@@ -21,7 +22,7 @@ export default function TimedOutBadge({ untilMs, reason }: Props) {
     : `Timed out until ${until}`;
   return (
     <span style={badge} title={tip} aria-label={tip}>
-      ⏱
+      <Icon name="clock" slot="timed-out" />
     </span>
   );
 }

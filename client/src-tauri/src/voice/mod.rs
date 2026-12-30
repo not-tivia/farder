@@ -48,6 +48,9 @@ pub struct VoiceState {
     /// A program that hides the keys from Farder (it runs as administrator): its name, for the voice bar.
     #[serde(default)]
     pub keys_blocked: Option<String>,
+    /// The microphone or loudspeaker is missing or stopped working: a sentence for the voice bar.
+    #[serde(default)]
+    pub sound_problem: Option<String>,
     /// This person shares their screen: every window of Farder can show and stop it.
     #[serde(default)]
     pub sharing: bool,
@@ -679,6 +682,7 @@ impl VoiceController {
                     transmitting: false,
                     push_to_talk: false,
                     keys_blocked: None,
+                    sound_problem: None,
                     sharing: false,
                     sound_only: false,
                     may_not_speak: false,
@@ -1008,6 +1012,7 @@ impl VoiceController {
                 transmitting: false,
                 push_to_talk: false,
                 keys_blocked: None,
+                sound_problem: None,
                     sharing: false,
                     sound_only: false,
                     may_not_speak: false,
@@ -1260,6 +1265,23 @@ impl VoiceController {
         let on = !self.inner.lock().await.state.deafened;
         let _ = self.set_deafen(on).await;
         self.emitter.emit("voice://key", serde_json::json!({ "what": "deafen", "on": on }));
+    }
+
+    /// Runs as long as the app: tells the page when a microphone or loudspeaker goes missing or comes back during a call.
+    pub async fn watch_devices(self: Arc<Self>) {
+        let mut in_call = self.in_call();
+        loop {
+            if in_call.wait_for(|on| *on).await.is_err() { return; }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let now = crate::audio_cpal::problem().map(str::to_string);
+            let snap = {
+                let mut inner = self.inner.lock().await;
+                if inner.active.is_none() || inner.state.sound_problem == now { continue; }
+                inner.state.sound_problem = now;
+                inner.state.clone()
+            };
+            self.emitter.emit("voice://state-changed", serde_json::to_value(&snap).unwrap_or_default());
+        }
     }
 
     /// Windows hides the keys from Farder while this program is in front. Stays until a key is seen after all, or the call ends.
@@ -1905,12 +1927,23 @@ impl VoiceController {
         let sound = crate::screen_audio::choose(sound.as_deref(), source_id.starts_with("window:"), heard.as_deref().and_then(|w| backend.program_of(w)));
         if !picture { return self.share_only_sound(server, my_session_id, channel_id, my_pk_bytes, backend, heard, sound).await; }
 
+        // Start capture. On Wayland it waits until the person has chosen in a window of the desktop, which takes as long as it takes:
+        // the call goes on meanwhile, and people come and go.
+        let format = crate::display::DisplayFormat { fps, max_width, max_height, gpu: crate::screenshare::choice() == crate::video_encoder::Choice::Gpu };
+        let (backend, rx) = tokio::task::spawn_blocking(move || { let rx = backend.start_capture(&source_id, format); (backend, rx) }).await.map_err(|e| e.to_string())?;
+        let rx = rx?;
+        if !self.inner.lock().await.active.as_ref().is_some_and(|c| c.my_session_id == my_session_id) {
+            let _ = backend.stop_capture();
+            return Err("not in a voice channel".into());
+        }
+
         // Derive + offer the video key to current members.
         let video_key = farder_crypto::media::derive_stream_key();
-        offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await?;
+        if let Err(e) = offer_track_key(&server, channel_id, TrackKind::Video, &video_key).await {
+            let _ = backend.stop_capture();
+            return Err(e);
+        }
 
-        // Start capture.
-        let rx = backend.start_capture(&source_id, crate::display::DisplayFormat { fps, max_width, max_height, gpu: crate::screenshare::choice() == crate::video_encoder::Choice::Gpu })?;
 
         let stop = Arc::new(AtomicBool::new(false));
         let force_keyframe = Arc::new(AtomicBool::new(false));

@@ -1,10 +1,7 @@
 // client/src-tauri/src/display.rs
 //
-// DisplayBackend trait + mock implementation.
-//
-// Screensharing replaces the `_ => mock` arm in make_display_backend with
-// a real scrap/native-backed implementation. Until then, the factory
-// returns the mock so dev work in WSL (no display capture) isn't blocked.
+// DisplayBackend trait, and a mock that is used only when somebody asks for it (FARDER_DISPLAY_BACKEND=mock) and in tests: it must
+// never be offered to a person as something to share. The real ones: display_wgc.rs (Windows), x11.rs and wayland.rs (Linux).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -356,10 +353,7 @@ impl DisplayBackend for MockDisplayBackend {
 
 /// Construct a DisplayBackend based on the FARDER_DISPLAY_BACKEND env var.
 /// - "mock" → MockDisplayBackend
-/// - anything else (or unset) → real backend if shipped, else mock-with-warn
-///
-/// The screensharing sub-project replaces the fallback arm with a real
-/// scrap/native-backed implementation.
+/// - anything else (or unset) → the real one of this computer, or one that says that there is none
 pub fn make_display_backend() -> Box<dyn DisplayBackend> {
     match std::env::var("FARDER_DISPLAY_BACKEND").as_deref() {
         Ok("mock") => Box::new(MockDisplayBackend::new()),
@@ -368,16 +362,24 @@ pub fn make_display_backend() -> Box<dyn DisplayBackend> {
             {
                 return Box::new(crate::display_wgc::WgcDisplayBackend::new());
             }
+            #[cfg(target_os = "linux")]
+            if crate::x11::real() { return Box::new(crate::x11::X11DisplayBackend::new()); }
+            #[cfg(target_os = "linux")]
+            if crate::x11::wayland() { return Box::new(crate::wayland::WaylandDisplayBackend::new()); }
             #[allow(unreachable_code)]
-            {
-                crate::audio::log_once(
-                    "display.real_not_shipped",
-                    "[display] real backend only on Windows; using mock",
-                );
-                Box::new(MockDisplayBackend::new())
-            }
+            { Box::new(NoDisplay("Farder cannot share a screen on this computer yet.")) }
         }
     }
+}
+
+/// Says why nothing can be shared.
+#[cfg_attr(windows, allow(dead_code))]
+struct NoDisplay(&'static str);
+impl DisplayBackend for NoDisplay {
+    fn enumerate_sources(&self) -> Result<Vec<DisplaySource>, String> { Err(self.0.into()) }
+    fn start_capture(&self, _: &str, _: DisplayFormat) -> Result<mpsc::Receiver<VideoFrame>, String> { Err(self.0.into()) }
+    fn stop_capture(&self) -> Result<(), String> { Ok(()) }
+    fn backend_name(&self) -> &'static str { "none" }
 }
 
 #[cfg(test)]

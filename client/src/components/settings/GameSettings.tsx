@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
+import { SYSTEM } from "../../lib/system";
 
 /** Which game friends see, and the person's own say about it. Only shown while sharing games is on. */
 export default function GameSettings() {
@@ -35,7 +36,7 @@ export default function GameSettings() {
         <option value="">Add a game that is open now...</option>
         {g.open.map((o) => <option key={o.path} value={o.path}>{o.name}</option>)}
       </select>
-      <p className="settings-help">Farder knows games from Steam, Epic and Xbox, and the ones Windows recognises. Friends only see the name. Other programs are never shown unless you add them here.</p>
+      <p className="settings-help">{SYSTEM === "Windows" ? "Farder knows games from Steam, Epic and Xbox, and the ones Windows recognises." : "Farder knows games from Steam and a few others."} Friends only see the name. Other programs are never shown unless you add them here.</p>
       {failed && <div className="error-text" role="alert">That did not work. Try again.</div>}
     </div>
   );

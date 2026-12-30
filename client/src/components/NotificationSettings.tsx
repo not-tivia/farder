@@ -69,7 +69,7 @@ export default function NotificationSettings() {
                             <option value="off">No pop-ups at all</option>
                         </select>
                         <div className="settings-help">
-                            Windows keeps system notifications in its history. The Farder pop-up is never stored.
+                            Your computer keeps system notifications in its history. The Farder pop-up is never stored.
                         </div>
                         <label style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 10 }}>
                             <input type="checkbox" checked={prefs.popupReply !== false}

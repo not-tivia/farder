@@ -84,7 +84,7 @@ pub fn open_buddy_window(app: &AppHandle) -> Result<(), String> {
         return crate::test_window::focus(&w);
     }
     let (w, h) = if load().messenger { (MESSENGER_W, MESSENGER_H) } else { (BUDDY_W, BUDDY_H) };
-    let win = WebviewWindowBuilder::new(app, BUDDY_LABEL, WebviewUrl::App("index.html?buddy=1".into()))
+    let win = crate::accounts::apart(WebviewWindowBuilder::new(app, BUDDY_LABEL, WebviewUrl::App("index.html?buddy=1".into())))
         .title("Farder")
         .inner_size(w, h)
         .min_inner_size(190.0, 220.0)
@@ -226,7 +226,7 @@ pub async fn chat_open(app: AppHandle, server_id: String, channel_id: u64, title
         channel_id
     );
     eprintln!("[chat] opening {label} at {url}");
-    let win = WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into()))
+    let win = crate::accounts::apart(WebviewWindowBuilder::new(&app, &label, WebviewUrl::App(url.into())))
         .title(clean_title(&title))
         .inner_size(CHAT_W, CHAT_H)
         .min_inner_size(240.0, 200.0)

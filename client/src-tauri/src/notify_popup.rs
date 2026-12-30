@@ -88,6 +88,8 @@ pub(crate) fn place_window(
     win.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
     let (w, h) = physical_size(width, height, scale);
     win.set_size(tauri::PhysicalSize::new(w, h)).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "linux")]
+    crate::linux::size(win, width, height);
     win.set_position(PhysicalPosition::new(x, y)).map_err(|e| e.to_string())
 }
 
@@ -131,7 +133,7 @@ pub fn ensure_window(app: &AppHandle) -> Result<bool, String> {
     if app.get_webview_window(LABEL).is_some() {
         return Ok(false);
     }
-    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?notify=1".into()))
+    let win = crate::accounts::apart(WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?notify=1".into())))
         .title("Farder notification")
         .inner_size(CARD_W + 2.0 * GAP, CARD_H + 2.0 * GAP)
         .decorations(false)

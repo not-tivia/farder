@@ -2,6 +2,7 @@ import SavedCopiesSection from "./SavedCopiesSection";
 import { useEffect, useState } from "react";
 import {
   getPresenceEnabled,
+  autoAwayWorks,
   getAutoAway,
   getDirectCalls,
   setDirectCalls,
@@ -35,6 +36,7 @@ export default function PrivacyDataSettings() {
   const [presenceMusic, setPresenceMusicState] = useState<boolean>(false);
   const [presenceGame, setPresenceGameState] = useState<boolean>(false);
   const [autoAway, setAutoAwayState] = useState<boolean>(false);
+  const [awayWorks, setAwayWorks] = useState(true);
   const [directCalls, setDirectCallsState] = useState<boolean | null>(null); // null: not read yet
   const { settings: ds, update: updateDs } = useDataSaver();
   // Blocking is per-server (the block lives in that server's database), so the
@@ -131,6 +133,7 @@ export default function PrivacyDataSettings() {
     void getPresenceMusic().then(setPresenceMusicState).catch(() => {});
     void getGames().then((g) => setPresenceGameState(g.on)).catch(() => {});
     void getAutoAway().then(setAutoAwayState).catch(() => {});
+    void autoAwayWorks().then(setAwayWorks).catch(() => {});
     void getDirectCalls().then(setDirectCallsState).catch(() => {});
   }, []);
 
@@ -340,6 +343,7 @@ export default function PrivacyDataSettings() {
           <input type="checkbox" checked={autoAway} onChange={(e) => { const on = e.target.checked; setAutoAwayState(on); void setAutoAway(on).catch((err) => { console.error("[privacy-settings] failed to save auto-away:", err); setAutoAwayState(!on); }); }} />
           Show me as away when I have not used this computer for 10 minutes
         </label>
+        {!awayWorks && <p className="settings-help">This desktop does not tell programs how long nobody has used the computer, so this does nothing here. You can still choose "Away" yourself.</p>}
       </SettingsSection>
 
       <SettingsSection label="Blocked Members">
