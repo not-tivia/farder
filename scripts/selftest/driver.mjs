@@ -3247,6 +3247,20 @@ async function voice() {
     for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
     await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
   }
+  await check("B's app connects to the server again during the call (as after a reload): the call goes on, or it is over for both and no microphone runs", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
+    const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
+    const before = [await heard(A), await heard(B)]; if (before.some((n) => n < 80)) throw new Error("they do not hear each other before it: " + before);
+    await call(B.page, "connect_server", { address: bSid, inviteCode: null, setupToken: null });
+    await nap(6000);
+    const a = await heard(A), b = await heard(B), st = await state(B), roster = await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA }), sent = st.frames_sent; await nap(1000);
+    const sends = (await state(B)).frames_sent - sent, bar = await B.page.getByTitle("Disconnect").count(), said = JSON.stringify({ a, b, inCall: st.in_call ?? st.channel_id, sends, bar, roster: roster.length });
+    if (a >= 80 && b >= 80) { await B.page.keyboard.press("Escape"); return "it goes on: " + said; }
+    if (a || b || sends || bar || roster.length !== 1) throw new Error("neither: " + said);
+    await B.page.locator(`.voice-channel[data-drag-id="${chB}"]`).click(); await B.page.getByTitle("Disconnect").waitFor(); await nap(3000);
+    const again = await heard(A); if (again < 80) throw new Error(`it ended, and after joining again A hears ${again}`);
+    return "it ended cleanly, and B can join again: " + said;
+  });
   await check("B leaves: A's roster drops to one", async () => {
     await B.page.getByTitle("Disconnect").click();
     await new Promise((r) => setTimeout(r, 2500));

@@ -364,6 +364,7 @@ export function useServerEvents(): void {
 
     listen("server:sealed_message_edited", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message: MessageInfoV2 };
+      noteTouched(data.server_id, data.channel_id);
       const serverId = data.server_id;
       if (serverId !== activeRef.current && !stateRef.current.servers[serverId]?.messages[data.channel_id]) return;
       const message = flattenMessageInfoV2([data.message])[0];
