@@ -452,8 +452,13 @@ pub(crate) fn audit_emit(
 
 /// The word filter or the limit on floods refused what this person wrote. Too often, and they get a timeout (`misuse.rs`). Slow mode does not count.
 pub(crate) fn refused(conn: &Connection, state: &Arc<ServerState>, who: &PublicKey, is_owner: bool, reason: String) -> Result<HandleResult> {
+    refused_by(conn, state, who, is_owner, reason, state.owner_now())
+}
+
+/// For who holds `log_state` already: `owner_now` would wait for it for ever.
+fn refused_by(conn: &Connection, state: &Arc<ServerState>, who: &PublicKey, is_owner: bool, reason: String, owner: Option<PublicKey>) -> Result<HandleResult> {
     let events = if reason.starts_with(farder_protocol::server::SLOW_MODE) { vec![] } else {
-        crate::misuse::stopped(conn, state, who, is_owner, reason.starts_with(farder_protocol::server::TOO_MANY), current_unix_ms())?
+        crate::misuse::stopped(conn, state, who, is_owner, reason.starts_with(farder_protocol::server::TOO_MANY), current_unix_ms(), owner)?
     };
     Ok(HandleResult { response: ServerResponse::Error { reason }, events, orphaned_file_ids: vec![] })
 }
@@ -4142,13 +4147,13 @@ fn handle_request_inner(
                 if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
                     if let Some(reason) = crate::word_filter::not_allowed(conn, author, ls.is_owner(author), *channel_id, content)? {
                         // The same signed message can be brought again by anybody: only its writer's own try counts.
-                        return if author == member { refused(conn, state, author, ls.is_owner(author), reason) } else { err(&reason) };
+                        return if author == member { refused_by(conn, state, author, ls.is_owner(author), reason, Some(ls.owner().clone())) } else { err(&reason) };
                     }
                 }
                 if !handed_over && !matches!(event.core.payload, EventPayload::MessageEditedE2ee { .. }) {
                     leave = match crate::pace::may(conn, state, author, ls.is_owner(author), *channel_id, Some(event.core.timestamp))? {
                         Ok(l) => l,
-                        Err(reason) => return if author == member { refused(conn, state, author, ls.is_owner(author), reason) } else { err(&reason) },
+                        Err(reason) => return if author == member { refused_by(conn, state, author, ls.is_owner(author), reason, Some(ls.owner().clone())) } else { err(&reason) },
                     };
                 }
                 if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
@@ -9241,6 +9246,41 @@ mod tests {
         assert_eq!(fetched.garble, m1.garble, "history returns the same mark as the broadcast");
         assert_eq!(state_for(&alice, false), 0, "a finished rule is gone");
 
+    }
+
+    /// The app sends every message as a signed event, and that arm holds `log_state` while it refuses: this stood still for ever once.
+    #[test]
+    fn signed_messages_that_keep_being_stopped_end_in_a_timeout_and_the_server_goes_on() {
+        use farder_crypto::event_log::{DeviceCert, Event, EventPayload as EP};
+        use farder_protocol::server::HelperChange;
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let ch = channels::create_channel(&conn, "general", ChannelType::Text, None, 0).unwrap();
+        let invite = f.sign(2, EP::InviteCreated { code_hash: "h".into(), max_uses: 10, expires_at: 9_999_999_999, requires_approval: false });
+        f.accept(&conn, &invite);
+        let (bob, dev) = (Keypair::generate(), Keypair::generate());
+        let everyone: i64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone'", [], |r| r.get(0)).unwrap();
+        members::register_member(&conn, &bob.public_key(), "Bob").unwrap();
+        members::assign_role(&conn, &bob.public_key(), everyone as u64).unwrap();
+        let send = |e: &Event| handle_request(&conn, &bob.public_key(), false, ServerRequest::SubmitEvent { event: e.clone() }, "", &state).unwrap();
+        let first = Event::next(&dev, bob.public_key(), f.g.server_id(), None, 0, 3, EP::DeviceAuthorized { cert: DeviceCert::create(&bob, &dev.public_key(), 1) });
+        assert!(matches!(send(&first).response, ServerResponse::EventAccepted { .. }));
+        let joined = Event::next(&dev, bob.public_key(), f.g.server_id(), Some(&first), 1, 4, EP::MemberJoined { member: bob.public_key(), invite: invite.hash() });
+        assert!(matches!(send(&joined).response, ServerResponse::EventAccepted { .. }));
+
+        crate::word_filter::set(&conn, farder_protocol::server::WordFilter { words: vec!["darn".into()], ..Default::default() }).unwrap().unwrap();
+        crate::helpers::set(&conn, &f.owner.public_key(), true, HelperChange::Misuse { most: 3, minutes: 5, timeout_minutes: 10 }).unwrap().unwrap();
+        let say = |text: &str, n: u64| send(&Event::next(&dev, bob.public_key(), f.g.server_id(), Some(&joined), 10 + n, now_ts(),
+            EP::MessagePosted { channel_id: ch, content: text.into(), reply_to: None, attachments: vec![] }));
+        for n in 0..2 {
+            let r = say("darn", n);
+            assert!(matches!(r.response, ServerResponse::Error { .. }) && r.events.is_empty(), "{:?}", r.response);
+        }
+        let r = say("darn", 2);
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::MemberTimeoutChanged { public_key, until_ms: Some(_), .. } if *public_key == bob.public_key())));
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::AuditEventCreated { event } if event.action == "auto_timeout")));
+        assert!(matches!(say("hello", 3).response, ServerResponse::Error { .. }), "not while the timeout lasts");
     }
 
     /// Delegating a power end to end: the owner grants "garble", the grant is

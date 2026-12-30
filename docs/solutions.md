@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## The whole server stands still after a message was refused (2026-12-30)
+Cause: `SubmitEvent` holds `log_state` while it refuses a message, and what it called there asked `owner_now()`, which waits for the same lock. Fix: `refused_by` (`handlers.rs`) is handed the owner. In that arm never call anything that locks `log_state`, and test with a signed event: the plain `SendMessage` holds no lock and showed nothing. Test: `signed_messages_that_keep_being_stopped_...`.
+
 ## What somebody wrote shows "vk_..." instead of their name after they left (2026-12-30)
 
 Cause: names were only looked up among the people who are in the server now. Fix: the app remembers the names it has seen (`lib/knownNames.ts`, `useKnownNames`), also after a restart. Who joins later never saw the name and still gets the key.

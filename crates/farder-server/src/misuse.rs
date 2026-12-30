@@ -38,8 +38,8 @@ impl Stopped {
     }
 }
 
-/// A message by `who` was just refused. The events say so to everybody if that was one too many. Never the owner, nor who moderates.
-pub fn stopped(conn: &Connection, state: &ServerState, who: &PublicKey, is_owner: bool, flood: bool, now: u64) -> Result<Vec<BroadcastEvent>> {
+/// A message by `who` was just refused; `owner`: of the server, for the audit log. The events say so to everybody if that was one too many. Never the owner, nor who moderates.
+pub fn stopped(conn: &Connection, state: &ServerState, who: &PublicKey, is_owner: bool, flood: bool, now: u64, owner: Option<PublicKey>) -> Result<Vec<BroadcastEvent>> {
     let set = helpers::get(conn)?.misuse;
     if set.most == 0 || is_owner { return Ok(vec![]); }
     let may = handlers::resolve_base_perms(conn, who, false)?;
@@ -52,7 +52,7 @@ pub fn stopped(conn: &Connection, state: &ServerState, who: &PublicKey, is_owner
     if members::is_timed_out(conn, who, now)?.is_none() { return Ok(vec![]); }
     let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberTimeoutChanged { public_key: who.clone(), until_ms: Some(until), reason: Some(reason.into()) } }];
     // Nobody did it: the row is by the owner, like other things the server does for them.
-    if let Some(o) = state.owner_now() {
+    if let Some(o) = owner {
         events.extend(handlers::audit_emit(conn, &o, Some(who), "auto_timeout", serde_json::json!({ "messages": n, "minutes": set.minutes, "timeout_minutes": set.timeout_minutes })));
     }
     Ok(events)
