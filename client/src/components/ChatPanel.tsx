@@ -27,6 +27,7 @@ import { messageList } from "../lib/aloud";
 import { openMessageSearch } from "./AppShell";
 import { E2eeLeafNotice } from "./E2eeLeafNotice";
 import { setPhoneView } from "../lib/layout";
+import { PHONE } from "../lib/phone";
 import { useLayout } from "../hooks/useLayout";
 
 export default function ChatPanel() {
@@ -244,10 +245,10 @@ export default function ChatPanel() {
           <ServerText className="channel-header-topic" serverId={serverId} text={currentChannel.topic} />
         )}
         {openDm?.group && <button className="search-toggle group-count" title="Who is in this group" onClick={() => showGroup(serverId, openDm.channel.id)}><Icon name="people" />{openDm.group.members.length}</button>}
-        {currentChannel?.channel_type === "Dm" && (
+        {!PHONE && currentChannel?.channel_type === "Dm" && (
           <button className={`search-toggle${calling ? " calling" : ""}`} title={calling ? `${calling} in the call now` : openDm?.group ? "Call everybody in this group" : "Call"} aria-label={calling ? "Join the call" : "Call"} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" />{calling ? "Join" : null}</button>
         )}
-        {currentChannel?.channel_type === "Dm" && (
+        {!PHONE && currentChannel?.channel_type === "Dm" && (
           <button className="xp-button" style={{ fontSize: 10, marginLeft: 8, padding: "2px 8px" }}
             onClick={() => {
               dispatch({ type: "OPEN_DM_PANEL", serverId, payload: currentChannelId! });
@@ -261,11 +262,12 @@ export default function ChatPanel() {
         <button
           className="search-toggle"
           onClick={() => openMessageSearch()}
-          title="Search messages (Ctrl+K)"
+          title={PHONE ? "Search messages" : "Search messages (Ctrl+K)"}
           aria-label="Search messages"
         >
           <Icon name="search" />
         </button>
+        {PHONE && currentChannel?.channel_type !== "Dm" && <button className="search-toggle" title="Members" aria-label="Members" onClick={() => setPhoneView("members")}><Icon name="people" /></button>}
       </div>
       {/* Server-wide notices sit in the page flow under the header, pushing the messages down rather than
           covering the channel name or the first message. */}

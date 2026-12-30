@@ -1,3 +1,4 @@
+import { setPhoneView } from "../lib/layout";
 import { wordsOf } from "../lib/replies";
 import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
@@ -856,6 +857,7 @@ export function useServerEvents(): void {
         dispatch({ type: "OPEN_DM_PANEL", serverId: o.serverId, payload: o.channelId });
       } else if (server.channels.some((c) => c.id === o.channelId)) {
         dispatch({ type: "SELECT_CHANNEL", serverId: o.serverId, payload: o.channelId });
+        setPhoneView("chat");
       }
     }).then(safePush);
     // Settings changed (turned on or off).

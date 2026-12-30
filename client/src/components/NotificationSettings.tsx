@@ -7,6 +7,7 @@ import { changePrefs } from "../lib/channelMarks";
 import { NOTES, playNotifySound } from "../lib/notifySound";
 import { publicKeyToString } from "../lib/types";
 import Icon from "./Icon";
+import { HOLD, PHONE } from "../lib/system";
 
 /**
  * Notification preferences, as a PANEL inside your own settings.
@@ -60,7 +61,7 @@ export default function NotificationSettings() {
             <div>
 
                     {/* How a notification looks, and how much it may say */}
-                    <div className="connect-section">
+                    {PHONE ? <div className="settings-help">On a phone Farder tells you about messages only while it is open: with marks in the list, and with a sound if you choose one here.</div> : <div className="connect-section">
                         <div className="connect-section-title">Pop-ups</div>
                         <select className="connect-input" value={prefs.popupStyle ?? "skinned"}
                             onChange={e => save({ ...prefs, popupStyle: e.target.value as NonNullable<NotificationPrefs["popupStyle"]> })}>
@@ -112,7 +113,7 @@ export default function NotificationSettings() {
                         <div className="settings-help">
                             Pop-ups also show in screen shares and recordings. Previews of videos and images come only with the full message.
                         </div>
-                    </div>
+                    </div>}
 
                     <Sounds prefs={prefs} save={save} />
 
@@ -126,7 +127,7 @@ export default function NotificationSettings() {
                             <option value="none">None</option>
                         </select>
                         <div className="settings-help">
-                            To silence one conversation or channel, right-click it in the list and choose Mute.
+                            To silence one conversation or channel, {HOLD} it in the list and choose Mute.
                         </div>
                         {prefs.dmNotifications === "specific" && (
                             <div style={{ marginTop: 8 }}>

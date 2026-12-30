@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { ConfirmDialog } from "./ConfirmDialog";
+import { DEVICE } from "../lib/system";
 
 /** In place of the chat: a server that has not answered since Farder started. `useReconnect` keeps trying. */
 export default function UnreachableServer({ serverId, name }: { serverId: string; name: string }) {
@@ -37,7 +38,7 @@ export default function UnreachableServer({ serverId, name }: { serverId: string
       {asking && (
         <ConfirmDialog
           title="Remove server"
-          consequence={<>Farder stops looking for <strong>{name}</strong> and takes it off your list. To get back in you will need its invite link again. A copy of it on this computer stays: Settings, Privacy &amp; Data.</>}
+          consequence={<>Farder stops looking for <strong>{name}</strong> and takes it off your list. To get back in you will need its invite link again. A copy of it on this {DEVICE} stays: Settings, Privacy &amp; Data.</>}
           confirmLabel="Remove"
           busy={busy}
           error={error}

@@ -12,6 +12,9 @@ import { selectChannel } from "../lib/selectChannel";
 import { selectServer } from "../lib/selectServer";
 import { changeLayout } from "../lib/layoutWindow";
 import { setPhoneView } from "../lib/layout";
+import { PHONE } from "../lib/phone";
+import LeaveServer from "./LeaveServer";
+import { PointMenu } from "./ChannelMenu";
 import type { UseVoice } from "../hooks/useVoice";
 import SettingsModal from "./settings/SettingsModal";
 import ChannelMenu, { type MenuAt } from "./ChannelMenu";
@@ -34,6 +37,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
   const [pickServer, setPickServer] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
+  const [serverMenu, setServerMenu] = useState<{ x: number; y: number; id: string } | null>(null), [leaving, setLeaving] = useState<string | null>(null);
 
   const channels = server?.channels ?? [];
   const messages = server?.messages ?? {};
@@ -74,7 +78,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
   }
 
   return (
-    <div className="channel-sidebar compact-list">
+    <div className="channel-sidebar compact-list" data-picking={pickServer || undefined}>
       <div className="server-header">
         <div
           className="server-name"
@@ -98,6 +102,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
                 key={s.id}
                 className={`channel-item${s.id === serverId ? " active" : ""}${s.unreadCount > 0 && s.id !== serverId ? " unread" : ""}`} {...pressable}
                 onClick={() => { setPickServer(false); void selectServer(dispatch, s.id); }}
+                onContextMenu={(e) => { e.preventDefault(); setServerMenu({ x: e.clientX, y: e.clientY, id: s.id }); }}
               >
                 <span>{s.name}</span>
               </div>
@@ -135,7 +140,7 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
                 onContextMenu={row(ch.id).onContextMenu}
                 onClick={() => open(ch)}
               >
-                <span className="channel-prefix"><Icon name={isE2eeChannel(ch) ? "lock" : "channel"} /></span>
+                <span className="channel-prefix">{server?.forums.includes(ch.id) ? <Icon name="message" slot="forum" /> : <Icon name={isE2eeChannel(ch) ? "lock" : "channel"} />}</span>
                 <ServerText serverId={state.activeServerId} text={ch.name} />
                 {row(ch.id).marks}
               </div>
@@ -147,9 +152,11 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
         {server?.currentVoiceChannelId != null && (
           <button className="xp-button" onClick={() => void leaveVoice()}>Leave voice</button>
         )}
-        <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>
+        {!PHONE && <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>}
       </div>
       {menu && <ChannelMenu at={menu} onClose={() => setMenu(null)} />}
+      {serverMenu && <PointMenu at={serverMenu} label="This server" onClose={() => setServerMenu(null)}><button role="menuitem" className="context-menu-item" onClick={() => { setLeaving(serverMenu.id); setServerMenu(null); }}>Leave server</button></PointMenu>}
+      {leaving && <LeaveServer serverId={leaving} onClose={() => setLeaving(null)} />}
       {showSettings && <SettingsModal onClose={() => setShowSettings(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}
     </div>

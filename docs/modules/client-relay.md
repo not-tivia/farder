@@ -223,3 +223,8 @@ headless, via a relay double + a mock server (the client crate can't depend on
 `farder-server`): the Gap #3 observation (server sees the relay's address, never the
 client's), cert-pinning rejection of a wrong fingerprint, and the file-stream
 `Session` marker; and that a login names the server that was asked for (relayed) or the certificate seen (direct).
+
+## After waking up
+
+A phone or computer that just woke up can lose everything the first attempt sends, and that one gives up only after ten seconds. `twice`
+(`connection.rs`) therefore starts a second attempt next to it after 2.5 s without an answer; the first that works counts, a refusal is an answer.

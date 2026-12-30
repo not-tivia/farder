@@ -1,3 +1,4 @@
+import { PHONE } from "../lib/system";
 import { useEffect, useRef } from "react";
 import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
@@ -46,6 +47,7 @@ export function useCalls(voice: UseVoice): void {
   const lost = !!call && isBusy(call) && (!state.servers[call.server_id] || !state.servers[call.server_id].connected || !!state.servers[call.server_id].connectionLost);
 
   useEffect(() => {
+    if (PHONE) return; // it cannot take calls yet, so it does not ring either
     let ring: number | undefined, giveUp: number | undefined, fade: number | undefined, ctx: AudioContext | undefined;
     const quiet = () => { window.clearInterval(ring); window.clearTimeout(giveUp); void ctx?.close().catch(() => {}); ctx = undefined; };
     const ringing = (every: number, loud: number) => {

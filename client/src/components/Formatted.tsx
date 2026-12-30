@@ -1,5 +1,5 @@
 import { Fragment, useMemo, type ReactNode } from "react";
-import { open as openExternal } from "@tauri-apps/plugin-shell";
+import { openWeb as openExternal } from "../lib/phoneFiles";
 import { format, type Node } from "../lib/format";
 import { toast } from "../lib/toast";
 import Icon from "./Icon";

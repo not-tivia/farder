@@ -29,6 +29,7 @@ export function useReconnect(): void {
   const mounted = useRef(true);
   /** Ends the current waits, so a server that is opened is tried at once. */
   const wake = useRef(new Set<() => void>());
+  const seenAt = useRef(0);
 
   useEffect(() => {
     mounted.current = true;
@@ -36,6 +37,12 @@ export function useReconnect(): void {
   }, []);
 
   useEffect(() => { for (const f of [...wake.current]) f(); }, [activeId]);
+  // Somebody looks at Farder again (a phone lets nothing run while it is in the background): now, not after the wait.
+  useEffect(() => {
+    const seen = () => { if (document.visibilityState !== "visible") return; seenAt.current = Date.now(); for (const f of [...wake.current]) f(); };
+    document.addEventListener("visibilitychange", seen);
+    return () => document.removeEventListener("visibilitychange", seen);
+  }, []);
 
   /** The voice channel each lost connection took away. */
   const wasIn = useRef(new Map<string, { channelId: number; at: number; was: Promise<VoiceWas> }>());
@@ -86,6 +93,7 @@ export function useReconnect(): void {
   async function bringBack(serverId: string): Promise<void> {
     const lost = () => mounted.current && !!now.current.state.servers[serverId]?.connectionLost;
     for (let n = 0; lost(); n++) {
+      const began = Date.now();
       try {
         await api.getPublicKey();
         const fresh = now.current.state.servers[serverId]?.channels.length === 0;
@@ -119,7 +127,8 @@ export function useReconnect(): void {
           dispatch({ type: "SERVER_REMOVED", serverId });
           return;
         }
-        const ms = now.current.activeId === serverId ? (n < QUICK_TRIES ? ACTIVE_RETRY_MS : ACTIVE_SLOW_MS) : Math.min(ACTIVE_RETRY_MS * 2 ** n, MAX_RETRY_MS);
+        // Begun in the background, where nothing gets through: that one says nothing about now.
+        const ms = seenAt.current > began ? 0 : now.current.activeId === serverId ? (n < QUICK_TRIES ? ACTIVE_RETRY_MS : ACTIVE_SLOW_MS) : Math.min(ACTIVE_RETRY_MS * 2 ** n, MAX_RETRY_MS);
         await new Promise<void>((resolve) => {
           const done = () => { clearTimeout(t); wake.current.delete(done); resolve(); };
           const t = setTimeout(done, ms);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import * as api from "../lib/tauri-bridge";
+import { PHONE } from "../lib/system";
 import AccountPicker from "./AccountPicker";
 
 type Screen = "loading" | "set-pin" | "enter-pin" | "migrate" | "restore" | "restore-app" | "show-phrase";
@@ -79,6 +80,8 @@ export function PinField({
   onComplete?: (value: string) => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  // The attribute alone only counts when the field first appears; "Confirm PIN" gets its turn later.
+  useEffect(() => { if (autoFocus) inputRef.current?.focus(); }, [autoFocus]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const next = e.target.value.replace(/\D/g, "").slice(0, 4);
@@ -463,9 +466,10 @@ export default function IdentityGate({ onUnlocked }: { onUnlocked: () => void })
         <button className="xp-button connect-link" onClick={handleCopyPhrase}>
           {copied ? "Copied!" : "Copy"}
         </button>
-        <button className="xp-button connect-link" onClick={handleSaveImage}>
+        {/* A phone's picture folder is read by other apps and often copied to a cloud. */}
+        {!PHONE && <button className="xp-button connect-link" onClick={handleSaveImage}>
           Save as image
-        </button>
+        </button>}
       </div>
       <p style={{ fontSize: 12, color: "var(--text-muted, #888)", marginTop: 4 }}>
         A copy or image is an unencrypted backup of your account key. Prefer

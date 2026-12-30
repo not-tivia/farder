@@ -1,3 +1,4 @@
+import { DEVICE, PHONE } from "../lib/system";
 import { useEffect, useState } from "react";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
@@ -60,9 +61,9 @@ export default function SavedCopyBanner() {
     return (
       <>
         <div className="recovery-banner" role="status">
-          The host is offline. This is the copy kept on <b>this computer</b>. Messages you write in ordinary channels wait here and
+          The host is offline. This is the copy kept on <b>this {DEVICE}</b>. Messages you write in ordinary channels wait here and
           go to the host when it is back; everything else has to wait. The app switches back by itself.
-          {owner && serverId?.startsWith("farder://") && (
+          {owner && !PHONE && serverId?.startsWith("farder://") && (
             <div style={{ marginTop: 6 }}>
               <button type="button" className="xp-button" onClick={() => void ask()}>Run the server from this computer</button>
             </div>

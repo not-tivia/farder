@@ -1087,6 +1087,15 @@ internal uploads). Uses its own stream — does NOT use `bridge::send_request`.
 
 ---
 
+### `keep_picked_file(name, part, more) -> Result<String, String>`
+
+**What it does:** phones only. Writes one piece (base64) of a file somebody chose into the app's own folder; `more`: it belongs behind the piece
+before. A first piece deletes the file chosen before (`phone.md`).
+**Returns:** the path, for `upload_file` and others that take one.
+**invoke name:** `"keep_picked_file"` → `pickOnPhone()` in `client/src/lib/phoneFiles.ts`, behind `pickFile()`.
+
+---
+
 ### `download_file(state, server_id, file_id) -> Result<DownloadResult, String>`
 
 **What it does:** sends a `DownloadRequest` on a new QUIC bi-stream and reads
@@ -1094,7 +1103,7 @@ the file data. For images (`mime_type` starts with `"image/"`) returns a base64
 data URL in `data_url`. For other types saves to the OS downloads directory and
 returns the path in `saved_path`. The name is only ever used as a plain file name
 inside that folder, and a file that is there already is kept (`downloads.rs`: the
-new one becomes "name (2)").
+new one becomes "name (2)"). On a phone: into its Downloads (`phone.md`).
 **Returns:** `DownloadResult { data_url, file_name, mime_type, saved_path }`.
 **Side effects:** opens a new QUIC bi-stream; may write a file to the OS downloads
 directory.

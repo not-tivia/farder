@@ -1,3 +1,4 @@
+import { PHONE } from "../lib/phone";
 import Icon from "./Icon";
 import AccountPicker from "./AccountPicker";
 import SettingsModal from "./settings/SettingsModal";
@@ -231,14 +232,15 @@ export default function ConnectDialog() {
             </div>
 
             <div className="server-choice">
-              <div
+              {/* A server has to stay on; a phone does not let a program do that. */}
+              {!PHONE && <div
                 className="server-choice-card" {...pressable}
                 onClick={() => { setError(null); setStep("create-1"); }}
               >
                 <div className="choice-icon"><Icon name="plus" slot="new-server" /></div>
                 <div className="choice-title">Create a Server</div>
                 <div className="choice-desc">Start your own community</div>
-              </div>
+              </div>}
 
               <div
                 className="server-choice-card" {...pressable}
@@ -254,12 +256,12 @@ export default function ConnectDialog() {
               <button className="connect-link" onClick={handleChangeName}>
                 Change display name
               </button>
-              <button className="connect-link" onClick={() => changeLayout("messenger")}>
+              {!PHONE && <button className="connect-link" onClick={() => changeLayout("messenger")}>
                 Use Farder as a messenger, without servers
-              </button>
+              </button>}
               {/* The buddy list and its chat services work without any server. */}
               <button className="connect-link" onClick={() => setShowSettings(true)}>
-                Your settings and chat services
+                {PHONE ? "Your settings" : "Your settings and chat services"}
               </button>
             </div>
             <AccountPicker canAdd />

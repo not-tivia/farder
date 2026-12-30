@@ -170,7 +170,7 @@ list, was missed: it is loaded (`CATCH_UP_MESSAGES`), which makes the channel un
 
 Reconnects every server whose connection dropped (`connectionLost`), not only the one on screen, then reloads its info,
 members and DMs. The one on screen is retried every 3 s (after a minute every 10 s), the others with growing pauses up to 30 s; opening a server
-tries it at once. Ends a voice call on a lost server, and enters that voice channel again (`lib/enterVoice.ts`, as a click does) when the
+tries it at once, and so does looking at Farder again after it was in the background (a phone lets nothing run there). Ends a voice call on a lost server, and enters that voice channel again (`lib/enterVoice.ts`, as a click does) when the
 server is back within two minutes, muted or deafened as before. Not after the computer slept, so that no microphone comes on when nobody expects it
 (`lib/rejoin.ts`); not when one has joined another call meanwhile, pressed "Don't" on the notice, or the channel is gone. Calls in private and group chats are not
 taken up again: `useCalls` ends those. A temporary member whose session is over is told and the server

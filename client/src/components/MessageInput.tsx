@@ -8,6 +8,7 @@ import { editingIcons } from "../lib/iconPictures";
 import { useEffect, useState, useRef, KeyboardEvent, type ReactNode } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import * as api from "../lib/tauri-bridge";
+import { PHONE } from "../lib/system";
 import type { AttachmentCapInput } from "../lib/tauri-bridge";
 import * as bookApi from "../lib/book/client";
 import * as gifApi from "../lib/gifSearch";
@@ -150,6 +151,15 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
     await stageNow.current(path);
   }
 
+  const lost = useRef(false);
+  lost.current = !!activeServer?.connectionLost;
+  /** The connection was lost and came back. Not, when it is there all the time or stays away for half a minute. */
+  async function backAgain(): Promise<boolean> {
+    let was = false;
+    for (const start = Date.now(); Date.now() - start < (was ? 30000 : 3000); await new Promise((r) => setTimeout(r, 200))) { if (lost.current) was = true; else if (was) return true; }
+    return false;
+  }
+
   /** Upload one file and stage it on the composer.
    *
    *  Shared by the paperclip and by dropping a file on the window, so a dropped
@@ -157,7 +167,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
    *  policy refuses a bad file BEFORE anything is uploaded. A drop that behaved
    *  differently from the picker would be a second upload path to keep in step,
    *  which is how the sealed and plaintext paths drifted in the first place. */
-  async function stageFile(path: string) {
+  async function stageFile(path: string, again = false): Promise<void> {
     const fileName = path.split(/[/\\]/).pop() ?? "file";
     // Whoever changes the conversation while it uploads does not want it in the next one.
     const mine = ++staging.current, gone = () => mine !== staging.current;
@@ -183,6 +193,9 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
         setAttachedCap({ contentHash: outcome.contentHash, declaredType: outcome.declaredType, size: outcome.size });
       }
     } catch (e) {
+      if (gone()) return;
+      // A phone puts Farder to sleep while its file chooser is open, and the connection ends: go on when it is back.
+      if (!again && /timed out|connection (lost|closed)|closed by|reset by|not connected/i.test(String(e)) && (await backAgain()) && !gone()) return await stageNow.current(path, true);
       if (gone()) return;
       setError(String(e));
       setAttachedFileName(null);
@@ -965,7 +978,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
             >
               <Icon name="book" />
             </button>
-            <button
+            {!PHONE && <button
               className="composer-btn"
               onClick={() => setShowVoiceRecorder(true)}
               disabled={sending}
@@ -973,7 +986,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
               title="Voice Message"
             >
               <Icon name="mic" />
-            </button>
+            </button>}
             <button
               className="composer-btn composer-send"
               title="Send (Enter)"

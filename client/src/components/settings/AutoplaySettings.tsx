@@ -4,6 +4,7 @@ import { useDataSaver } from "../../context/DataSaverContext";
 import { useAutoplaySettings } from "../../hooks/useAutoplay";
 import { setAutoplay, setTrusted, MAX_TRUSTED } from "../../lib/autoplay";
 import More from "./More";
+import { HOLD } from "../../lib/system";
 import { publicKeyToString } from "../../lib/types";
 
 /**
@@ -69,7 +70,7 @@ export default function AutoplaySettings() {
                     </div>
                 )}
                 <div className="settings-help">
-                    You can also right-click anyone in the member list and choose &ldquo;Autoplay their media&rdquo;.
+                    You can also {HOLD} anyone in the member list and choose &ldquo;Autoplay their media&rdquo;.
                 </div>
             </div>
         </div>

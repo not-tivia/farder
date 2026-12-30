@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
+import { PHONE } from "../lib/phone";
 
 /**
  * The window's ONLY title bar.
@@ -19,7 +20,10 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
  *  - **resizing** — an undecorated window has no OS resize edges, which is what
  *    `ResizeEdges` below puts back.
  */
-export default function TitleBar() {
+/** A phone has one window, and it always fills the screen. */
+export default function TitleBar() { return PHONE ? null : <WindowBar />; }
+
+function WindowBar() {
   const win = getCurrentWindow();
   const [maximized, setMaximized] = useState(false);
 

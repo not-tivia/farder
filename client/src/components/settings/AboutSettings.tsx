@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
-import { open } from "@tauri-apps/plugin-shell";
+import { openWeb } from "../../lib/phoneFiles";
 import SettingsSection from "./SettingsSection";
 
 const SOURCE = "https://github.com/not-tivia/farder";
@@ -31,7 +31,7 @@ export default function AboutSettings() {
       </SettingsSection>
       <SettingsSection label="Free, and open to look into">
         <div className="settings-help">You may use, share and change Farder. If you give others a changed one, they must get its source code too. It comes with no warranty.</div>
-        <button className="xp-button" onClick={() => void open(SOURCE)}>Source code</button>
+        <button className="xp-button" onClick={() => void openWeb(SOURCE)}>Source code</button>
       </SettingsSection>
       <SettingsSection label="Licences">
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>

@@ -1328,9 +1328,9 @@ function AttachmentDisplay({
     setDownloading(true);
     try {
       const result = await api.openAttachment(serverId, attachment);
-      if (result.saved_path) alert(`Saved to ${result.saved_path}`);
+      if (result.saved_path) toast.success(`Saved to ${result.saved_path}`);
     } catch (e) {
-      alert(`Download failed: ${e}`);
+      toast.error(`Download failed: ${e}`);
     } finally {
       setDownloading(false);
       setMenu(null);
@@ -1429,7 +1429,7 @@ function AttachmentDisplay({
             e.stopPropagation();
             setMenu({ x: e.clientX, y: e.clientY, isRightClick: true });
           }}
-          style={{ cursor: "pointer", maxWidth: 400, maxHeight: 300, borderRadius: 3 }}
+          style={{ cursor: "pointer", maxWidth: "min(400px, 100%)", maxHeight: 300, borderRadius: 3 }}
         />
         <div className="attachment-name">{attachment.name} ({formatSize(attachment.size)})</div>
         {big && <BigPicture src={imageUrl} name={attachment.name} shows={shows} onClose={() => setBig(false)} />}

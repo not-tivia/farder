@@ -4,6 +4,7 @@ import * as api from "../lib/tauri-bridge";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import Icon from "./Icon";
+import { PHONE } from "../lib/phone";
 import { pressable } from "../lib/pressable";
 
 type Step = "choice" | "create-1" | "create-2" | "join";
@@ -35,7 +36,7 @@ export default function AddServerModal({ onClose }: { onClose: () => void }) {
       .then((list) => { if (list.length > 0) setTemplates(list); })
       .catch(() => {});
   }, []);
-  const [step, setStep] = useState<Step>("choice");
+  const [step, setStep] = useState<Step>(PHONE ? "join" : "choice");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 

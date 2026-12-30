@@ -22,11 +22,13 @@ Missing something? Open an issue and say what you want to do with it, that helps
   that repeat, alerts for new videos and streams, a log of changed and deleted messages.
 - "When this happens, do that": rules you put together without writing a program.
 - Forum channels, and copying the setup of one server to another.
+- The app for Linux.
+- One account on several devices at once.
+- The app for Android phones: reading and writing. Not calls yet, and nothing arrives while it is closed.
 
 ## Next
 
-- The app for Linux.
-- The app for phones.
+- Calls and notifications on phones.
 
 ## Later
 

@@ -520,8 +520,8 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .channel-item.muted:not(.active) { opacity: 0.6; }
 .buddy-unread.quiet { background: transparent; color: inherit; border: 1px solid currentColor; }
 .notify-sound { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
-.notify-sound > span:first-child { flex: 0 0 120px; }
-.notify-sound > select, .notify-sound > input { flex: 1; min-width: 0; }
+.notify-sound > span:first-child { flex: 0 1 110px; min-width: 70px; }
+.notify-sound > select, .notify-sound > input { flex: 1; min-width: 110px; }
 
 /* Spoilers, and one picture over everything. */
 .spoiler { border-radius: 4px; background: color-mix(in srgb, currentColor 75%, var(--f-box)); cursor: pointer; }
@@ -674,6 +674,28 @@ summary.connect-label { display: list-item; cursor: pointer; }
 .setup-row .connect-input { width: auto; max-width: 100%; }
 .recovery-banner { line-height: 1.6; }
 .recovery-banner :is(button, .xp-button) { margin: 3px 0 3px 6px; vertical-align: middle; }
+
+/* The small choices under the first page's two big ones. */
+.connect-footer-links { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.connect-link { padding: 4px 0; border: none; background: none; color: var(--f-head); font: inherit; font-size: 12px; text-align: left; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+
+/* The app on a phone (lib/phone.ts): fingers instead of a mouse, the whole screen, one thing at a time. */
+:root[data-phone] { zoom: 1.12; -webkit-tap-highlight-color: transparent; }
+[data-phone] #root { border: none; border-radius: 0; box-shadow: none; }
+[data-phone] .main-layout { height: 100%; }
+[data-phone] ::-webkit-scrollbar { width: 0; height: 0; }
+[data-phone] .call-bar + .main-layout { height: calc(100% - 40px); }
+[data-phone] .channel-header { padding: 6px 8px; }
+[data-phone] .channel-header .search-toggle { margin-left: 0; }
+[data-phone] .channel-header-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-phone] .modal-dialog { min-width: 0; width: calc(100% - 20px) !important; max-width: 480px; }
+[data-phone] .modal-close { width: 34px; height: 34px; }
+[data-phone] .modal-dialog.settings-modal { width: 100% !important; max-width: none; height: 100%; max-height: none; border: none; border-radius: 0; }
+[data-phone] .settings-sidebar { width: 100%; border: none; }
+[data-phone] .settings-layout[data-page] .settings-sidebar, [data-phone] .settings-layout:not([data-page]) .settings-content { display: none; }
+[data-phone] .settings-nav-item, [data-phone] .settings-nav-item.active { padding: 11px 12px; font-size: 14px; font-weight: normal; background: none; color: var(--f-ink); }
+[data-phone] .channel-item { min-height: 42px; }
+[data-phone] .search-toggle, [data-phone] .phone-back, [data-phone] .server-invite-btn, [data-phone] .group-new { min-width: 38px; min-height: 38px; }
 .poll-rules, .poll-names { color: var(--f-dim); font-size: 0.85em; overflow-wrap: anywhere; }
 .poll-names { padding: 0 8px; }
 .profile-card-bio { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }

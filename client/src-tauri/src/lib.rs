@@ -73,6 +73,7 @@ mod web_chats;
 mod signal;
 mod notify_popup;
 mod popup_place;
+mod phone_files;
 mod talk_overlay;
 mod screenshare;
 mod video_encoder;
@@ -133,14 +134,15 @@ pub fn run() {
             window_behavior::on_second_launch(app, &args);
         }))
     };
+    // Self-test only: keeps every window on the second monitor (test_window.rs).
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(test_window::plugin());
     builder
         .manage(Arc::new(AppState::new()))
         .manage(server_manager::ServerProcesses::new())
         .manage(updater::Updates::default())
         .manage(account_backup::Drafts::default())
         .plugin(tauri_plugin_shell::init())
-        // Self-test only: keeps every window on the second monitor (test_window.rs).
-        .plugin(test_window::plugin())
         // Closing the main window hides it to the tray (or quits, per the setting);
         // see window_behavior.rs.
         .on_window_event(|window, event| {
@@ -157,6 +159,8 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            phone_files::clean();
             #[cfg(target_os = "linux")]
             if accounts::one_copy_only() && !linux::first_copy() {
                 eprintln!("Farder is already running.");
@@ -414,6 +418,7 @@ pub fn run() {
             commands::set_word_filter,
             commands::get_channel_overrides,
             commands::pick_file,
+            phone_files::keep_picked_file,
             commands::upload_file,
             commands::download_file,
             commands::fetch_url,

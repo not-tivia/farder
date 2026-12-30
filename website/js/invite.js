@@ -179,15 +179,22 @@
     var openBtn = document.getElementById("btn-open-farder");
     var statusEl = document.getElementById("invite-status");
 
+    // Android's browsers open an app only when the page itself goes to the link after a tap, not from a frame.
+    var android = /Android/i.test(navigator.userAgent);
     openBtn.addEventListener("click", function () {
-      tryOpenDeepLink(deepLink, statusEl);
+      if (android) window.location.href = deepLink;
+      else tryOpenDeepLink(deepLink, statusEl);
     });
 
     // Auto-attempt on page load (only if there is an invite in the URL —
     // avoids confusing blank-page attempts)
     // Give the page a moment to finish rendering first.
-    if (/Android|iPhone|iPad|Mobile/i.test(navigator.userAgent)) {
-      statusEl.textContent = "Farder is an app for computers: open this link there. Only a phone at hand? Ask whoever invited you for a guest link, which works in the browser.";
+    if (android) {
+      statusEl.textContent = "Nothing happens? Then Farder is not on this phone. Without it, ask whoever invited you for a guest link, which works in the browser.";
+      return;
+    }
+    if (/iPhone|iPad|Mobile/i.test(navigator.userAgent)) {
+      statusEl.textContent = "Farder is an app for computers and Android phones: open this link there. Only a phone at hand? Ask whoever invited you for a guest link, which works in the browser.";
       openBtn.hidden = true;
       return;
     }
