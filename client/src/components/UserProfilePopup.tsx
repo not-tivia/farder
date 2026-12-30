@@ -50,6 +50,8 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
   const [bio, setBio] = useState<string | null>(null);
   /** The first private message between us here. */
   const [since, setSince] = useState<number | null>(null);
+  const [level, setLevel] = useState<api.LevelRow | null>(null);
+  useEffect(() => { let gone = false; api.getLevels(serverId, pkStr).then((l) => { if (!gone) setLevel(l.about); }).catch(() => {}); return () => { gone = true; }; }, [serverId, pkStr]);
   const [big, setBig] = useState(false);
   /** My own chosen effect. Other people's arrive on their signed profile. */
   const [myEffect, setMyEffect] = useState<string | null>(null);
@@ -370,6 +372,11 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
           {since != null && <div className="profile-card-section">
             <div className="profile-card-label">WRITING WITH YOU SINCE</div>
             <div className="profile-card-value">{new Date(since * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}</div>
+          </div>}
+
+          {level && <div className="profile-card-section">
+            <div className="profile-card-label">LEVEL</div>
+            <div className="profile-card-value">{level.level}, place {level.place}</div>
           </div>}
 
           {/* Roles */}

@@ -341,6 +341,8 @@ pub fn run() {
             commands::list_hidden_messages,
             commands::get_word_filter,
             commands::get_helpers,
+            commands::get_levels,
+            commands::hide_my_level,
             commands::set_helper,
             commands::get_join_questions,
             commands::answer_join_questions,

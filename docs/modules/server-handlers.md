@@ -186,6 +186,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `DeleteCategory` | Delete a category | `MANAGE_SERVER` (base) | `channels::delete_category` | `CategoryDeleted` → `All` |
 | `GetChannelOverrides` | What is set per role for a channel | `MANAGE_CHANNEL` (channel) | `channels::get_channel_overrides` | none |
 | `GetWordFilter` / `SetWordFilter` | What members may not write (`server-safety.md`) | `MANAGE_SERVER` | `word_filter::get` / `set` | `AuditEventCreated` on a change |
+| `GetLevels` / `HideMyLevel` | Levels for writing (`levels.md`) | member | `levels::get` / `hide` | - |
 | `GetHelpers` / `SetHelper` | What the server does by itself (`helpers.md`) | `MANAGE_SERVER` | `helpers::get` / `set` | `AuditEventCreated` on a change |
 | `GetCard` / `PressCard` | A card with buttons | who may see its channel | `cards::info`, `mine` / `press` | what the button does, `CardUpdated` |
 | `GetJoinQuestions` / `AnswerJoinQuestions` | Questions for people who wait | waiting to be let in | `helpers::answer` | `MembershipChanged` to who may decide |

@@ -699,6 +699,11 @@ What the server does by itself (`helpers.md`). `set_helper` changes one of them 
 with all, as they are stored. Needs MANAGE_SERVER; an older server answers with an error.
 **invoke names:** `"get_helpers"` → `getHelpers()`, `"set_helper"` → `setHelper()`. Used by `HelpersTab.tsx`.
 
+### `get_levels(state, server_id, about: Option<String>) -> Result<Levels, String>` / `hide_my_level(state, server_id, hidden) -> Result<(), String>`
+
+The list of levels (`levels.md`): the first hundred, the place of `about` (`"vk_..."`; none: oneself), and whether we asked not to be counted. A server before
+protocol 24 answers as if levels were off. `getLevels`, `hideMyLevel`. Used by `LevelsDialog.tsx` and `UserProfilePopup.tsx`.
+
 ### `get_join_questions(state, server_id) -> Result<{ text, questions, answered }, String>` / `answer_join_questions(state, server_id, answers)`
 
 For somebody whose joining waits for approval: what the server asks, and our answers (one for each question).

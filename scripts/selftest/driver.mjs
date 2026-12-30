@@ -5880,6 +5880,48 @@ async function polls() {
 }
 
 /** Giveaways with several winners, for a role, for people who are here for a while. Waits for one draw: about 75 seconds. Run after `core`. */
+// Levels for writing. Reaching level 1 takes ten minutes, so that part is left to the server's own tests. After `core`.
+async function levels() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+  }
+  const inGeneral = async () => { for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: "general" }).first().click(); } };
+  const settings = async () => { await A.page.getByTitle("Server Settings").first().click(); await A.page.locator(".modal-dialog .settings-nav-item", { hasText: "Helpers" }).click(); const f = A.page.locator(".server-settings details.helper", { hasText: "Levels for writing" }); await f.locator("summary").first().click(); return f; };
+  const shut = async (c) => { await c.page.locator(".modal-close").last().click(); await nap(300); };
+  const list = async (c) => { await c.page.getByRole("button", { name: "Levels", exact: true }).click(); const d = c.page.getByRole("dialog"); await d.getByText("Do not count me").waitFor({ timeout: 8000 }); return d; };
+  await inGeneral();
+  await check("levels are off until A switches them on: no button before, one minute of writing is one point whatever one writes, and both see the list", async () => {
+    if (await A.page.getByRole("button", { name: "Levels", exact: true }).count()) throw new Error("the button is there before");
+    const f = await settings(); await f.getByText("Levels for writing", { exact: true }).last().click(); await f.getByRole("button", { name: "Add a role" }).click(); await f.getByLabel("Level for role 1").fill("3");
+    await f.getByText(/Channels that do not count/).scrollIntoViewIfNeeded(); await shot(A.page, "A-levels-settings"); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor({ timeout: 8000 }); await shut(A);
+    // A whole minute lies before us, so that both messages of A are in one.
+    const rest = 60000 - (Date.now() % 60000); if (rest < 12000) await nap(rest + 500);
+    await sendText(A, "one " + t); await sendText(A, "two " + t); await seesText(B, "two " + t);
+    const d = await list(A); await d.getByText("You: level 0, place 1. 9 minutes to level 1.", { exact: false }).waitFor({ timeout: 5000 }); await shut(A);
+    await sendText(B, "three " + t); await seesText(A, "three " + t); const e = await list(A); if (await e.locator(".levels-list li").count() !== 2) throw new Error("not two in the list"); await shot(A.page, "A-levels"); await shut(A);
+  });
+  await check("B finds the list too, asks not to be counted and is gone from it; his card and A's list show nothing of him", async () => {
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click();
+    const d = await list(B); if (await d.locator(".levels-list li").count() !== 2) throw new Error("not two in B's list"); await d.getByText("Do not count me").click();
+    await d.getByText("nothing is counted for you").waitFor({ timeout: 5000 }); if (await d.locator(".levels-list li").count() !== 1) throw new Error("B is still in it"); await shot(B.page, "B-levels-hidden"); await shut(B);
+    await A.page.locator(".member-item", { hasText: "Alice" }).first().click(); await A.page.locator(".profile-card-label", { hasText: "LEVEL" }).waitFor({ timeout: 5000 }); await shot(A.page, "A-levels-card"); await A.page.keyboard.press("Escape"); await A.page.mouse.click(640, 400); await nap(300);
+    await A.page.locator(".member-item", { hasText: "Bob" }).first().click(); await A.page.locator(".profile-card-label", { hasText: "MEMBER SINCE" }).waitFor({ timeout: 5000 }); await nap(1000);
+    if (await A.page.locator(".profile-card-label", { hasText: "LEVEL" }).count()) throw new Error("his card shows a level"); await A.page.keyboard.press("Escape"); await A.page.mouse.click(640, 400);
+  });
+  await check("A starts over: everybody has nothing; switched off, the button goes", async () => {
+    const f = await settings(); await f.getByRole("button", { name: "Start over..." }).click(); await A.page.getByRole("button", { name: "Start over", exact: true }).click(); await f.getByText("Everybody starts with nothing.").waitFor({ timeout: 5000 });
+    await shut(A); const d = await list(A); await d.getByText("Nobody has written anything").waitFor({ timeout: 5000 }); await shut(A);
+    const g = await settings(); await g.getByText("Levels for writing", { exact: true }).last().click(); await g.getByRole("button", { name: "Save" }).click(); await g.getByText("Saved!").waitFor({ timeout: 8000 }); await shut(A);
+    await A.page.getByRole("button", { name: "Levels", exact: true }).waitFor({ state: "detached", timeout: 5000 });
+  });
+  for (const c of [A, B]) await c.browser.close().catch(() => {});
+}
+
 // People count together in one channel. After `core`.
 async function counting() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36), name = "count" + t;
@@ -7032,6 +7074,7 @@ try {
   else if (scenario === "polls") await polls();
   else if (scenario === "giveaways") await giveaways();
   else if (scenario === "counting") await counting();
+  else if (scenario === "levels") await levels();
   else if (scenario === "wishes") await wishes();
   else if (scenario === "keyboard") await keyboard();
   else if (scenario === "forum") await forum();

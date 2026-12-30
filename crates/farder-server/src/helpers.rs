@@ -75,6 +75,8 @@ pub(crate) fn set_at(conn: &Connection, by: &PublicKey, is_owner: bool, change: 
         }
         // `counting::set` in the handler: it also says something.
         HelperChange::Counting { .. } => return Ok(Err("this is not set here".into())),
+        HelperChange::Levels(new) => match crate::levels::set(conn, by, is_owner, &now.levels, new)? { Ok(l) => now.levels = l, Err(why) => return Ok(Err(why)) },
+        HelperChange::LevelsStartOver => crate::levels::start_over(conn)?,
         HelperChange::Door { closed_minutes } => {
             if closed_minutes > 10_080 { return Ok(Err("at most a week".into())); }
             return Ok(Ok(shut_door(conn, closed_minutes, at)?));
@@ -203,7 +205,7 @@ pub fn name_of(conn: &Connection, who: &PublicKey, channel: Option<u64>) -> Resu
 }
 
 /// Nothing to say, no channel, or one that has been deleted or encrypted since: then nothing. A helper never stops what set it off.
-fn write(conn: &Connection, channel: Option<u64>, text: &str) -> Result<Vec<BroadcastEvent>> {
+pub(crate) fn write(conn: &Connection, channel: Option<u64>, text: &str) -> Result<Vec<BroadcastEvent>> {
     let Some(channel) = channel.filter(|_| !text.is_empty()) else { return Ok(vec![]) };
     if !cards::open_to_the_server(conn, channel)? { return Ok(vec![]); }
     let id = cards::say(conn, channel, text, "Farder")?;

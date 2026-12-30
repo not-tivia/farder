@@ -16,6 +16,7 @@ import PresenceLine from "./PresenceLine";
 import StatusDot from "./StatusDot";
 import { availabilityOf } from "../lib/myStatus";
 import Icon from "./Icon";
+import { LevelsButton } from "./LevelsDialog";
 import { pressable } from "../lib/pressable";
 
 // Module-level cache for own public key
@@ -204,6 +205,7 @@ export default function MemberSidebar() {
       />
       <div className="member-sidebar-header">
         Members — {members.length}
+        {serverId && <LevelsButton serverId={serverId} />}
       </div>
       {serverId && <PendingApprovals serverId={serverId} />}
       <div className="member-list">

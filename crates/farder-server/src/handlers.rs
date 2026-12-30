@@ -1225,7 +1225,7 @@ fn handle_request_inner(
             };
             ok_with(
                 ServerResponse::MessageSent { id, timestamp },
-                std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(id))).chain(crate::counting::stored(conn, &said, member, id)?).collect(),
+                std::iter::once(event).chain(rules.run(conn, here, member, channel_id, Some(id))).chain(crate::counting::stored(conn, &said, member, id)?).chain(crate::levels::wrote(conn, here, member, channel_id)).collect(),
             )
         }
 
@@ -2361,15 +2361,22 @@ fn handle_request_inner(
 
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
-            let which = match &change { farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
-            let (helpers, more) = if let farder_protocol::server::HelperChange::Counting { channel, start_again } = change {
+            let levels = matches!(change, farder_protocol::server::HelperChange::Levels(_));
+            let which = match &change { farder_protocol::server::HelperChange::Levels(_) => "levels", farder_protocol::server::HelperChange::LevelsStartOver => "levels_start_over", farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
+            let (helpers, mut more) = if let farder_protocol::server::HelperChange::Counting { channel, start_again } = change {
                 match crate::counting::set(conn, channel, start_again)? { Ok(more) => (crate::helpers::get(conn)?, more), Err(reason) => return err(&reason) }
             } else {
                 match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => (h, vec![]), Err(reason) => return err(&reason) }
             };
+            // Some may have earned a role with it.
+            if levels { more.push(BroadcastEvent { target: EventTarget::All, event: ServerEvent::PermissionsChanged }); }
             let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
             ok_with(ServerResponse::Helpers { helpers }, events.into_iter().chain(more).collect())
         }
+
+        ServerRequest::GetLevels { about } => ok(ServerResponse::Levels { levels: crate::levels::get(conn, member, about.as_ref().unwrap_or(member))? }),
+
+        ServerRequest::HideMyLevel { hidden } => { crate::levels::hide(conn, member, hidden)?; ok(ServerResponse::Ok) }
 
         ServerRequest::GetJoinQuestions => {
             let answered = crate::helpers::answers_of(conn, member)?.map(|a| a.answers.into_iter().map(|(_, a)| a).collect()).unwrap_or_default();
@@ -4143,7 +4150,7 @@ fn handle_request_inner(
                     return err("channel not found");
                 }
             }
-            let (mut leave, mut rules, mut said) = (None, crate::rules::Heard::default(), crate::counting::Said::default());
+            let (mut leave, mut rules, mut said, mut handed_over) = (None, crate::rules::Heard::default(), crate::counting::Said::default(), false);
             // The history says who is a member; roles, channel rules and timeouts are the server's own, so they are asked here.
             if let EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }
                 | EventPayload::MessageEditedE2ee { channel_id, .. } = &event.core.payload
@@ -4153,7 +4160,7 @@ fn handle_request_inner(
                 if let Some(reason) = may_write(conn, author, ls.is_owner(author), *channel_id)? { return err(&reason); }
                 // Not for what somebody who keeps a copy hands over: that was written over a longer time while the host was off.
                 // Anybody else carrying it changes nothing: it counts for who wrote it.
-                let handed_over = author != member && (is_owner || members::is_replica(conn, member));
+                handed_over = author != member && (is_owner || members::is_replica(conn, member));
                 // Whoever brings it: a copy may have had older rules.
                 if let EventPayload::MessagePosted { content, .. } = &event.core.payload {
                     if let Some(reason) = crate::word_filter::not_allowed(conn, author, ls.is_owner(author), *channel_id, content)? {
@@ -4293,6 +4300,11 @@ fn handle_request_inner(
                     }
                     _ => {}
                 }
+            }
+
+            // Not what a copy hands over: that was written over a longer time.
+            if let (Some(_), false, EventPayload::MessagePosted { channel_id, .. } | EventPayload::MessagePostedE2ee { channel_id, .. }) = (derived_id, handed_over, &event.core.payload) {
+                events.extend(crate::levels::wrote(conn, crate::rules::Here { server: &state.server_name(), owner: state.owner_now().as_ref() }, &event.core.author, *channel_id));
             }
 
             // A sealed edit rewrites its target row in place; announce the whole
@@ -9340,9 +9352,20 @@ mod tests {
         let r = bobs("2", now_ts());
         let id = r.events.iter().find_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.id), _ => None }).unwrap();
         assert!(matches!(handle_request(&conn, &bob.public_key(), false, ServerRequest::EditMessage { message_id: id, new_content: "3".into() }, "", &state).unwrap().response, ServerResponse::Error { .. }));
+        // Levels count the same messages, and nothing that was refused.
+        let level = |who: &PublicKey| match handle_request(&conn, who, false, ServerRequest::GetLevels { about: None }, "", &state).unwrap().response { ServerResponse::Levels { levels } => levels.about.map(|r| r.points), r => panic!("{r:?}") };
+        let on = HelperChange::Levels(farder_protocol::server::LevelSettings { on: true, ..Default::default() });
+        assert!(matches!(handle_request(&conn, &owner, true, ServerRequest::SetHelper { change: on }, "", &state).unwrap().response, ServerResponse::Helpers { .. }));
+        assert!(no(&bobs("4", now_ts())) && level(&bob.public_key()).is_none());
+        let three = f.sign(now_ts(), post("3"));
+        f.accept(&conn, &three);
+        assert_eq!((level(&owner), level(&bob.public_key())), (Some(1), None));
+        assert!(matches!(handle_request(&conn, &bob.public_key(), false, ServerRequest::HideMyLevel { hidden: true }, "", &state).unwrap().response, ServerResponse::Ok));
+        assert!(said(&bobs("4", now_ts())).is_empty() && level(&bob.public_key()).is_none());
+
         // A restart brings nothing back and does not count again.
         assert_eq!(crate::event_ingest::reconcile_messages(&conn, state.log_state.lock().unwrap().as_ref()).unwrap(), 0);
-        assert_eq!(crate::counting::get(&conn).unwrap().next, 3);
+        assert_eq!((crate::counting::get(&conn).unwrap().next, level(&owner)), (5, Some(1)));
     }
 
     /// Delegating a power end to end: the owner grants "garble", the grant is
@@ -10008,7 +10031,7 @@ mod tests {
         assert!(ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() }).events.is_empty(), "the same again: nobody is told");
         // Everything else stays shut, and so do the questions for somebody who is nobody here.
         let refused = |r: HandleResult| matches!(r.response, ServerResponse::Error { .. });
-        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
+        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetLevels { about: None }, ServerRequest::HideMyLevel { hidden: true }, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
         let stranger = Keypair::generate().public_key();
         for shut in [ServerRequest::GetJoinQuestions, answer(), ServerRequest::UpdateProfile { profile }] { assert!(refused(ask(&stranger, false, shut))); }
         assert!(refused(ask(&plain_pk, false, answer())), "a member does not wait");
@@ -13140,6 +13163,8 @@ mod tests {
                 | ServerRequest::Search { .. }
                 | ServerRequest::SearchFor { .. }
                 | ServerRequest::GetHelpers
+                | ServerRequest::GetLevels { .. }
+                | ServerRequest::HideMyLevel { .. }
                 | ServerRequest::GetJoinQuestions
                 | ServerRequest::AnswerJoinQuestions { .. }
                 | ServerRequest::GetJoinAnswers

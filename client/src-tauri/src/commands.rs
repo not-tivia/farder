@@ -2882,10 +2882,26 @@ pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> 
 #[tauri::command]
 pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
     if matches!(change, farder_protocol::server::HelperChange::Crowd { .. } | farder_protocol::server::HelperChange::Door { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CROWD)?; }
+    if matches!(change, farder_protocol::server::HelperChange::Levels(_) | farder_protocol::server::HelperChange::LevelsStartOver) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_LEVELS)?; }
     if matches!(change, farder_protocol::server::HelperChange::Counting { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_COUNTING)?; }
     if matches!(change, farder_protocol::server::HelperChange::Misuse { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_MISUSE)?; }
     if matches!(change, farder_protocol::server::HelperChange::MessageLog { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?; }
     match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// The list of levels and the place of one person (`"vk_..."`; None: oneself). As if they were off on a server that is too old for them.
+#[tauri::command]
+pub async fn get_levels(state: State<'_, Arc<AppState>>, server_id: String, about: Option<String>) -> Result<farder_protocol::server::Levels, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_LEVELS).is_err() { return Ok(Default::default()); }
+    let about = about.map(|a| parse_public_key(&a)).transpose()?;
+    match helpers_request(&state, &server_id, ServerRequest::GetLevels { about }).await? { ServerResponse::Levels { levels } => Ok(levels), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// I do not want to be counted (what was counted is erased), or I do again.
+#[tauri::command]
+pub async fn hide_my_level(state: State<'_, Arc<AppState>>, server_id: String, hidden: bool) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_LEVELS)?;
+    helpers_request(&state, &server_id, ServerRequest::HideMyLevel { hidden }).await.map(|_| ())
 }
 
 /// What a server asks of somebody who waits to be let in, and what we have answered (empty: nothing yet).

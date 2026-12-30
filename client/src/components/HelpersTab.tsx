@@ -7,6 +7,7 @@ import CardForm from "./CardForm";
 import Crowd from "./Crowd";
 import Misuse from "./Misuse";
 import Counting from "./Counting";
+import LevelsSettings from "./LevelsSettings";
 import RepeatingPosts from "./RepeatingPosts";
 import Follows from "./Follows";
 import Rules from "./Rules";
@@ -26,9 +27,10 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [crowd, setCrowd] = useState<api.Crowd | null>(null);
   const [misuse, setMisuse] = useState<api.Misuse | null>(null);
   const [counting, setCounting] = useState<api.Counting | null>(null);
+  const [levels, setLevels] = useState<api.LevelSettings | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setCounting(h.counting ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setCounting(h.counting ?? null); setLevels(h.levels ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -128,6 +130,8 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       <CardForm kind="suggestions" serverId={serverId} onDone={() => setPosted("suggestions")} />
       {posted === "suggestions" && <div className="success-text">Posted!</div>}
       </details>
+
+      {levels && <details className="helper"><summary className="helper-title">Levels for writing</summary><LevelsSettings serverId={serverId} start={levels} /></details>}
 
       {counting && <details className="helper"><summary className="helper-title">Counting together</summary><Counting serverId={serverId} start={counting} /></details>}
 

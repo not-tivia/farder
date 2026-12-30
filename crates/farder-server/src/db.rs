@@ -426,6 +426,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS message_log (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL, channel_id INTEGER NOT NULL, author BLOB NOT NULL, by_whom BLOB NOT NULL, deleted INTEGER NOT NULL, text TEXT NOT NULL, files INTEGER NOT NULL, written INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_cards_message ON cards(message_id);
          CREATE TABLE IF NOT EXISTS join_answers (public_key BLOB PRIMARY KEY, answers TEXT NOT NULL, at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS levels (public_key BLOB PRIMARY KEY, points INTEGER NOT NULL, minute INTEGER NOT NULL, hidden INTEGER NOT NULL);
          CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient BLOB NOT NULL, text TEXT NOT NULL);",
     )?;
     conn.execute(
