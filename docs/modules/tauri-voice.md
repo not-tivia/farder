@@ -511,3 +511,10 @@ both directions), in a normal voice channel and in a temporary session's channel
 with `FARDER_AUDIO_BACKEND=mock` (a tone, no speakers), never the real microphone.
 
 `voice://put-out` `{ channel_id }`: the server took this person out of the voice channel; the call is over already. `useServerEvents.ts` shows it.
+
+## When the computer is busy
+
+The threads that make and play the sound go ahead of others (`ahead_of_games`, Windows). While a call runs the whole app does, a little
+(`InCall`, "above normal"), because sending and receiving happen in shared threads; the last call to end puts it back. A server that
+Farder hosts always runs so (`server_command`), since it passes the voices on. Whether this keeps all of the sound on a full processor has
+not been measured yet.
