@@ -11,7 +11,7 @@ $env:CARGO_TARGET_DIR = "$repo\target\sound-meter"
 cmd /c "cargo build -q -j 2 --manifest-path `"$PSScriptRoot\meter\Cargo.toml`" 2>nul"; if ($LASTEXITCODE) { throw "the meter does not build" }
 $meter = "$repo\target\sound-meter\debug\sound-meter.exe"
 $env:FARDER_TEST_MONITOR = & "$repo\scripts\selftest\test-screen.ps1"
-$env:FARDER_AUDIO_BACKEND = "mock"; $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:8391/"; $env:FARDER_OWN_WEB_FOLDERS = "1"
+$env:FARDER_AUDIO_BACKEND = "mock"; $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:18391/"; $env:FARDER_OWN_WEB_FOLDERS = "1"
 function say($ok, $t) { if ($ok) { "PASS $t" } else { $script:bad++; "FAIL $t" } }
 function go($dir, $db, $port) {
   $env:FARDER_DATA = $dir; $env:WEBVIEW2_USER_DATA_FOLDER = "$dir\webview"; $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port"

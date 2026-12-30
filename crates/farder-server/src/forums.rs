@@ -154,10 +154,11 @@ pub fn post(conn: &Connection, channel_id: u64, message_id: u64, viewer: &Public
 fn find(conn: &Connection, channel_id: u64, newest: bool, skip: u32, limit: u32, label: Option<i64>, only: Option<u64>, viewer: &PublicKey) -> Result<Vec<PostInfo>> {
     // Written before the channel became a forum: no thread yet. The page that shows them makes them, so a long history costs nothing at once.
     let sql = format!(
-        "SELECT m.id, t.id, COALESCE((SELECT MAX(r.timestamp) FROM messages r WHERE r.channel_id = t.id AND r.hidden_by IS NULL), m.timestamp) AS last, m.content \
+        "SELECT m.id, t.id, COALESCE((SELECT MAX(r.timestamp) FROM messages r WHERE r.channel_id = t.id AND r.hidden_by IS NULL), m.timestamp) AS last, m.content, \
+         COALESCE((SELECT MAX(r.id) FROM messages r WHERE r.channel_id = t.id AND r.hidden_by IS NULL), m.id) AS latest \
          FROM messages m LEFT JOIN channels t ON t.thread_parent_message_id = m.id AND t.deleted = 0 \
          WHERE m.channel_id = ?1 AND m.hidden_by IS NULL AND m.is_e2ee = 0 AND (?4 IS NULL OR EXISTS (SELECT 1 FROM labels_of_posts o WHERE o.message_id = m.id AND o.label_id = ?4)) AND (?5 IS NULL OR m.id = ?5) ORDER BY m.pinned DESC, {} m.id DESC LIMIT ?2 OFFSET ?3",
-        if newest { "" } else { "last DESC," });
+        if newest { "" } else { "last DESC, latest DESC," }); // `latest`: times are whole seconds
     let found: Vec<(i64, Option<i64>, i64, String)> = conn.prepare(&sql)?
         .query_map(params![channel_id as i64, limit.min(PAGE) as i64, skip as i64, label, only.map(|id| id as i64)], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
     let mut out = Vec::new();
@@ -242,6 +243,11 @@ mod tests {
         assert_eq!((ids(false, 0, 2), ids(false, 2, 2)), (vec![b, a], vec![c]));
         let list = posts(&conn, forum, false, 0, 50, None, &bob).unwrap();
         assert_eq!((list[1].last_at, list[1].message.thread_message_count, list[1].closed), (400, Some(1), false));
+        // An answer in the same second as a newer post still lifts its post.
+        let d = post("d", 500);
+        messages::insert_message_with_ts(&conn, thread(&conn, c), &bob, "quick", None, 500).unwrap();
+        assert_eq!(ids(false, 0, 50), [b, c, d, a]);
+        messages::delete_message(&conn, d).unwrap();
         // Hidden by a moderator: not in the list. A hidden answer does not lift its post either.
         messages::set_hidden(&conn, c, Some(&bob)).unwrap();
         assert_eq!(ids(false, 0, 50), [b, a]);

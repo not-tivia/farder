@@ -5,6 +5,7 @@ import { publicKeyToString, flattenChannelInfoV2 } from "../lib/types";
 import type { NoticeRow } from "../lib/tauri-bridge";
 import { markChannelSeen } from "../lib/buddy";
 import { fromAnotherPlace, withoutHeld } from "../lib/heldMessages";
+import { refreshed } from "../lib/refreshed";
 
 /** `more`: null from an older server, or before it was asked. `mine`: what this person picked. */
 export interface PollEntry { poll: PollInfo; mine: number[]; more: PollMore | null }
@@ -307,13 +308,14 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     }
     case "CATCH_UP_MESSAGES": {
       const { channelId, messages } = action.payload;
-      const existing = state.messages[channelId] ?? [];
-      if (fromAnotherPlace(existing, messages)) {
+      const had = state.messages[channelId] ?? [];
+      if (fromAnotherPlace(had, messages)) {
         return { ...state, messages: { ...state.messages, [channelId]: messages } };
       }
+      const existing = refreshed(had, messages);
       const newest = existing.reduce((n, m) => Math.max(n, m.id), 0);
       const missed = messages.filter((m) => m.id > newest || !existing.some((x) => x.id === m.id) && m.id > (existing[0]?.id ?? 0));
-      if (missed.length === 0) return state;
+      if (missed.length === 0) return existing === had ? state : { ...state, messages: { ...state.messages, [channelId]: existing } };
       // Everything in the newest page was missed: older ones may be missing too, so start from this page.
       if (missed.length === messages.length) return { ...state, messages: { ...state.messages, [channelId]: messages } };
       return { ...state, messages: { ...state.messages, [channelId]: [...existing, ...missed].sort((a, b) => a.id - b.id) } };
