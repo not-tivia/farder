@@ -7,7 +7,7 @@
   --f-badge-ink: #1b1b1b;
   --xp-blue-light: #ea4598;
   --xp-blue-dark: #99446a;
-  --xp-sidebar: #cf4989;
+  --xp-sidebar: #bf3a79;
   --xp-sidebar-dark: #ba2c76;
   --xp-window-bg: #f4dde6;
   --xp-panel-bg: #fbe3ec;
@@ -147,7 +147,7 @@ body {
 /*@ .titlebar-btn.close */
 
 .titlebar-btn.close {
-  background: linear-gradient(to bottom, #f07070, #d04040);
+  background: linear-gradient(to bottom, #d24a4a, #b52f2f);
   color: #fff;
 }
 /*@ .titlebar-btn.close:hover */

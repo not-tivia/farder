@@ -47,7 +47,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 
 /* pictures of people */
 .face { overflow: hidden; }
-.face.letter { background: hsl(var(--hue) 42% 40%); color: #f6f3f8; text-shadow: none; }
+.face.letter { background: hsl(var(--hue) 42% 31%); color: #f6f3f8; text-shadow: none; }
 
 /* messages */
 .message { padding: 2px 14px 2px 56px; border-radius: 0; flex-shrink: 0; }
