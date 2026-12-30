@@ -16,7 +16,7 @@ use farder_crypto::{identity::Keypair, login::LoginTo};
 use farder_protocol::{
     codec,
     messages::Message,
-    server::{ClientFrame, DownloadRequest, DownloadResponse, RelayStreamRole, ServerFrame, ServerRequest, ServerResponse},
+    server::{ClientFrame, DownloadRequest, DownloadResponse, RelayStreamRole, ServerFrame, ServerRequest, ServerResponse, UploadRequest, UploadResponse},
 };
 use quinn::{RecvStream, SendStream};
 use sha2::{Digest, Sha256};
@@ -59,6 +59,31 @@ pub async fn write_frame(s: &mut SendStream, b: &[u8]) -> Result<()> {
     s.write_all(&(b.len() as u32).to_be_bytes()).await?;
     s.write_all(b).await?;
     Ok(())
+}
+
+/// The further streams of one login, for files.
+pub struct Streams { conn: quinn::Connection, relay_session: Option<Vec<u8>> }
+
+impl Streams {
+    pub async fn open(&self) -> Result<(SendStream, RecvStream)> {
+        let (mut send, recv) = self.conn.open_bi().await.context("open a stream for a file")?;
+        if let Some(token) = &self.relay_session { write_frame(&mut send, &codec::encode(&RelayStreamRole::Session { token: token.clone() })?).await?; }
+        Ok((send, recv))
+    }
+
+    /// Puts a file on the server for `channel`: its number, for `attachment_ids`. Err: in the server's words.
+    pub async fn upload(&self, channel: u64, name: &str, mime: &str, data: &[u8]) -> Result<u64> {
+        let (mut send, mut recv) = self.open().await?;
+        let ask = UploadRequest { channel_id: channel, file_name: name.into(), file_size: data.len() as u64, hash: format!("{:x}", Sha256::digest(data)), mime_type: mime.into(), width: None, height: None, duration_secs: None };
+        write_frame(&mut send, &codec::encode(&ask)?).await?;
+        let mut answer: UploadResponse = codec::decode(&read_frame(&mut recv).await?)?;
+        if matches!(answer, UploadResponse::Ready) {
+            send.write_all(data).await?;
+            let _ = send.finish();
+            answer = codec::decode(&read_frame(&mut recv).await?)?;
+        }
+        match answer { UploadResponse::Complete { file_id } => Ok(file_id), UploadResponse::Error { reason } => bail!(reason), UploadResponse::Ready => bail!("the server did not say whether it has the file") }
+    }
 }
 
 impl Session {
@@ -179,11 +204,10 @@ impl Session {
     }
 
     /// One more stream of this login, for a file.
-    pub async fn stream(&self) -> Result<(SendStream, RecvStream)> {
-        let (mut send, recv) = self.conn.open_bi().await.context("open a stream for a file")?;
-        if let Some(token) = &self.relay_session { write_frame(&mut send, &codec::encode(&RelayStreamRole::Session { token: token.clone() })?).await?; }
-        Ok((send, recv))
-    }
+    pub async fn stream(&self) -> Result<(SendStream, RecvStream)> { self.streams().open().await }
+
+    /// Opens further streams, also after `into_parts`.
+    pub fn streams(&self) -> Streams { Streams { conn: self.conn.clone(), relay_session: self.relay_session.clone() } }
 
     /// A pre-encoded request (from the browser crate's join helpers) with the id it was built for.
     async fn raw(&mut self, id: u32, bytes: Vec<u8>) -> Result<ServerResponse> {
