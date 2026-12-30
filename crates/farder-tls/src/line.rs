@@ -5,7 +5,8 @@
 //! a second late; with 20, voices were seconds late and whole pictures never came. A call sends no more than it needs anyway, so its pace does
 //! not go below what a call needs, unless nothing gets through at all.
 use quinn::congestion::{Controller, ControllerFactory, ControllerMetrics, CubicConfig};
-use std::{any::Any, sync::Arc, time::{Duration, Instant}};
+use socket2::{Domain, Protocol, Socket, Type};
+use std::{any::Any, net::SocketAddr, sync::Arc, time::{Duration, Instant}};
 
 /// This much may always be on its way: about 20 Mbit/s on a line with an answer after 40 ms, 5 at 160 ms.
 const AT_LEAST: u64 = 96 * 1024;
@@ -51,6 +52,31 @@ pub fn transport() -> quinn::TransportConfig {
     t
 }
 
+/// What the system may keep for us until we read it. Windows keeps 64 KB unless asked: about 55 packets, and one whole picture sent twice
+/// is more than that. What does not fit is thrown away without a word.
+const KEPT: usize = 2 << 20;
+
+fn socket(addr: SocketAddr) -> std::io::Result<std::net::UdpSocket> {
+    let s = Socket::new(Domain::for_address(addr), Type::DGRAM, Some(Protocol::UDP))?;
+    if addr.is_ipv6() { let _ = s.set_only_v6(false); }
+    // Linux gives less than asked where its own limit is lower; macOS refuses, so ask for less there.
+    for size in [KEPT, KEPT / 4] { if s.set_recv_buffer_size(size).is_ok() { break; } }
+    for size in [KEPT, KEPT / 4] { if s.set_send_buffer_size(size).is_ok() { break; } }
+    s.bind(&addr.into())?;
+    Ok(s.into())
+}
+
+fn endpoint(server: Option<quinn::ServerConfig>, addr: SocketAddr) -> std::io::Result<quinn::Endpoint> {
+    let runtime = quinn::default_runtime().ok_or_else(|| std::io::Error::other("no async runtime found"))?;
+    quinn::Endpoint::new(quinn::EndpointConfig::default(), server, socket(addr)?, runtime)
+}
+
+/// Like `quinn::Endpoint::client`, with room for a call's pictures.
+pub fn calling(addr: SocketAddr) -> std::io::Result<quinn::Endpoint> { endpoint(None, addr) }
+
+/// Like `quinn::Endpoint::server`, with room for a call's pictures.
+pub fn listening(config: quinn::ServerConfig, addr: SocketAddr) -> std::io::Result<quinn::Endpoint> { endpoint(Some(config), addr) }
+
 /// How many bytes of loose pieces wait to be sent. What is sent now comes after them.
 pub fn waiting(conn: &quinn::Connection) -> usize { QUEUE.saturating_sub(conn.datagram_send_buffer_space()) }
 
@@ -76,7 +102,7 @@ mod tests {
     fn near_end() -> quinn::Endpoint {
         let mut cfg = crate::client_config(None).unwrap();
         cfg.transport_config(Arc::new(transport()));
-        let mut e = quinn::Endpoint::client("127.0.0.1:0".parse().unwrap()).unwrap();
+        let mut e = calling("127.0.0.1:0".parse().unwrap()).unwrap();
         e.set_default_client_config(cfg);
         e
     }
@@ -88,7 +114,7 @@ mod tests {
         let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let mut sc = quinn::ServerConfig::with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
         sc.transport_config(std::sync::Arc::new(transport()));
-        let far = quinn::Endpoint::server(sc, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let far = listening(sc, "127.0.0.1:0".parse().unwrap()).unwrap();
         // The line: 18 ms each way.
         let line = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
         let (at, to) = (line.local_addr().unwrap(), far.local_addr().unwrap());
@@ -127,6 +153,46 @@ mod tests {
         println!("{loss} in 1000 lost, in the end: {:?}", c.stats().path);
         let g = got.lock().unwrap();
         sent.iter().filter(|(.., whole, _)| *whole).map(|(f, n, _, at)| g.get(f).map_or((0, *n, 0), |(k, last)| (k.len() as u32, *n, last.duration_since(*at).as_millis()))).collect()
+    }
+
+    #[test]
+    fn the_system_keeps_a_whole_picture_until_we_read_it() {
+        let (far, near) = (socket("127.0.0.1:0".parse().unwrap()).unwrap(), std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
+        for _ in 0..90 { near.send_to(&[0; 1200], far.local_addr().unwrap()).unwrap(); }
+        far.set_read_timeout(Some(Duration::from_millis(300))).unwrap();
+        let mut b = [0; 2000];
+        assert_eq!((0..90).take_while(|_| far.recv(&mut b).is_ok()).count(), 90);
+    }
+
+    /// Like a call on one PC: 50 small pieces a second for 10 seconds from one end to the other, with nothing else going on.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn every_piece_of_a_voice_arrives_in_order() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        for ours in [true, false] {
+            let cert = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+            let mut sc = quinn::ServerConfig::with_single_cert(vec![cert.cert.der().clone()], rustls::pki_types::PrivateKeyDer::Pkcs8(cert.key_pair.serialize_der().into())).unwrap();
+            sc.transport_config(Arc::new(transport()));
+            let any: SocketAddr = "127.0.0.1:0".parse().unwrap();
+            let far = if ours { listening(sc, any) } else { quinn::Endpoint::server(sc, any) }.unwrap();
+            let to = far.local_addr().unwrap();
+            let accept = tokio::spawn(async move { far.accept().await.unwrap().await.unwrap() });
+            let near = near_end();
+            let c = near.connect(to, "localhost").unwrap().await.unwrap();
+            let s = accept.await.unwrap();
+            let got = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let (g, r) = (got.clone(), s.clone());
+            tokio::spawn(async move { while let Ok(d) = r.read_datagram().await { g.lock().unwrap().push(u32::from_be_bytes(d[..4].try_into().unwrap())); } });
+            for i in 0..500u32 {
+                let mut d = vec![0u8; 150]; d[..4].copy_from_slice(&i.to_be_bytes());
+                c.send_datagram(d.into()).unwrap();
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let got = got.lock().unwrap().clone();
+            println!("our socket {ours}: {} of 500 came, {} out of order; sender {:?}", got.len(), got.windows(2).filter(|w| w[0] > w[1]).count(), c.stats().path);
+            assert!(got.len() >= 498 && got.windows(2).all(|w| w[0] < w[1]));
+        }
     }
 
     /// Measured against the clock, so not among the ordinary tests: `cargo test -p farder-tls -- --ignored --nocapture`.

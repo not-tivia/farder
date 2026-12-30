@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## On Windows a shared window sometimes shows nothing, though its small pieces arrive (2026-12-29)
+Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
+
 ## A downloaded file replaces one that was there, or would land somewhere else (2026-12-29, 5b8db99a)
 Cause: the name came from the other side and was used as it was. Fix: `downloads.rs`, a plain file name only, "name (2)" when it is taken. Every new way to save a file goes through it.
 

@@ -3030,11 +3030,12 @@ async function voice() {
   });
   await check("noise gate: B's microphone gives only hiss: A hears nothing; with \"Always\" A does; B's words get through again", async () => {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
-    const ways = [];
+    const ways = []; let lost = false;
     const hears = async () => {
       const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
       const own = async () => { const s = await call(B.page, "voice_get_state", {}); return [s.frames_made, s.frames_sent]; };
       const n = await count(), was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
+      if (got < (is[1] - was[1]) * 0.9) lost = true;
       ways.push(`${got} heard of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
     };
     // The test microphone reads its recording when a call starts.
@@ -3058,7 +3059,7 @@ async function voice() {
       await call(B.page, "set_sound_cleaning", { cleaning: before });
       await again(words);
       const talking = await hears();
-      if (gated > 10 || always < 120 || talking < 75) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`);
+      if (gated > 10 || always < 120 || talking < 75 || lost) throw new Error(`frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`);
       return `frames in 3 seconds: hiss ${gated}, hiss sent always ${always}, words ${talking} (${ways.join("; ")})`;
     } finally {
       fs.writeFileSync(mic, words);
