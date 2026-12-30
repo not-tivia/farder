@@ -2374,7 +2374,7 @@ const faintText = (least) => {
     if (!words || r.width < 4 || r.height < 4 || r.top < 0 || r.left < 0 || r.bottom > innerHeight || el.closest(":disabled, .only-heard, [aria-hidden=true]")) continue;
     const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!top || !(el.contains(top) || top.contains(el))) continue;
     let see = 1; for (let e = el; e; e = e.parentElement) see *= Number(getComputedStyle(e).opacity);
-    if (see < 0.35) continue;
+    if (see < 0.35 || getComputedStyle(el).visibility === "hidden") continue;
     const under = behind(el), c = rgba(getComputedStyle(el).color); c[3] *= see;
     const [x, y] = [light(over(c, under)), light(under)].sort((p, q) => q - p), ratio = (x + 0.05) / (y + 0.05), who = `${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).trim().split(/\s+/).join(".")}`;
     if (ratio < least && !(found.get(who)?.ratio <= ratio)) found.set(who, { ratio, words: words.slice(0, 24) });
@@ -2394,7 +2394,7 @@ async function themes() {
   const original = await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme").then((t) => t.id));
   console.log("themes:", list.map((t) => t.id).join(", "));
   // One of each thing with words of its own colour.
-  await sendText(A, "@Bob look at https://example.org and `this`").catch(() => {});
+  await sendText(A, "# Tea\n@Bob look at **this** https://example.org and `this`\n- milk\n> cake?\n```js\nlet cups = 4;\n```\n||covered||").catch(() => {});
   for (const t of list) {
     await check(`theme ${t.id}: applies, readable, nothing sticks out`, async () => {
       await A.page.evaluate(async (id) => {
@@ -5524,6 +5524,8 @@ async function spoiler() {
     const link = await has("a.message-link", "https://example.org/cake_list"); if (await link.getAttribute("href") !== "https://example.org/cake_list") throw new Error("the link goes to " + await link.getAttribute("href"));
     const y = async (x) => (await (await x).boundingBox()).y; if (!(await y(has("strong", "at four")) < await y(has("a.message-link", "example")))) throw new Error("all in one line");
     await shot(B.page, "B-formatted");
+    // Only where nothing really opens (OPENED: a stand-in for the browser writes addresses there): on somebody's PC a browser would come up over their work.
+    if (process.env.OPENED) { await link.click(); for (let i = 0; !fs.readFileSync(process.env.OPENED, "utf8").includes("https://example.org/cake_list"); i++) { if (i > 40) throw new Error("a click on the link opened nothing"); await nap(200); } return "and the click opens it"; }
   });
   await check("a picture ticked as a spoiler: not on B's screen before the click, there after it; big with a click, closed with Escape", async () => {
     await A.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
