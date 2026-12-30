@@ -181,10 +181,10 @@ Broadcast events (`POLL_UPDATED` / `GIVEAWAY_UPDATED` / `EVENT_UPDATED`) carry s
 | `POLL_STATE` | Sets `polls[poll.id]` to `{ poll, mine, more }` (full self-inclusive state from `getPoll`) |
 | `POLL_MY_VOTE` | Patches only `mine` on an already-hydrated poll (optimistic local update after vote/retract) |
 | `GIVEAWAY_UPDATED` | Upserts `giveaways[giveaway.id].giveaway` from a `server:giveaway_updated` broadcast; preserves existing `myEntered`. Also maintains `activeWidgets` when set and the giveaway is in its channel: open-and-missing → append id (20 combined cap), ended/cancelled → remove id |
-| `GIVEAWAY_STATE` | Sets `giveaways[giveaway.id]` to `{ giveaway, myEntered }` (full self-inclusive state from `getGiveaway`) |
+| `GIVEAWAY_STATE` | Sets `giveaways[giveaway.id]` to `{ giveaway, myEntered }` (full self-inclusive state from `getGiveaway`, except for what changed since `before`) |
 | `GIVEAWAY_MY_ENTERED` | Patches only `myEntered` on an already-hydrated giveaway (optimistic local update after enter/leave) |
 | `EVENT_UPDATED` | Upserts `events[event.id].event` from a `server:event_updated` broadcast; preserves existing `myRsvp`. Also maintains `activeWidgets` when set and the event is in its channel: upcoming-and-missing → append id (20 combined cap), started/cancelled → remove id |
-| `EVENT_STATE` | Sets `events[event.id]` to `{ event, myRsvp }` (full self-inclusive state from `getEvent`) |
+| `EVENT_STATE` | Sets `events[event.id]` to `{ event, myRsvp }` (full self-inclusive state from `getEvent`, except for what changed since `before`) |
 | `EVENT_MY_RSVP` | Patches only `myRsvp` on an already-hydrated event (local update after a successful RSVP/clear ack) |
 | `ACTIVE_WIDGETS` | Replaces `activeWidgets` whole with `{ channelId, polls: ids, giveaways: ids, events: ids }` (from `listActiveWidgets`; an empty payload hides the bar) and upserts every carried info into `polls`/`giveaways`/`events` with broadcast semantics (shared state only — existing `myVote`/`myEntered`/`myRsvp` preserved) |
 

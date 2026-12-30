@@ -5905,6 +5905,21 @@ async function giveaways() {
     await winners(A).filter({ hasText: "Bob" }).getByRole("button", { name: "Replace" }).click(); await card(A, keys).getByText("no eligible entries to reroll").waitFor({ timeout: 8000 });
     await card(A, keys).getByRole("button", { name: "Draw all again" }).click(); await B.page.getByText(/Reroll/).last().waitFor({ timeout: 8000 });
   });
+  await check("B entered, starts again, and the card still knows it; linked in another channel it shows a new entry without a click", async () => {
+    const prize = `Mug ${t}`, other = "elsewhere" + t; await make(prize, async () => {});
+    await card(B, prize).getByRole("button", { name: "Enter" }).click(); await card(B, prize).getByRole("button", { name: "Leave" }).waitFor({ timeout: 8000 });
+    const again = async (channel) => {
+      await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: channel }).first().click();
+    };
+    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await again("general"); await card(B, prize).getByRole("button", { name: "Leave" }).waitFor({ timeout: 15000 });
+    await call(A.page, "create_channel", { serverId, name: other, channelType: "Text", categoryId: null });
+    const general = (await call(A.page, "get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c).find((c) => c.name === "general").id;
+    const id = (await call(A.page, "list_active_widgets", { serverId, channelId: general })).giveaways.find((g) => g.prize === prize).id;
+    await again(other); await sendText(B, `farder://widget/giveaway/${general}/${id}`); await B.page.getByText("1 entry").last().waitFor({ timeout: 10000 });
+    await card(A, prize).getByRole("button", { name: "Enter" }).click(); await B.page.getByText("2 entries").last().waitFor({ timeout: 30000 }); await shot(B.page, "B-giveaway-linked"); await again("general");
+    await card(A, prize).getByRole("button", { name: "Cancel" }).click(); await card(B, prize).getByText("Giveaway cancelled.").waitFor({ timeout: 8000 });
+  });
   await check("one only for people who have been here for a week: B came today", async () => {
     await make(old, async (d) => { await d.getByLabel("Member for at least").selectOption({ label: "7 days" }); });
     await card(B, old).getByText("only for who has been here 7 days or longer").waitFor({ timeout: 8000 }); await card(B, old).getByRole("button", { name: "Enter" }).click();

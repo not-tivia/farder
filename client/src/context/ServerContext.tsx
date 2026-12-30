@@ -9,6 +9,8 @@ import { refreshed } from "../lib/refreshed";
 
 /** `more`: null from an older server, or before it was asked. `mine`: what this person picked. */
 export interface PollEntry { poll: PollInfo; mine: number[]; more: PollMore | null }
+export interface GiveawayEntry { giveaway: GiveawayInfo; myEntered: boolean }
+export interface EventEntry { event: EventInfo; myRsvp: string | null }
 
 export interface PerServerState {
   serverName: string;
@@ -43,10 +45,10 @@ export interface PerServerState {
   /** What the shown cards say now, by card id. Which buttons are ours is known by each `CardWidget` itself. */
   cards: Record<number, CardInfo>;
   /** Giveaway widget state keyed by giveaway id. */
-  giveaways: Record<number, { giveaway: GiveawayInfo; myEntered: boolean }>;
+  giveaways: Record<number, GiveawayEntry>;
   /** Event widget state keyed by event id. `myRsvp` is self-only ("going" |
    *  "maybe" | "no" | null) and never arrives in a broadcast. */
-  events: Record<number, { event: EventInfo; myRsvp: string | null }>;
+  events: Record<number, EventEntry>;
   /** The viewed channel's open-widget id lists for the active-widgets bar
    *  (ids only — the infos live in `polls`/`giveaways`/`events`, one source of
    *  truth with the widgets). Replaced whole by `ACTIVE_WIDGETS` on channel
@@ -230,10 +232,10 @@ export type AppAction =
   | { type: "POLL_MY_VOTE"; serverId: string; payload: { pollId: number; mine: number[] } }
   | { type: "CARD"; serverId: string; payload: CardInfo }
   | { type: "GIVEAWAY_UPDATED"; serverId: string; payload: GiveawayInfo }
-  | { type: "GIVEAWAY_STATE"; serverId: string; payload: { giveaway: GiveawayInfo; myEntered: boolean } }
+  | { type: "GIVEAWAY_STATE"; serverId: string; payload: GiveawayEntry; before: GiveawayEntry | null }
   | { type: "GIVEAWAY_MY_ENTERED"; serverId: string; payload: { giveawayId: number; myEntered: boolean } }
   | { type: "EVENT_UPDATED"; serverId: string; payload: EventInfo }
-  | { type: "EVENT_STATE"; serverId: string; payload: { event: EventInfo; myRsvp: string | null } }
+  | { type: "EVENT_STATE"; serverId: string; payload: EventEntry; before: EventEntry | null }
   | { type: "EVENT_MY_RSVP"; serverId: string; payload: { eventId: number; myRsvp: string | null } }
   | { type: "ACTIVE_WIDGETS"; serverId: string; payload: { channelId: number; polls: PollInfo[]; giveaways: GiveawayInfo[]; events: EventInfo[] } }
   | { type: "ADD_OR_UPDATE_MESSAGE"; serverId: string; payload: MessageInfo }
@@ -728,7 +730,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     }
     case "GIVEAWAY_STATE": {
       const { giveaway, myEntered } = action.payload;
-      return { ...state, giveaways: { ...state.giveaways, [giveaway.id]: { giveaway, myEntered } } };
+      return { ...state, giveaways: { ...state.giveaways, [giveaway.id]: merged<GiveawayEntry>(action.before ?? { myEntered: false }, state.giveaways[giveaway.id], { giveaway, myEntered }) } };
     }
     case "GIVEAWAY_MY_ENTERED": {
       const { giveawayId, myEntered } = action.payload;
@@ -760,7 +762,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     }
     case "EVENT_STATE": {
       const { event, myRsvp } = action.payload;
-      return { ...state, events: { ...state.events, [event.id]: { event, myRsvp } } };
+      return { ...state, events: { ...state.events, [event.id]: merged<EventEntry>(action.before ?? { myRsvp: null }, state.events[event.id], { event, myRsvp }) } };
     }
     case "EVENT_MY_RSVP": {
       const { eventId, myRsvp } = action.payload;

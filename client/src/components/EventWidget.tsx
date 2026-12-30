@@ -73,20 +73,23 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
     }
   }, []);
 
+  // What is known now, also for a refresh that was set up long ago.
+  const known = useRef(entry);
+  known.current = entry;
+
   function fetchEvent() {
+    const before = known.current;
     api.getEvent(serverId, eventId)
       .then((s) => {
-        dispatch({ type: "EVENT_STATE", serverId, payload: { event: s.event, myRsvp: s.my_rsvp } });
+        dispatch({ type: "EVENT_STATE", serverId, payload: { event: s.event, myRsvp: s.my_rsvp }, before });
       })
       .catch(() => { onUnavailable?.(); });
   }
 
-  // State recovery: absent from the reducer → fetch once on mount.
-  // refetch="mount"/"interval" always fetch on mount, even when the slice
-  // already has the event (refreshes the roster + the per-viewer my_rsvp).
+  // Always once on mount, also when the event is known: the server tells everybody
+  // the same about it, never what I answered.
   useEffect(() => {
     if (fetchedRef.current) return;
-    if (!refetch && entry) return;
     fetchedRef.current = true;
     fetchEvent();
     // eslint-disable-next-line react-hooks/exhaustive-deps

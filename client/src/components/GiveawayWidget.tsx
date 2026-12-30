@@ -65,24 +65,28 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
     }
   }, []);
 
+  // What is known now, also for a refresh that was set up long ago.
+  const known = useRef(entry);
+  known.current = entry;
+
   function fetchGiveaway() {
+    const before = known.current;
     api.getGiveaway(serverId, giveawayId)
       .then((s) => {
         dispatch({
           type: "GIVEAWAY_STATE",
           serverId,
           payload: { giveaway: s.giveaway, myEntered: s.my_entered },
+          before,
         });
       })
       .catch(() => { onUnavailable?.(); });
   }
 
-  // State recovery: absent from the reducer → fetch once on mount.
-  // refetch="mount"/"interval" always fetch on mount, even when the slice
-  // already has the giveaway (refreshes the count + the per-viewer my_entered).
+  // Always once on mount, also when the giveaway is known: the server tells everybody
+  // the same about it, never whether I have entered.
   useEffect(() => {
     if (fetchedRef.current) return;
-    if (!refetch && entry) return;
     fetchedRef.current = true;
     fetchGiveaway();
     // eslint-disable-next-line react-hooks/exhaustive-deps
