@@ -423,13 +423,14 @@ async function dropped() {
   await check("at the top of a short channel, then the same channel number on another server: older messages still load there", async () => {
     await A.page.evaluate(async ([nm, run]) => { // more than one page of them
       const inv = window.__TAURI_INTERNALS__.invoke, serverId = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
-      const have = (await inv("fetch_history", { serverId, channelId: 1, beforeId: null, limit: 100 })).length;
-      for (let i = have; i < 65; i++) { await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); await new Promise((r) => setTimeout(r, 1100)); }
+      await inv("send_message", { serverId, channelId: 1, content: `the oldest of ${run}`, replyTo: null, attachmentIds: [] });
+      for (let i = 0; i < 55; i++) { await new Promise((r) => setTimeout(r, 1100)); await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); }
     }, ["SelfTest " + stamp, run]);
     await general(A, second); await A.page.locator(".message").first().waitFor();
     for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
     await general(A, first); await wait(1000);
-    await seesOldText(A, "hello from A " + stamp); await general(A, first);
+    if (await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count()) throw new Error("it is on the first page: this shows nothing");
+    await seesOldText(A, "the oldest of " + run); await general(A, first);
   });
   await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
     const link = await makeInvite(A), servers = await B.page.locator(".server-icon[title]").count(); let again = 0;
@@ -6463,6 +6464,8 @@ async function find() {
     await box.fill(`needle-${t}`); await is("from A|from B|with a file", "by words");
     await who.selectOption({ label: "Alice" }); await is("from A|with a file", "by person");
     await panel.getByText("With a picture or file").click(); await is("with a file", "by file"); await shot(B.page, "B-search-filters");
+    const covered = await B.page.evaluate(() => [...document.querySelectorAll(".titlebar button")].filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).length);
+    if (covered) throw new Error(`the search covers ${covered} buttons of the window`);
     await box.fill(""); await is("with a file", "without words");
     const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
     await panel.locator('input[type="date"]').first().fill(day(0)); await is("with a file", "today");

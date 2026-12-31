@@ -259,6 +259,8 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
 
   if (!open) return null;
 
+  // Under the title bar: the buttons of the window stay free. (A phone has none.)
+  const bar = document.querySelector<HTMLElement>(".titlebar");
   return (
     // Right-docked side panel. No backdrop, no click-outside-to-close — the
     // user wants the chat to remain interactive while searching. Close via
@@ -266,7 +268,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
     <div
       style={{
         position: "fixed",
-        top: 0,
+        top: bar ? bar.offsetTop + bar.offsetHeight : 0,
         right: 0,
         bottom: 0,
         width: "min(440px, 90vw)",
