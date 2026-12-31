@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { listMyReminders, cancelReminder } from "../../lib/tauri-bridge";
+import { listMyReminders, cancelReminder, listPlans, type PlanInfo } from "../../lib/tauri-bridge";
+import PlanList from "../PlanList";
 import { useActiveServerId } from "../../context/ServerContext";
 import type { ReminderInfo } from "../../lib/types";
 import SettingsSection from "./SettingsSection";
@@ -7,6 +8,7 @@ import SettingsSection from "./SettingsSection";
 export default function MyReminders() {
   const serverId = useActiveServerId();
   const [reminders, setReminders] = useState<ReminderInfo[]>([]);
+  const [plans, setPlans] = useState<PlanInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -14,6 +16,8 @@ export default function MyReminders() {
     listMyReminders(serverId)
       .then(setReminders)
       .catch((e) => setError(String(e)));
+    // An older server has none.
+    listPlans(serverId).then(setPlans).catch(() => setPlans([]));
   }, [serverId]);
 
   async function handleCancel(id: number) {
@@ -26,6 +30,8 @@ export default function MyReminders() {
       setError(String(e));
     }
   }
+
+  const mine = plans.filter((p) => "Reminder" in p.what);
 
   return (
     <div className="settings-panel">
@@ -41,7 +47,7 @@ export default function MyReminders() {
             Connect to a server to manage reminders.
           </div>
         )}
-        {serverId && reminders.length === 0 && (
+        {serverId && reminders.length === 0 && !mine.length && (
           <div style={{ color: "var(--xp-text-muted)", fontSize: 13 }}>
             You have no upcoming reminders.
           </div>
@@ -62,6 +68,7 @@ export default function MyReminders() {
             </div>
           </div>
         ))}
+        {serverId && <PlanList serverId={serverId} plans={mine} onChange={setPlans} />}
       </SettingsSection>
     </div>
   );

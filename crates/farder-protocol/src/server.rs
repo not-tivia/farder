@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 12;
+pub const SERVER_PROTOCOL_VERSION: u32 = 13;
+
+/// The first version with things that repeat (`MakePlan`) and with a log of edited and deleted messages.
+pub const MIN_VERSION_FOR_PLANS: u32 = 13;
 
 /// The first version with helpers (welcome and the like) and with cards that have buttons.
 pub const MIN_VERSION_FOR_HELPERS: u32 = 12;
@@ -1100,6 +1103,83 @@ pub enum ServerRequest {
     ListTickets,
     /// Closes a ticket, or opens it again. For everybody who is in it. Answer: `Ok`.
     SetTicket { channel_id: u64, open: bool },
+    // --- MIN_VERSION_FOR_PLANS ---
+    /// Something at each of `times` (seconds, rising, at least an hour apart, within a year). The app works them out, so that "every day at
+    /// nine" stays nine when the clocks change without the server knowing where anybody lives. Answer: `Plans`.
+    MakePlan { channel_id: u64, what: PlanWhat, every: Every, times: Vec<u64> },
+    /// The caller's own, and for MANAGE_SERVER everybody's but their private reminders. Answer: `Plans`.
+    ListPlans,
+    /// Ends one of those. Answer: `Plans`.
+    StopPlan { id: i64 },
+    /// Messages that were changed or deleted, newest first, from channels where the caller has MANAGE_MESSAGES and can read. `before`: the
+    /// `id` of the last one the caller has. Answer: `MessageLog`.
+    GetMessageLog { before: Option<i64> },
+    /// What the server keeps that people would not expect. For every member. Answer: `Kept`.
+    GetKept,
+}
+
+/// Something the server does again and again.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum PlanWhat {
+    /// A private message to whoever made it. `channel_id` does not matter.
+    Reminder { text: String },
+    /// A message of the server in the channel. Needs MANAGE_SERVER.
+    Post { text: String },
+    /// An event (`EventInfo`) with its own answers each time; the next one is posted when one starts.
+    Event {
+        title: String,
+        #[serde(default)]
+        description: Option<String>,
+        #[serde(default)]
+        location: Option<String>,
+        #[serde(default)]
+        remind_lead: Option<u64>,
+    },
+}
+
+/// Only to say it in words: the times are what counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Every { Day, Weekday, Week, TwoWeeks, Month }
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct PlanInfo {
+    pub id: i64,
+    pub by: PublicKey,
+    pub channel_id: u64,
+    pub what: PlanWhat,
+    pub every: Every,
+    pub next: u64,
+    pub last: u64,
+    /// The event that is open now.
+    #[serde(default)]
+    pub event_id: Option<i64>,
+}
+
+/// A message as it was before somebody changed or deleted it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LoggedMessage {
+    pub id: i64,
+    pub message_id: u64,
+    pub channel_id: u64,
+    pub author: PublicKey,
+    pub by: PublicKey,
+    pub deleted: bool,
+    pub text: String,
+    /// How many files it had. They are not kept.
+    pub files: u32,
+    pub written: u64,
+    pub at: u64,
+}
+
+/// Whether what people change or delete is kept for a while.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct MessageLogSetting {
+    /// 0: nothing is kept.
+    #[serde(default)]
+    pub days: u32,
+    /// Since when it is on. What was written before that is never kept.
+    #[serde(default)]
+    pub since: u64,
 }
 
 /// A card that somebody who runs the server posts with `PostCard`.
@@ -1170,6 +1250,8 @@ pub struct Helpers {
     pub welcome: Welcome,
     #[serde(default)]
     pub questions: JoinQuestions,
+    #[serde(default)]
+    pub message_log: MessageLogSetting,
 }
 
 /// One helper at a time, so an app that does not know another one cannot erase it.
@@ -1177,6 +1259,8 @@ pub struct Helpers {
 pub enum HelperChange {
     Welcome(Welcome),
     Questions(JoinQuestions),
+    /// MIN_VERSION_FOR_PLANS. At most 30 days; 0 also deletes what was kept.
+    MessageLog { days: u32 },
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
@@ -1491,6 +1575,12 @@ pub enum ServerResponse {
     JoinAnswers { people: Vec<JoinAnswer> },
     /// Answer to `ListTickets`.
     Tickets { tickets: Vec<TicketInfo> },
+    /// Answer to `MakePlan`, `ListPlans` and `StopPlan`.
+    Plans { plans: Vec<PlanInfo> },
+    /// Answer to `GetMessageLog`.
+    MessageLog { days: u32, entries: Vec<LoggedMessage> },
+    /// Answer to `GetKept`. 0: edited and deleted messages are not kept.
+    Kept { message_log_days: u32 },
     /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {

@@ -59,6 +59,8 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  /** The plan this is one of, once somebody wants to cancel it: only this one, or all of them? */
+  const [series, setSeries] = useState<number | null>(null);
   const [editOpen, setEditOpen] = useState(false);
   const [nowSecs, setNowSecs] = useState(() => Math.floor(Date.now() / 1000));
   const fetchedRef = useRef(false);
@@ -148,11 +150,17 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
     }
   }
 
-  async function handleCancel() {
+  async function handleCancel(all?: boolean) {
     if (busy) return;
     setBusy(true);
     setError(null);
     try {
+      if (all === undefined) {
+        // An older server has nothing that repeats.
+        const plan = (await api.listPlans(serverId).catch(() => [])).find((p) => p.event_id === eventId);
+        if (plan) { setSeries(plan.id); return; }
+      } else if (all && series != null) await api.stopPlan(serverId, series);
+      setSeries(null);
       await api.cancelEvent(serverId, eventId); // EventUpdated broadcast flips the UI
       if (refetch === "interval") fetchEvent(); // no broadcast off-channel — refresh now
     } catch (e) {
@@ -241,6 +249,14 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
       </div>
 
       {error && <div className="error-text">{error}</div>}
+      {series != null && canManage && (
+        <div className="event-series" role="group" aria-label="This event repeats">
+          <span>This event repeats. Cancel what?</span>
+          <button className="xp-button" disabled={busy} onClick={() => void handleCancel(false)}>Only this one</button>
+          <button className="xp-button" disabled={busy} onClick={() => void handleCancel(true)}>All of them</button>
+          <button className="xp-button quiet" disabled={busy} onClick={() => setSeries(null)}>Nothing</button>
+        </div>
+      )}
 
       {/* Footer mirroring PollWidget/GiveawayWidget: 🔗 stays reachable in every
           state so a started/cancelled event is still linkable. */}
@@ -252,7 +268,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
               <button className="xp-button" onClick={() => setEditOpen(true)} disabled={busy}>
                 Edit
               </button>
-              <button className="xp-button quiet" onClick={handleCancel} disabled={busy}>
+              <button className="xp-button quiet" onClick={() => void handleCancel()} disabled={busy}>
                 Cancel
               </button>
             </>

@@ -40,6 +40,12 @@ pub fn set(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChan
             if q.questions.len() > 5 { return Ok(Err("at most 5 questions".into())); }
             now.questions = q;
         }
+        HelperChange::MessageLog { days } => {
+            if days > 30 { return Ok(Err("at most 30 days".into())); }
+            if now.message_log.days == 0 { now.message_log.since = db::now(); }
+            now.message_log.days = days;
+            crate::message_log::forget_old(conn, days, db::now())?;
+        }
     }
     db::set_setting(conn, KEY, &serde_json::to_string(&now)?)?;
     Ok(Ok(now))

@@ -4,6 +4,7 @@ import { useApp } from "../context/ServerContext";
 import Icon from "./Icon";
 import RoleChecks from "./RoleChecks";
 import CardForm from "./CardForm";
+import RepeatingPosts from "./RepeatingPosts";
 import { ServerChannelSelect } from "./ServerChannelSelect";
 
 /** What the server does by itself, so nobody has to add a bot for it (docs/modules/helpers.md). For who manages the server. */
@@ -16,9 +17,10 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [busy, setBusy] = useState(false);
   const [posted, setPosted] = useState<string | null>(null);
   const [ask, setAsk] = useState<api.JoinQuestions | null>(null);
+  const [log, setLog] = useState<{ days: number; said: { ok: boolean; text: string } | null } | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); }).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -38,8 +40,16 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
     finally { setBusy(false); }
   }
 
+  async function saveLog() {
+    if (!log) return;
+    setBusy(true);
+    try { setLog({ days: (await api.setHelper(serverId, { MessageLog: { days: log.days } })).message_log?.days ?? 0, said: { ok: true, text: "Saved!" } }); }
+    catch (e) { setLog({ ...log, said: { ok: false, text: String(e) } }); }
+    finally { setBusy(false); }
+  }
+
   if (error) return <div className="settings-tab-content"><div className="error-text">{error}</div></div>;
-  if (!welcome || !ask) return null;
+  if (!welcome || !ask || !log) return null;
   return (
     <div className="settings-tab-content">
       <p className="settings-help">Things the server does by itself. No bot is needed, and nothing leaves your server.</p>
@@ -111,6 +121,22 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       <p className="settings-help">Posts a message with a button. Whoever presses it gets a private chat with everybody who has one of the roles you choose (at most 24 people). Nobody else can read it, not even the owner of the server without such a role. A closed ticket is deleted after a week.</p>
       <CardForm kind="tickets" serverId={serverId} onDone={() => setPosted("tickets")} />
       {posted === "tickets" && <div className="success-text">Posted!</div>}
+      </details>
+
+      <details className="helper"><summary className="helper-title">Messages that repeat</summary><RepeatingPosts serverId={serverId} /></details>
+
+      <details className="helper"><summary className="helper-title">Keep edited and deleted messages</summary>
+      <p className="settings-help">So moderators can see what somebody said before they changed or deleted it. They find it under Reports, only for channels they can read. It counts for what is written after you turn it on. Private messages, group chats and encrypted channels are never kept, and neither are files.</p>
+      <p className="settings-help">Every member can see that this is on: when they delete a message, and in their settings under Privacy.</p>
+      <div className="connect-section">
+        <label className="connect-label" htmlFor="log-days">Keep them for</label>
+        <select id="log-days" className="connect-input" value={log.days} onChange={(e) => setLog({ days: Number(e.target.value), said: null })}>
+          {[...new Set([0, 1, 7, 30, log.days])].sort((a, b) => a - b).map((d) => <option key={d} value={d}>{d === 0 ? "Not at all" : d === 1 ? "1 day" : `${d} days`}</option>)}
+        </select>
+        {log.days === 0 && <p className="settings-help">Saving this also deletes what was kept so far.</p>}
+      </div>
+      <div className="connect-actions"><button className="xp-button" disabled={busy} onClick={() => void saveLog()}>{busy ? "Saving..." : "Save"}</button></div>
+      {log.said && <div className={log.said.ok ? "success-text" : "error-text"}>{log.said.text}</div>}
       </details>
     </div>
   );

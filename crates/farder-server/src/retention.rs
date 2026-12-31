@@ -20,6 +20,7 @@ pub fn purge_expired_messages(conn: &Connection, storage_dir: &str) -> Result<(u
         if let Some(secs) = ch.retention_secs {
             let cutoff = db::now().saturating_sub(secs);
             let deleted = messages::delete_messages_before(conn, ch.id, cutoff)?;
+            crate::message_log::forget_before(conn, ch.id, cutoff)?;
             if deleted > 0 {
                 info!(
                     channel_id = ch.id,
@@ -31,6 +32,8 @@ pub fn purge_expired_messages(conn: &Connection, storage_dir: &str) -> Result<(u
             total_purged += deleted;
         }
     }
+
+    crate::message_log::forget_old(conn, crate::helpers::get(conn)?.message_log.days, db::now())?;
 
     let files_cleaned = crate::attachments::cleanup_all_orphans(conn, storage_dir, 3600)?;
 
@@ -78,6 +81,9 @@ pub fn execute_pending_deletions(conn: &Connection, state: &ServerState) -> Resu
         // 2. Anonymize messages
         let msg_count = messages::anonymize_messages_by_author(conn, &req.member_key)?;
         info!(member = %req.member_key, messages = msg_count, "anonymized messages");
+        // ... and what they said before they changed or deleted it, and what the server does for them again and again.
+        crate::message_log::forget_author(conn, &req.member_key)?;
+        crate::plans::forget_owner(conn, &req.member_key)?;
         // 3. Delete reactions by user
         let reaction_count = reactions::delete_reactions_by_user(conn, &req.member_key)?;
         info!(member = %req.member_key, reactions = reaction_count, "removed reactions");

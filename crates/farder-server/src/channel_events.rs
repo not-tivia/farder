@@ -592,18 +592,25 @@ pub fn create_event_card(
     parsed: &ParsedEvent,
     now: u64,
 ) -> Result<(MessageInfo, EventInfo)> {
-    let starts_at = resolve_start(&parsed.when, now).map_err(|e| anyhow::anyhow!(e))?;
     let tx = conn.transaction()?;
-    let mut content = format!("📅 {} — {}", parsed.title, utc_stamp(&tx, starts_at as i64));
+    let card = event_card(&tx, channel_id, invoker, parsed, now)?;
+    tx.commit()?;
+    Ok(card)
+}
+
+/// The same inside a transaction of the caller.
+pub fn event_card(tx: &Connection, channel_id: u64, invoker: &PublicKey, parsed: &ParsedEvent, now: u64) -> Result<(MessageInfo, EventInfo)> {
+    let starts_at = resolve_start(&parsed.when, now).map_err(|e| anyhow::anyhow!(e))?;
+    let mut content = format!("📅 {} — {}", parsed.title, utc_stamp(tx, starts_at as i64));
     if let Some(loc) = &parsed.location {
         content.push_str(&format!("\n📍 {loc}"));
     }
     if let Some(desc) = &parsed.description {
         content.push_str(&format!("\n{desc}"));
     }
-    let mid = crate::messages::insert_message(&tx, channel_id, invoker, &content, None)?;
+    let mid = crate::messages::insert_message(tx, channel_id, invoker, &content, None)?;
     let eid = create(
-        &tx,
+        tx,
         channel_id as i64,
         mid as i64,
         invoker,
@@ -611,13 +618,12 @@ pub fn create_event_card(
         starts_at as i64,
         now as i64,
     )?;
-    crate::messages::set_widget(&tx, mid, &format!(r#"{{"type":"event","id":{eid}}}"#))?;
-    let msg = crate::messages::get_message(&tx, mid, invoker)?
+    crate::messages::set_widget(tx, mid, &format!(r#"{{"type":"event","id":{eid}}}"#))?;
+    let msg = crate::messages::get_message(tx, mid, invoker)?
         .ok_or_else(|| anyhow::anyhow!("event card message vanished after insert"))?;
     let row =
-        get(&tx, eid)?.ok_or_else(|| anyhow::anyhow!("event row vanished after insert"))?;
-    let info = build_info(&tx, &row)?;
-    tx.commit()?;
+        get(tx, eid)?.ok_or_else(|| anyhow::anyhow!("event row vanished after insert"))?;
+    let info = build_info(tx, &row)?;
     Ok((msg, info))
 }
 

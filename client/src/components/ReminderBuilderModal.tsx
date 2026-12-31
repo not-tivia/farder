@@ -1,6 +1,7 @@
 import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import Icon from "./Icon";
+import { EVERY, momentOf, timesFor } from "../lib/repeat";
 
 const DURATIONS: { value: string; label: string }[] = [
   { value: "15m", label: "15 minutes" },
@@ -11,6 +12,7 @@ const DURATIONS: { value: string; label: string }[] = [
   { value: "3d", label: "3 days" },
   { value: "7d", label: "7 days" },
   { value: "custom", label: "Custom…" },
+  { value: "repeat", label: "Again and again…" },
 ];
 
 // Server bounds (reminders.rs MIN_DURATION_SECS / MAX_DURATION_SECS /
@@ -50,6 +52,7 @@ export default function ReminderBuilderModal({ serverId, channelId, trigger, onC
   const [customAmount, setCustomAmount] = useState("");
   const [customUnit, setCustomUnit] = useState("m");
   const [text, setText] = useState("");
+  const [every, setEvery] = useState<api.Every>("Day"), [date, setDate] = useState(""), [time, setTime] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -57,7 +60,9 @@ export default function ReminderBuilderModal({ serverId, channelId, trigger, onC
     if (submitting) return;
     setError(null);
     // Client-side validation mirroring the server's parse_reminder_args rules.
-    const token = resolveDurationToken(duration, customAmount, customUnit);
+    const repeats = duration === "repeat", first = momentOf(date, time);
+    if (repeats && !first) { setError("Pick a date and a time for the first one"); return; }
+    const token = repeats ? "" : resolveDurationToken(duration, customAmount, customUnit);
     if (token === null) {
       setError("Duration must be between 1 minute and 30 days");
       return;
@@ -72,6 +77,11 @@ export default function ReminderBuilderModal({ serverId, channelId, trigger, onC
     // taken verbatim — no delimiter to strip (unlike the poll/event syntax).
     setSubmitting(true);
     try {
+      if (repeats && first) {
+        await api.makePlan(serverId, channelId, { Reminder: { text: body } }, every, timesFor(first, every));
+        onCreated("Reminder set. You can stop it in Settings, Reminders.");
+        return;
+      }
       const notice = await api.runCommand(serverId, trigger, channelId, `${token} ${body}`);
       onCreated(notice);
     } catch (e) {
@@ -123,6 +133,13 @@ export default function ReminderBuilderModal({ serverId, channelId, trigger, onC
                   <option value="h">hours</option>
                   <option value="d">days</option>
                 </select>
+              </div>
+            )}
+            {duration === "repeat" && (
+              <div className="repeat-row">
+                <label className="connect-label">First day<input className="connect-input" type="date" value={date} onChange={(e) => setDate(e.target.value)} /></label>
+                <label className="connect-label">Time (yours)<input className="connect-input" type="time" value={time} onChange={(e) => setTime(e.target.value)} /></label>
+                <label className="connect-label">How often<select className="connect-input" value={every} onChange={(e) => setEvery(e.target.value as api.Every)}>{EVERY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></label>
               </div>
             )}
           </div>

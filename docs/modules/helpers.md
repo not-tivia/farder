@@ -1,12 +1,12 @@
 # Helpers and cards
 
-> **File(s):** `crates/farder-server/src/{helpers,cards,tickets}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,CardForm,TicketBar,RoleChecks,ServerChannelSelect}.tsx`
+> **File(s):** `crates/farder-server/src/{helpers,cards,tickets,plans,message_log}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,CardForm,TicketBar,RoleChecks,ServerChannelSelect,RepeatingPosts,PlanList,MessageLog}.tsx`, `client/src/lib/repeat.ts`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
 
 What people add bots for elsewhere, done by the server itself: a switch in Server Settings, no program that has to run somewhere, and
-nobody else who reads along. Protocol version 12 (`MIN_VERSION_FOR_HELPERS`).
+nobody else who reads along. Protocol version 12 (`MIN_VERSION_FOR_HELPERS`); what repeats and the message log need 13 (`MIN_VERSION_FOR_PLANS`).
 
 ## Settings (`helpers.rs`)
 
@@ -82,6 +82,36 @@ who is in it, not what it is about, and for that reason asks no question first.
 - Each person has one open ticket at a desk (pressing again goes to it) and can open five a day.
 - `SetTicket { channel_id, open }`, for everybody in it. A closed one can be read but not written in; a week later the sweeper deletes it with all that was said.
 - The owner of the server is not in it without one of the roles, as with any private conversation.
+
+## What repeats (`plans.rs`)
+
+`MakePlan { channel_id, what, every, times }`, `ListPlans`, `StopPlan { id }`; all three answer with `Plans`. The app sends every moment of the next year
+(`timesFor` in `repeat.ts`), not a rule. So nine o'clock stays nine o'clock when the clocks change, and the server never learns where anybody lives.
+`every` is only there to say it in words.
+
+| `PlanWhat` | Who | What happens each time |
+|---|---|---|
+| `Reminder` | everybody, 20 each | a private message; nobody else can see that it exists, not even the owner |
+| `Post` | MANAGE_SERVER | a message of the server in the channel; one more than an hour late is left out |
+| `Event` | who may write there, if the server has an event command, or MANAGE_SERVER; 20 each | when one starts, the card of the next is posted, with its own answers |
+
+- The sweeper calls `run_due`. A plan moves on in the same transaction as what it does: at most once, and after the server was off only once for all it missed.
+- It ends by itself after its last time, or when whoever made it is no member any more, may not write there (events), or the channel is gone or encrypted.
+- `CancelEvent` is about that one event; the next still comes. Deleting its card ends all of them. The app asks which is meant (`EventWidget.tsx`).
+- `EditEvent` changes only the one.
+
+## Edited and deleted messages (`message_log.rs`)
+
+Off until somebody with MANAGE_SERVER sets a number of days (`HelperChange::MessageLog`, at most 30). `note` is asked before `EditMessage`, `DeleteMessage` and
+a deletion in the signed history (`apply_tombstone`) are carried out, and keeps the words, never files.
+
+- **Never:** private and group chats, tickets, encrypted channels, cards and polls, what the server deletes by itself, and what was written before it was on (`since`).
+- **Who reads it:** `GetMessageLog` needs MANAGE_MESSAGES, and again for each channel, together with being able to read there. It is not sent to anybody as an event.
+- **Everybody is told:** `GetKept` is for every member. The app says it when they delete a message, and in Settings, Privacy.
+- **It goes away** after those days, at once when it is switched off, with the messages of a channel that clears itself (counted from when they were
+  written), with a deleted channel, and with "delete my data".
+- Switched off does not mean that no trace is left: in a signed history the event of a deleted message stays, with a deletion after it. So the app never says that
+  nothing is kept, only whether moderators can look it up.
 
 ## In the app
 

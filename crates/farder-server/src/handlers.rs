@@ -1139,6 +1139,7 @@ fn handle_request_inner(
             }
             if let Some(reason) = crate::groups::not_for_all(conn, msg.channel_id, &new_content)? { return err(&reason); }
             if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, msg.channel_id, &new_content)? { return err(&reason); }
+            if new_content != msg.content { crate::message_log::note(conn, message_id, member, false)?; }
             messages::edit_message(conn, message_id, &new_content)?;
             let updated = messages::get_message(conn, message_id, member)?.unwrap();
             let edited_at = updated.edited_at.unwrap_or(0);
@@ -1212,6 +1213,7 @@ fn handle_request_inner(
                 }
             }
 
+            crate::message_log::note(conn, message_id, member, true)?;
             let orphans = messages::delete_message(conn, message_id)?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Subscribers(channel_id),
@@ -1263,6 +1265,7 @@ fn handle_request_inner(
                         }
                         Some("event") => {
                             if let Some(event_id) = v.get("id").and_then(|i| i.as_i64()) {
+                                crate::plans::stop_event(conn, event_id)?;
                                 if let Some(row) = crate::channel_events::get(conn, event_id)? {
                                     // Deleting the card CANCELS an upcoming event
                                     // (rows retained for audit). The sweeper's
@@ -2233,7 +2236,7 @@ fn handle_request_inner(
 
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
-            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions" };
+            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log" };
             let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
             let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
             ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
@@ -2338,6 +2341,48 @@ fn handle_request_inner(
             if let Err(reason) = crate::tickets::set(conn, member, channel_id, open)? { return err(&reason); }
             ok_with(ServerResponse::Ok, crate::groups::announce(conn, state, channel_id)?)
         }
+
+        ServerRequest::MakePlan { channel_id, what, every, times } => {
+            use farder_protocol::server::PlanWhat;
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            let manages = permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            if !matches!(what, PlanWhat::Reminder { .. }) {
+                if matches!(what, PlanWhat::Post { .. }) && !manages { return err("missing MANAGE_SERVER permission"); }
+                let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
+                if !permissions::has(perms, permissions::VIEW_CHANNEL | permissions::SEND_MESSAGES) { return err("you cannot write in this channel"); }
+                if !crate::cards::open_to_the_server(conn, channel_id)? { return err("this works only in an ordinary channel that is not encrypted"); }
+            }
+            if let PlanWhat::Event { title, description, location, .. } = &what {
+                if !manages && !crate::plans::events_allowed(conn)? { return err("this server has no command for events"); }
+                let said = [title.as_str(), description.as_deref().unwrap_or_default(), location.as_deref().unwrap_or_default()].join("\n");
+                if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, &said)? { return err(&reason); }
+            }
+            let post = matches!(what, PlanWhat::Post { .. });
+            let mut events = match crate::plans::make(conn, member, channel_id, what, every, times, crate::db::now())? { Ok(e) => e, Err(reason) => return err(&reason) };
+            if post { events.extend(audit_emit(conn, member, None, "repeating_message_made", json!({ "channel_id": channel_id }))); }
+            ok_with(ServerResponse::Plans { plans: crate::plans::list(conn, member, manages)? }, events)
+        }
+
+        ServerRequest::ListPlans => {
+            let manages = permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            ok(ServerResponse::Plans { plans: crate::plans::list(conn, member, manages)? })
+        }
+
+        ServerRequest::StopPlan { id } => {
+            let manages = permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            if !crate::plans::stop(conn, id, member, manages)? { return err("this does not repeat any more"); }
+            ok(ServerResponse::Plans { plans: crate::plans::list(conn, member, manages)? })
+        }
+
+        ServerRequest::GetMessageLog { before } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_MESSAGES, "MANAGE_MESSAGES")? { return Ok(denied); }
+            let needs = permissions::MANAGE_MESSAGES | permissions::VIEW_CHANNEL | permissions::READ_MESSAGES;
+            let entries = crate::message_log::list(conn, before, |c| Ok(permissions::has(resolve_member_perms(conn, member, c, is_owner)?, needs)))?;
+            ok(ServerResponse::MessageLog { days: crate::helpers::get(conn)?.message_log.days, entries })
+        }
+
+        ServerRequest::GetKept => ok(ServerResponse::Kept { message_log_days: crate::helpers::get(conn)?.message_log.days }),
 
         ServerRequest::GetChannelOverrides { channel_id } => {
             let perms = resolve_member_perms(conn, member, channel_id, is_owner)?;
@@ -8930,6 +8975,8 @@ mod tests {
         assert_eq!(counts(&card(press(&ann, idea, 2, &[])).0), (1, 0), "or be taken back");
         refused(press(&ann, idea, 9, &[]));
         for b in 10..13 { assert!(refused(press(&cid, idea, b, &[])).contains("manage the server")); }
+        let row = crate::cards::get(&conn, idea).unwrap().unwrap();
+        for b in 10..13 { assert!(crate::cards::press(&conn, &row, &ann, false, b, &[]).unwrap().unwrap_err().contains("manage the server"), "not whoever had the idea either"); }
         assert_eq!(card(press(&owner, idea, 10, &[])).0.status.as_deref(), Some("Planned"));
         assert_eq!(counts(&card(press(&dan, idea, 1, &[])).0), (2, 0), "planned: still open");
         assert_eq!(card(press(&owner, idea, 11, &[])).0.status.as_deref(), Some("Done"));
@@ -8977,6 +9024,163 @@ mod tests {
     }
 
     fn refused_or_ok(r: HandleResult) -> String { match r.response { ServerResponse::Error { reason } => reason, _ => String::new() } }
+
+    /// Edited and deleted messages, through the same door as the app.
+    #[test]
+    fn what_was_edited_or_deleted_is_kept_only_when_that_is_on_and_only_for_moderators_of_that_channel() {
+        use farder_protocol::server::{HelperChange, LoggedMessage};
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let conn = state.db.lock().unwrap();
+        let everyone = members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        let person = |name: &str| { let k = Keypair::generate().public_key(); members::register_member(&conn, &k, name).unwrap(); members::assign_role(&conn, &k, everyone).unwrap(); k };
+        let (owner, ann, ben, mo) = (person("Owner"), person("Ann"), person("Ben"), person("Mo"));
+        let moderator = members::create_role(&conn, "Mods", permissions::MANAGE_MESSAGES, None, 1, false, false).unwrap();
+        members::assign_role(&conn, &mo, moderator).unwrap();
+        let (hall, secret) = (channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap(), channels::create_channel(&conn, "secret", ChannelType::Text, None, 1).unwrap());
+        channels::set_channel_override(&conn, secret, everyone, 0, permissions::VIEW_CHANNEL).unwrap();
+        let ask = |who: &PublicKey, req: ServerRequest| handle_request(&conn, who, who == &owner, req, "", &state).unwrap().response;
+        let refused = |r: ServerResponse| matches!(r, ServerResponse::Error { .. });
+        let write = |who: &PublicKey, c: u64, text: &str| messages::insert_message(&conn, c, who, text, None).unwrap();
+        let edit = |who: &PublicKey, id: u64, text: &str| assert!(matches!(ask(who, ServerRequest::EditMessage { message_id: id, new_content: text.into() }), ServerResponse::Ok));
+        let delete = |who: &PublicKey, id: u64| assert!(matches!(ask(who, ServerRequest::DeleteMessage { message_id: id }), ServerResponse::Ok));
+        let log = |who: &PublicKey| -> Vec<LoggedMessage> { match ask(who, ServerRequest::GetMessageLog { before: None }) { ServerResponse::MessageLog { entries, .. } => entries, other => panic!("{other:?}") } };
+        let set = |who: &PublicKey, days: u32| ask(who, ServerRequest::SetHelper { change: HelperChange::MessageLog { days } });
+        let kept = |who: &PublicKey| match ask(who, ServerRequest::GetKept) { ServerResponse::Kept { message_log_days } => message_log_days, other => panic!("{other:?}") };
+
+        // Off, as it is on every server until somebody turns it on.
+        let old = write(&ann, hall, "before it was on");
+        let gone = write(&ann, hall, "nobody keeps this");
+        delete(&ann, gone);
+        assert_eq!((kept(&ann), log(&owner).len()), (0, 0));
+        assert!(refused(set(&mo, 7)) && refused(set(&owner, 31)));
+        assert!(!refused(set(&owner, 7)));
+        assert_eq!(kept(&ann), 7, "every member can see it");
+        conn.execute("UPDATE messages SET timestamp = timestamp - 100 WHERE id = ?1", [old as i64]).unwrap();
+        delete(&ann, old);
+        assert_eq!(log(&owner).len(), 0, "written when nothing was kept");
+
+        let a = write(&ann, hall, "first words");
+        edit(&ann, a, "second words"); edit(&ann, a, "second words"); delete(&mo, a);
+        let b = write(&owner, secret, "for the owner"); delete(&owner, b);
+        let all = log(&owner);
+        assert_eq!(all.iter().map(|e| (e.text.as_str(), e.deleted)).collect::<Vec<_>>(), [("for the owner", true), ("second words", true), ("first words", false)]);
+        assert!(all[1].author == ann && all[1].by == mo && all[2].by == ann);
+        assert_eq!(log(&mo).len(), 2, "nothing from a channel they cannot read");
+        assert!(refused(ask(&ann, ServerRequest::GetMessageLog { before: None })));
+        assert!(matches!(ask(&owner, ServerRequest::GetMessageLog { before: Some(all[1].id) }), ServerResponse::MessageLog { entries, .. } if entries.len() == 1));
+
+        // Never private ones, nor what the server wrote.
+        let dm = match ask(&ann, ServerRequest::OpenDm { target_key: ben.clone() }) { ServerResponse::DmOpened { channel, .. } => channel.id, other => panic!("{other:?}") };
+        let d = write(&ann, dm, "between us"); delete(&ann, d);
+        let sealed = write(&owner, secret, "sealed");
+        conn.execute("UPDATE channels SET content_class = 'e2ee' WHERE id = ?1", [secret as i64]).unwrap();
+        crate::message_log::note(&conn, sealed, &owner, true).unwrap();
+        let w = write(&ann, hall, "a poll"); messages::set_widget(&conn, w, r#"{"type":"poll","id":999}"#).unwrap(); delete(&ann, w);
+        assert_eq!(log(&owner).len(), 3);
+
+        // Away with what it was about, with whoever wrote it, after the days, and at once when it is switched off.
+        crate::message_log::forget_author(&conn, &ann).unwrap();
+        assert_eq!(log(&owner).len(), 1);
+        let c = write(&ben, hall, "short lived"); delete(&ben, c);
+        crate::message_log::forget_before(&conn, hall, crate::db::now() + 1).unwrap();
+        assert_eq!(log(&owner).len(), 1);
+        crate::message_log::forget_old(&conn, 7, crate::db::now() + 6 * 86_400).unwrap();
+        assert_eq!(log(&owner).len(), 1);
+        crate::message_log::forget_old(&conn, 7, crate::db::now() + 7 * 86_400).unwrap();
+        assert_eq!(log(&owner).len(), 0);
+        let c = write(&ben, hall, "once more"); delete(&ben, c);
+        assert_eq!(log(&owner).len(), 1);
+        set(&owner, 0);
+        assert_eq!((log(&owner).len(), kept(&ben)), (0, 0));
+    }
+
+    /// What repeats, through the same door as the app; the time that passes is given to the sweeper's part of it.
+    #[test]
+    fn plans_come_back_each_time_once_and_end_with_who_may_not_any_more() {
+        use farder_protocol::server::{Every, PlanInfo, PlanWhat};
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let conn = state.db.lock().unwrap();
+        let everyone = members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        let person = |name: &str| { let k = Keypair::generate().public_key(); members::register_member(&conn, &k, name).unwrap(); members::assign_role(&conn, &k, everyone).unwrap(); k };
+        let (owner, ann, ben) = (person("Owner"), person("Ann"), person("Ben"));
+        let hall = channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap();
+        const DAY: u64 = 86_400;
+        let now = crate::db::now();
+        let days = |n: u64| (1..=n).map(|d| now + d * DAY).collect::<Vec<u64>>();
+        // Straight to the door: the limit on presses is tested elsewhere.
+        let ask = |who: &PublicKey, req: ServerRequest| { let fresh = Arc::new(ServerState::new_for_test().unwrap()); handle_request(&conn, who, who == &owner, req, "", &fresh).unwrap() };
+        let make = |who: &PublicKey, what: PlanWhat, times: Vec<u64>| ask(who, ServerRequest::MakePlan { channel_id: hall, what, every: Every::Day, times });
+        let plans = |r: HandleResult| -> Vec<PlanInfo> { match r.response { ServerResponse::Plans { plans } => plans, other => panic!("{other:?}") } };
+        let refused = |r: HandleResult| match r.response { ServerResponse::Error { reason } => reason, other => panic!("{other:?}") };
+        let list = |who: &PublicKey| plans(ask(who, ServerRequest::ListPlans));
+        let run = |at: u64| crate::plans::run_due(&conn, Some(&owner), at).unwrap();
+        let remind = || PlanWhat::Reminder { text: " water the plants ".into() };
+        let post = || PlanWhat::Post { text: "Good morning".into() };
+        let event = |title: &str| PlanWhat::Event { title: title.into(), description: None, location: Some(" ".into()), remind_lead: None };
+
+        for bad in [vec![], vec![now + DAY], vec![now + DAY, now + DAY + 60], vec![now + 2 * DAY, now + DAY], vec![now, now + DAY], vec![now + DAY, now + 400 * DAY], vec![now + DAY, u64::MAX]] { refused(make(&ann, remind(), bad)); }
+        refused(make(&ann, PlanWhat::Reminder { text: " ".into() }, days(3)));
+
+        // ---- A private reminder ----
+        let mine = plans(make(&ann, remind(), days(3)));
+        assert_eq!((mine.len(), mine[0].next, mine[0].last), (1, now + DAY, now + 3 * DAY));
+        assert!(list(&owner).is_empty(), "nobody else knows, not even the owner");
+        refused(ask(&owner, ServerRequest::StopPlan { id: mine[0].id }));
+        assert!(run(now + DAY - 1).is_empty());
+        let done = run(now + DAY);
+        assert!(done.len() == 1 && done[0].events.is_empty() && matches!(&done[0].dm, Some((who, text)) if who == &ann && text.contains("water the plants")));
+        assert!(run(now + DAY + 15).is_empty(), "once");
+        // Off for two days: once, not twice; and that was the last one.
+        assert_eq!(run(now + 3 * DAY + 5).len(), 1);
+        assert!(list(&ann).is_empty());
+
+        // ---- A message in a channel ----
+        assert!(refused(make(&ann, post(), days(3))).contains("MANAGE_SERVER"));
+        make(&owner, post(), days(9));
+        let said = || conn.query_row("SELECT COUNT(*) FROM messages WHERE content = 'Good morning'", [], |r| r.get::<_, i64>(0)).unwrap();
+        let done = run(now + DAY + 10);
+        assert!(done.iter().any(|d| d.events.iter().any(|e| matches!(&e.event, ServerEvent::NewMessage { message } if message.channel_id == hall))) && said() == 1);
+        run(now + 2 * DAY + 5 * 3600);
+        assert_eq!(said(), 1, "not hours late");
+        assert_eq!(list(&owner)[0].next, now + 3 * DAY);
+        let id = list(&owner)[0].id;
+        refused(ask(&ann, ServerRequest::StopPlan { id }));
+        assert!(plans(ask(&owner, ServerRequest::StopPlan { id })).is_empty());
+
+        // ---- An event ----
+        assert!(refused(make(&ann, event("Film night"), days(3))).contains("no command for events"));
+        conn.execute("INSERT INTO commands (trigger, name, description, kind, public_key, created_at) VALUES ('event', 'e', '', 'event', x'00', 0)", []).unwrap();
+        let r = make(&ann, event("Film night"), days(3));
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::NewMessage { message } if message.author == ann)));
+        let first = plans(r)[0].event_id.unwrap();
+        assert_eq!(list(&owner)[0].event_id, Some(first), "who manages the server sees it too");
+        assert!(list(&ben).is_empty());
+        run(now + DAY + 5);
+        let second = list(&ann)[0].event_id.unwrap();
+        let start = |id: i64| crate::channel_events::get(&conn, id).unwrap().unwrap().starts_at as u64;
+        assert!(second != first && start(second) == now + 2 * DAY);
+        // Calling one off is about that one; deleting its card ends all.
+        ask(&ann, ServerRequest::CancelEvent { event_id: second });
+        run(now + 2 * DAY + 5);
+        let third = list(&ann)[0].event_id.unwrap();
+        assert_eq!(start(third), now + 3 * DAY);
+        let card = crate::channel_events::get(&conn, third).unwrap().unwrap().message_id as u64;
+        ask(&ann, ServerRequest::DeleteMessage { message_id: card });
+        assert!(list(&ann).is_empty());
+
+        // Whoever may not write there any more, or is gone, has nothing posted for them.
+        make(&ann, event("Quiz"), days(3)); make(&ben, event("Chess"), days(3)); make(&ben, remind(), days(3));
+        channels::set_channel_override(&conn, hall, everyone, 0, permissions::SEND_MESSAGES).unwrap();
+        members::remove_member(&conn, &ben).unwrap();
+        assert!(run(now + DAY + 5).iter().all(|d| d.events.is_empty() && d.dm.is_none()));
+        assert!(list(&ann).is_empty() && list(&owner).is_empty());
+        assert!(conn.query_row("SELECT COUNT(*) = 0 FROM plans", [], |r| r.get::<_, bool>(0)).unwrap());
+
+        for _ in 0..20 { make(&ann, remind(), days(2)); }
+        assert!(refused(make(&ann, remind(), days(2))).contains("stop one first"));
+        crate::plans::forget_owner(&conn, &ann).unwrap();
+        assert!(list(&ann).is_empty());
+    }
 
     #[test]
     fn get_pending_members_lists_pending_and_requires_kick() {
@@ -12300,6 +12504,11 @@ mod tests {
                 | ServerRequest::PostCard { .. }
                 | ServerRequest::ListTickets
                 | ServerRequest::SetTicket { .. }
+                | ServerRequest::MakePlan { .. }
+                | ServerRequest::ListPlans
+                | ServerRequest::StopPlan { .. }
+                | ServerRequest::GetMessageLog { .. }
+                | ServerRequest::GetKept
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

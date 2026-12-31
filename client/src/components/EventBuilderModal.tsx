@@ -2,6 +2,7 @@ import { useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import type { EventInfo } from "../lib/types";
 import Icon from "./Icon";
+import { EVERY, timesFor } from "../lib/repeat";
 
 // The server's event arg syntax uses "|" as the segment delimiter
 // (title | when [| location] [| description] [| remind 1h]). A literal pipe
@@ -63,6 +64,7 @@ export default function EventBuilderModal({ serverId, channelId, trigger, editin
   const [location, setLocation] = useState(editing?.location ?? "");
   const [description, setDescription] = useState(editing?.description ?? "");
   const [lead, setLead] = useState(leadValueFromSecs(editing?.remind_lead ?? null));
+  const [every, setEvery] = useState<api.Every | "">("");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -94,6 +96,8 @@ export default function EventBuilderModal({ serverId, channelId, trigger, editin
       if (editing) {
         const leadSecs = LEADS.find((l) => l.value === lead)?.secs ?? null;
         await api.editEvent(serverId, editing.id, t, desc || null, loc || null, startsAt, leadSecs);
+      } else if (every) {
+        await api.makePlan(serverId, channelId, { Event: { title: t, description: desc || null, location: loc || null, remind_lead: LEADS.find((l) => l.value === lead)?.secs ?? null } }, every, timesFor(new Date(startsAt * 1000), every));
       } else {
         // Build the exact server syntax: <title> | @<unix>[ | <location>][ |
         // <description>][ | remind <lead>]. The grammar is positional, so the
@@ -189,6 +193,16 @@ export default function EventBuilderModal({ serverId, channelId, trigger, editin
               ))}
             </select>
           </div>
+          {!editing && (
+            <div className="connect-section">
+              <label className="connect-label" htmlFor="event-every">Repeats</label>
+              <select id="event-every" className="connect-input" value={every} onChange={(e) => setEvery(e.target.value as api.Every | "")}>
+                <option value="">No</option>
+                {EVERY.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+              {every && <p className="settings-help">For a year. When one starts, the next is posted, and people answer again.</p>}
+            </div>
+          )}
           {error && <div className="error-text">{error}</div>}
           <div className="connect-actions">
             <button className="xp-button" onClick={handleSubmit} disabled={submitting}>

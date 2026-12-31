@@ -509,6 +509,7 @@ pub fn hard_delete_channel(conn: &Connection, id: u64) -> Result<()> {
         "DELETE FROM messages WHERE channel_id = ?1",
         params![id as i64],
     )?;
+    crate::message_log::forget_before(conn, id, i64::MAX as u64)?;
     conn.execute(
         "DELETE FROM channels WHERE id = ?1",
         params![id as i64],

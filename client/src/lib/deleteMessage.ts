@@ -35,7 +35,8 @@ export async function deleteWithUndo(target: Target, canHide: boolean) {
   }
   keep([...waiting(), { target, at: Date.now() }]);
   const timer = window.setTimeout(() => { finish(target).catch(fail); }, UNDO_MS);
-  toast.info("Message deleted", {
+  const days = await api.getKeptDays(target.serverId).catch(() => 0);
+  toast.info(days ? `Message deleted. This server keeps a copy for its moderators for ${days === 1 ? "a day" : `${days} days`}.` : "Message deleted", {
     label: "Undo",
     ms: UNDO_MS,
     run: () => {

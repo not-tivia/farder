@@ -188,6 +188,9 @@ record of who called whom is a call-detail record and not the server's business.
 | `GetJoinQuestions` / `AnswerJoinQuestions` | Questions for people who wait | waiting to be let in | `helpers::answer` | `MembershipChanged` to who may decide |
 | `GetJoinAnswers` | Their answers | `KICK_MEMBERS` | `helpers::answers_of` | — |
 | `PostCard` | A menu of roles, a suggestion box, a ticket desk | `MANAGE_ROLES` for the first, else `MANAGE_SERVER`; and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
+| `MakePlan` / `ListPlans` / `StopPlan` | What repeats | see helpers.md | `plans::make` / `list` / `stop` | for an event `NewMessage`, `EventUpdated`; for a post `AuditEventCreated` |
+| `GetMessageLog` | Edited and deleted messages | `MANAGE_MESSAGES`, also in each channel | `message_log::list` | — |
+| `GetKept` | Whether those are kept | being a member | `helpers::get` | — |
 | `ListTickets` / `SetTicket` | Tickets | being in it | `tickets::list` / `set` | `GroupChanged` |
 | `LeaveServer` | Out of the server, by oneself | not the owner, not in a timeout | `members::remove_member` | `MemberLeft`, `AuditEventCreated`, the goodbye |
 | `SetMessageHidden` | Hide a message, or show it again (`server-safety.md`) | its author, or `MANAGE_MESSAGES` (channel) | `messages::set_hidden` | `MessageDeleted` / `MessageRestored` → subscribers; an audit event when it is somebody else's |
