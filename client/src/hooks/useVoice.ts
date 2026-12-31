@@ -1,3 +1,4 @@
+import { largest, saveQuality, savedQuality, type ShareRes } from "../lib/shareQuality";
 import { useCamera, type UseCamera } from "./useCamera";
 import { useEffect, useState, useCallback } from "react";
 import { listen } from "../lib/events";
@@ -29,7 +30,7 @@ export interface ShareSetup {
   refreshDisplaySources: () => Promise<void>;
   shareFps: number;
   setShareFps: (fps: number) => void;
-  shareResId: "720" | "1080" | "source";
+  shareResId: ShareRes;
   setShareResId: (id: "720" | "1080" | "source") => void;
   /** Share only sound, no picture. Whose sound is then `shareSound`: "others" or a window. */
   shareSoundOnly: boolean;
@@ -69,17 +70,17 @@ export function useShareSetup(): ShareSetup {
       setShareSound((cur) => (cur?.startsWith("window:") && !s.some((x) => x.id === cur) ? null : cur));
     } catch (e) { setDisplaySources([]); setSource(null); setDisplayProblem(String(e)); }
   }, []);
-  // User-selectable quality (the share popover sets these). Resolution maps to a
-  // max width/height the backend downscales to; "source" = no downscale.
-  const [shareFps, setShareFps] = useState(30);
-  const [shareResId, setShareResId] = useState<"720" | "1080" | "source">("720");
+  // How sharp (lib/shareQuality.ts), as chosen the last time.
+  const [{ fps: shareFps, res: shareResId }, setQuality] = useState(savedQuality);
+  const setShareFps = useCallback((fps: number) => setQuality((q) => saveQuality({ ...q, fps })), []);
+  const setShareResId = useCallback((res: ShareRes) => setQuality((q) => saveQuality({ ...q, res })), []);
   const setShareSoundOnly = useCallback((on: boolean) => {
     setOnly(on);
     setShareSound(on && sourceId?.startsWith("window:") ? sourceId : null);
   }, [sourceId]);
   const startShare = useCallback(async () => {
     setShareNote(null);
-    const [mw, mh] = shareResId === "1080" ? [1920, 1080] : shareResId === "source" ? [7680, 4320] : [1280, 720];
+    const [mw, mh] = largest(shareResId);
     try {
       const silent = await api.voiceStartScreenShare(shareFps, mw, mh, sourceId, shareSoundOnly ? shareSound ?? "others" : shareSound, !shareSoundOnly);
       if (silent) setShareNote(`You are sharing without sound: ${silent}.`);

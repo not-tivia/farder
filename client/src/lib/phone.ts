@@ -1,5 +1,5 @@
 // Farder as an app on a phone (docs/modules/phone.md). What a phone cannot do is not offered: hosting a server, more windows, the tray,
-// other services' chats, calls (not built yet). `data-phone` on <html> is for the styles.
+// other services' chats, cameras and shared screens in a call. `data-phone` on <html> is for the styles.
 import { PHONE, setPhoneAway } from "./system";
 import { setPhoneView } from "./layout";
 

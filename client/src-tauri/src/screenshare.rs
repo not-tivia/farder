@@ -3,7 +3,7 @@
 //! paints a canvas. No networking — this proves the capture/codec/decode path
 //! end to end on one machine.
 
-use crate::display::{downscale_nearest, fit_dims, make_display_backend, DisplayBackend, DisplayFormat, Pace, VideoFrame};
+use crate::display::{downscale, fit_dims, make_display_backend, DisplayBackend, DisplayFormat, Pace, VideoFrame};
 use crate::video_encoder::{Choice, EncodedFrame, Running, VideoEncoder};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
@@ -62,7 +62,7 @@ pub fn run_encode_loop(
                 let (dw, dh) = fit_dims(f.width, f.height, max_width, max_height);
                 let (dw, dh) = (dw & !1, dh & !1);
                 settled = false;
-                if f.gpu.is_some() || (dw, dh) == (f.width, f.height) { f } else { downscale_nearest(&f, dw, dh) }
+                if f.gpu.is_some() || (dw, dh) == (f.width, f.height) { f } else { downscale(&f, dw, dh) }
             }
             // Nothing moves on the shared screen, so no picture comes. Send the last one again: once, because some encoders
             // hold on to it until the next; for a viewer who has just come; and a whole one every two seconds as while things
@@ -331,22 +331,31 @@ mod tests {
         assert_eq!(fit_dims(2560, 1440, 1280, 720), (1280, 720));
         // 4K capped to 1080p.
         assert_eq!(fit_dims(3840, 2160, 1920, 1080), (1920, 1080));
-        // Portrait window bounded by height; width even and within bound.
-        let (w, h) = fit_dims(1080, 1920, 1280, 720);
-        assert_eq!(h, 720);
-        assert!(w <= 1280 && w % 2 == 0, "got {w}");
+        // An upright window: the larger limit is for its longer side.
+        assert_eq!(fit_dims(1080, 1920, 1280, 720), (720, 1280));
+        // A very wide screen keeps its height when the width may be more.
+        assert_eq!(fit_dims(5120, 1440, 4096, 1080), (3840, 1080));
+        assert_eq!(fit_dims(5120, 1440, 1280, 720), (1280, 360));
     }
 
     #[test]
-    fn downscale_nearest_produces_a_packed_target_frame() {
+    fn downscale_produces_a_packed_target_frame() {
         // 4x4 solid red → 2x2; output is packed RGBA at the target size.
         let pixels = [255u8, 0, 0, 255].repeat(4 * 4);
         let frame = VideoFrame { width: 4, height: 4, stride: 16, pixels, timestamp_ms: 7, gpu: None };
-        let out = downscale_nearest(&frame, 2, 2);
+        let out = downscale(&frame, 2, 2);
         assert_eq!((out.width, out.height), (2, 2));
         assert_eq!(out.stride, 8);
         assert_eq!(out.pixels.len(), 2 * 2 * 4);
         assert_eq!(out.timestamp_ms, 7);
         assert_eq!(&out.pixels[..4], &[255, 0, 0, 255], "sampled pixel stays red");
+    }
+
+    /// Black lines one pixel wide on white, as in small letters: every one of them leaves something behind.
+    #[test]
+    fn thin_lines_do_not_disappear_when_a_picture_shrinks() {
+        let pixels = (0..12 * 12).flat_map(|i| if i % 12 % 2 == 1 { [0u8, 0, 0, 255] } else { [255; 4] }).collect();
+        let out = downscale(&VideoFrame { width: 12, height: 12, stride: 48, pixels, timestamp_ms: 0, gpu: None }, 6, 6);
+        assert!(out.pixels.chunks(4).all(|p| p[0] == 128 && p[3] == 255), "{:?}", &out.pixels[..24]);
     }
 }

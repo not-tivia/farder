@@ -429,6 +429,7 @@ async function dropped() {
     await general(A, second); await A.page.locator(".message").first().waitFor();
     for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
     await general(A, first); await wait(1000);
+    for (let i = 0; i < 20 && await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count(); i++) await wait(500); // what came live goes when the page has answered
     if (await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count()) throw new Error("it is on the first page: this shows nothing");
     await seesOldText(A, "the oldest of " + run); await general(A, first);
   });
@@ -3036,6 +3037,21 @@ async function voice() {
       } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
       await new Promise((r) => setTimeout(r, 1000));
     }
+    // As large as the screen allows, at the usual quality: what B can show has 1080 lines, and as many columns as fit the shape.
+    const full = (on) => B.page.evaluate((on) => window.__TAURI_INTERNALS__.invoke(`plugin:window|${on ? "maximize" : "unmaximize"}`, { label: "main" }), on);
+    try {
+      await full(true); await new Promise((r) => setTimeout(r, 1500));
+      const [pw, ph] = await B.page.evaluate(() => [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)]);
+      for (const by of ["gpu", "cpu"]) {
+        await call(A.page, "set_video_encoder", { by }); await B.page.evaluate(() => window.__watch());
+        await call(A.page, "voice_start_screen_share", { fps: 30, maxWidth: 4096, maxHeight: 1080, sourceId: w.id, sound: "none" });
+        let s; for (let i = 0; i < 40 && !(s?.shown >= 2); i++) { await new Promise((r) => setTimeout(r, 250)); s = await B.page.evaluate(() => ({ ...window.__seen, decoder: null })); }
+        await call(A.page, "voice_stop_screen_share", {}); await new Promise((r) => setTimeout(r, 1000));
+        const [x, y] = (s.size || "0x0").split("x").map(Number), lines = Math.min(1080, Math.min(pw, ph));
+        if (Math.abs(Math.min(x, y) - lines) > 20 || Math.abs(x / y - pw / ph) > 0.05) throw new Error(`${by}: a window of ${pw}x${ph} arrives as ${s.size}: ${JSON.stringify(s)}`);
+        said.push(`${by}: ${pw}x${ph} arrives as ${s.size}`);
+      }
+    } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); await full(false).catch(() => {}); }
     return said.join("; ");
   });
   // A program of the test plays a quiet tone; A's microphone is off, so all that B hears of A is what A shares.
@@ -3094,7 +3110,10 @@ async function voice() {
       for (let i = 1; i <= 6; i++) { await back(); await badge.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
       if (missed.length) throw new Error(`B came back 6 times and did not get the sound at: ${missed}`);
       await nap(1500);
-      const later = await loud(); if (later < 80 || !(await badge.count())) throw new Error(`B came back and hears ${later}, badge ${await badge.count()}`);
+      const later = await loud(); if (later < 80 || !(await badge.count())) { // which side went quiet?
+        const n = await badge.count(), again = await loud(); await back(); await nap(2500); const anew = await loud(), a = await own();
+        throw new Error(`B came back and hears ${later}, badge ${n}; a moment later ${again}, after joining once more ${anew}; A shares: ${a.sharing}, only sound: ${a.sound_only}`);
+      }
       await bar.getByTitle("Stop sharing sound").click(); await badge.waitFor({ state: "detached" });
       await nap(500); const stopped = await loud(1500); if (stopped) throw new Error("after Stop B still hears " + stopped);
       // Another program, while the tone plays on.
@@ -3104,8 +3123,21 @@ async function voice() {
       await call(A.page, "voice_stop_screen_share", {}); await nap(700);
       // A picture of one window with the sound of the game; then the picture goes and the sound stays.
       await open(); await choose.getByLabel("Only the sound, no picture").uncheck();
+      const quality = choose.locator(".share-popover-quality select"), chosen = async () => [await quality.nth(0).inputValue(), await quality.nth(1).inputValue()].join(" ");
+      if (await chosen() !== "1080 30") throw new Error("the quality at first: " + await chosen());
+      await quality.nth(0).selectOption("source"); await quality.nth(1).selectOption("60"); await choose.getByRole("button", { name: "Cancel" }).click();
+      await A.page.evaluate(() => { window.__kept = localStorage.getItem("farder.shareQuality"); }); await open();
+      if (await chosen() !== "source 60" || !/source/.test(await A.page.evaluate(() => window.__kept))) throw new Error("the chosen quality is forgotten: " + await chosen());
+      await quality.nth(0).selectOption("1080"); await quality.nth(1).selectOption("30"); if (await choose.getByLabel("Only the sound, no picture").isChecked()) await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click(); await choose.getByRole("button", { name: "Go Live" }).click();
       await join.waitFor();
+      // The picture fills the window and goes back, with the button and with a double click; nothing of it sticks out.
+      const stage = A.page.locator(".screen-stage"), box = () => stage.boundingBox(), first = await box();
+      await A.page.getByRole("button", { name: "Make the picture bigger" }).click(); const [iw, ih] = await A.page.evaluate(() => [innerWidth, innerHeight]), large = await box(), seen = await stage.locator("canvas").boundingBox();
+      const calls = await bar.boundingBox(), over = large.x < calls.x + calls.width && large.x + large.width > calls.x && large.y < calls.y + calls.height && large.y + large.height > calls.y;
+      if (over || large.width < first.width * 1.2 || large.x < 0 || large.y < 30 || large.x + large.width > iw || large.y + large.height > ih || seen.y + seen.height > ih) throw new Error("the big picture: " + JSON.stringify([first, large, seen, calls, iw, ih]));
+      await skins(A.page, "A-share-big"); await stage.locator("canvas").dblclick(); const back1 = await box();
+      if (Math.abs(back1.width - first.width) > 2) throw new Error("it does not get small again: " + JSON.stringify([first, back1]));
       for (let i = 1; i <= 4; i++) { await back(); await join.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
       if (missed.length) throw new Error(`B came back 4 times and did not get the picture at: ${missed}`);
       await nap(1500); const both = await loud();

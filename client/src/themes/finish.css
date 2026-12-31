@@ -718,6 +718,8 @@ html #root, html .titlebar { border-radius: 0; }
 [data-phone] .settings-layout[data-page] .settings-sidebar, [data-phone] .settings-layout:not([data-page]) .settings-content { display: none; }
 [data-phone] .settings-nav-item, [data-phone] .settings-nav-item.active { padding: 11px 12px; font-size: 14px; font-weight: normal; background: none; color: var(--f-ink); }
 [data-phone] .channel-item { min-height: 42px; }
+[data-phone] .call-btn { min-width: 38px; min-height: 32px; justify-content: center; }
+[data-phone] .call-bar { gap: 6px; padding: 4px 8px; }
 [data-phone] .search-toggle, [data-phone] .phone-back, [data-phone] .server-invite-btn, [data-phone] .group-new { min-width: 38px; min-height: 38px; }
 .poll-rules, .poll-names { color: var(--f-dim); font-size: 0.85em; overflow-wrap: anywhere; }
 .poll-names { padding: 0 8px; }
@@ -768,3 +770,7 @@ button.profile-pronouns { cursor: text; }
 .call-games-box { width: min(420px, 92vw); max-height: 84vh; overflow-y: auto; }
 .call-games-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .call-games-box .server-card { margin-top: 8px; }
+
+/* A shared screen as big as the window allows (`lib/bigPicture.ts` says where). */
+.screen-stage.big { box-sizing: border-box; max-width: none; transform: none; }
+.screen-stage.big .screen-stage-canvas { flex: 1; min-height: 0; max-height: none; }

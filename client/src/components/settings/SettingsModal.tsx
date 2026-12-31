@@ -40,8 +40,8 @@ const GROUPS: { name: string; sections: { id: SectionId; label: string }[] }[] =
   { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }, { id: "about", label: "About Farder" }] },
 ];
 
-/** Needs more than one window, a tray, a program next to Farder, or calls: not on a phone. */
-const NOT_ON_A_PHONE: SectionId[] = ["layout", "strip", "buddy", "voice", "startup", "hosted", "updates"];
+/** Needs more than one window, a tray, or a program next to Farder: not on a phone. */
+const NOT_ON_A_PHONE: SectionId[] = ["layout", "strip", "buddy", "startup", "hosted", "updates"];
 const SHOWN = PHONE ? GROUPS.map((g) => ({ name: g.name.replace("computer", "phone"), sections: g.sections.filter((s) => !NOT_ON_A_PHONE.includes(s.id)) })) : GROUPS;
 
 export default function SettingsModal({ onClose, start = "appearance" }: Props) {

@@ -5,14 +5,20 @@ import { connectOnce } from "../lib/connectOnce";
 import { selectServer } from "../lib/selectServer";
 import { getCall, isBusy } from "../lib/calls";
 import { enterVoice } from "../lib/enterVoice";
-import { Rejoin, voiceWas, type VoiceWas } from "../lib/rejoin";
+import { REJOIN_MS, Rejoin, voiceWas, type VoiceWas } from "../lib/rejoin";
 import { toast } from "../lib/toast";
+import { holdPhoneCall } from "../lib/phoneCall";
+import { PHONE } from "../lib/system";
 
 const ACTIVE_RETRY_MS = 3000;
 /** The one on screen, once it has been away for a minute: a relay counts connections per address, and this address may be shared. */
 const ACTIVE_SLOW_MS = 10000;
 const QUICK_TRIES = 20;
 const MAX_RETRY_MS = 30000;
+/** A server that does not answer in this time on a new network is connected to again. */
+const ANSWER_MS = 4000;
+
+declare global { interface Window { /** The phone has a network again, or another one. */ __farderNetwork?: () => void } }
 
 /**
  * Brings back EVERY server whose connection dropped (a computer that slept, a network change), not only the one
@@ -44,8 +50,21 @@ export function useReconnect(): void {
     return () => document.removeEventListener("visibilitychange", seen);
   }, []);
 
+  // A phone's network is back. The old connections may live on, but try ever later: ask each server, and do not wait for one that is silent.
+  useEffect(() => {
+    if (!PHONE) return;
+    window.__farderNetwork = () => {
+      for (const f of [...wake.current]) f();
+      for (const [id, s] of Object.entries(now.current.state.servers)) if (s.connected) {
+        void Promise.race([api.listDms(id), new Promise<never>((_, no) => window.setTimeout(() => no(new Error("no answer")), ANSWER_MS))])
+          .catch(() => { if (now.current.state.servers[id]?.connected) dispatch({ type: "CONNECTION_LOST", serverId: id }); });
+      }
+    };
+    return () => { delete window.__farderNetwork; };
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   /** The voice channel each lost connection took away. */
-  const wasIn = useRef(new Map<string, { channelId: number; at: number; was: Promise<VoiceWas> }>());
+  const wasIn = useRef(new Map<string, { channelId: number; at: number; was: Promise<VoiceWas>; free: () => void }>());
   const rejoin = useRef(new Rejoin(Date.now()));
   useEffect(() => {
     const t = setInterval(() => rejoin.current.tick(Date.now()), 5000);
@@ -61,11 +80,11 @@ export function useReconnect(): void {
         // Asked BEFORE leaving, which forgets it.
         const was = api.voiceGetState().then(voiceWas, () => voiceWas(null));
         const at = Date.now(), name = server.channels.find((c) => c.id === server.currentVoiceChannelId)?.name;
-        wasIn.current.set(id, { channelId: server.currentVoiceChannelId, at, was });
+        wasIn.current.set(id, { channelId: server.currentVoiceChannelId, at, was, free: holdPhoneCall(REJOIN_MS) });
         void was.then(() => api.voiceLeave()).catch(() => {});
         dispatch({ type: "LEAVE_VOICE_CHANNEL", serverId: id });
         if (name && rejoin.current.may(at, at)) {
-          toast.info(`The connection was lost. Farder goes back into ${name} when it returns.`, { label: "Don't", ms: 15000, run: () => { wasIn.current.delete(id); } });
+          toast.info(`The connection was lost. Farder goes back into ${name} when it returns.`, { label: "Don't", ms: 15000, run: () => { wasIn.current.get(id)?.free(); wasIn.current.delete(id); } });
         }
       }
       if (trying.current.has(id)) continue;
@@ -87,7 +106,7 @@ export function useReconnect(): void {
       wasIn.current.delete(serverId);
       console.warn("[reconnect] not back in the call:", e);
       toast.info("The connection is back, but not the call. Click the voice channel to join it again.");
-    }
+    } finally { v.free(); }
   }
 
   async function bringBack(serverId: string): Promise<void> {
