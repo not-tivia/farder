@@ -1,9 +1,13 @@
 import React, { createContext, useContext, useReducer, ReactNode } from "react";
-import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, ConnectResult, DmEntry, ServerListEntry, Presence, PollInfo, CardInfo, GiveawayInfo, EventInfo, ServerInfoV2, MlsControlEventInfo, MlsChannelStateInfo, SealedDecryptEntry, SealedAttachmentRef, OwnSealedSend } from "../lib/types";
+import { merged, UNKNOWN } from "../lib/poll";
+import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, ConnectResult, DmEntry, ServerListEntry, Presence, PollInfo, PollMore, CardInfo, GiveawayInfo, EventInfo, ServerInfoV2, MlsControlEventInfo, MlsChannelStateInfo, SealedDecryptEntry, SealedAttachmentRef, OwnSealedSend } from "../lib/types";
 import { publicKeyToString, flattenChannelInfoV2 } from "../lib/types";
 import type { NoticeRow } from "../lib/tauri-bridge";
 import { markChannelSeen } from "../lib/buddy";
 import { fromAnotherPlace, withoutHeld } from "../lib/heldMessages";
+
+/** `more`: null from an older server, or before it was asked. `mine`: what this person picked. */
+export interface PollEntry { poll: PollInfo; mine: number[]; more: PollMore | null }
 
 export interface PerServerState {
   serverName: string;
@@ -34,7 +38,7 @@ export interface PerServerState {
   highlightMessageId: number | null;
   membershipStatus: "member" | "pending" | "none";
   /** Poll widget state keyed by poll id (per-server, so ids never collide across servers). */
-  polls: Record<number, { poll: PollInfo; myVote: number | null }>;
+  polls: Record<number, PollEntry>;
   /** What the shown cards say now, by card id. Which buttons are ours is known by each `CardWidget` itself. */
   cards: Record<number, CardInfo>;
   /** Giveaway widget state keyed by giveaway id. */
@@ -220,8 +224,9 @@ export type AppAction =
   | { type: "CLOSE_JOIN_CONFIRM" }
   | { type: "SET_MEMBERSHIP_STATUS"; serverId: string; status: "member" | "pending" | "none" }
   | { type: "POLL_UPDATED"; serverId: string; payload: PollInfo }
-  | { type: "POLL_STATE"; serverId: string; payload: { poll: PollInfo; myVote: number | null } }
-  | { type: "POLL_MY_VOTE"; serverId: string; payload: { pollId: number; myVote: number | null } }
+  | { type: "POLL_STATE"; serverId: string; payload: PollEntry; before: PollEntry | undefined }
+  | { type: "POLL_MORE"; serverId: string; payload: PollMore }
+  | { type: "POLL_MY_VOTE"; serverId: string; payload: { pollId: number; mine: number[] } }
   | { type: "CARD"; serverId: string; payload: CardInfo }
   | { type: "GIVEAWAY_UPDATED"; serverId: string; payload: GiveawayInfo }
   | { type: "GIVEAWAY_STATE"; serverId: string; payload: { giveaway: GiveawayInfo; myEntered: boolean } }
@@ -666,7 +671,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
     case "POLL_UPDATED": {
       // Broadcast events carry shared state only — preserve my existing vote.
       const poll = action.payload;
-      const myVote = state.polls[poll.id]?.myVote ?? null;
+      const before = state.polls[poll.id] ?? UNKNOWN;
       // Maintain the active-widgets bar for the viewed channel: a poll created
       // live appends its chip (no refetch); a closed one drops it. 20-cap kept.
       let activeWidgets = state.activeWidgets;
@@ -682,17 +687,19 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
           activeWidgets = { ...activeWidgets, polls: [...activeWidgets.polls, poll.id] };
         }
       }
-      return { ...state, activeWidgets, polls: { ...state.polls, [poll.id]: { poll, myVote } } };
+      return { ...state, activeWidgets, polls: { ...state.polls, [poll.id]: { ...before, poll } } };
     }
-    case "POLL_STATE": {
-      const { poll, myVote } = action.payload;
-      return { ...state, polls: { ...state.polls, [poll.id]: { poll, myVote } } };
+    case "POLL_STATE":
+      return { ...state, polls: { ...state.polls, [action.payload.poll.id]: merged<PollEntry>(action.before ?? UNKNOWN, state.polls[action.payload.poll.id], action.payload) } };
+    case "POLL_MORE": {
+      const entry = state.polls[action.payload.poll_id];
+      return entry ? { ...state, polls: { ...state.polls, [action.payload.poll_id]: { ...entry, more: action.payload } } } : state;
     }
     case "POLL_MY_VOTE": {
-      const { pollId, myVote } = action.payload;
+      const { pollId, mine } = action.payload;
       const existing = state.polls[pollId];
       if (!existing) return state;
-      return { ...state, polls: { ...state.polls, [pollId]: { ...existing, myVote } } };
+      return { ...state, polls: { ...state.polls, [pollId]: { ...existing, mine } } };
     }
     case "CARD":
       return { ...state, cards: { ...state.cards, [action.payload.id]: action.payload } };
@@ -766,7 +773,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       const { channelId, polls, giveaways, events } = action.payload;
       const pollsSlice = { ...state.polls };
       for (const p of polls) {
-        pollsSlice[p.id] = { poll: p, myVote: state.polls[p.id]?.myVote ?? null };
+        pollsSlice[p.id] = { ...(state.polls[p.id] ?? UNKNOWN), poll: p };
       }
       const giveawaysSlice = { ...state.giveaways };
       for (const g of giveaways) {

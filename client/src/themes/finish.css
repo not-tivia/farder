@@ -602,3 +602,5 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .post-facts { display: flex; align-items: center; gap: 5px; color: var(--f-dim); font-size: 11px; }
 .setup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .setup-row .connect-input { width: auto; max-width: 100%; }
+.poll-rules, .poll-names { color: var(--f-dim); font-size: 0.85em; overflow-wrap: anywhere; }
+.poll-names { padding: 0 8px; }

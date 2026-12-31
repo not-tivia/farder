@@ -88,9 +88,13 @@ export default function MessageInput({ channelId, serverId, replyTo, onSent, tit
     bookApi.bookListItems().then(setBookIndex).catch(() => {});
   }, []);
 
+  // Again with every "/" that starts a message: nothing tells the app that somebody added, changed or removed one.
+  const slashed = content.startsWith("/");
   useEffect(() => {
-    api.listCommands(serverId).then(setCommands).catch(() => {});
-  }, [serverId]);
+    let current = true;
+    api.listCommands(serverId).then((list) => { if (current) setCommands(list); }).catch(() => {});
+    return () => { current = false; };
+  }, [serverId, slashed]);
 
   const activeServer = useActiveServer();
   // Garbling someone ELSE started on me (moderation, or one I agreed to): say so

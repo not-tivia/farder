@@ -91,6 +91,7 @@ a frontend listener. Public keys are emitted as their `.to_string()` form
 | (none) | `copy:changed` | `{ server_id }` | the copy on this computer changed (progress, saved, deleted); `KeepCopySection` asks again |
 | `StreamCallEnded` | `server:call_ended` | `{ server_id, channel_id }` | the other one left, gave up or declined |
 | `MembershipChanged` | `server:membership_changed` | `public_key` | `useServerEvents` → `membership_changed` listener re-fetches caller's membership status, member list, and pending queue |
+| `PollMoreUpdated` | `server:poll_more_updated` | `more` (`PollMore`) | `useServerEvents` → `POLL_MORE` |
 | `PollUpdated` | `server:poll_updated` | `poll` (`PollInfo` — counts/closed state, never voter identities) | `useServerEvents` → `POLL_UPDATED` (dropped for background servers; widgets re-hydrate via `getPoll` on next mount) |
 | `ForumChanged` | `server:forum_changed` | `channel_id`, `on` | `useServerEvents` → `FORUM_CHANGED` |
 | `PostChanged` | `server:post_changed` | `channel_id`, `thread_id` (0: the list), `closed` | `useServerEvents` → `POST_CHANGED`; `ForumView` asks again |

@@ -3404,9 +3404,9 @@ Fetch a poll's current state plus my own vote. The widget's state-recovery path 
 - `server_id: String` — connection address string.
 - `poll_id: i64` — the poll id from the card's `widget` JSON.
 
-**Returns:** `PollState { poll: PollInfo, my_vote: Option<u32> }` — `my_vote` is self-only (the requester's own vote index, never another member's).
+**Returns:** `PollState { poll: PollInfo, my_vote: Option<u32>, more: Option<PollMore>, mine: Vec<u32> }` — `my_vote` and `mine` (everything the requester picked) are self-only. `more` (several answers, names) is null from a server before protocol 19.
 
-**Side effects:** sends `ServerRequest::GetPoll { poll_id }` → reads `ServerResponse::Poll { poll, my_vote }`.
+**Side effects:** sends `ServerRequest::GetPoll { poll_id }` → reads `ServerResponse::Poll { poll, my_vote }`; then `GetPollMore` if the server knows it.
 
 **invoke name:** `"get_poll"` → `getPoll(serverId, pollId)` in `client/src/lib/tauri-bridge.ts`.
 
@@ -3423,6 +3423,24 @@ Cast (or change) my vote on an open poll. One vote per member; voting again move
 **Side effects:** sends `ServerRequest::VotePoll { poll_id, option_index }`; on success the server broadcasts `ServerEvent::PollUpdated` (→ `server:poll_updated`) with fresh counts to everyone who can see the channel.
 
 **invoke name:** `"vote_poll"` → `votePoll(serverId, pollId, optionIndex)`.
+
+---
+
+### `vote_poll_for(state, server_id, poll_id, options) -> Result<(), String>`
+
+All answers I pick, in place of the ones before; an empty list takes my vote back. Needs protocol 19. For a plain poll too (one answer).
+
+**Side effects:** sends `ServerRequest::VotePollFor`; the server broadcasts `PollUpdated`, and `PollMoreUpdated` for a poll with several answers or names.
+
+**invoke name:** `"vote_poll_for"` → `votePollFor(serverId, pollId, options)`.
+
+---
+
+### `server_version(state, server_id) -> Result<u32, String>`
+
+The protocol version the server speaks, for leaving out what it cannot do. No request: it is known since connecting.
+
+**invoke name:** `"server_version"` → `serverVersion(serverId)`.
 
 ---
 

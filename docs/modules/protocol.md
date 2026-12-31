@@ -329,6 +329,8 @@ A poll/giveaway is **created** by `RunCommand` on a command of kind `"poll"` / `
 |---|---|---|
 | `GetPoll` | `poll_id: i64` | Fetch full poll state. Returns `Poll { poll: PollInfo, my_vote: Option<u32> }` — `my_vote` is the caller's own vote only. |
 | `VotePoll` | `poll_id: i64`, `option_index: u32` | Cast or move the caller's single vote. Fails on closed poll / bad index / rate limit. Broadcasts `PollUpdated` to channel subscribers. |
+| `GetPollMore` | `poll_id: i64` | What `GetPoll` leaves out: `PollMore { more: PollMore, mine: Vec<u32> }` (how many answers one may pick, whether names are shown and whose, the number of voters). Protocol 19 (`MIN_VERSION_FOR_POLL_MORE`). |
+| `VotePollFor` | `poll_id: i64`, `options: Vec<u32>` | All answers the caller picks, in place of the ones before; none: no vote. Protocol 19. |
 | `RetractVote` | `poll_id: i64` | Remove the caller's vote on an open poll. Broadcasts `PollUpdated`. |
 | `ClosePoll` | `poll_id: i64` | Close early. **Creator-or-MANAGE_SERVER.** Idempotent. Broadcasts `PollUpdated`. |
 | `GetGiveaway` | `giveaway_id: i64` | Fetch full giveaway state. Returns `Giveaway { giveaway: GiveawayInfo, my_entered: bool }` — `my_entered` is caller-only. |
@@ -518,6 +520,7 @@ Broadcast to the widget's channel subscribers on every state change (vote, retra
 
 | Variant | Fields | When the server broadcasts it |
 |---|---|---|
+| `PollMoreUpdated` | `more: PollMore` | Somebody voted in a poll with several answers or names. Protocol 19. Maps to `server:poll_more_updated`. |
 | `PollUpdated` | `poll: PollInfo` | A poll's counts or closed state changed. Maps to `server:poll_updated`. |
 | `ForumChanged` | `channel_id: u64`, `on: bool` | A channel became a forum, or an ordinary channel again (`forums.md`). Maps to `server:forum_changed`. Protocol 15. |
 | `PostChanged` | `channel_id: u64`, `thread_id: u64`, `closed: bool` | Something in this post, or (0) in the list, is different. Maps to `server:post_changed`. Protocol 15. |
@@ -578,7 +581,9 @@ A slash-command summary as returned by `ListCommands`. **Safe-fields-only view**
 
 ### `PollInfo`
 
-Live poll state, broadcast whole on every change (`PollUpdated`) and returned by `GetPoll`. Shared state only — voter identities never leave the server (a member's own vote arrives separately as `Poll.my_vote`).
+Live poll state, broadcast whole on every change (`PollUpdated`) and returned by `GetPoll`. Shared state only — voter identities are not in it (a member's own vote arrives separately as `Poll.my_vote`).
+
+How many answers one may pick, whether names are shown and whose is in `PollMore { poll_id, channel_id, choices, named, voters, who }` (protocol 19): a struct of its own, because older apps read `PollInfo`. `who` is empty unless `named`; then it has a list of keys for each option, at most 100.
 
 | Field | Type | Notes |
 |---|---|---|

@@ -629,6 +629,8 @@ pub fn run() {
             commands::get_pending_members,
             commands::get_poll,
             commands::vote_poll,
+            commands::vote_poll_for,
+            commands::server_version,
             commands::retract_vote,
             commands::close_poll,
             commands::get_giveaway,

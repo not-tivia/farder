@@ -5,6 +5,12 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A poll shows fewer votes than it has until the next one comes in (2026-12-29)
+Cause: the answer to "how does this poll stand" replaced a count that had arrived in the meantime; asking two things in a row made it frequent. Fix: `lib/poll.ts` `merged`, what changed while asking stays. Test: selftest `polls`.
+The cards of giveaways and events ask once and have the same small gap.
+
+## A new slash command does not show up for people who are in the server already (2026-12-29)
+Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.
 ## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
 Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
 Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.

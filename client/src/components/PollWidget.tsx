@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
-import { publicKeyToString } from "../lib/types";
+import { memberDisplayName, publicKeyToString } from "../lib/types";
+import { namesLine, pick } from "../lib/poll";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import { visibleInterval } from "../lib/visibleInterval";
 
@@ -41,7 +42,8 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
   const server = state.servers[serverId] ?? null;
   const entry = server?.polls[pollId] ?? null;
   const poll = entry?.poll ?? null;
-  const myVote = entry?.myVote ?? null;
+  const more = entry?.more ?? null;
+  const mine = entry?.mine ?? [];
 
   const [ownPk, setOwnPk] = useState(cachedOwnPk);
   const [error, setError] = useState<string | null>(null);
@@ -56,19 +58,20 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
   }, []);
 
   function fetchPoll() {
+    const before = entry;
     api.getPoll(serverId, pollId)
       .then((s) => {
-        dispatch({ type: "POLL_STATE", serverId, payload: { poll: s.poll, myVote: s.my_vote } });
+        dispatch({ type: "POLL_STATE", serverId, payload: { poll: s.poll, mine: s.mine, more: s.more }, before });
       })
       .catch(() => { onUnavailable?.(); });
   }
 
-  // State recovery: absent from the reducer → fetch once on mount.
+  // State recovery: absent from the reducer (or only its counts are there) → fetch once on mount.
   // refetch="mount"/"interval" always fetch on mount, even when the slice
   // already has the poll (refreshes counts + the per-viewer my_vote).
   useEffect(() => {
     if (fetchedRef.current) return;
-    if (!refetch && entry) return;
+    if (!refetch && entry?.more) return;
     fetchedRef.current = true;
     fetchPoll();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -96,6 +99,13 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
   if (!poll) return null; // still fetching (or unavailable — parent handles fallback)
 
   const total = poll.total_votes;
+  const choices = more?.choices ?? 1;
+  const voters = choices > 1 && more ? more.voters : total;
+  const nameOf = (key: { bytes: number[] }) => {
+    const pk = publicKeyToString(key);
+    const m = server?.members.find((x) => publicKeyToString(x.public_key) === pk);
+    return m ? memberDisplayName(m.display_name) : "somebody who left";
+  };
   const closed = poll.closed;
 
   // Winner highlight: closed-state argmax, ALL tied winners; none on zero votes.
@@ -118,15 +128,13 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
     setBusy(true);
     setError(null);
     try {
-      if (myVote === index) {
-        // Clicking my own voted option retracts the vote.
-        await api.retractVote(serverId, pollId);
-        dispatch({ type: "POLL_MY_VOTE", serverId, payload: { pollId, myVote: null } });
-      } else {
-        // First vote or re-vote onto a different option.
-        await api.votePoll(serverId, pollId, index);
-        dispatch({ type: "POLL_MY_VOTE", serverId, payload: { pollId, myVote: index } });
-      }
+      // One that is picked already is taken back.
+      const next = pick(mine, index, choices);
+      if (!next) { setError(`You can pick ${choices} at most. Take one back first.`); return; }
+      if (more) await api.votePollFor(serverId, pollId, next);
+      else if (next.length === 0) await api.retractVote(serverId, pollId);
+      else await api.votePoll(serverId, pollId, index);
+      dispatch({ type: "POLL_MY_VOTE", serverId, payload: { pollId, mine: next } });
       // Cross-channel linked cards get no PollUpdated broadcast — pull the
       // fresh counts right after our own ack instead of waiting for the tick.
       if (refetch === "interval") fetchPoll();
@@ -169,18 +177,22 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
   return (
     <div className="poll-widget">
       <div className="poll-question">{poll.question}</div>
+      {(choices > 1 || more?.named) && <div className="poll-rules">
+        {[choices > 1 && `Pick up to ${choices}`, more?.named && "Everybody sees who votes for what"].filter(Boolean).join(" · ")}
+      </div>}
       {poll.options.map((opt, i) => {
         const count = poll.counts[i] ?? 0;
-        const pct = total > 0 ? Math.round((count / total) * 100) : 0;
+        const pct = voters > 0 ? Math.round((count / voters) * 100) : 0;
         const classes = [
           "poll-option",
-          myVote === i ? "poll-option--mine" : "",
+          mine.includes(i) ? "poll-option--mine" : "",
           winners.has(i) ? "poll-option--winner" : "",
         ].filter(Boolean).join(" ");
-        return (
+        const names = more?.named && count > 0 ? namesLine([...(mine.includes(i) ? ["you"] : []), ...(more.who[i] ?? []).filter((k) => publicKeyToString(k) !== ownPk).map(nameOf)], count) : "";
+        return <Fragment key={i}>
           <button
-            key={i}
             className={classes}
+            aria-pressed={mine.includes(i)}
             disabled={closed || busy}
             onClick={() => handleOptionClick(i)}
           >
@@ -188,12 +200,13 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
             <span className="poll-option-label">{opt}</span>
             <span className="poll-option-count">{count} · {pct}%</span>
           </button>
-        );
+          {names && <div className="poll-names">{names}</div>}
+        </Fragment>;
       })}
       {error && <div className="error-text">{error}</div>}
       <div className="poll-footer">
         <span>
-          {total} vote{total === 1 ? "" : "s"}
+          {choices > 1 ? `${voters} ${voters === 1 ? "person" : "people"} voted` : `${total} vote${total === 1 ? "" : "s"}`}
           {footerStatus ? ` · ${footerStatus}` : ""}
         </span>
         <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>

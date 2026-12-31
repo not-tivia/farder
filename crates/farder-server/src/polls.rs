@@ -1,15 +1,18 @@
 //! Poll widgets — parse, CRUD, vote/retract/close, and the sweeper's `close_due`.
 //!
-//! One vote per member (`poll_votes` PK, upsert = re-vote); options are an
+//! One vote per member in `poll_votes` (PK, upsert = re-vote); where one may pick several, the others are in `poll_extra_votes`. Options are an
 //! immutable JSON array TEXT column; counts are computed live via GROUP BY.
 //! All timestamps are unix seconds (`db::now()` at the caller's boundary).
 
 use anyhow::Result;
 use farder_crypto::identity::PublicKey;
-use farder_protocol::server::{MessageInfo, PollInfo};
+use farder_protocol::server::{MessageInfo, PollInfo, PollMore};
 use rusqlite::{params, Connection, OptionalExtension};
 
-pub const POLL_USAGE: &str = "usage: /<trigger> Question | option A | option B [| 30m|2h|1d]";
+pub const POLL_USAGE: &str = "usage: /<trigger> Question | option A | option B [| 30m|2h|1d] [| choose:2] [| names:on]";
+
+/// Names sent for one option. The number of votes is always all of them.
+pub const MOST_NAMES: usize = 100;
 
 const MIN_DURATION_SECS: u64 = 60; // 1m
 const MAX_DURATION_SECS: u64 = 30 * 86_400; // 30d
@@ -23,6 +26,10 @@ pub struct ParsedPoll {
     pub question: String,
     pub options: Vec<String>,
     pub duration_secs: Option<u64>,
+    /// How many answers one may pick.
+    pub choices: u32,
+    /// Everybody sees who voted for what.
+    pub named: bool,
 }
 
 /// Syntactic duration token: `^(\d{1,4})(m|h|d)$` case-insensitive → seconds.
@@ -51,9 +58,21 @@ fn duration_token_secs(seg: &str) -> Option<u64> {
 /// Split on `|`, trim; a final segment matching the duration token pattern is
 /// ALWAYS the duration (1m–30d after conversion); then question 1–256 chars,
 /// 2–10 options each 1–100 chars, case-insensitive dups and empty segments
-/// rejected. Pure — unit-tested without any DB.
+/// rejected. `choose:<n>` and `names:on` may stand behind the duration. Pure — unit-tested without any DB.
 pub fn parse_poll_args(args: &str) -> Result<ParsedPoll, String> {
     let mut segments: Vec<String> = args.split('|').map(|s| s.trim().to_string()).collect();
+
+    let (mut choices, mut named) = (1u32, false);
+    while let Some(last) = segments.last().map(|s| s.to_lowercase()) {
+        if let Some(n) = last.strip_prefix("choose:") {
+            choices = n.trim().parse().ok().filter(|n| (1..=10).contains(n)).ok_or("choose: a number from 1 to 10")?;
+        } else if last == "names:on" {
+            named = true;
+        } else {
+            break;
+        }
+        segments.pop();
+    }
 
     // Deterministic duration detection: the final segment, if it is a bare
     // duration token, is always consumed as the duration — never as an option.
@@ -101,7 +120,8 @@ pub fn parse_poll_args(args: &str) -> Result<ParsedPoll, String> {
         seen.push(low);
     }
 
-    Ok(ParsedPoll { question, options, duration_secs })
+    let choices = choices.min(options.len() as u32);
+    Ok(ParsedPoll { question, options, duration_secs, choices, named })
 }
 
 // ---------------------------------------------------------------------------
@@ -186,7 +206,8 @@ pub fn get(conn: &Connection, id: i64) -> Result<Option<PollRow>> {
 pub fn build_info(conn: &Connection, row: &PollRow) -> Result<PollInfo> {
     let mut counts = vec![0u32; row.options.len()];
     let mut stmt = conn.prepare(
-        "SELECT option_index, COUNT(*) FROM poll_votes WHERE poll_id = ?1 GROUP BY option_index",
+        "SELECT option_index, COUNT(*) FROM (SELECT poll_id, option_index FROM poll_votes UNION ALL SELECT poll_id, option_index FROM poll_extra_votes) \
+         WHERE poll_id = ?1 GROUP BY option_index",
     )?;
     let pairs = stmt.query_map(params![row.id], |r| {
         Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
@@ -213,8 +234,62 @@ pub fn build_info(conn: &Connection, row: &PollRow) -> Result<PollInfo> {
     })
 }
 
-/// Cast or replace a vote (upsert on the (poll_id, voter) PK).
+/// How many answers one may pick, and whether names are shown.
+pub fn kind(conn: &Connection, poll_id: i64) -> Result<(u32, bool)> {
+    Ok(conn
+        .query_row("SELECT choices, named FROM poll_kinds WHERE poll_id = ?1", [poll_id], |r| Ok((r.get(0)?, r.get(1)?)))
+        .optional()?
+        .unwrap_or((1, false)))
+}
+
+/// What `PollInfo` does not say.
+pub fn more(conn: &Connection, row: &PollRow) -> Result<PollMore> {
+    let (choices, named) = kind(conn, row.id)?;
+    let voters = conn.query_row("SELECT COUNT(*) FROM poll_votes WHERE poll_id = ?1", [row.id], |r| r.get(0))?;
+    let mut who = Vec::new();
+    if named {
+        who = vec![Vec::new(); row.options.len()];
+        let mut stmt = conn.prepare(
+            "SELECT option_index, voter FROM (SELECT * FROM poll_votes UNION ALL SELECT * FROM poll_extra_votes) WHERE poll_id = ?1 ORDER BY voted_at, voter",
+        )?;
+        let mut rows = stmt.query([row.id])?;
+        while let Some(r) = rows.next()? {
+            let (at, key): (usize, [u8; 32]) = (r.get::<_, i64>(0)? as usize, r.get(1)?);
+            if let Some(list) = who.get_mut(at).filter(|l| l.len() < MOST_NAMES) { list.push(PublicKey::from_bytes(key)); }
+        }
+    }
+    Ok(PollMore { poll_id: row.id, channel_id: row.channel_id as u64, choices, named, voters, who })
+}
+
+/// Everything this person picked.
+pub fn picked(conn: &Connection, poll_id: i64, voter: &PublicKey) -> Result<Vec<u32>> {
+    let mut stmt = conn.prepare(
+        "SELECT option_index FROM (SELECT * FROM poll_votes UNION ALL SELECT * FROM poll_extra_votes) WHERE poll_id = ?1 AND voter = ?2 ORDER BY option_index",
+    )?;
+    let all = stmt.query_map(params![poll_id, voter.as_bytes().as_slice()], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    Ok(all)
+}
+
+/// These answers, in place of what the person had picked before.
+pub fn vote_for(conn: &Connection, poll_id: i64, voter: &PublicKey, options: &[u32]) -> Result<()> {
+    let tx = conn.unchecked_transaction()?;
+    retract(&tx, poll_id, voter)?;
+    if let Some((first, rest)) = options.split_first() {
+        vote(&tx, poll_id, voter, *first)?;
+        for o in rest {
+            tx.execute(
+                "INSERT OR IGNORE INTO poll_extra_votes (poll_id, voter, option_index, voted_at) VALUES (?1, ?2, ?3, ?4)",
+                params![poll_id, voter.as_bytes().as_slice(), o, crate::db::now() as i64],
+            )?;
+        }
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// One answer, in place of any before (upsert on the (poll_id, voter) PK).
 pub fn vote(conn: &Connection, poll_id: i64, voter: &PublicKey, option_index: u32) -> Result<()> {
+    conn.execute("DELETE FROM poll_extra_votes WHERE poll_id = ?1 AND voter = ?2", params![poll_id, voter.as_bytes().as_slice()])?;
     conn.execute(
         "INSERT INTO poll_votes (poll_id, voter, option_index, voted_at) VALUES (?1, ?2, ?3, ?4) \
          ON CONFLICT(poll_id, voter) DO UPDATE SET option_index = excluded.option_index, voted_at = excluded.voted_at",
@@ -225,6 +300,7 @@ pub fn vote(conn: &Connection, poll_id: i64, voter: &PublicKey, option_index: u3
 
 /// Remove the caller's vote. Returns whether a vote existed (rows-affected > 0).
 pub fn retract(conn: &Connection, poll_id: i64, voter: &PublicKey) -> Result<bool> {
+    conn.execute("DELETE FROM poll_extra_votes WHERE poll_id = ?1 AND voter = ?2", params![poll_id, voter.as_bytes().as_slice()])?;
     let n = conn.execute(
         "DELETE FROM poll_votes WHERE poll_id = ?1 AND voter = ?2",
         params![poll_id, voter.as_bytes().as_slice()],
@@ -323,6 +399,8 @@ pub fn create_poll_card(
     for opt in &parsed.options {
         content.push_str(&format!("\n- {opt}"));
     }
+    if parsed.choices > 1 { content.push_str(&format!("\nYou can pick up to {}.", parsed.choices)); }
+    if parsed.named { content.push_str("\nEverybody sees who votes for what."); }
     let mid = crate::messages::insert_message(&tx, channel_id, invoker, &content, None)?;
     let poll_id = create(
         &tx,
@@ -333,6 +411,9 @@ pub fn create_poll_card(
         &parsed.options,
         parsed.duration_secs.map(|d| (now + d) as i64),
     )?;
+    if parsed.choices > 1 || parsed.named {
+        tx.execute("INSERT INTO poll_kinds (poll_id, choices, named) VALUES (?1, ?2, ?3)", params![poll_id, parsed.choices, parsed.named])?;
+    }
     crate::messages::set_widget(&tx, mid, &format!(r#"{{"type":"poll","id":{poll_id}}}"#))?;
     let msg = crate::messages::get_message(&tx, mid, invoker)?
         .ok_or_else(|| anyhow::anyhow!("poll card message vanished after insert"))?;
@@ -437,6 +518,49 @@ mod tests {
             parse_poll_args(&format!("Q | a | {long_o}")).unwrap_err(),
             "options must be 1-100 characters"
         );
+    }
+
+    #[test]
+    fn parse_several_answers_and_names() {
+        let p = parse_poll_args("Q | a | b | c | 2h | choose:2 | names:on").unwrap();
+        assert_eq!((opts(&p), p.duration_secs, p.choices, p.named), (vec!["a", "b", "c"], Some(7200), 2, true));
+        let p = parse_poll_args("Q | a | b | Names:On").unwrap();
+        assert_eq!((p.duration_secs, p.choices, p.named), (None, 1, true));
+        assert_eq!(parse_poll_args("Q | a | b | choose:9").unwrap().choices, 2, "never more than there are");
+        assert!(parse_poll_args("Q | a | b | choose:0").is_err());
+        assert!(parse_poll_args("Q | a | b | choose:x").is_err());
+        assert!(parse_poll_args("Q | a | choose:2").is_err(), "one option is no poll");
+    }
+
+    #[test]
+    fn several_answers_count_once_as_a_voter_and_a_plain_vote_replaces_them() {
+        let (mut conn, cid, pk) = setup();
+        let parsed = parse_poll_args("Q | a | b | c | choose:2 | names:on").unwrap();
+        let (msg, info) = create_poll_card(&mut conn, cid as u64, &pk, &parsed, 1_000).unwrap();
+        assert!(msg.content.contains("pick up to 2") && msg.content.contains("Everybody sees who"));
+        let row = get(&conn, info.id).unwrap().unwrap();
+        let other = Keypair::generate().public_key();
+        vote_for(&conn, info.id, &pk, &[2, 0]).unwrap();
+        vote_for(&conn, info.id, &other, &[0]).unwrap();
+        let (i, m) = (build_info(&conn, &row).unwrap(), more(&conn, &row).unwrap());
+        assert_eq!((i.counts, i.total_votes, m.voters, m.choices, m.named), (vec![2, 0, 1], 3, 2, 2, true));
+        assert_eq!((m.who[0].len(), m.who[1].len(), m.who[2].clone()), (2, 0, vec![pk.clone()]));
+        assert_eq!(picked(&conn, info.id, &pk).unwrap(), vec![0, 2]);
+        vote(&conn, info.id, &pk, 1).unwrap();
+        assert_eq!(picked(&conn, info.id, &pk).unwrap(), vec![1]);
+        vote_for(&conn, info.id, &pk, &[0, 1]).unwrap();
+        assert!(retract(&conn, info.id, &pk).unwrap());
+        assert!(picked(&conn, info.id, &pk).unwrap().is_empty());
+        assert_eq!(build_info(&conn, &row).unwrap().total_votes, 1);
+    }
+
+    #[test]
+    fn a_plain_poll_shows_no_names() {
+        let (mut conn, cid, pk) = setup();
+        let (_, info) = create_poll_card(&mut conn, cid as u64, &pk, &parse_poll_args("Q | a | b").unwrap(), 1_000).unwrap();
+        vote(&conn, info.id, &pk, 0).unwrap();
+        let m = more(&conn, &get(&conn, info.id).unwrap().unwrap()).unwrap();
+        assert_eq!((m.choices, m.named, m.voters, m.who.len()), (1, false, 1, 0));
     }
 
     // ------------------------------ module --------------------------------

@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 18;
+pub const SERVER_PROTOCOL_VERSION: u32 = 19;
+
+/// The first version with polls where one can pick several answers, or where everybody sees who voted for what (`GetPollMore`).
+pub const MIN_VERSION_FOR_POLL_MORE: u32 = 19;
 
 /// The first version where one account can be connected with several devices at once. Before it only the newest connection got events,
 /// so the computer went silent when the phone came on.
@@ -527,6 +530,21 @@ pub struct PollInfo {
     pub created_at: u64, // unix secs
     pub closes_at: Option<u64>,
     pub closed: bool,
+}
+
+/// What `PollInfo` does not say. MIN_VERSION_FOR_POLL_MORE.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PollMore {
+    pub poll_id: i64,
+    pub channel_id: u64,
+    /// How many answers one person may pick.
+    pub choices: u32,
+    /// Everybody sees who voted for what. Said when the poll is made, and never changed.
+    pub named: bool,
+    /// How many people voted. `PollInfo::total_votes` counts their answers.
+    pub voters: u32,
+    /// If `named`: who picked each option, first ones first, at most `MOST_NAMES` for each.
+    pub who: Vec<Vec<PublicKey>>,
 }
 
 /// Live giveaway state, broadcast whole on every change (`GiveawayUpdated`) and
@@ -811,6 +829,10 @@ pub enum ServerRequest {
     VotePoll { poll_id: i64, option_index: u32 },
     /// Retract the caller's vote (idempotent — no event when there was no vote).
     RetractVote { poll_id: i64 },
+    /// Everything `GetPoll` leaves out. MIN_VERSION_FOR_POLL_MORE.
+    GetPollMore { poll_id: i64 },
+    /// All answers the caller picks, in place of the ones before. None: no vote. MIN_VERSION_FOR_POLL_MORE.
+    VotePollFor { poll_id: i64, options: Vec<u32> },
     /// Close a poll early (creator or MANAGE_SERVER).
     ClosePoll { poll_id: i64 },
     /// Enter the giveaway (idempotent — already-entered returns Ok, no event).
@@ -1739,6 +1761,8 @@ pub enum ServerResponse {
     /// Answer to `ListPosts`.
     Posts { posts: Vec<PostInfo> },
     Rules { rules: Vec<RuleInfo> },
+    /// Answer to `GetPollMore`. `mine`: what the caller picked.
+    PollMore { more: PollMore, mine: Vec<u32> },
     /// Answer to `GetSetup`.
     Setup { setup: String },
     /// Answer to `AddSetup`.
@@ -1965,6 +1989,8 @@ pub enum ServerEvent {
     PostChanged { channel_id: u64, thread_id: u64, closed: bool },
     /// A new answer in a post, to the people who wrote in it. `channel_id`: the forum.
     PostAnswered { channel_id: u64, message: MessageInfo },
+    /// Somebody voted, in a poll with several answers or with names. MIN_VERSION_FOR_POLL_MORE.
+    PollMoreUpdated { more: PollMore },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1989,6 +2015,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         ServerEvent::CardUpdated { .. } => MIN_VERSION_FOR_HELPERS,
         ServerEvent::ForumChanged { .. } | ServerEvent::PostChanged { .. } | ServerEvent::PostAnswered { .. } => MIN_VERSION_FOR_FORUMS,
+        ServerEvent::PollMoreUpdated { .. } => MIN_VERSION_FOR_POLL_MORE,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -2010,6 +2037,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::ForumChanged { .. }
         | ServerEvent::PostChanged { .. }
         | ServerEvent::PostAnswered { .. }
+        | ServerEvent::PollMoreUpdated { .. }
         | ServerEvent::GarbleChanged { .. }
         | ServerEvent::GroupChanged { .. }
         | ServerEvent::GroupGone { .. }
