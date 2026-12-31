@@ -9,6 +9,7 @@ import ScreenShareStage from "./ScreenShareStage";
 import { MessageSearchOverlay } from "./MessageSearchOverlay";
 import MemberSidebar from "./MemberSidebar";
 import DmPanel from "./DmPanel";
+import JoinQuestions from "./JoinQuestions";
 import ServerStrip from "./ServerStrip";
 import CompactList from "./CompactList";
 import { useLayout } from "../hooks/useLayout";
@@ -116,6 +117,7 @@ export default function AppShell() {
                 Your request to join <strong>{activeServer.serverName}</strong> is pending review by the server owner.
                 You will be admitted automatically once approved.
               </div>
+              {serverId && <JoinQuestions serverId={serverId} />}
             </div>
           </div>
         </>

@@ -686,6 +686,43 @@ What members of this server may not write: `{ words, links, invites }` (`server-
 how it was stored (trimmed, no doubles). Needs MANAGE_SERVER; an older server answers with an error.
 **invoke names:** `"get_word_filter"` → `getWordFilter()`, `"set_word_filter"` → `setWordFilter()`. Used by `WordFilterTab.tsx`.
 
+### `get_helpers(state, server_id) -> Result<Helpers, String>` / `set_helper(state, server_id, change)`
+
+What the server does by itself (`helpers.md`). `set_helper` changes one of them (`{ Welcome: { channel, text, private_text, goodbye, roles } }`) and answers
+with all, as they are stored. Needs MANAGE_SERVER; an older server answers with an error.
+**invoke names:** `"get_helpers"` → `getHelpers()`, `"set_helper"` → `setHelper()`. Used by `HelpersTab.tsx`.
+
+### `get_join_questions(state, server_id) -> Result<{ text, questions, answered }, String>` / `answer_join_questions(state, server_id, answers)`
+
+For somebody whose joining waits for approval: what the server asks, and our answers (one for each question).
+**invoke names:** `"get_join_questions"` → `getJoinQuestions()`, `"answer_join_questions"` → `answerJoinQuestions()`. Used by `JoinQuestions.tsx`.
+
+### `get_join_answers(state, server_id) -> Result<Vec<JoinAnswer>, String>`
+
+What the people who wait have answered. Needs KICK_MEMBERS.
+**invoke name:** `"get_join_answers"` → `getJoinAnswers()`. Used by `PendingApprovals.tsx`.
+
+### `get_card(state, server_id, card_id) -> Result<CardAnswer, String>` / `press_card(state, server_id, card_id, button, answers)`
+
+A message of the server with buttons, and pressing one. `CardAnswer`: `{ card, mine, said, go_to }`, where `mine` are the buttons that are on for us.
+**invoke names:** `"get_card"` → `getCard()`, `"press_card"` → `pressCard()`. Used by `CardWidget.tsx`.
+
+### `post_card(state, server_id, channel_id, card, card_id) -> Result<CardAnswer, String>`
+
+Posts a card with buttons (`{ Roles: ... }`, `{ Suggestions: ... }` or `{ Tickets: ... }`), or changes the menu of roles with `card_id`.
+**invoke name:** `"post_card"` → `postCard()`. Used by `CardForm.tsx`.
+
+### `list_tickets(state, server_id) -> Result<Vec<TicketInfo>, String>` / `set_ticket(state, server_id, channel_id, open)`
+
+The tickets we are in, and closing one or opening it again.
+**invoke names:** `"list_tickets"` → `listTickets()`, `"set_ticket"` → `setTicket()`. Used by `TicketBar.tsx`.
+
+### `leave_server(state, server_id, log_server_id) -> Result<(), String>`
+
+Stops being a member: signs `MemberRemoved` of ourselves into the server's history, then `LeaveServer`. The owner is refused. Taking the server off the list is
+`disconnect_server`, afterwards. A server older than protocol 12 only gets the first part, and goes on listing us.
+**invoke name:** `"leave_server"` → `leaveServer()`. Used by `LeaveServer.tsx` (right-click on the server, and Server Settings, General).
+
 ### `get_channel_overrides(state, server_id, channel_id) -> Result<Vec<OverrideInfo>, String>`
 
 What each role may or may not do in one channel (`{ role_id, allow, deny }`), as stored. Needs MANAGE_CHANNEL there; an older server

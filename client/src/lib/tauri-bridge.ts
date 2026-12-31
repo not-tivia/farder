@@ -1,6 +1,6 @@
 import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
+import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
 
 export interface UploadOutcome {
@@ -131,6 +131,9 @@ export async function getMovedHost(serverId: string): Promise<string | null> {
 export async function promoteCopy(serverId: string, copyAddress: string): Promise<string> {
   return invoke<string>("promote_copy", { serverId, copyAddress });
 }
+
+/** Stops being a member of a server. `lib/leaveServer.ts` also takes it off the list. */
+export const leaveServer = (serverId: string, logServerId: string | null) => invoke<void>("leave_server", { serverId, logServerId });
 
 export async function disconnectServer(serverId: string): Promise<void> {
   return invoke<void>("disconnect_server", { serverId });
@@ -686,6 +689,35 @@ export const listHiddenMessages = (serverId: string) => invoke<HiddenMessage[]>(
 export interface WordFilter { words: string[]; links: boolean; invites: boolean }
 export const getWordFilter = (serverId: string) => invoke<WordFilter>("get_word_filter", { serverId });
 export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<WordFilter>("set_word_filter", { serverId, filter });
+
+/** What the server does by itself (docs/modules/helpers.md). In the texts `{name}`, `{server}` and `{count}` are filled in. */
+export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
+/** Asked of people who come with an invite that needs approval. */
+export interface JoinQuestions { text: string; questions: string[] }
+export interface Helpers { welcome: Welcome; questions: JoinQuestions }
+/** One helper at a time. */
+export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions };
+export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
+/** For somebody who waits to be let in. `answered` is empty until they have sent their answers. */
+export const getJoinQuestions = (serverId: string) => invoke<JoinQuestions & { answered: string[] }>("get_join_questions", { serverId });
+export const answerJoinQuestions = (serverId: string, answers: string[]) => invoke<void>("answer_join_questions", { serverId, answers });
+/** For who decides about them. */
+export interface JoinAnswer { public_key: { bytes: number[] }; answers: [string, string][]; at: number }
+export const getJoinAnswers = (serverId: string) => invoke<JoinAnswer[]>("get_join_answers", { serverId });
+export const setHelper = (serverId: string, change: HelperChange) => invoke<Helpers>("set_helper", { serverId, change });
+
+/** A message of the server with buttons. `mine`: the buttons that are on for us. */
+export interface CardAnswer { card: CardInfo; mine: number[]; said: string | null; go_to: number | null }
+export interface RoleMenu { title: string; text: string; roles: number[]; one_only: boolean }
+export const getCard = (serverId: string, cardId: number) => invoke<CardAnswer>("get_card", { serverId, cardId });
+export const pressCard = (serverId: string, cardId: number, button: number, answers: string[] = []) => invoke<CardAnswer>("press_card", { serverId, cardId, button, answers });
+export type NewCard = { Roles: RoleMenu } | { Suggestions: { title: string; text: string; to: number | null } } | { Tickets: { title: string; text: string; roles: number[] } };
+/** Posts a card that members press buttons on, or (`cardId`) changes one: only a menu of roles can be changed. */
+export const postCard = (serverId: string, channelId: number, card: NewCard, cardId: number | null = null) => invoke<CardAnswer>("post_card", { serverId, channelId, card, cardId });
+export interface TicketInfo { channel_id: number; number: number; by: { bytes: number[] }; closed_at: number | null }
+/** The tickets we are in: group chats with those who help. */
+export const listTickets = (serverId: string) => invoke<TicketInfo[]>("list_tickets", { serverId });
+export const setTicket = (serverId: string, channelId: number, open: boolean) => invoke<void>("set_ticket", { serverId, channelId, open });
 
 export interface ChannelOverride { role_id: number; allow: number; deny: number }
 export async function getChannelOverrides(serverId: string, channelId: number): Promise<ChannelOverride[]> {

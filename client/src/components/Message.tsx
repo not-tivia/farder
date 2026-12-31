@@ -33,6 +33,7 @@ import { parseInviteLink } from "../lib/invite";
 import LinkEmbed from "./LinkEmbed";
 import { detectEmbedUrls } from "../lib/linkEmbed";
 import PollWidget from "./PollWidget";
+import CardWidget from "./CardWidget";
 import GiveawayWidget from "./GiveawayWidget";
 import EventWidget from "./EventWidget";
 import LinkedWidgetCard from "./LinkedWidgetCard";
@@ -514,6 +515,8 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const widgetNode = (() => {
     if (!parsedWidget || deleted || widgetUnavailable) return null;
     switch (parsedWidget.type) {
+      case "card":
+        return <CardWidget serverId={serverId} cardId={parsedWidget.id} onUnavailable={() => setWidgetUnavailable(true)} />;
       case "poll":
         return (
           <PollWidget

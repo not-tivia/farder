@@ -782,6 +782,18 @@ fn visible_event(
     Ok(Some(row))
 }
 
+const CARD_NOT_FOUND: &str = "card not found";
+
+/// One answer for "there is none" and "not for you", like [`visible_event`].
+fn visible_card(conn: &Connection, member: &PublicKey, is_owner: bool, id: i64) -> Result<Option<crate::cards::Row>> {
+    let Some(row) = crate::cards::get(conn, id)? else { return Ok(None) };
+    Ok(if widget_channel_visible(conn, member, row.channel_id, is_owner)? { Some(row) } else { None })
+}
+
+fn card_answer(conn: &Connection, row: &crate::cards::Row, member: &PublicKey, said: Option<String>, go_to: Option<u64>) -> Result<ServerResponse> {
+    Ok(ServerResponse::Card { card: crate::cards::info(conn, row)?, mine: crate::cards::mine(conn, row, member)?, said, go_to })
+}
+
 // ---------------------------------------------------------------------------
 // Mesh content gate
 // ---------------------------------------------------------------------------
@@ -801,7 +813,19 @@ fn request_requires_membership(req: &ServerRequest) -> bool {
             // member, or a joiner could never be told the server speaks v2. It
             // reads nothing and writes only the caller's own version slot.
             | ServerRequest::NegotiateProtocol { .. }
+            // Asked by somebody whose own signed leaving has just been taken in, or who still waits to be let in. It only takes
+            // the caller's own row away, and never a ban with it.
+            | ServerRequest::LeaveServer
     )
+}
+
+/// What somebody may do whose joining waits for a decision, besides what everybody may: say who they are, and answer the questions.
+fn for_those_who_wait(req: &ServerRequest) -> bool {
+    matches!(req, ServerRequest::UpdateProfile { .. } | ServerRequest::GetJoinQuestions | ServerRequest::AnswerJoinQuestions { .. })
+}
+
+fn is_waiting(state: &crate::state::ServerState, who: &PublicKey) -> bool {
+    state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_pending(who))
 }
 
 /// The protocol version this connection negotiated. **Absent ⇒ v1**: the only
@@ -1010,7 +1034,7 @@ fn handle_request_inner(
     // make bootstrap requests (submit join events, resolve an invite, read
     // server info); everything else is rejected. Legacy servers (no log) skip
     // this entirely.
-    if request_requires_membership(&request) {
+    if request_requires_membership(&request) && !(for_those_who_wait(&request) && is_waiting(state, member)) {
         if let Some(mut reason) = content_block_reason(state, member) {
             // After a host-side owner reset the old members are not in the new history. Say what
             // happened and what to do, instead of a bare "not a member".
@@ -1742,6 +1766,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
+            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::remove_member(conn, &member_key))?;
             let mut events = vec![BroadcastEvent {
                 target: EventTarget::Members(vec![member_key.clone()]),
@@ -1757,6 +1782,25 @@ fn handle_request_inner(
                 events.push(audit_evt);
             }
             events.extend(gone);
+            events.extend(bye);
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::LeaveServer => {
+            if is_owner { return err("this server is yours, so you cannot leave it"); }
+            // A ban or a timeout is kept in the row.
+            let Some(row) = members::get_member(conn, member)? else { return ok(ServerResponse::Ok) };
+            if row.banned || row.revoked { return err("you are not a member of this server"); }
+            // The signed history says who is a member: it has to say so first.
+            if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) { return err("your leaving is not in this server's history yet"); }
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            crate::helpers::forget_answers(conn, member)?;
+            let bye = crate::helpers::left(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("goodbye failed: {e}"); vec![] });
+            let gone = out_of_the_server(conn, state, member, || members::remove_member(conn, member))?;
+            let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::MemberLeft { public_key: member.clone() } }];
+            events.extend(audit_emit(conn, member, None, "member_left", json!({})));
+            events.extend(gone);
+            events.extend(bye);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -1771,6 +1815,7 @@ fn handle_request_inner(
             if crate::bots::is_system_identity(conn, &member_key)? {
                 return err("that identity can't be removed");
             }
+            let bye = crate::helpers::left(conn, &state.server_name(), &member_key)?;
             let gone = out_of_the_server(conn, state, &member_key, || members::ban_member(conn, &member_key, reason.as_deref()))?;
             let reason_for_audit = reason.clone();
             let reason_for_target_event = reason.clone();
@@ -1799,6 +1844,7 @@ fn handle_request_inner(
                 events.push(audit_evt);
             }
             events.extend(gone);
+            events.extend(bye);
             ok_with(ServerResponse::Ok, events)
         }
 
@@ -2178,6 +2224,119 @@ fn handle_request_inner(
             let filter = match crate::word_filter::set(conn, filter)? { Ok(f) => f, Err(reason) => return err(&reason) };
             let events = audit_emit(conn, member, None, "word_filter_changed", json!({ "words": filter.words.len(), "links": filter.links, "invites": filter.invites }));
             ok_with(ServerResponse::WordFilter { filter }, events.into_iter().collect())
+        }
+
+        ServerRequest::GetHelpers => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            ok(ServerResponse::Helpers { helpers: crate::helpers::get(conn)? })
+        }
+
+        ServerRequest::SetHelper { change } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            let which = match &change { farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions" };
+            let helpers = match crate::helpers::set(conn, member, is_owner, change)? { Ok(h) => h, Err(reason) => return err(&reason) };
+            let events = audit_emit(conn, member, None, "helper_changed", json!({ "helper": which }));
+            ok_with(ServerResponse::Helpers { helpers }, events.into_iter().collect())
+        }
+
+        ServerRequest::GetJoinQuestions => {
+            let answered = crate::helpers::answers_of(conn, member)?.map(|a| a.answers.into_iter().map(|(_, a)| a).collect()).unwrap_or_default();
+            ok(ServerResponse::JoinQuestions { ask: crate::helpers::get(conn)?.questions, answered })
+        }
+
+        ServerRequest::AnswerJoinQuestions { answers } => {
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+            if !is_waiting(state, member) { return err("you are not waiting to be let in"); }
+            if let Err(reason) = crate::helpers::answer(conn, member, answers)? { return err(&reason); }
+            // Whoever decides looks at the list again.
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::PermissionHolders(permissions::KICK_MEMBERS), event: ServerEvent::MembershipChanged { public_key: member.clone() } }])
+        }
+
+        ServerRequest::GetJoinAnswers => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::KICK_MEMBERS, "KICK_MEMBERS")? { return Ok(denied); }
+            let waiting = state.log_state.lock().unwrap().as_ref().map(|ls| ls.pending_members()).unwrap_or_default();
+            let mut people = Vec::new();
+            for pk in waiting { people.extend(crate::helpers::answers_of(conn, &pk)?); }
+            ok(ServerResponse::JoinAnswers { people })
+        }
+
+        ServerRequest::GetCard { card_id } => match visible_card(conn, member, is_owner, card_id)? {
+            Some(row) => ok(card_answer(conn, &row, member, None, None)?),
+            None => err(CARD_NOT_FOUND),
+        },
+
+        ServerRequest::PressCard { card_id, button, answers } => {
+            if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            let Some(row) = visible_card(conn, member, is_owner, card_id)? else { return err(CARD_NOT_FOUND) };
+            let staff = is_owner || permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
+            let mut done = match crate::cards::press(conn, &row, member, staff, button, &answers)? { Ok(d) => d, Err(reason) => return err(&reason) };
+            if let Some(chat) = done.go_to { done.events.extend(crate::groups::announce(conn, state, chat)?); }
+            // Read again: pressing may have changed it.
+            let row = crate::cards::get(conn, card_id)?.unwrap_or(row);
+            ok_with(card_answer(conn, &row, member, done.said, done.go_to)?, done.events)
+        }
+
+        ServerRequest::PostCard { channel_id, card, card_id } => {
+            use crate::cards::Body;
+            use farder_protocol::server::NewCard;
+            let (bit, name) = if matches!(card, NewCard::Roles(_)) { (permissions::MANAGE_ROLES, "MANAGE_ROLES") } else { (permissions::MANAGE_SERVER, "MANAGE_SERVER") };
+            if let Some(denied) = require_base_perm(conn, member, is_owner, bit, name)? { return Ok(denied); }
+            if let Some(reason) = may_write(conn, member, is_owner, channel_id)? { return err(&reason); }
+            if !crate::cards::open_to_the_server(conn, channel_id)? { return err("the server can only write in an ordinary channel that is not encrypted"); }
+            let words = |title: &str, text: &str| -> std::result::Result<(String, String), &'static str> {
+                let (title, text) = (title.trim(), text.trim());
+                if title.is_empty() || title.chars().count() > 120 || text.chars().count() > 1000 { return Err("it needs a title (at most 120 letters), and its text can have at most 1000"); }
+                Ok((title.into(), text.into()))
+            };
+            let once = |roles: Vec<u64>| { let mut seen = std::collections::HashSet::new(); roles.into_iter().filter(|r| seen.insert(*r)).collect::<Vec<_>>() };
+            let (what, body) = match card {
+                NewCard::Roles(m) => {
+                    let (title, text) = match words(&m.title, &m.text) { Ok(w) => w, Err(e) => return err(e) };
+                    let roles = once(m.roles);
+                    if roles.is_empty() || roles.len() > 25 { return err("choose between 1 and 25 roles"); }
+                    if let Err(reason) = crate::cards::may_offer(conn, member, is_owner, &roles)? { return err(&reason); }
+                    ("role_menu", Body::Roles(farder_protocol::server::RoleMenu { title, text, roles, one_only: m.one_only }))
+                }
+                NewCard::Suggestions(b) => {
+                    let (title, text) = match words(&b.title, &b.text) { Ok(w) => w, Err(e) => return err(e) };
+                    if let Some(to) = b.to {
+                        if let Some(reason) = may_write(conn, member, is_owner, to)? { return err(&reason); }
+                        if !crate::cards::open_to_the_server(conn, to)? { return err("the server can only write in an ordinary channel that is not encrypted"); }
+                    }
+                    ("suggestions", Body::Suggestions(farder_protocol::server::SuggestionBox { title, text, to: b.to }))
+                }
+                NewCard::Tickets(d) => {
+                    let (title, text) = match words(&d.title, &d.text) { Ok(w) => w, Err(e) => return err(e) };
+                    let roles = once(d.roles);
+                    let known = members::list_roles(conn)?;
+                    // With @everyone, everybody would read every ticket.
+                    if roles.is_empty() || roles.iter().any(|r| !known.iter().any(|k| k.id == *r && k.name != "@everyone")) { return err("choose the roles of those who answer tickets"); }
+                    ("tickets", Body::Tickets(farder_protocol::server::TicketDesk { title, text, roles }))
+                }
+            };
+            let (row, mut events) = match card_id {
+                None => {
+                    let (id, events) = crate::cards::post(conn, channel_id, "Farder", &body)?;
+                    (crate::cards::get(conn, id)?.ok_or_else(|| anyhow::anyhow!("the card is gone"))?, events)
+                }
+                Some(id) => {
+                    let Some(mut row) = visible_card(conn, member, is_owner, id)?.filter(|r| r.channel_id == channel_id && matches!((&r.body, &body), (Body::Roles(_), Body::Roles(_)))) else { return err(CARD_NOT_FOUND) };
+                    row.body = body;
+                    let e = crate::cards::change(conn, &row)?;
+                    (row, vec![e])
+                }
+            };
+            events.extend(audit_emit(conn, member, None, "card_posted", json!({ "channel_id": channel_id, "card": what })));
+            ok_with(card_answer(conn, &row, member, None, None)?, events)
+        }
+
+        ServerRequest::ListTickets => ok(ServerResponse::Tickets { tickets: crate::tickets::list(conn, member)? }),
+
+        ServerRequest::SetTicket { channel_id, open } => {
+            if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
+            if let Err(reason) = crate::tickets::set(conn, member, channel_id, open)? { return err(&reason); }
+            ok_with(ServerResponse::Ok, crate::groups::announce(conn, state, channel_id)?)
         }
 
         ServerRequest::GetChannelOverrides { channel_id } => {
@@ -3057,16 +3216,27 @@ fn handle_request_inner(
             }
 
             let hash = crate::attachments::compute_sha256(&profile);
+            if is_waiting(state, member) {
+                // A stranger still. Whoever decides sees a name and nothing more of them, and hears of it only when that is another one.
+                if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many changes"); }
+                let was = members::get_member(conn, member)?.map(|m| m.display_name);
+                members::set_member_name(conn, member, &signed.data.display_name)?;
+                let events = if was.as_deref() == Some(signed.data.display_name.as_str()) { vec![] } else {
+                    vec![BroadcastEvent { target: EventTarget::PermissionHolders(permissions::KICK_MEMBERS), event: ServerEvent::MembershipChanged { public_key: member.clone() } }]
+                };
+                return ok_with(ServerResponse::Ok, events);
+            }
             members::set_member_profile(conn, member, &signed.data.display_name, &profile, &hash)?;
+            let greeting = crate::helpers::named(conn, &state.server_name(), member).unwrap_or_else(|e| { tracing::warn!("greeting failed: {e}"); vec![] });
             ok_with(
                 ServerResponse::Ok,
-                vec![BroadcastEvent {
+                std::iter::once(BroadcastEvent {
                     target: EventTarget::All,
                     event: ServerEvent::MemberProfileUpdated {
                         public_key: member.clone(),
                         profile_hash: Some(hash),
                     },
-                }],
+                }).chain(greeting).collect(),
             )
         }
 
@@ -3841,6 +4011,18 @@ fn handle_request_inner(
                     event: ServerEvent::MembershipChanged { public_key: pk },
                 });
             }
+            // It is signed and stored by now: a failure in any of this must not say otherwise.
+            if let EventPayload::MemberApproved { member } | EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } = &event.core.payload {
+                if let Err(e) = crate::helpers::forget_answers(conn, member) { tracing::warn!("answers not deleted: {e}"); }
+            }
+            // The server's own words about it. A failure here must not undo a membership that is already signed and stored.
+            let words = match &event.core.payload {
+                EventPayload::MemberJoined { member, .. } | EventPayload::MemberApproved { member } if state.log_state.lock().unwrap().as_ref().is_some_and(|ls| ls.is_member(member)) =>
+                    crate::helpers::joined(conn, &state.server_name(), member),
+                EventPayload::MemberRemoved { member } | EventPayload::MemberBanned { member } => crate::helpers::left(conn, &state.server_name(), member),
+                _ => Ok(vec![]),
+            };
+            match words { Ok(more) => events.extend(more), Err(e) => tracing::warn!("greeting failed: {e}") }
 
             if let Some((action, target, meta)) = garble_audit {
                 if let Some(ev) = audit_emit(conn, &event.core.author, Some(&target), action, meta) {
@@ -8710,6 +8892,92 @@ mod tests {
         );
     }
 
+    /// Suggestions and tickets, through the same door as the app.
+    #[test]
+    fn suggestions_are_voted_on_and_tickets_are_private_chats_with_those_who_help() {
+        use farder_protocol::server::{NewCard, SuggestionBox, TicketDesk};
+        let state = Arc::new(ServerState::new_for_test().unwrap());
+        let conn = state.db.lock().unwrap();
+        let everyone = members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        let person = |name: &str| { let k = Keypair::generate().public_key(); members::register_member(&conn, &k, name).unwrap(); members::assign_role(&conn, &k, everyone).unwrap(); k };
+        let (owner, ann, ben, cid, dan) = (person("Owner"), person("Ann"), person("Ben"), person("Cid"), person("Dan"));
+        let helper = members::create_role(&conn, "Helper", 0, None, 1, false, false).unwrap();
+        for who in [&ben, &cid] { members::assign_role(&conn, who, helper).unwrap(); }
+        let (hall, ideas) = (channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap(), channels::create_channel(&conn, "ideas", ChannelType::Text, None, 1).unwrap());
+        let ask = |who: &PublicKey, req: ServerRequest| handle_request(&conn, who, who == &owner, req, "", &state).unwrap();
+        let refused = |r: HandleResult| match r.response { ServerResponse::Error { reason } => reason, other => panic!("{other:?}") };
+        let press = |who: &PublicKey, card_id: i64, button: u64, words: &[&str]| ask(who, ServerRequest::PressCard { card_id, button, answers: words.iter().map(|w| w.to_string()).collect() });
+        let post = |who: &PublicKey, card: NewCard| ask(who, ServerRequest::PostCard { channel_id: hall, card, card_id: None });
+        let card = |r: HandleResult| match r.response { ServerResponse::Card { card, mine, said, go_to } => (card, mine, said, go_to), other => panic!("{other:?}") };
+
+        // ---- Suggestions ----
+        let a_box = || NewCard::Suggestions(SuggestionBox { title: " Ideas ".into(), text: String::new(), to: Some(ideas) });
+        assert!(refused(post(&ann, a_box())).contains("MANAGE_SERVER"));
+        let the_box = card(post(&owner, a_box())).0;
+        assert_eq!((the_box.title.as_str(), the_box.buttons[0].ask.len()), ("Ideas", 1));
+        for none in [&[][..], &["  "]] { refused(press(&ann, the_box.id, 1, none)); }
+        refused(press(&ann, the_box.id, 1, &["x".repeat(1001).as_str()]));
+        let r = press(&ann, the_box.id, 1, &["A film night"]);
+        let message = r.events.iter().find_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.clone()), _ => None }).unwrap();
+        assert!(message.channel_id == ideas && message.content.contains("A film night"), "{}", message.content);
+        assert!(!message.content.contains("Planned"), "what only staff can press is not in the words");
+        let idea = conn.query_row("SELECT id FROM cards WHERE message_id = ?1", [message.id as i64], |r| r.get::<_, i64>(0)).unwrap();
+        let counts = |c: &farder_protocol::server::CardInfo| (c.buttons[0].count.unwrap(), c.buttons[1].count.unwrap());
+        assert_eq!(counts(&card(press(&ben, idea, 1, &[])).0), (1, 0));
+        let (c, mine, ..) = card(press(&ann, idea, 1, &[]));
+        assert_eq!((counts(&c), mine), ((2, 0), vec![1]));
+        assert_eq!(counts(&card(press(&ann, idea, 2, &[])).0), (1, 1), "one vote each, and it can move");
+        assert_eq!(counts(&card(press(&ann, idea, 2, &[])).0), (1, 0), "or be taken back");
+        refused(press(&ann, idea, 9, &[]));
+        for b in 10..13 { assert!(refused(press(&cid, idea, b, &[])).contains("manage the server")); }
+        assert_eq!(card(press(&owner, idea, 10, &[])).0.status.as_deref(), Some("Planned"));
+        assert_eq!(counts(&card(press(&dan, idea, 1, &[])).0), (2, 0), "planned: still open");
+        assert_eq!(card(press(&owner, idea, 11, &[])).0.status.as_deref(), Some("Done"));
+        assert!(refused(press(&cid, idea, 1, &[])).contains("decided"));
+        for _ in 0..9 { press(&ann, the_box.id, 1, &["More"]); }
+        // Past what one person may press in a minute by now, so asked of the card itself.
+        let row = crate::cards::get(&conn, the_box.id).unwrap().unwrap();
+        let made: i64 = conn.query_row("SELECT COUNT(*) FROM cards WHERE body LIKE '%\"Idea\"%'", [], |r| r.get(0)).unwrap();
+        for _ in made..10 { crate::cards::press(&conn, &row, &ann, false, 1, &["More".into()]).unwrap().unwrap(); }
+        assert!(crate::cards::press(&conn, &row, &ann, false, 1, &["More".into()]).unwrap().unwrap_err().contains("tomorrow"));
+        crate::cards::press(&conn, &row, &ben, false, 1, &["Mine".into()]).unwrap().unwrap();
+
+        // ---- Tickets ----
+        let desk = |roles: Vec<u64>| NewCard::Tickets(TicketDesk { title: "Help".into(), text: String::new(), roles });
+        for bad in [vec![], vec![everyone], vec![9999]] { refused(post(&owner, desk(bad))); }
+        let the_desk = card(post(&owner, desk(vec![helper]))).0;
+        let fresh = |who: &PublicKey| crate::tickets::open(&conn, the_desk.id, &TicketDesk { title: String::new(), text: String::new(), roles: vec![helper] }, who).unwrap();
+        let r = press(&dan, the_desk.id, 1, &[]);
+        assert!(r.events.iter().any(|e| matches!((&e.target, &e.event), (EventTarget::Members(m), ServerEvent::GroupChanged { group }) if m.len() == 3 && m.contains(&ben) && m.contains(&cid) && group.name == "Ticket 1")));
+        let at = card(r).3.unwrap();
+        assert_eq!(fresh(&dan).unwrap(), at, "one at a time: back to the same");
+        assert_ne!(fresh(&ben).unwrap(), at, "those who help can ask too");
+        let tickets = |who: &PublicKey| match ask(who, ServerRequest::ListTickets).response { ServerResponse::Tickets { tickets } => tickets, other => panic!("{other:?}") };
+        assert_eq!((tickets(&dan).len(), tickets(&cid).len(), tickets(&ann).len(), tickets(&owner).len()), (1, 2, 0, 0), "nobody else, not even the owner");
+        let set = |who: &PublicKey, open: bool| ask(who, ServerRequest::SetTicket { channel_id: at, open });
+        assert_eq!(refused(set(&ann, false)), refused(ask(&ann, ServerRequest::SetTicket { channel_id: 9999, open: false })));
+        refused(ask(&dan, ServerRequest::ChangeGroup { channel_id: at, change: farder_protocol::server::GroupChange::Name("Mine".into()) }));
+        refused(ask(&dan, ServerRequest::ChangeGroup { channel_id: at, change: farder_protocol::server::GroupChange::Remove(ben.clone()) }));
+        assert!(set(&cid, false).events.iter().any(|e| matches!(&e.event, ServerEvent::GroupChanged { group } if group.name == "Ticket 1 (closed)")));
+        let write = || ask(&dan, ServerRequest::SendMessage { channel_id: at, content: "hello?".into(), reply_to: None, attachment_ids: vec![] });
+        assert!(refused(write()).contains("closed"));
+        assert_ne!(fresh(&dan).unwrap(), at, "closed: a new one");
+        set(&dan, true);
+        assert!(!refused_or_ok(write()).contains("closed"));
+        // A week after closing it is gone, for everybody, with all that was said.
+        set(&dan, false);
+        let now = crate::db::now();
+        assert!(crate::tickets::delete_old(&conn, now + 6 * 86_400).unwrap().is_empty());
+        let gone = crate::tickets::delete_old(&conn, now + 7 * 86_400 + 1).unwrap();
+        assert!(gone.len() == 1 && gone[0].1 == at && gone[0].0.len() == 3);
+        assert!(channels::get_channel(&conn, at).unwrap().is_none() && !tickets(&dan).iter().any(|t| t.channel_id == at));
+        // Nobody to answer.
+        for who in [&ben, &cid] { members::unassign_role(&conn, who, helper).unwrap(); }
+        assert!(fresh(&ann).unwrap_err().contains("nobody here"));
+    }
+
+    fn refused_or_ok(r: HandleResult) -> String { match r.response { ServerResponse::Error { reason } => reason, _ => String::new() } }
+
     #[test]
     fn get_pending_members_lists_pending_and_requires_kick() {
         use crate::event_ingest;
@@ -8841,7 +9109,7 @@ mod tests {
         members::register_member(&conn, &plain_kp.public_key(), "Plain").unwrap();
         members::assign_role(&conn, &plain_kp.public_key(), everyone_id).unwrap();
         // Add plain to the log_state as a real member so the content gate passes.
-        {
+        let inv2 = {
             let mut guard = state.log_state.lock().unwrap();
             let ls = guard.as_mut().unwrap();
             // Manually insert via a second approval-free invite + join chain.
@@ -8882,7 +9150,8 @@ mod tests {
                 EP::MemberJoined { member: plain_kp.public_key(), invite: inv2.hash() },
             );
             ls.apply(&plain_join).unwrap();
-        }
+            inv2
+        };
         assert!(
             state.log_state.lock().unwrap().as_ref().unwrap().is_member(&plain_kp.public_key()),
             "plain member must be a log member for the content gate to pass"
@@ -8907,6 +9176,66 @@ mod tests {
             }
             other => panic!("expected Error for non-kick member, got {:?}", other),
         }
+
+        // ---- The questions for people who wait ----
+        let plain_pk = plain_kp.public_key();
+        let ask = |who: &PublicKey, owner: bool, req: ServerRequest| handle_request(&conn, who, owner, req, "", &state).unwrap();
+        let questions = farder_protocol::server::JoinQuestions { text: "Hi".into(), questions: vec!["Who sent you?".into()] };
+        assert!(matches!(ask(&owner_pk, true, ServerRequest::SetHelper { change: farder_protocol::server::HelperChange::Questions(questions.clone()) }).response, ServerResponse::Helpers { .. }));
+        match ask(&alice_pk, false, ServerRequest::GetJoinQuestions).response {
+            ServerResponse::JoinQuestions { ask, answered } => assert!(ask == questions && answered.is_empty()),
+            other => panic!("{other:?}"),
+        }
+        let answer = || ServerRequest::AnswerJoinQuestions { answers: vec!["Ben".into()] };
+        let r = ask(&alice_pk, false, answer());
+        assert!(matches!(r.response, ServerResponse::Ok));
+        let only_to_who_decides = |events: &[BroadcastEvent]| events.len() == 1 && matches!(events[0].target, EventTarget::PermissionHolders(permissions::KICK_MEMBERS));
+        assert!(only_to_who_decides(&r.events));
+        // Who they are may be said while waiting, and nobody but those who decide hears of it.
+        let profile = farder_crypto::profile::SignedProfile::create(&alice_kp, "Alice B".into(), None, None).to_bytes();
+        let r = ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() });
+        assert!(matches!(r.response, ServerResponse::Ok) && only_to_who_decides(&r.events), "{:?}", r.response);
+        let row = members::get_member(&conn, &alice_pk).unwrap().unwrap();
+        assert!(row.display_name == "Alice B" && row.profile_hash.is_none(), "the name, and nothing more of a stranger");
+        assert!(ask(&alice_pk, false, ServerRequest::UpdateProfile { profile: profile.clone() }).events.is_empty(), "the same again: nobody is told");
+        // Everything else stays shut, and so do the questions for somebody who is nobody here.
+        let refused = |r: HandleResult| matches!(r.response, ServerResponse::Error { .. });
+        for shut in [ServerRequest::GetMembers, ServerRequest::GetJoinAnswers, ServerRequest::GetHelpers, ServerRequest::GetCard { card_id: 1 }] { assert!(refused(ask(&alice_pk, false, shut.clone())), "{shut:?}"); }
+        let stranger = Keypair::generate().public_key();
+        for shut in [ServerRequest::GetJoinQuestions, answer(), ServerRequest::UpdateProfile { profile }] { assert!(refused(ask(&stranger, false, shut))); }
+        assert!(refused(ask(&plain_pk, false, answer())), "a member does not wait");
+        assert!(refused(ask(&plain_pk, false, ServerRequest::GetJoinAnswers)), "needs the power to remove people");
+        match ask(&owner_pk, true, ServerRequest::GetJoinAnswers).response {
+            ServerResponse::JoinAnswers { people } => assert!(people.len() == 1 && people[0].public_key == alice_pk && people[0].answers == [("Who sent you?".to_string(), "Ben".to_string())]),
+            other => panic!("{other:?}"),
+        }
+
+        // Refused: nothing of what she wrote stays. The event is stored and signed as any other.
+        let no = Event::next(&owner_dev, owner_pk.clone(), g.server_id(), Some(&inv2), 3, 8, EP::MemberRemoved { member: alice_pk.clone() });
+        let r = ask(&owner_pk, true, ServerRequest::SubmitEvent { event: no });
+        assert!(matches!(r.response, ServerResponse::EventAccepted { .. }), "{:?}", r.response);
+        assert!(crate::helpers::answers_of(&conn, &alice_pk).unwrap().is_none());
+        crate::helpers::answer(&conn, &alice_pk, vec!["Ben".into()]).unwrap().unwrap();
+
+        // ---- Leaving ----
+        assert!(refused(ask(&owner_pk, true, ServerRequest::LeaveServer)), "the owner stays");
+        assert!(refused(ask(&plain_pk, false, ServerRequest::LeaveServer)), "the signed history still has them");
+        // As if both had signed it.
+        let mut g2 = LogState::from_genesis(&g);
+        g2.apply(&owner_da).unwrap();
+        *state.log_state.lock().unwrap() = Some(g2);
+        let r = ask(&plain_pk, false, ServerRequest::LeaveServer);
+        assert!(matches!(r.response, ServerResponse::Ok));
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::MemberLeft { public_key } if *public_key == plain_pk)));
+        assert!(members::get_member(&conn, &plain_pk).unwrap().is_none());
+        assert!(matches!(ask(&alice_pk, false, ServerRequest::LeaveServer).response, ServerResponse::Ok));
+        assert!(crate::helpers::answers_of(&conn, &alice_pk).unwrap().is_none(), "nothing of what they wrote stays");
+        // Somebody in a timeout keeps it when they come back.
+        let late = Keypair::generate().public_key();
+        members::register_member(&conn, &late, "Late").unwrap();
+        members::set_timeout(&conn, &late, u64::MAX / 4, None).unwrap();
+        assert!(refused(ask(&late, false, ServerRequest::LeaveServer)));
+        assert!(members::get_member(&conn, &late).unwrap().is_some());
     }
 
     #[test]
@@ -11824,7 +12153,7 @@ mod tests {
     fn no_new_request_variant_escapes_default_deny_request_requires_membership() {
         fn expected(req: &ServerRequest) -> bool {
             match req {
-                // THE BOOTSTRAP ALLOW-LIST — exactly five, and growing it is a
+                // THE BOOTSTRAP ALLOW-LIST — exactly six, and growing it is a
                 // deliberate, reviewed act. `NegotiateProtocol` is the ONLY
                 // variant Task 5 added to it: a joiner must be able to declare
                 // its version before it is a member, and it reads nothing.
@@ -11832,6 +12161,7 @@ mod tests {
                 | ServerRequest::ResolveInvite { .. }
                 | ServerRequest::GetServerInfo
                 | ServerRequest::GetMembershipStatus
+                | ServerRequest::LeaveServer
                 | ServerRequest::NegotiateProtocol { .. } => false,
                 // The other v2 surfaces are GATED like everything else.
                 ServerRequest::FetchWelcomes { .. }
@@ -11960,6 +12290,16 @@ mod tests {
                 | ServerRequest::RunCommand { .. }
                 | ServerRequest::Search { .. }
                 | ServerRequest::SearchFor { .. }
+                | ServerRequest::GetHelpers
+                | ServerRequest::GetJoinQuestions
+                | ServerRequest::AnswerJoinQuestions { .. }
+                | ServerRequest::GetJoinAnswers
+                | ServerRequest::SetHelper { .. }
+                | ServerRequest::GetCard { .. }
+                | ServerRequest::PressCard { .. }
+                | ServerRequest::PostCard { .. }
+                | ServerRequest::ListTickets
+                | ServerRequest::SetTicket { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

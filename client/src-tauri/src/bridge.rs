@@ -270,8 +270,17 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:call_incoming", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "caller": caller.to_string(), "caller_name": caller_name })),
         ServerEvent::StreamCallEnded { channel_id } =>
             app.emit("server:call_ended", serde_json::json!({ "server_id": sid, "channel_id": channel_id })),
-        ServerEvent::MembershipChanged { public_key } =>
-            app.emit("server:membership_changed", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() })),
+        ServerEvent::MembershipChanged { public_key } => {
+            // It may be us who were let in: from now on the server takes our picture too. It compares first, so this is cheap.
+            let (state, server) = (Arc::clone(app.state::<Arc<AppState>>().inner()), sid.to_string());
+            let us = state.signing_key_bytes.lock().ok().and_then(|k| *k).is_some_and(|k| farder_crypto::identity::Keypair::from_signing_key_bytes(&k).public_key() == public_key);
+            if us {
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) = crate::profile_sync::push_profile_on_connect(&state, &server).await { eprintln!("[profile-sync] after a change of membership at {server}: {e}"); }
+                });
+            }
+            app.emit("server:membership_changed", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() }))
+        }
         ServerEvent::PermissionsChanged =>
             app.emit("server:permissions_changed", serde_json::json!({ "server_id": sid })),
         // Widget events: the info structs serialize via plain serde (PublicKey
@@ -285,6 +294,8 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:report_created", serde_json::json!({ "server_id": sid, "channel_id": report.channel_id })),
         ServerEvent::PollUpdated { poll } =>
             app.emit("server:poll_updated", serde_json::json!({ "server_id": sid, "poll": poll })),
+        ServerEvent::CardUpdated { card } =>
+            app.emit("server:card_updated", serde_json::json!({ "server_id": sid, "card": card })),
         ServerEvent::GiveawayUpdated { giveaway } =>
             app.emit("server:giveaway_updated", serde_json::json!({ "server_id": sid, "giveaway": crate::commands::giveaway_json(&giveaway) })),
         // EventInfo needs no remapping: it has no optional PublicKey, so plain

@@ -393,6 +393,24 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     if !has_program {
         conn.execute("ALTER TABLE members ADD COLUMN program INTEGER NOT NULL DEFAULT 0", [])?;
     }
+
+    // Greeted as a new member (`helpers.rs`). Whoever is here already is not new.
+    let has_greeted: bool = {
+        let mut stmt = conn.prepare("PRAGMA table_info(members)")?;
+        let cols: Vec<String> = stmt.query_map([], |r| r.get::<_, String>(1))?.filter_map(|r| r.ok()).collect();
+        cols.iter().any(|c| c == "greeted")
+    };
+    if !has_greeted {
+        conn.execute_batch("ALTER TABLE members ADD COLUMN greeted INTEGER NOT NULL DEFAULT 0; UPDATE members SET greeted = 1 WHERE is_bot = 0;")?;
+    }
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS cards (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL);
+         CREATE TABLE IF NOT EXISTS card_votes (card_id INTEGER NOT NULL, member_key BLOB NOT NULL, button INTEGER NOT NULL, PRIMARY KEY (card_id, member_key));
+         CREATE TABLE IF NOT EXISTS tickets (channel_id INTEGER PRIMARY KEY, number INTEGER NOT NULL, card_id INTEGER NOT NULL, opener BLOB NOT NULL, opened_at INTEGER NOT NULL, closed_at INTEGER);
+         CREATE INDEX IF NOT EXISTS idx_cards_message ON cards(message_id);
+         CREATE TABLE IF NOT EXISTS join_answers (public_key BLOB PRIMARY KEY, answers TEXT NOT NULL, at INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS outbox (id INTEGER PRIMARY KEY AUTOINCREMENT, recipient BLOB NOT NULL, text TEXT NOT NULL);",
+    )?;
     conn.execute(
         "CREATE TABLE IF NOT EXISTS bots (
             public_key BLOB PRIMARY KEY,

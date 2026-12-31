@@ -101,10 +101,11 @@ async function skipTranslation(c) {
   if (await skip.waitFor({ timeout: 6000 }).then(() => true, () => false)) await skip.click();
 }
 
-async function makeInvite(c) {
+async function makeInvite(c, approval = false) {
   await skipTranslation(c);
   const p = c.page;
   await p.getByTitle("Create Invite").click();
+  if (approval) await p.getByLabel(/require approval/i).check();
   await p.getByRole("button", { name: "Create Invite Link" }).click();
   const input = p.locator(".invite-link-display input");
   await input.waitFor({ timeout: 20000 });
@@ -114,7 +115,7 @@ async function makeInvite(c) {
   return link;
 }
 
-async function joinWithLink(c, link) {
+async function joinWithLink(c, link, waits = false) {
   const p = c.page;
   await p.getByText("Join a Server").click();
   await p.getByPlaceholder("farder://server/invite-code").fill(link);
@@ -124,7 +125,7 @@ async function joinWithLink(c, link) {
   if (await confirm.waitFor({ timeout: 8000 }).then(() => true, () => false)) {
     await p.getByRole("button", { name: "Join", exact: true }).last().click();
   }
-  await p.getByText("general").first().waitFor({ timeout: 60000 });
+  await p.getByText(waits ? "Waiting for approval" : "general").first().waitFor({ timeout: 60000 });
   await skipTranslation(c);
 }
 
@@ -5388,6 +5389,137 @@ async function spoiler() {
 }
 
 // Searching by person, date and files, and copying a role.
+// What the server does by itself: greeting, roles on joining, menus where people pick roles; and leaving a server. Run after `core`.
+async function helpers() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  const icon = (c) => c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`), general = (c) => c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await icon(c).click().catch(() => {}); await general(c);
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  const makeRole = (name, permissions, color) => call(A.page, "create_role", { serverId, name: name + t, permissions, color });
+  await makeRole("New", 0, "#888888"); await makeRole("Red", 0, "#cc3333"); await makeRole("Blue", 0, "#3366cc"); await makeRole("Boss", 1 << 10, "#000000");
+  const roleId = async (name) => (await call(A.page, "get_server_info", { serverId })).roles.find((r) => r.name === name + t).id;
+  const settings = async (c, tab) => { await c.page.getByTitle(/server settings/i).first().click(); await c.page.locator(".settings-modal").getByText(tab, { exact: true }).first().click(); if (tab === "Helpers") { await c.page.locator("details.helper").first().waitFor(); await c.page.evaluate(() => document.querySelectorAll("details.helper").forEach((d) => { d.open = true; })); } };
+  const close = (c) => c.page.locator(".modal-close:visible").first().click();
+  const bobsRoles = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob")?.role_ids ?? null;
+  const is = async (what, get, want) => { let r; for (let i = 0; i < 50; i++) { r = JSON.stringify(await get()); if (r === JSON.stringify(want)) return; await nap(200); } throw new Error(`${what}: ${r} and not ${JSON.stringify(want)}`); };
+  const said = (c, text) => c.page.locator(".message-content", { hasText: text }).count();
+  await check("A writes a welcome, a goodbye and a private message, and picks a role for newcomers; a role with power is not offered", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    await p.getByLabel("Channel for these messages").selectOption({ label: "#general" });
+    await p.getByLabel("Message when somebody joins").fill(`Hello-${t} {name}, welcome to {server}`); await p.getByLabel("Message when somebody leaves").fill(`Bye-${t} {name}`);
+    await p.getByLabel("Private message to the new member").fill(`Psst-${t} {name}`);
+    if (await p.getByLabel("Boss" + t).count()) throw new Error("the role with power is offered");
+    await p.getByLabel("New" + t).first().check(); await p.getByRole("button", { name: "Save", exact: true }).click(); await p.getByText("Saved!").waitFor(); await shot(A.page, "A-helpers");
+    await close(A); await settings(A, "Helpers"); if (await p.getByLabel("Message when somebody leaves").inputValue() !== `Bye-${t} {name}`) throw new Error("not kept"); await close(A);
+    await call(B.page, "get_helpers", { serverId }).then(() => { throw new Error("Bob may read the settings"); }, () => {});
+  });
+  await check("B leaves the server with a right-click on it: it is off B's list, B is off A's, and the server says goodbye", async () => {
+    await icon(A).click({ button: "right" }); await nap(300); if (await A.page.getByRole("menuitem", { name: "Leave server" }).count()) throw new Error("the owner is offered to leave");
+    await icon(B).click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByText("What you wrote stays there").waitFor(); await shot(B.page, "B-leave");
+    await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon(B).waitFor({ state: "detached", timeout: 15000 });
+    await seesText(A, `Bye-${t} Bob`); await is("Bob at A", bobsRoles, null);
+    if ((await call(B.page, "get_saved_servers")).some((x) => x.name === "SelfTest " + stamp)) throw new Error("still saved at B");
+  });
+  await check("B comes back with an invite: greeted once and by name, with the role, and a private message", async () => {
+    const link = await makeInvite(A);
+    if (!(await B.page.getByText("Join a Server").count())) await B.page.getByTitle("Add Server").click();
+    await joinWithLink(B, link); await icon(B).click(); await general(B);
+    await seesText(A, `Hello-${t} Bob, welcome to SelfTest ${stamp}`); await seesText(B, `Hello-${t} Bob`);
+    await is("Bob's roles", bobsRoles, [await roleId("New")]);
+    await B.page.locator(".dm-item:visible, .channel-item:visible", { hasText: "Farder" }).first().click({ timeout: 40000 }); await seesText(B, `Psst-${t} Bob`); await shot(B.page, "B-private-welcome"); await general(B);
+    await nap(3000); for (const c of [A, B]) if (await said(c, `Hello-${t}`) !== 1) throw new Error(`greeted ${await said(c, `Hello-${t}`)} times`);
+    if (await said(A, "vk_")) throw new Error("greeted by a key");
+  });
+  const card = (c, title) => c.page.locator(".server-card", { hasText: title }), button = (c, title, name) => card(c, title).getByRole("button", { name: new RegExp("^" + name + t) });
+  await check("A posts a menu of roles; B takes one, then the other instead, then none; both see the numbers", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    const f = p.locator("details.helper", { hasText: "Roles people pick themselves" }); await f.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await f.getByLabel("Title").fill(`Colour ${t}`); await f.getByLabel("Text (can stay empty)").fill("Pick your colour");
+    for (const n of ["Red", "Blue"]) await f.getByLabel(n + t).check(); await f.getByLabel("Only one of them at a time").check(); await shot(A.page, "A-role-menu-form");
+    await p.getByRole("button", { name: "Post the menu" }).click(); await p.getByText("Posted!").waitFor(); await close(A); await general(A);
+    const [fresh, red, blue] = [await roleId("New"), await roleId("Red"), await roleId("Blue")], count = (c, n) => () => button(c, `Colour ${t}`, n).locator(".server-card-count").textContent();
+    await button(B, `Colour ${t}`, "Red").click(); await is("roles", async () => (await bobsRoles()).sort((a, b) => a - b), [fresh, red]); await is("A sees Red", count(A, "Red"), "1");
+    await button(B, `Colour ${t}`, "Blue").click(); await is("roles", async () => (await bobsRoles()).sort((a, b) => a - b), [fresh, blue]); await is("A sees Red", count(A, "Red"), "0"); await is("B sees Blue", count(B, "Blue"), "1");
+    if (await button(B, `Colour ${t}`, "Blue").getAttribute("aria-pressed") !== "true") throw new Error("Blue does not look pressed");
+    await skinShots(B, "B-role-menu");
+    await button(B, `Colour ${t}`, "Blue").click(); await is("roles", bobsRoles, [fresh]);
+  });
+  await check("A changes the menu with the gear on it, B has no gear; a role that gets power is gone from it", async () => {
+    if (await card(B, `Colour ${t}`).getByTitle("Change this menu").count()) throw new Error("Bob can change it");
+    await card(A, `Colour ${t}`).getByTitle("Change this menu").click(); const d = A.page.getByRole("dialog", { name: "Change this menu" });
+    await d.getByLabel("Title").fill(`Paint ${t}`); await d.getByLabel("Only one of them at a time").uncheck(); await d.getByRole("button", { name: "Save" }).click(); await d.waitFor({ state: "detached" });
+    await card(B, `Paint ${t}`).getByText("Pick what you like").waitFor({ timeout: 10000 });
+    await call(A.page, "update_role", { serverId, roleId: await roleId("Red"), name: null, permissions: 1 << 11, color: null, position: null, hoist: null });
+    await button(B, `Paint ${t}`, "Red").click(); await card(B, `Paint ${t}`).locator(".error-text").waitFor(); if ((await bobsRoles()).includes(await roleId("Red"))) throw new Error("Bob took a role with power");
+  });
+  await check("A asks questions; B, waiting to be let in, answers; A reads the answers and lets B in; B's name is there from the start", async () => {
+    await settings(A, "Helpers"); const p = A.page.locator(".server-settings");
+    await p.getByLabel("Text above the questions").fill(`Tell us-${t}`); await p.getByRole("button", { name: "Add a question" }).click(); await p.getByLabel("Question 1", { exact: true }).fill("Who sent you?");
+    await p.getByRole("button", { name: "Add a question" }).click(); await p.getByLabel("Question 2", { exact: true }).fill("What do you play?"); await p.getByRole("button", { name: "Save questions" }).click(); await p.getByText("Saved!").waitFor(); await close(A);
+    await icon(B).click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon(B).waitFor({ state: "detached", timeout: 15000 });
+    const link = await makeInvite(A, true);
+    if (!(await B.page.getByText("Join a Server").count())) await B.page.getByTitle("Add Server").click();
+    await joinWithLink(B, link, true); await icon(B).click();
+    await B.page.getByText(`Tell us-${t}`).waitFor({ timeout: 20000 }); const send = B.page.getByRole("button", { name: "Send answers" });
+    await B.page.getByLabel("Who sent you?").fill("Ann did"); if (!(await send.isDisabled())) throw new Error("half the answers can be sent");
+    await B.page.getByLabel("What do you play?").fill("Old games\nand new ones"); await skinShots(B, "B-questions"); await send.click(); await B.page.getByText("Your answers are sent.").waitFor(); await shot(B.page, "B-questions-sent");
+    const row = A.page.locator(".pending-approvals-section"); await row.getByText("Bob", { exact: true }).waitFor({ timeout: 15000 });
+    await row.getByRole("button", { name: "Read the answers" }).click(); await row.getByText("Ann did").waitFor(); await row.getByText("Old games").waitFor(); await skinShots(A, "A-answers");
+    if (await said(A, `Hello-${t}`) !== 1) throw new Error("greeted before being let in");
+    await row.getByRole("button", { name: "Let Bob in" }).click(); await row.waitFor({ state: "detached", timeout: 15000 });
+    await general(B); await is("greetings", () => said(A, `Hello-${t} Bob`), 2); await is("Bob's roles", bobsRoles, [await roleId("New")]);
+    if ((await call(A.page, "get_join_answers", { serverId })).length) throw new Error("the answers are still there");
+  });
+  const make = async (part, title, post, more) => {
+    await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: part });
+    await f.getByLabel("Channel", { exact: true }).selectOption({ label: "#general" }); await f.getByLabel("Title").fill(title); await more?.(f);
+    await f.getByRole("button", { name: post }).click(); await f.getByText("Posted!").waitFor(); await close(A); await general(A); await general(B);
+  };
+  await check("suggestions: B writes one, both vote, a vote moves, only A decides, and then voting is over", async () => {
+    await make("Suggestions with votes", `Ideas ${t}`, "Post the suggestion box");
+    await card(B, `Ideas ${t}`).getByRole("button", { name: "Make a suggestion" }).click(); const f = B.page.locator(".server-card-ask"); if (!(await f.getByRole("button", { name: "Send" }).isDisabled())) throw new Error("an empty one can be sent");
+    await f.getByLabel("Your suggestion").fill(`A film night ${t}`); await shot(B.page, "B-suggest"); await f.getByRole("button", { name: "Send" }).click();
+    const idea = (c) => c.page.locator(".server-card", { hasText: `A film night ${t}` }), b = (c, n) => idea(c).getByRole("button", { name: new RegExp("^" + n) }), count = (c, n) => () => b(c, n).locator(".server-card-count").textContent();
+    await idea(A).getByText("Suggestion by Bob").waitFor(); await b(B, "For").click(); await b(A, "For").click(); await is("for, at B", count(B, "For"), "2"); await b(A, "Against").click(); await is("for, at B", count(B, "For"), "1"); await is("against, at B", count(B, "Against"), "1");
+    if (await b(B, "Planned").count()) throw new Error("Bob can decide"); await skinShots(A, "A-idea"); await b(A, "Done").click(); await idea(B).getByText("Done", { exact: true }).waitFor();
+    await b(B, "Against").click(); await idea(B).getByText("this suggestion has been decided").waitFor();
+  });
+  await check("a ticket: B gets a private chat with those who have the role, both write in it, closing stops that, opening it again too", async () => {
+    await makeRole("Help", 0, "#22aa66"); const help = await roleId("Help"), alice = (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Alice"), hex = "vk_" + alice.public_key.bytes.map((x) => x.toString(16).padStart(2, "0")).join("");
+    await make("Tickets: private help", `Desk ${t}`, "Post the ticket desk", (f) => f.getByLabel("Help" + t).check());
+    const go = () => card(B, `Desk ${t}`).getByRole("button", { name: "Open a ticket" }).click();
+    await go(); await card(B, `Desk ${t}`).getByText("nobody here to answer").waitFor();
+    await call(A.page, "assign_role", { serverId, memberKey: hex, roleId: help }); await nap(6500); await go();
+    await B.page.getByText("Only the 2 people in this ticket can read it.").waitFor(); await sendText(B, `My sound is gone ${t}`);
+    const bar = (c) => c.page.locator(".ticket-bar"); await A.page.locator(".dm-item", { hasText: /^.*Ticket \d+/ }).last().click(); await bar(A).waitFor(); await seesText(A, `My sound is gone ${t}`); await sendText(A, `Try this ${t}`); await seesText(B, `Try this ${t}`);
+    const raw = await call(A.page, "list_tickets", { serverId }); if (raw.length !== 1) throw new Error(JSON.stringify(raw));
+    await skinShots(B, "B-ticket"); await bar(A).getByRole("button", { name: "Close the ticket" }).click(); await bar(B).getByText("This ticket is closed.").waitFor(); await shot(B.page, "B-ticket-closed");
+    await sendText(B, `one more ${t}`); await nap(1500); if (await said(A, `one more ${t}`)) throw new Error("written in a closed ticket");
+    await bar(B).getByRole("button", { name: "Open it again" }).click(); await bar(A).getByText("Only the 2 people").waitFor(); await general(B); await go(); await bar(B).waitFor(); await is("still one ticket", async () => (await call(A.page, "list_tickets", { serverId })).length, 1);
+    await general(A); await general(B);
+  });
+  await check("the settings page fits in the smallest window", async () => {
+    const small = await A.page.context().newCDPSession(A.page);
+    try {
+      await small.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 560, deviceScaleFactor: 0, mobile: false }); await settings(A, "Helpers"); await nap(500); await shot(A.page, "A-helpers-small");
+      const p = A.page.locator(".server-settings"); if (await p.evaluate((x) => x.scrollWidth > x.clientWidth + 1)) throw new Error("it is wider than the window");
+      await p.getByRole("button", { name: "Post the ticket desk" }).scrollIntoViewIfNeeded(); await shot(A.page, "A-helpers-small-2"); await close(A);
+    } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); }
+    await settings(A, "Helpers"); await skinShots(A, "A-helpers"); await close(A);
+  });
+}
+
+/** One picture in every skin; the skin somebody had comes back. */
+async function skinShots(c, name) {
+  const wear = (id) => c.page.evaluate(async (id) => { document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id; }, id);
+  const own = (await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme"))).id;
+  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`); } } finally { await wear(own); }
+}
+
 async function find() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
@@ -6216,6 +6348,7 @@ try {
   else if (scenario === "marks") await marks();
   else if (scenario === "spoiler") await spoiler();
   else if (scenario === "find") await find();
+  else if (scenario === "helpers") await helpers();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();

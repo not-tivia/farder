@@ -253,6 +253,13 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `ListHiddenMessages` | — | What moderators hid, answered with `HiddenMessages { messages: Vec<HiddenMessage { message, hidden_by, hidden_at }> }`. Protocol version 9. |
 | `SearchFor` | `query: String`, `channel_id: Option<u64>`, `filter: SearchFilter`, `limit: u32` | `Search` with a filter: `author`, `since`, `until` (seconds), `files`. Empty words are fine when something is filtered. Protocol 11 (`MIN_VERSION_FOR_SEARCH_FILTERS`). |
 | `CopyRole` | `role_id: u64` | A second role with the same colour, permissions and overrides. `MANAGE_ROLES` and a role above it. Protocol 11. |
+| `LeaveServer` | — | The caller is no member any more. On a server with a signed history after their own `MemberRemoved`. Not for the owner; somebody in a timeout is refused, so their entry (and the timeout) stays. The others get `MemberLeft`. Protocol 12. |
+| `GetHelpers` / `SetHelper` | — / `change: HelperChange` | What the server does by itself (`helpers.md`). Needs `MANAGE_SERVER`. Answered with `Helpers { helpers }`. Protocol 12 (`MIN_VERSION_FOR_HELPERS`). |
+| `GetCard` / `PressCard` | `card_id: i64` / `card_id`, `button: u64`, `answers: Vec<String>` | A card with buttons (`helpers.md`), answered with `Card { card, mine, said, go_to }`; pressing sends the others `CardUpdated`. Protocol 12. |
+| `GetJoinQuestions` / `AnswerJoinQuestions` | — / `answers: Vec<String>` | For somebody who waits to be let in (`helpers.md`). Answered with `JoinQuestions { ask, answered }` / `Ok`. Protocol 12. |
+| `GetJoinAnswers` | — | What the people who wait have answered. `KICK_MEMBERS`. Answered with `JoinAnswers { people }`. Protocol 12. |
+| `PostCard` | `channel_id: u64`, `card: NewCard`, `card_id: Option<i64>` | Posts a card with buttons: a menu of roles (`MANAGE_ROLES`; can be changed with `card_id`), a suggestion box or a ticket desk (`MANAGE_SERVER`). Answered with `Card`. Protocol 12. |
+| `ListTickets` / `SetTicket` | — / `channel_id: u64`, `open: bool` | The tickets the caller is in, answered with `Tickets { tickets }`; closing one or opening it again. Protocol 12. |
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
@@ -502,6 +509,7 @@ Broadcast to the widget's channel subscribers on every state change (vote, retra
 | Variant | Fields | When the server broadcasts it |
 |---|---|---|
 | `PollUpdated` | `poll: PollInfo` | A poll's counts or closed state changed. Maps to `server:poll_updated`. |
+| `CardUpdated` | `card: CardInfo` | A card says something else now (`helpers.md`). Maps to `server:card_updated`. Protocol 12. |
 | `EventUpdated` | `event: EventInfo` | An event's RSVP roster, fields or status changed (RSVP set/cleared, edited, cancelled, started). Terminal states fold into `status` — there is no separate `EventStarted`/`EventCancelled`. Targets `Subscribers(channel_id)` only, so the roster reaches exactly the audience that can read the channel. A sweeper-driven start is followed by an announcement `NewMessage`. |
 | `GiveawayUpdated` | `giveaway: GiveawayInfo` | A giveaway's entry count, status, or winner changed. Maps to `server:giveaway_updated` (bridge maps `winner` to its `"vk_<hex>"` string form). A draw/reroll is followed by a winner-announcement `NewMessage`. |
 

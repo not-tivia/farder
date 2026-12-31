@@ -2816,6 +2816,88 @@ pub async fn set_word_filter(state: State<'_, Arc<AppState>>, server_id: String,
     word_filter(&state, &server_id, ServerRequest::SetWordFilter { filter }).await
 }
 
+async fn helpers_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
+    needs_version(state, server_id, farder_protocol::server::MIN_VERSION_FOR_HELPERS)?;
+    match bridge::send_request(state, server_id, request).await.map_err(|e| e.to_string())? {
+        ServerResponse::Error { reason } => Err(reason),
+        other => Ok(other),
+    }
+}
+
+/// What the server does by itself, as set in Server Settings.
+#[tauri::command]
+pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> Result<farder_protocol::server::Helpers, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetHelpers).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Changes one helper; answers with all of them as they are stored.
+#[tauri::command]
+pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
+    match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// What a server asks of somebody who waits to be let in, and what we have answered (empty: nothing yet).
+#[tauri::command]
+pub async fn get_join_questions(state: State<'_, Arc<AppState>>, server_id: String) -> Result<serde_json::Value, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetJoinQuestions).await? {
+        ServerResponse::JoinQuestions { ask, answered } => Ok(serde_json::json!({ "text": ask.text, "questions": ask.questions, "answered": answered })),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// Our answers, one for each question.
+#[tauri::command]
+pub async fn answer_join_questions(state: State<'_, Arc<AppState>>, server_id: String, answers: Vec<String>) -> Result<(), String> {
+    match helpers_request(&state, &server_id, ServerRequest::AnswerJoinQuestions { answers }).await? { ServerResponse::Ok => Ok(()), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// What the people who wait have answered.
+#[tauri::command]
+pub async fn get_join_answers(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::JoinAnswer>, String> {
+    match helpers_request(&state, &server_id, ServerRequest::GetJoinAnswers).await? { ServerResponse::JoinAnswers { people } => Ok(people), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// A card as the app sees it: what everybody sees, and what is only for this person.
+#[derive(serde::Serialize)]
+pub struct CardAnswer { card: farder_protocol::server::CardInfo, mine: Vec<u64>, said: Option<String>, go_to: Option<u64> }
+
+async fn card_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<CardAnswer, String> {
+    match helpers_request(state, server_id, request).await? {
+        ServerResponse::Card { card, mine, said, go_to } => Ok(CardAnswer { card, mine, said, go_to }),
+        other => Err(format!("unexpected: {other:?}")),
+    }
+}
+
+/// A card with buttons that the server posted.
+#[tauri::command]
+pub async fn get_card(state: State<'_, Arc<AppState>>, server_id: String, card_id: i64) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::GetCard { card_id }).await
+}
+
+/// Presses one of its buttons.
+#[tauri::command]
+pub async fn press_card(state: State<'_, Arc<AppState>>, server_id: String, card_id: i64, button: u64, answers: Vec<String>) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::PressCard { card_id, button, answers }).await
+}
+
+/// Posts a card that members press buttons on: a menu of roles, a suggestion box, a ticket desk. With `card_id` it changes a menu.
+#[tauri::command]
+pub async fn post_card(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, card: farder_protocol::server::NewCard, card_id: Option<i64>) -> Result<CardAnswer, String> {
+    card_request(&state, &server_id, ServerRequest::PostCard { channel_id, card, card_id }).await
+}
+
+/// The tickets we are in.
+#[tauri::command]
+pub async fn list_tickets(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::TicketInfo>, String> {
+    match helpers_request(&state, &server_id, ServerRequest::ListTickets).await? { ServerResponse::Tickets { tickets } => Ok(tickets), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Closes a ticket, or opens it again.
+#[tauri::command]
+pub async fn set_ticket(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, open: bool) -> Result<(), String> {
+    match helpers_request(&state, &server_id, ServerRequest::SetTicket { channel_id, open }).await? { ServerResponse::Ok => Ok(()), other => Err(format!("unexpected: {other:?}")) }
+}
+
 /// What each role may or may not do in a channel, apart from the server's own rules.
 #[tauri::command]
 pub async fn get_channel_overrides(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<Vec<farder_protocol::server::OverrideInfo>, String> {
@@ -4168,6 +4250,25 @@ pub async fn remove_role(
         ServerResponse::Ok => Ok(()),
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected: {:?}", other)),
+    }
+}
+
+/// Stops being a member. The caller takes the server off the list afterwards (`disconnect_server`).
+#[tauri::command]
+pub async fn leave_server(state: State<'_, Arc<AppState>>, server_id: String, log_server_id: Option<String>) -> Result<(), String> {
+    let me = { let key = state.signing_key_bytes.lock().map_err(|e| e.to_string())?; Keypair::from_signing_key_bytes(&key.ok_or("identity is locked")?).public_key() };
+    let signed = log_server_id.is_some();
+    if let Some(log) = log_server_id {
+        moderate_member(&state, &server_id, &log, farder_crypto::event_log::EventPayload::MemberRemoved { member: me }).await?;
+    }
+    // An older server only has the signed history to go by.
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_HELPERS).is_err() { return Ok(()); }
+    match bridge::send_request(&state, &server_id, ServerRequest::LeaveServer).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        // They are out: that is signed. A server keeps the entry of somebody in a timeout, so coming back does not end it.
+        ServerResponse::Error { .. } if signed => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected: {other:?}")),
     }
 }
 

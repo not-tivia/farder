@@ -1,9 +1,8 @@
 import { useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
-import { GROUP_MAX, chatName, peerOf } from "../lib/privateChat";
-import { selectChannel } from "../lib/selectChannel";
-import { getLayout } from "../lib/layout";
+import { GROUP_MAX } from "../lib/privateChat";
+import { openPrivateChat } from "../lib/openPrivateChat";
 import { isDeletedUser, memberDisplayName, publicKeyToString, type DmEntry, type MemberInfo } from "../lib/types";
 import Dialog from "./Dialog";
 import MemberAvatar from "./MemberAvatar";
@@ -35,13 +34,9 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
   const run = (what: () => Promise<DmEntry | void>, after?: () => void) => void (async () => {
     setBusy(true); setError(null);
     try {
-      const made = await what(), dms = await api.listDms(serverId);
-      dispatch({ type: "SET_DMS", serverId, payload: dms });
-      const entry = made && dms.find((d) => d.channel.id === made.channel.id);
-      if (entry) {
-        if (getLayout() === "messenger") await api.chatOpen(serverId, entry.channel.id, chatName(entry));
-        else { dispatch({ type: "SET_ACTIVE_SERVER", serverId }); await selectChannel(dispatch, serverId, entry.channel, peerOf(entry)); }
-      }
+      const made = await what();
+      if (made) await openPrivateChat(dispatch, serverId, made.channel.id);
+      else dispatch({ type: "SET_DMS", serverId, payload: await api.listDms(serverId) });
       after?.();
     } catch (e) { setError(String(e)); }
     setBusy(false);
@@ -79,7 +74,7 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
     </Dialog>
   );
 
-  const mine = group.owner === group.me;
+  const mine = group.owner === group.me, ticket = !inside.has(group.owner); // a ticket belongs to nobody in it (TicketBar.tsx)
   if (leaving) return (
     <Dialog title="Leave this group?" onClose={() => setLeaving(false)}>
       <div className="group-dialog">
@@ -92,7 +87,7 @@ export default function GroupDialog({ serverId: from, channelId, own, onClose }:
   return (
     <Dialog title="Group chat" onClose={onClose} width={440}>
       <div className="group-dialog">
-        <div className="group-row">{naming}<button className="xp-button" disabled={busy || name.trim() === group.name} onClick={() => run(() => api.changeGroup(serverId, channelId!, { name }))}>Save</button></div>
+        {ticket ? <p>{group.name}</p> : <div className="group-row">{naming}<button className="xp-button" disabled={busy || name.trim() === group.name} onClick={() => run(() => api.changeGroup(serverId, channelId!, { name }))}>Save</button></div>}
         <h3>In it ({group.members.length})</h3>
         <div className="group-list">
           {group.members.map((m) => (

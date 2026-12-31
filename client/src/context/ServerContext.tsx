@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useReducer, ReactNode } from "react";
-import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, ConnectResult, DmEntry, ServerListEntry, Presence, PollInfo, GiveawayInfo, EventInfo, ServerInfoV2, MlsControlEventInfo, MlsChannelStateInfo, SealedDecryptEntry, SealedAttachmentRef, OwnSealedSend } from "../lib/types";
+import type { ChannelInfo, CategoryInfo, RoleInfo, MemberInfo, MessageInfo, ConnectResult, DmEntry, ServerListEntry, Presence, PollInfo, CardInfo, GiveawayInfo, EventInfo, ServerInfoV2, MlsControlEventInfo, MlsChannelStateInfo, SealedDecryptEntry, SealedAttachmentRef, OwnSealedSend } from "../lib/types";
 import { publicKeyToString, flattenChannelInfoV2 } from "../lib/types";
 import type { NoticeRow } from "../lib/tauri-bridge";
 import { markChannelSeen } from "../lib/buddy";
@@ -29,6 +29,8 @@ export interface PerServerState {
   membershipStatus: "member" | "pending" | "none";
   /** Poll widget state keyed by poll id (per-server, so ids never collide across servers). */
   polls: Record<number, { poll: PollInfo; myVote: number | null }>;
+  /** What the shown cards say now, by card id. Which buttons are ours is known by each `CardWidget` itself. */
+  cards: Record<number, CardInfo>;
   /** Giveaway widget state keyed by giveaway id. */
   giveaways: Record<number, { giveaway: GiveawayInfo; myEntered: boolean }>;
   /** Event widget state keyed by event id. `myRsvp` is self-only ("going" |
@@ -113,6 +115,7 @@ const initialPerServerState: PerServerState = {
   membershipStatus: "member",
   polls: {},
   giveaways: {},
+  cards: {},
   events: {},
   activeWidgets: null,
   mlsControlEvents: [],
@@ -203,6 +206,7 @@ export type AppAction =
   | { type: "POLL_UPDATED"; serverId: string; payload: PollInfo }
   | { type: "POLL_STATE"; serverId: string; payload: { poll: PollInfo; myVote: number | null } }
   | { type: "POLL_MY_VOTE"; serverId: string; payload: { pollId: number; myVote: number | null } }
+  | { type: "CARD"; serverId: string; payload: CardInfo }
   | { type: "GIVEAWAY_UPDATED"; serverId: string; payload: GiveawayInfo }
   | { type: "GIVEAWAY_STATE"; serverId: string; payload: { giveaway: GiveawayInfo; myEntered: boolean } }
   | { type: "GIVEAWAY_MY_ENTERED"; serverId: string; payload: { giveawayId: number; myEntered: boolean } }
@@ -645,6 +649,8 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       if (!existing) return state;
       return { ...state, polls: { ...state.polls, [pollId]: { ...existing, myVote } } };
     }
+    case "CARD":
+      return { ...state, cards: { ...state.cards, [action.payload.id]: action.payload } };
     case "GIVEAWAY_UPDATED": {
       // Broadcast events carry shared state only — preserve whether I entered.
       const giveaway = action.payload;

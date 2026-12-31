@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 11;
+pub const SERVER_PROTOCOL_VERSION: u32 = 12;
+
+/// The first version with helpers (welcome and the like) and with cards that have buttons.
+pub const MIN_VERSION_FOR_HELPERS: u32 = 12;
 
 /// The first version that searches by person, date and files (`SearchFor`) and copies a role (`CopyRole`).
 pub const MIN_VERSION_FOR_SEARCH_FILTERS: u32 = 11;
@@ -1071,6 +1074,172 @@ pub enum ServerRequest {
     /// Makes a second role like this one: colour, permissions, and what is set for it in single channels and categories. Nobody
     /// has it yet. Needs MANAGE_ROLES and a role above it. Answer: `Ok`; everybody gets `RoleCreated`.
     CopyRole { role_id: u64 },
+    // --- MIN_VERSION_FOR_HELPERS ---
+    /// The caller is no member any more. On a server with a signed history the app says so there first (`MemberRemoved` of themselves).
+    /// Not for the owner. Answer: `Ok`; the others get `MemberLeft`.
+    LeaveServer,
+    // --- helpers and cards (MIN_VERSION_FOR_HELPERS) ---
+    /// What the server does by itself. Needs MANAGE_SERVER. Answer: `Helpers`.
+    GetHelpers,
+    /// Changes one of them. Needs MANAGE_SERVER. Answer: `Helpers`, as it is stored.
+    SetHelper { change: HelperChange },
+    /// A card the server posted, and which buttons are on for the caller. Answer: `Card`.
+    GetCard { card_id: i64 },
+    /// Presses a button, with an answer for each of its questions (`CardButton.ask`). Answer: `Card`; the others get `CardUpdated`.
+    PressCard { card_id: i64, button: u64, answers: Vec<String> },
+    /// Posts a menu where people pick roles, or (`card_id`) changes one. Needs MANAGE_ROLES, and each role has to be below the
+    /// caller's own and without power over others. Answer: `Card`.
+    PostCard { channel_id: u64, card: NewCard, card_id: Option<i64> },
+    /// From somebody who waits to be let in: what the server wants to know. Answer: `JoinQuestions`.
+    GetJoinQuestions,
+    /// Their answers, one for each question; they can be sent again until somebody decides. Answer: `Ok`.
+    AnswerJoinQuestions { answers: Vec<String> },
+    /// What the people who wait have answered. Needs KICK_MEMBERS, like `GetPendingMembers`. Answer: `JoinAnswers`.
+    GetJoinAnswers,
+    /// The tickets the caller is in. Answer: `Tickets`.
+    ListTickets,
+    /// Closes a ticket, or opens it again. For everybody who is in it. Answer: `Ok`.
+    SetTicket { channel_id: u64, open: bool },
+}
+
+/// A card that somebody who runs the server posts with `PostCard`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum NewCard {
+    /// Needs MANAGE_ROLES. The only one that can be changed afterwards.
+    Roles(RoleMenu),
+    /// Needs MANAGE_SERVER, like the next.
+    Suggestions(SuggestionBox),
+    Tickets(TicketDesk),
+}
+
+/// Where members leave ideas, which the others vote on.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SuggestionBox {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    /// The channel the ideas are posted in; None: where the box is.
+    #[serde(default)]
+    pub to: Option<u64>,
+}
+
+/// Where members ask for a private conversation with those who run the server.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TicketDesk {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    /// Everybody with one of these roles is in each ticket.
+    pub roles: Vec<u64>,
+}
+
+/// A group chat (`GroupEntry`) between somebody and those who help them.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TicketInfo {
+    pub channel_id: u64,
+    pub number: u32,
+    pub by: PublicKey,
+    /// Unix seconds; a week later it is deleted.
+    pub closed_at: Option<u64>,
+}
+
+/// What somebody who waits to be let in answered.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct JoinAnswer {
+    pub public_key: PublicKey,
+    /// Each question as it was when they answered it, and the answer.
+    pub answers: Vec<(String, String)>,
+    /// Unix seconds.
+    pub at: u64,
+}
+
+/// Asked of people who come with an invite that needs approval.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct JoinQuestions {
+    /// Shown above the questions.
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub questions: Vec<String>,
+}
+
+/// What the server does by itself. Each part does nothing until it is filled in.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Helpers {
+    #[serde(default)]
+    pub welcome: Welcome,
+    #[serde(default)]
+    pub questions: JoinQuestions,
+}
+
+/// One helper at a time, so an app that does not know another one cannot erase it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub enum HelperChange {
+    Welcome(Welcome),
+    Questions(JoinQuestions),
+}
+
+/// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Welcome {
+    /// Where `text` and `goodbye` go.
+    #[serde(default)]
+    pub channel: Option<u64>,
+    #[serde(default)]
+    pub text: String,
+    /// To the new member alone.
+    #[serde(default)]
+    pub private_text: String,
+    #[serde(default)]
+    pub goodbye: String,
+    /// Given to everybody who joins.
+    #[serde(default)]
+    pub roles: Vec<u64>,
+}
+
+/// Roles people pick themselves, as a card in a channel.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RoleMenu {
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    pub roles: Vec<u64>,
+    /// Picking one takes the others of this menu away.
+    #[serde(default)]
+    pub one_only: bool,
+}
+
+/// A message of the server with buttons.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardInfo {
+    pub id: i64,
+    pub channel_id: u64,
+    /// What it is about: `roles`, or `roles-one` when only one can be picked. An app shows a kind it does not know all the same.
+    pub kind: String,
+    pub title: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub status: Option<String>,
+    pub buttons: Vec<CardButton>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CardButton {
+    pub id: u64,
+    pub label: String,
+    /// How many people have it on.
+    #[serde(default)]
+    pub count: Option<u32>,
+    /// `#rrggbb`
+    #[serde(default)]
+    pub colour: Option<String>,
+    /// Asked before it is pressed.
+    #[serde(default)]
+    pub ask: Vec<String>,
+    /// Only for those who manage the server.
+    #[serde(default)]
+    pub staff: bool,
 }
 
 /// What [`ServerRequest::SearchFor`] looks for besides words. Every part that is set has to fit.
@@ -1314,6 +1483,24 @@ pub enum ServerResponse {
     WordFilter { filter: WordFilter },
     /// Answer to `ListHiddenMessages`.
     HiddenMessages { messages: Vec<HiddenMessage> },
+    /// Answer to `GetHelpers` and `SetHelper`.
+    Helpers { helpers: Helpers },
+    /// Answer to `GetJoinQuestions`. `answered`: what the caller has sent, empty when nothing yet.
+    JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
+    /// Answer to `GetJoinAnswers`.
+    JoinAnswers { people: Vec<JoinAnswer> },
+    /// Answer to `ListTickets`.
+    Tickets { tickets: Vec<TicketInfo> },
+    /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
+    /// `go_to`: a channel to open.
+    Card {
+        card: CardInfo,
+        mine: Vec<u64>,
+        #[serde(default)]
+        said: Option<String>,
+        #[serde(default)]
+        go_to: Option<u64>,
+    },
 }
 
 /// Where a member lets the others read their copy while the host is off.
@@ -1518,6 +1705,8 @@ pub enum ServerEvent {
     CopyDoors { doors: Vec<CopyDoor> },
     /// A hidden message is back, in its old place. MIN_VERSION_FOR_SAFETY.
     MessageRestored { message: MessageInfo },
+    /// A card has changed. MIN_VERSION_FOR_HELPERS.
+    CardUpdated { card: CardInfo },
 }
 
 /// Whether an event may only be delivered to a connection that negotiated
@@ -1540,6 +1729,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
         ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
+        ServerEvent::CardUpdated { .. } => MIN_VERSION_FOR_HELPERS,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
         _ => 1,
     }
@@ -1557,6 +1747,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::MemberDataDeleted { .. }
         | ServerEvent::ReportCreated { .. }
         | ServerEvent::MessageRestored { .. }
+        | ServerEvent::CardUpdated { .. }
         | ServerEvent::GarbleChanged { .. }
         | ServerEvent::GroupChanged { .. }
         | ServerEvent::GroupGone { .. }

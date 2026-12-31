@@ -1,6 +1,7 @@
 import { SpoilerText } from "./Spoiler";
 import { withoutFilesMark } from "../lib/spoiler";
 import { showGroup } from "./GroupHost";
+import TicketBar from "./TicketBar";
 import { showForward } from "./ForwardDialog";
 import { unmark } from "../lib/forward";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
@@ -95,6 +96,7 @@ export default function ChatWindow() {
         {chat?.who && !chat.call && <button className="composer-btn" aria-label="Call" title={`Call ${chat.title}`} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: chat.server_id, channel_id: chat.channel_id, name: chat.title })}><Icon name="phone" slot="call" /></button>}
       </div>
       {chat?.call && <CallBar call={chat.call} />}
+      {chat?.group && <TicketBar serverId={chat.server_id} channelId={chat.channel_id} name={chat.title} people={chat.group} />}
       <div className="mini-chat-log" ref={logRef}>
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}
         {chat === null && <div className="mini-chat-note">This conversation is not available any more. Open Farder and check you are still connected.</div>}
