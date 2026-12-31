@@ -38,6 +38,8 @@ export function useSmallWindows(): void {
   const chats = useRef(new Map<string, ChatRef>());
   const lastSent = useRef(new Map<string, string>());
   const timer = useRef<number | null>(null);
+  /** Chat windows whose history is being asked for, and those that have it. */
+  const loading = useRef(new Set<string>()), loaded = useRef(new Set<string>());
   const web = useRef<BuddyEntry[]>([]);
   const asked = useRef(new Set<string>());
   const others = useRef(new Map<string, { pending: BuddyOther[]; blocked: BuddyOther[] }>());
@@ -111,7 +113,9 @@ export function useSmallWindows(): void {
     }
     // Each open chat window gets its own conversation, addressed by label.
     for (const [label, ref] of [...chats.current]) {
-      if (!(await exists(label))) { chats.current.delete(label); lastSent.current.delete(label); syncWatched(); continue; }
+      if (!(await exists(label))) { chats.current.delete(label); lastSent.current.delete(label); loaded.current.delete(label); syncWatched(); continue; }
+      // It asked before its server was here (the main window's page has just begun), or the server did not answer: now, then.
+      if (!isExternal(ref.serverId) && st.servers[ref.serverId]?.connected && !loaded.current.has(label)) void loadHistory(ref);
       const cs = isExternal(ref.serverId)
         ? connectorHub.chatState(ref.serverId, ref.channelId)
         : buildChatState(st.servers[ref.serverId], ref.serverId, ref.channelId, own);
@@ -133,11 +137,15 @@ export function useSmallWindows(): void {
     if (!server) return;
     const dm = server.dms.find((d) => d.channel.id === ref.channelId);
     const channel = server.channels.find((c) => c.id === ref.channelId);
-    if (!dm && !channel) return;
+    if ((!dm && !channel) || loading.current.has(ref.label)) return;
+    loading.current.add(ref.label);
     try {
       await loadChannel(dispatch, ref.serverId, (dm?.channel ?? channel)!, dm ? peerOf(dm) : null);
+      loaded.current.add(ref.label);
     } catch (e) {
       console.warn("[chat] could not load the history for", ref.label, e);
+    } finally {
+      loading.current.delete(ref.label);
     }
   }
 

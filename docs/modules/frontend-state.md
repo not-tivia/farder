@@ -219,7 +219,7 @@ Two module-level caches are populated at import time (not inside the effect): `n
 
 | Tauri event | Filter | Reducer action dispatched | Notes |
 |---|---|---|---|
-| `server:new_message` | none (DM decrypt path runs for all servers; unread increment runs for non-active) | `NEW_MESSAGE` (active server) or `INCREMENT_UNREAD` (background) | DM messages are decrypted via `api.dmDecrypt` before dispatch; on decryption failure the ciphertext is dispatched as-is. Triggers `api.showNotification` for background servers if `notifPrefs` allow it. |
+| `server:new_message` | none (DM decrypt path runs for all servers; unread increment runs for non-active) | `NEW_MESSAGE` (every server), and `INCREMENT_UNREAD` (background) | DM messages are decrypted via `api.dmDecrypt` before dispatch; on decryption failure the ciphertext is dispatched as-is. Triggers `api.showNotification` for background servers if `notifPrefs` allow it. |
 | `server:message_edited` | active only | `MESSAGE_EDITED` | |
 | `server:message_deleted` | active only | `MESSAGE_DELETED` | |
 | `server:message_restored` | all | `MESSAGE_RESTORED` | only when that part of the conversation is loaded |

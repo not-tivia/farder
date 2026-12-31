@@ -244,14 +244,9 @@ export function useServerEvents(): void {
       else unlisten.push(u);
     };
 
-    // A message for a server that is not the one on screen is normally only counted.
-    // If that conversation's history is already loaded (a buddy-list chat window
-    // opened it), keep it current too, or that window would never see new lines.
-    const keepLoaded = (serverId: string, message: MessageInfo) => {
-      if (stateRef.current.servers[serverId]?.messages[message.channel_id]) {
-        dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
-      }
-    };
+    // Of a server that is not the one on screen as well: chat windows show it, and what is unread (in the buddy list, and in the
+    // channel list once that server is opened) is counted from the messages that are here.
+    const keep = (serverId: string, message: MessageInfo) => dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
 
     listen("server:new_message", (e) => {
       const data = e.payload as any;
@@ -300,7 +295,7 @@ export function useServerEvents(): void {
               notifyHere(serverId, decryptedMsg, plaintext);
             } else {
               if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
-              keepLoaded(serverId, decryptedMsg);
+              keep(serverId, decryptedMsg);
               notifyIfWanted(serverId, decryptedMsg, plaintext);
             }
           })
@@ -313,7 +308,7 @@ export function useServerEvents(): void {
         notifyHere(serverId, message, message.content);
       } else {
         if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
-        keepLoaded(serverId, message);
+        keep(serverId, message);
         notifyIfWanted(serverId, message, message.content);
       }
     }).then(safePush);

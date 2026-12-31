@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A message on a server that is not the open one shows nowhere as unread: not in the buddy list, not in the channel list (2026-12-31)
+
+Cause: `useServerEvents.ts` kept such a message only when its conversation was loaded already, and unread is counted from the messages that are here. Fix: it is always kept, as on the open server.
+
 ## Small light corners at the top of a window (2026-12-30)
 
 Cause: some skins round the frame (`#root`) and the title bar, but the window is square, so the light page behind it shows in the corners. Fix: `finish.css` keeps both square in every skin.
@@ -19,7 +23,7 @@ Cause: Windows tells a program that films a window when that window was closed, 
 
 ## An open chat window gets nothing new any more after the main window's page began again (2026-12-30)
 
-Cause: the main window feeds the chat windows and only knows those that asked it; a window asks once, when it opens. Fix: the main window's page says that it is there (`chat:who`, `useSmallWindows.ts`) and every open chat window asks again.
+Cause: the main window feeds the chat windows and only knows those that asked it; a window asks once, when it opens. Fix: the main window's page says that it is there (`chat:who`, `useSmallWindows.ts`) and every open chat window asks again. The server is usually not there yet at that moment, so `publish` loads the conversation once it is.
 
 ## Back in the call after a lost connection, but muted (2026-12-30)
 

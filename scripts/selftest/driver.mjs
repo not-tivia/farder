@@ -483,6 +483,19 @@ async function dropped() {
     await wait(2000); const seen = await A.page.locator(".member-item .online-dot.is-busy").count();
     await sayOnline(B); if (!seen) throw new Error("A does not see it");
   });
+  await check("B writes in a channel A never opened, while A looks at another server: opened again, that server shows which channel it was", async () => {
+    const inv = (c, cmd, args) => c.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
+    const idOf = async (c) => (await inv(c, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, nm = `news${run}`.toLowerCase();
+    await general(A, first); await inv(A, "create_channel", { serverId: await idOf(A), name: nm, channelType: "Text", categoryId: null });
+    const row = (c) => c.page.locator(".channel-item", { hasText: nm }).first(); await row(A).waitFor({ timeout: 20000 }); await wait(1500);
+    const channelId = (await inv(A, "get_server_info", { serverId: await idOf(A) })).channels.find((c) => c.name === nm).id;
+    await general(A, second); await inv(B, "send_message", { serverId: await idOf(B), channelId, content: "in the news " + run, replyTo: null, attachmentIds: [] });
+    try {
+      await A.page.locator(`${first} .server-unread-dot`).waitFor({ timeout: 20000 }); await A.page.locator(first).click();
+      await A.page.locator(".channel-item.unread", { hasText: nm }).waitFor({ timeout: 10000 });
+      await row(A).click(); await seesText(A, "in the news " + run);
+    } finally { await general(A, first); await inv(A, "delete_channel", { serverId: await idOf(A), channelId }); }
+  });
   await check("live messages work again both ways, and nothing is shown twice", async () => {
     await sendText(A, "awake now " + run);
     await seesText(B, "awake now " + run);
@@ -2087,7 +2100,8 @@ async function dm() {
   });
   await check("A's main window loads its page again: the chat window that stayed open still gets what B writes", async () => {
     await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
-    await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click({ timeout: 60000 });
+    // A's app was the server as well, so B was away for a moment.
+    await A.page.locator(".member-item", { hasText: "Bob" }).locator(".online-dot").waitFor({ timeout: 60000 }); await new Promise((r) => setTimeout(r, 6000));
     await sendText(B, "after the page " + stamp);
     await chat.locator(".mini-chat-text", { hasText: "after the page " + stamp }).first().waitFor({ timeout: 45000 });
   });
