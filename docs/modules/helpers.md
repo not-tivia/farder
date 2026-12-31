@@ -1,12 +1,12 @@
 # Helpers and cards
 
-> **File(s):** `crates/farder-server/src/{helpers,cards,tickets,plans,message_log}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,CardForm,TicketBar,RoleChecks,ServerChannelSelect,RepeatingPosts,PlanList,MessageLog}.tsx`, `client/src/lib/repeat.ts`
+> **File(s):** `crates/farder-server/src/{helpers,cards,tickets,plans,follows,message_log}.rs`, `client/src/components/{HelpersTab,JoinQuestions,CardWidget,CardForm,TicketBar,RoleChecks,ServerChannelSelect,RepeatingPosts,PlanList,Follows,MessageLog}.tsx`, `client/src/lib/repeat.ts`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
 
 What people add bots for elsewhere, done by the server itself: a switch in Server Settings, no program that has to run somewhere, and
-nobody else who reads along. Protocol version 12 (`MIN_VERSION_FOR_HELPERS`); what repeats and the message log need 13 (`MIN_VERSION_FOR_PLANS`).
+nobody else who reads along. Protocol version 12 (`MIN_VERSION_FOR_HELPERS`); what repeats and the message log need 13 (`MIN_VERSION_FOR_PLANS`), alerts 14 (`MIN_VERSION_FOR_FOLLOWS`).
 
 ## Settings (`helpers.rs`)
 
@@ -99,6 +99,23 @@ who is in it, not what it is about, and for that reason asks no question first.
 - It ends by itself after its last time, or when whoever made it is no member any more, may not write there (events), or the channel is gone or encrypted.
 - `CancelEvent` is about that one event; the next still comes. Deleting its card ends all of them. The app asks which is meant (`EventWidget.tsx`).
 - `EditEvent` changes only the one.
+
+## New videos and live streams (`follows.rs`)
+
+`ListFollows`, `AddFollow { follow }`, `RemoveFollow { id }`, `SetTwitchKey { client_id, secret }`; all need MANAGE_SERVER and answer with `Follows`.
+At most 50 in a server. `{name}`, `{title}`, `{game}` and `{link}` are filled in. One task (`spawn`) asks; only a host that can write runs it.
+
+| | YouTube | Twitch |
+|---|---|---|
+| Asked | the feed every channel has, `www.youtube.com/feeds/videos.xml?channel_id=`, each every 10 minutes | `api.twitch.tv/helix/streams`, all at once every minute |
+| Needs | nothing | client ID and secret of an app that the owner registers at Twitch |
+| Named by | channel ID. Not by @handle: finding the ID of one would need a key or reading web pages | login |
+| News | published since it was added and not older than two days; the last three at most | started since it was added, and nobody was live there for an hour |
+
+- What was told is remembered in the same transaction as the message: once, also after a restart.
+- **They fail now and then, YouTube's feeds for hours.** Nothing is said in the channel; `trouble` shows it in the settings, and it is asked again.
+- **The key** is never sent to an app, is not printed (`Secret`), and is taken out of a copy that somebody else keeps (`snapshot.rs`).
+- A build with debug assertions asks `FARDER_TEST_SERVICES` instead, for the self-test.
 
 ## Edited and deleted messages (`message_log.rs`)
 

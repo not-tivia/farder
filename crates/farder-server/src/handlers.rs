@@ -2382,6 +2382,20 @@ fn handle_request_inner(
             ok(ServerResponse::MessageLog { days: crate::helpers::get(conn)?.message_log.days, entries })
         }
 
+        ServerRequest::ListFollows | ServerRequest::AddFollow { .. } | ServerRequest::RemoveFollow { .. } | ServerRequest::SetTwitchKey { .. } => {
+            use crate::follows;
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
+            let what = match request {
+                ServerRequest::AddFollow { follow } => { if let Err(reason) = follows::add(conn, follow, crate::db::now())? { return err(&reason); } Some("alert_added") }
+                ServerRequest::RemoveFollow { id } => { if !follows::remove(conn, id)? { return err("this is gone already"); } Some("alert_removed") }
+                ServerRequest::SetTwitchKey { client_id, secret } => { if let Err(reason) = follows::set_twitch_key(conn, &client_id, &secret.0)? { return err(&reason); } Some("twitch_key_changed") }
+                _ => None,
+            };
+            if what.is_some() { state.follows_changed.notify_one(); }
+            let events = what.and_then(|w| audit_emit(conn, member, None, w, json!({})));
+            ok_with(ServerResponse::Follows { follows: follows::list(conn)?, twitch_ready: follows::twitch_key(conn)?.is_some() }, events.into_iter().collect())
+        }
+
         ServerRequest::GetKept => ok(ServerResponse::Kept { message_log_days: crate::helpers::get(conn)?.message_log.days }),
 
         ServerRequest::GetChannelOverrides { channel_id } => {
@@ -12509,6 +12523,10 @@ mod tests {
                 | ServerRequest::StopPlan { .. }
                 | ServerRequest::GetMessageLog { .. }
                 | ServerRequest::GetKept
+                | ServerRequest::ListFollows
+                | ServerRequest::AddFollow { .. }
+                | ServerRequest::RemoveFollow { .. }
+                | ServerRequest::SetTwitchKey { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

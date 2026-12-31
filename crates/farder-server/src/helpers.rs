@@ -52,13 +52,16 @@ pub fn set(conn: &Connection, by: &PublicKey, is_owner: bool, change: HelperChan
 }
 
 fn filled_in(text: &str, name: &str, server: &str, count: i64) -> String {
+    with_words(text, &[("{name}", name), ("{server}", server), ("{count}", &count.to_string())])
+}
+
+pub fn with_words(text: &str, known: &[(&str, &str)]) -> String {
     // In one pass, so a name like "{server}" stays a name.
     let mut out = String::new();
     let mut rest = text;
     while let Some(i) = rest.find('{') {
         out.push_str(&rest[..i]);
         rest = &rest[i..];
-        let known = [("{name}", name.to_string()), ("{server}", server.to_string()), ("{count}", count.to_string())];
         match known.iter().find(|(k, _)| rest.starts_with(k)) {
             Some((k, v)) => { out.push_str(v); rest = &rest[k.len()..]; }
             None => { out.push('{'); rest = &rest[1..]; }

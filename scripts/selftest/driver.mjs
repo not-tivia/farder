@@ -5521,6 +5521,29 @@ async function helpers() {
     await card.getByRole("button", { name: "Cancel" }).click(); await card.getByText("This event repeats.").waitFor(); await skinShots(A, "A-event-series"); await card.getByRole("button", { name: "All of them" }).click(); await card.getByText("Event cancelled").waitFor();
     await is("plans left", async () => (await call(A.page, "list_plans", { serverId })).filter((p) => p.what.Event).length, 0);
   });
+  await check("alerts: a new video and a live stream are told in the channel, the Twitch key is asked for first and never comes back", async () => {
+    // Stands in for both services: start-pair.ps1 points the test build here (FARDER_TEST_SERVICES).
+    const http = await import("node:http"), at = () => new Date().toISOString().slice(0, 19), asked = [];
+    const site = http.createServer((req, res) => {
+      asked.push(req.url);
+      if (req.url.startsWith("/feed")) return res.end(`<feed><title>Tom &amp; Jerry</title><entry><yt:videoId>vid${t}</yt:videoId><title>New &lt;one&gt; ${t}</title><link rel="alternate" href="https://www.youtube.com/watch?v=vid${t}"/><published>${at()}+00:00</published></entry></feed>`);
+      if (req.url.startsWith("/token")) return res.end(JSON.stringify({ access_token: "tok", expires_in: 5000000, token_type: "bearer" }));
+      res.end(JSON.stringify({ data: [{ id: "s1", user_login: "some_body", user_name: "Some_Body", game_name: "Chess", type: "live", title: `Late game ${t}`, started_at: `${at()}Z` }] }));
+    });
+    await new Promise((ok, no) => site.once("error", no).listen(47991, "127.0.0.1", ok));
+    try {
+      await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "New videos and live streams" });
+      await f.getByLabel("Channel ID").fill("https://www.youtube.com/@somebody"); await f.getByLabel("Tell it in").selectOption({ label: "#general" }); await f.getByRole("button", { name: "Add" }).click(); await f.getByText("that is not a channel ID of YouTube").waitFor();
+      await f.getByLabel("Channel ID").fill("UC0123456789abcdefghij-_"); await f.getByRole("button", { name: "Add" }).click(); await f.locator(".plan-row", { hasText: "UC0123456789" }).waitFor();
+      await f.getByLabel("What to watch").selectOption("Twitch"); await f.getByLabel("Client ID").fill("clientid12345"); await f.getByLabel("Client secret").fill("secret1234567"); await skinShots(A, "A-alerts-key"); await f.getByRole("button", { name: "Save the key" }).click();
+      await f.getByLabel("Name on Twitch").fill("twitch.tv/Some_Body"); await f.getByLabel("Message (can stay empty)").fill("{name} plays {game}: {title}"); await f.getByRole("button", { name: "Add" }).click();
+      await f.locator(".plan-row", { hasText: "Tom & Jerry" }).getByText("Working.").waitFor({ timeout: 40000 }); await f.locator(".plan-row", { hasText: "Some_Body" }).getByText("Working.").waitFor({ timeout: 40000 }); await skinShots(A, "A-alerts");
+      const back = JSON.stringify(await call(A.page, "list_follows", { serverId })); if (back.includes("secret1234567")) throw new Error("the key came back");
+      await close(A); await general(B); await seesText(B, `Tom & Jerry has a new video: New <one> ${t}`); await seesText(B, `Some_Body plays Chess: Late game ${t}`); await shot(B.page, "B-alerts");
+      await settings(A, "Helpers"); for (const n of ["Tom & Jerry", "Some_Body"]) { await f.locator(".plan-row", { hasText: n }).getByRole("button", { name: "Remove" }).click(); await f.locator(".plan-row", { hasText: n }).waitFor({ state: "detached" }); } await close(A);
+      if (!asked.some((u) => u.includes("user_login=some_body"))) throw new Error(asked.join(" "));
+    } finally { site.closeAllConnections?.(); site.close(); }
+  });
   await check("edited and deleted messages: off at first, told to everybody when on, seen by moderators only", async () => {
     await is("kept at first", () => call(B.page, "get_kept_days", { serverId }), 0);
     await settings(A, "Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "Keep edited and deleted messages" }); await f.getByLabel("Keep them for").selectOption("7"); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor(); await close(A);

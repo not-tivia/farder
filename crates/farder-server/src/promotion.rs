@@ -104,6 +104,7 @@ pub fn promoted_hook(state: &std::sync::Arc<ServerState>, retention_interval: u6
             let _ = crate::retention::spawn_retention_task(std::sync::Arc::clone(&st), retention_interval);
             let _ = crate::bots::spawn_bot_poll_task(std::sync::Arc::clone(&st));
             let _ = crate::widgets::spawn_widget_sweeper(std::sync::Arc::clone(&st));
+            let _ = crate::follows::spawn(std::sync::Arc::clone(&st));
             let _ = crate::sessions::spawn_sweeper(st, sessions);
             if let Some(plan) = &backup {
                 let _ = plan.start();

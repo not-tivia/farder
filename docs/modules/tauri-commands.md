@@ -718,6 +718,11 @@ What the server does again and again: a private reminder, a message in a channel
 **invoke names:** `"make_plan"`, `"list_plans"`, `"stop_plan"` → `makePlan()`, `listPlans()`, `stopPlan()`. Used by `RepeatingPosts.tsx`, `PlanList.tsx`,
 `EventBuilderModal.tsx`, `ReminderBuilderModal.tsx`, `EventWidget.tsx`, `MyReminders.tsx`.
 
+### `list_follows(state, server_id)` / `add_follow(state, server_id, follow)` / `remove_follow(state, server_id, id)` / `set_twitch_key(state, server_id, client_id, secret)` `-> Result<Follows, String>`
+
+Alerts for new videos on YouTube and people who go live on Twitch. Each answers with how it is now; the key itself never comes back.
+**invoke names:** `"list_follows"`, `"add_follow"`, `"remove_follow"`, `"set_twitch_key"` → `listFollows()`, `addFollow()`, `removeFollow()`, `setTwitchKey()`. Used by `Follows.tsx`.
+
 ### `get_message_log(state, server_id, before) -> Result<MessageLogPage, String>` / `get_kept_days(state, server_id) -> Result<u32, String>`
 
 Edited and deleted messages as they were, for moderators; and for how many days this server keeps them, for everybody (0: it does not, or it is too old to).

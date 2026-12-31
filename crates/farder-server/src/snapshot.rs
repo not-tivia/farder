@@ -76,13 +76,18 @@ impl Snapshots {
     }
 }
 
-/// Take out what only the host may hold: members' account backups. VACUUM, because a plain DELETE leaves the bytes
+/// Take out what only the host may hold: members' account backups, what people said before they deleted it, the host's key of Twitch, and
+/// what people who wait to be let in have written about themselves. VACUUM, because a plain DELETE leaves the bytes
 /// in the file's free pages.
 fn strip_private(path: &Path) -> Result<()> {
     let copy = Connection::open(path).context("open the snapshot")?;
-    if copy.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = 'account_backups'", [], |r| r.get::<_, i64>(0))? > 0 {
-        copy.execute_batch("PRAGMA journal_mode = DELETE; DELETE FROM account_backups; DELETE FROM account_backup_orders; VACUUM;").context("take the account backups out of the snapshot")?;
+    copy.pragma_update(None, "journal_mode", "DELETE")?;
+    for table in ["account_backups", "account_backup_orders", "message_log", "twitch_key", "join_answers"] {
+        if copy.query_row("SELECT COUNT(*) FROM sqlite_master WHERE name = ?1", [table], |r| r.get::<_, i64>(0))? > 0 {
+            copy.execute(&format!("DELETE FROM {table}"), []).with_context(|| format!("take {table} out of the snapshot"))?;
+        }
     }
+    copy.execute_batch("VACUUM;")?;
     Ok(())
 }
 
@@ -110,12 +115,14 @@ mod tests {
         crate::db::init_schema(&conn).unwrap();
         let (secret, blob) = ([0xA7u8; 20], [0xC3u8; 77]);
         conn.execute("INSERT INTO account_backups (member, recovery_id, secret, blob, last_step, created_at) VALUES (?1,'QQQQQWWWWW',?2,?3,1,1)", rusqlite::params![[1u8; 32].as_slice(), secret.as_slice(), blob.as_slice()]).unwrap();
+        conn.execute("INSERT INTO twitch_key VALUES ('someclientid', 'hushhushhush')", []).unwrap();
+        conn.execute("INSERT INTO message_log (message_id, channel_id, author, by_whom, deleted, text, files, written, at) VALUES (1, 1, x'01', x'01', 1, 'words taken back', 0, 1, 1)", []).unwrap();
         let dir = tempfile::tempdir().unwrap();
         let s = Snapshots::default();
         let (id, size, _) = s.begin(&conn, dir.path()).unwrap();
         let bytes = s.chunk(id, 0, MAX_CHUNK).unwrap();
         assert_eq!(bytes.len() as u64, size);
-        for needle in [secret.as_slice(), blob.as_slice(), b"QQQQQWWWWW"] {
+        for needle in [secret.as_slice(), blob.as_slice(), b"QQQQQWWWWW", b"hushhushhush", b"words taken back"] {
             assert!(!bytes.windows(needle.len()).any(|w| w == needle));
         }
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM account_backups", [], |r| r.get::<_, i64>(0)).unwrap(), 1, "the host keeps its own");

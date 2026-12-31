@@ -5,6 +5,7 @@ import Icon from "./Icon";
 import RoleChecks from "./RoleChecks";
 import CardForm from "./CardForm";
 import RepeatingPosts from "./RepeatingPosts";
+import Follows from "./Follows";
 import { ServerChannelSelect } from "./ServerChannelSelect";
 
 /** What the server does by itself, so nobody has to add a bot for it (docs/modules/helpers.md). For who manages the server. */
@@ -52,7 +53,7 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   if (!welcome || !ask || !log) return null;
   return (
     <div className="settings-tab-content">
-      <p className="settings-help">Things the server does by itself. No bot is needed, and nothing leaves your server.</p>
+      <p className="settings-help">Things the server does by itself. No bot is needed, and nobody else reads along.</p>
 
       <details className="helper"><summary className="helper-title">When somebody joins or leaves</summary>
       <div className="connect-section">
@@ -124,6 +125,8 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
       </details>
 
       <details className="helper"><summary className="helper-title">Messages that repeat</summary><RepeatingPosts serverId={serverId} /></details>
+
+      <details className="helper"><summary className="helper-title">New videos and live streams</summary><Follows serverId={serverId} /></details>
 
       <details className="helper"><summary className="helper-title">Keep edited and deleted messages</summary>
       <p className="settings-help">So moderators can see what somebody said before they changed or deleted it. They find it under Reports, only for channels they can read. It counts for what is written after you turn it on. Private messages, group chats and encrypted channels are never kept, and neither are files.</p>

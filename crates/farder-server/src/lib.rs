@@ -23,6 +23,7 @@ pub mod image_validation;
 pub mod connection;
 pub mod db;
 pub mod events;
+pub mod follows;
 pub mod giveaways;
 pub mod groups;
 pub mod handlers;
