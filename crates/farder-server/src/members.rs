@@ -157,6 +157,16 @@ pub fn set_member_profile(
     Ok(())
 }
 
+/// What a member says about themselves, as they signed it.
+pub fn about(conn: &Connection, pk: &PublicKey) -> Result<Option<Vec<u8>>> {
+    Ok(conn.query_row("SELECT about FROM members WHERE public_key = ?1", params![pk.as_bytes().as_slice()], |r| r.get(0)).optional()?.flatten())
+}
+
+pub fn set_about(conn: &Connection, pk: &PublicKey, about: &[u8]) -> Result<()> {
+    conn.execute("UPDATE members SET about = ?2 WHERE public_key = ?1", params![pk.as_bytes().as_slice(), about])?;
+    Ok(())
+}
+
 pub fn get_member_profile(conn: &Connection, pk: &PublicKey) -> Result<Option<Vec<u8>>> {
     let blob: Option<Option<Vec<u8>>> = conn
         .query_row(

@@ -1,6 +1,6 @@
 # Safety: pace, word filter, hiding and undoing
 
-> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `crates/farder-server/src/messages.rs` (`set_hidden`), `client/src/components/{WordFilterTab,HiddenMessages,ReportsTab}.tsx`, `client/src/lib/{slowMode,deleteMessage}.ts`
+> **File(s):** `crates/farder-server/src/pace.rs`, `crates/farder-server/src/word_filter.rs`, `crates/farder-server/src/crowd.rs`, `crates/farder-server/src/trash.rs`, `crates/farder-server/src/messages.rs` (`set_hidden`), `client/src/components/{WordFilterTab,HiddenMessages,ReportsTab}.tsx`, `client/src/lib/{slowMode,deleteMessage}.ts`
 > **Layer:** Server crate, frontend components
 
 ## Purpose
@@ -46,6 +46,29 @@ author reads them) or webhooks (made by who manages the channel). The owner and 
 **What it cannot do:** encrypted channels, direct messages and group chats are private from the server, so it sees nothing there, and the
 settings page says so. Names are not checked. The refusal never says which word it was. Somebody who may keep a full copy of the server has
 the list, like everything else in it.
+
+## Too many people at once (`crowd.rs`)
+
+A crowd of accounts can come in with one invite. When `most` new people have come within `minutes`, the server lets nobody new in for `close_minutes`, writes a private message to the owner and to people with
+MANAGE_SERVER (at most 20), and puts `too_many_joined` into the audit log. Off until somebody sets it (Server Settings, Helpers, `Crowd.tsx`); the door can also be shut and opened by hand.
+
+- **Where:** in the handshake (`connection.rs`), before an account that is no member yet uses its invite: `shut`, then `came_in`, under one lock, so exactly `most` get in. The invite stays good for later. A setup token always works.
+- **What counts:** `members.joined_at`, also of people who were banned in the meantime, not of bots. People who come with the link of a temporary session, or as a guest, count and wait like others. After the door is opened, or the time is over, only who comes from then on counts.
+- **What it does not do:** it removes nobody. It does not tell accounts of one person from real people.
+- Kept in the helpers setting (`Helpers.crowd`); `HelperChange::Crowd` and `Door`, MANAGE_SERVER, protocol 20.
+
+## Deleting a channel, and bringing it back (`trash.rs`)
+
+`DeleteChannel` hides a channel from everybody: no number opens it, for the owner neither (`resolve_member_perms`), nor the threads in it. For 30 days (`KEPT_SECS`) it is in the table `deleted_channels`, and whoever could
+see and manage it can bring it back (Server Settings, Channels, `DeletedChannels.tsx`): with its messages, files, threads, roles and settings, without a category if that is gone. Those who may see it get `ChannelCreated`
+(`ChannelCreatedV2` for an encrypted one), so older apps show it too.
+
+After that, or with "Erase now", `sweep` erases it a few hundred messages at a time: messages, files nobody else uses, threads, reactions, polls, giveaways, events, repeated messages, alerts and webhooks. Never on a copy.
+The row stays, without a name, so that a restart does not make the messages again from the signed history. The signed history itself is not rewritten, as with every deleted message.
+
+- Channels deleted by an older server have no row: they get one, and their 30 days start then.
+- Not kept: threads, and the channels of temporary sessions.
+- `EraseChannel` counts for the [brake](brake.md), like `DeleteChannel`.
 
 ## Hiding a message, and undoing a delete
 

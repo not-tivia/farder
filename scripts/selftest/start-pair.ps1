@@ -76,12 +76,12 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $say.Dispose()
     # Nor the real camera: the web view's own pretend one (a green picture with a clock) takes its place, below.
     # "Discord" is a page of the driver on this computer (scenario web-chat), never the real site.
-    $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:8391/"
-    $env:FARDER_TEST_WEB_MESSENGER = "http://127.0.0.1:8392/"
+    $env:FARDER_TEST_WEB_DISCORD = "http://127.0.0.1:18391/"
+    $env:FARDER_TEST_WEB_MESSENGER = "http://127.0.0.1:18392/"
     $env:FARDER_TEST_SERVICES = "http://127.0.0.1:47991"
-    $env:FARDER_TEST_WEB_TELEGRAM = "http://127.0.0.1:8393/"
-    $env:FARDER_TEST_WEB_TWITTER = "http://127.0.0.1:8394/"
-    $env:FARDER_TEST_WEB_SNAPCHAT = "http://127.0.0.1:8395/"
+    $env:FARDER_TEST_WEB_TELEGRAM = "http://127.0.0.1:18393/"
+    $env:FARDER_TEST_WEB_TWITTER = "http://127.0.0.1:18394/"
+    $env:FARDER_TEST_WEB_SNAPCHAT = "http://127.0.0.1:18395/"
     $env:FARDER_TEST_SIGNAL = Join-Path $PSScriptRoot "signal-stand-in.mjs"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --use-fake-device-for-media-stream"

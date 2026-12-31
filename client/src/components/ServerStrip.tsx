@@ -5,7 +5,7 @@ import * as api from "../lib/tauri-bridge";
 
 import { selectServer } from "../lib/selectServer";
 import AddServerModal from "./AddServerModal";
-import LeaveServer from "./LeaveServer";
+import LeaveServer, { LeaveServers } from "./LeaveServer";
 import { PointMenu } from "./ChannelMenu";
 
 export default function ServerStrip() {
@@ -13,10 +13,12 @@ export default function ServerStrip() {
   const [showAdd, setShowAdd] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; id: string } | null>(null);
   const [leaving, setLeaving] = useState<string | null>(null);
+  const [leavingSeveral, setLeavingSeveral] = useState(false);
   const [me, setMe] = useState<string | null>(null);
   useEffect(() => { api.getPublicKey().then(setMe).catch(() => {}); }, []);
   /** Nobody leaves their own server, and one that has not answered yet says nothing about whose it is (`UnreachableServer` removes it). */
   const canLeave = (id: string) => { const s = state.servers[id]; return !!me && !!s?.ownerPublicKey && s.ownerPublicKey !== me; };
+  const canGo = state.serverList.map((s) => s.id).filter(canLeave);
   const [avatars, setAvatars] = useState<Record<string, string>>({});
 
   useEffect(() => {
@@ -61,8 +63,10 @@ export default function ServerStrip() {
       })}
       <div className="server-strip-separator" />
       <div className="server-icon add-server" onClick={() => setShowAdd(true)} title="Add Server"><Icon name="plus" slot="add-server" /></div>
-      {menu && <PointMenu at={menu} label="This server" onClose={() => setMenu(null)}><button role="menuitem" className="context-menu-item" onClick={() => { setLeaving(menu.id); setMenu(null); }}>Leave server</button></PointMenu>}
+      {menu && <PointMenu at={menu} label="This server" onClose={() => setMenu(null)}><button role="menuitem" className="context-menu-item" onClick={() => { setLeaving(menu.id); setMenu(null); }}>Leave server</button>
+        {canGo.length > 1 && <button role="menuitem" className="context-menu-item" onClick={() => { setLeavingSeveral(true); setMenu(null); }}>Leave several servers…</button>}</PointMenu>}
       {leaving && <LeaveServer serverId={leaving} onClose={() => setLeaving(null)} />}
+      {leavingSeveral && <LeaveServers ids={canGo} onClose={() => setLeavingSeveral(false)} />}
       {showAdd && <AddServerModal onClose={() => setShowAdd(false)} />}
     </div>
   );

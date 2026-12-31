@@ -20,3 +20,9 @@ on any connected server, with an optional line of one's own after it.
   (`file_uploaders`, `attachments::is_uploader`), so each of them can attach it. On a server from before
   2026-12-27 only the first one can: a picture forwarded there arrives without it.
 - **The dialog** lives in the main window; other windows ask for it with the event `forward:show`.
+
+## Replying to several messages (`client/src/lib/replies.ts`)
+
+While a reply is being written, the menu of other messages has "Reply to this too", up to five more. The first one is the ordinary `reply_to`. The others are lines at the start of the text, `U+21AA Bob (#12)` (the number
+of the message on this server), for the same reasons as the forwarding mark: they work in locked chats without the server learning more, and an older app shows them as words. The app shows them like the first one, and looks up who and
+what for itself: the name in the line is only for older apps. Editing keeps them; copying, forwarding, translating, lists and pop-ups leave them out (`wordsOf`).

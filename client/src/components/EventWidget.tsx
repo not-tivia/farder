@@ -6,6 +6,7 @@ import { toast } from "../lib/toast";
 import { publicKeyToString } from "../lib/types";
 import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import EventBuilderModal from "./EventBuilderModal";
+import { calendarFile } from "../lib/calendar";
 import { visibleInterval } from "../lib/visibleInterval";
 
 interface EventWidgetProps {
@@ -179,6 +180,12 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
     );
   }
 
+  async function handleCalendar() {
+    if (!event) return;
+    try { toast.success(`Saved as ${await api.saveCalendarFile(event.title, calendarFile(event, serverId))}. Open it to put it in your calendar.`); }
+    catch (e) { setError(String(e)); }
+  }
+
   const whenLocal = new Date(event.starts_at * 1000).toLocaleString();
   const counts: Record<string, number> = {
     going: event.going_count,
@@ -262,7 +269,8 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
           state so a started/cancelled event is still linkable. */}
       <div className="poll-footer">
         <span>{event.remind_lead != null ? "reminder set" : ""}</span>
-        <span style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
+        <span style={{ display: "inline-flex", flexWrap: "wrap", justifyContent: "flex-end", alignItems: "center", gap: 8 }}>
+          {!cancelled && !started && <button className="xp-button quiet" onClick={() => void handleCalendar()}>Add to calendar</button>}
           {canManage && (
             <>
               <button className="xp-button" onClick={() => setEditOpen(true)} disabled={busy}>

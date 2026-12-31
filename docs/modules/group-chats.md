@@ -9,6 +9,8 @@ kept on a server that all its people are on, like a direct message.
 
 - **On the server:** a channel of type `Dm` with its people in `dm_participants` and a row in `group_chats` (name, who made it).
   So everything that guards a direct message guards a group too: no role and no owner of the server can ask for its messages.
+- **Leaving several at once:** the leave window of a group has "Leave others too", a list of the other groups to tick (`GroupDialog.tsx`).
+  Each is left with a request of its own; at the first that fails it stops and says why, and the ones left by then stay left.
 - **Who may do what:** anybody in it adds people and changes the name; only its maker takes others out; everybody may leave. When the
   maker leaves, whoever has been in it the longest takes over; when the last one leaves, it is deleted. A kick or ban from the
   server also ends the membership. Not possible: bots, temporary members, somebody who blocked you or whom you blocked.

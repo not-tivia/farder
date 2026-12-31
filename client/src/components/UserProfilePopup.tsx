@@ -9,6 +9,7 @@ import { useMemberProfile } from "../hooks/useMemberProfile";
 import ProfileEffect, { PROFILE_EFFECTS } from "./ProfileEffect";
 import { useDataSaver } from "../context/DataSaverContext";
 import { toast } from "../lib/toast";
+import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissions";
 import PresenceLine from "./PresenceLine";
 import BigPicture from "./BigPicture";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
@@ -31,6 +32,10 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
   const member = activeServer?.members.find(m => publicKeyToString(m.public_key) === pkStr) ?? initialMember;
   const roles = activeServer?.roles ?? initialRoles;
   const memberRoles = roles.filter(r => member.role_ids.includes(r.id) && r.name !== "@everyone");
+  // The server decides; this only leaves out buttons that would do nothing.
+  const [ownPk, setOwnPk] = useState<string | null>(null);
+  useEffect(() => { api.getPublicKey().then(setOwnPk).catch(() => {}); }, []);
+  const mayGiveRoles = ownPk != null && activeServer != null && hasPermission(getActorPermissions(activeServer.members, activeServer.roles, ownPk, activeServer.ownerPublicKey).bits, PERMISSIONS.MANAGE_ROLES);
   const joinDate = new Date(member.joined_at * 1000).toLocaleDateString([], {
     year: "numeric", month: "short", day: "numeric"
   });
@@ -43,6 +48,8 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
     useMemberProfile(serverId, pkStr, member.profile_hash);
 
   const [bio, setBio] = useState<string | null>(null);
+  /** The first private message between us here. */
+  const [since, setSince] = useState<number | null>(null);
   const [big, setBig] = useState(false);
   /** My own chosen effect. Other people's arrive on their signed profile. */
   const [myEffect, setMyEffect] = useState<string | null>(null);
@@ -86,8 +93,16 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
       api.getAvatar().then(url => { if (url) setAvatarUrl(url); });
       api.getServerAvatarOverride(serverId).then(url => { if (url) setOverrideUrl(url); });
       api.getProfileStatus().then(s => { if (s) setStatus(s); });
+      return;
     }
-  }, [isSelf, serverId]);
+    let current = true;
+    api.getAbout(serverId, pkStr).then((a) => {
+      if (!current) return;
+      setBio(a.text || null); setSince(a.writing_since);
+      if (a.colour) setBannerColor(a.colour);
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [isSelf, serverId, pkStr]);
 
   const shownAvatar = isSelf ? (overrideUrl ?? avatarUrl) : remoteAvatarUrl;
 
@@ -122,7 +137,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
 
   async function saveBio() {
     const trimmed = bioInput.trim();
-    await api.setBio(trimmed);
+    try { await api.setBio(trimmed); } catch (err) { toast.error(`Couldn't save it: ${err}`); return; }
     setBio(trimmed || null);
     setEditingBio(false);
   }
@@ -145,55 +160,19 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
       <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={onClose} />
       {big && shownAvatar && <BigPicture src={shownAvatar} name={memberDisplayName(member.display_name)} onClose={() => setBig(false)} />}
       <div ref={cardRef} className="profile-card" style={style}>
-        {/* Banner. Your own is editable: `get_profile_color` has always been
-            read here, but nothing ever called `set_profile_color`, so the colour
-            could never be anything but the one derived from your key. */}
+        {/* Your own is editable. Its buttons stay at the top: the row with the picture lies over the lower part and takes the clicks. */}
         <div className="profile-card-banner" style={{ background: bannerColor, position: "relative", overflow: "hidden" }}>
           <ProfileEffect effectId={shownEffect} enabled={effectsAllowed} />
           {isSelf && (
             <button
               className="avatar-change-btn"
               title="Change your profile effect"
+              aria-expanded={pickingEffect}
               onClick={() => setPickingEffect((v) => !v)}
-              style={{ position: "absolute", left: 6, bottom: 6, fontSize: 11 }}
+              style={{ position: "absolute", right: 38, top: 6, marginTop: 0 }}
             >
-              ✨
+              Effect
             </button>
-          )}
-          {isSelf && pickingEffect && (
-            <div
-              style={{
-                position: "absolute",
-                left: 6,
-                bottom: 30,
-                zIndex: 5,
-                width: 190,
-                padding: 8,
-                background: "var(--xp-panel-bg)",
-                border: "1px solid var(--xp-border)",
-                borderRadius: 4,
-                boxShadow: "2px 2px 8px rgba(0,0,0,.3)",
-              }}
-            >
-              <div style={{ fontSize: 11, marginBottom: 6, color: "var(--xp-text-muted)" }}>
-                Drawn by your client — nothing is downloaded to show it.
-              </div>
-              <button className="xp-button" style={{ width: "100%", marginBottom: 4 }}
-                onClick={() => { void chooseEffect(null); }}>
-                None
-              </button>
-              {PROFILE_EFFECTS.map((e) => (
-                <button
-                  key={e.id}
-                  className="xp-button"
-                  style={{ width: "100%", marginBottom: 4, fontWeight: myEffect === e.id ? 700 : 400 }}
-                  title={e.blurb}
-                  onClick={() => { void chooseEffect(e.id); }}
-                >
-                  {e.name}
-                </button>
-              ))}
-            </div>
           )}
           {isSelf && (
             <label
@@ -201,7 +180,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
               style={{
                 position: "absolute",
                 right: 6,
-                bottom: 6,
+                top: 6,
                 display: "inline-flex",
                 alignItems: "center",
                 gap: 4,
@@ -212,7 +191,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                 type="color"
                 value={pickerValue}
                 onChange={(e) => { void chooseBannerColor(e.target.value); }}
-                style={{ width: 22, height: 18, padding: 0, border: "none", background: "none", cursor: "pointer" }}
+                style={{ width: 22, height: 18, padding: 0, border: "1px solid currentColor", borderRadius: 2, background: "none", cursor: "pointer" }}
               />
             </label>
           )}
@@ -263,6 +242,10 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
 
         {/* Info */}
         <div className="profile-card-body">
+          {isSelf && pickingEffect && <div className="effect-choice" role="group" aria-label="Profile effect">
+            {[{ id: null, name: "None", blurb: "" }, ...PROFILE_EFFECTS].map((e) =>
+              <button key={e.id ?? ""} className="xp-button quiet" aria-pressed={myEffect === e.id} title={e.blurb} onClick={() => { void chooseEffect(e.id); }}>{e.name}</button>)}
+          </div>}
           {isSelf && editingName ? (
             <input
               className="profile-card-status-input"
@@ -357,12 +340,14 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                     className="profile-card-bio-input"
                     value={bioInput}
                     onChange={(e) => setBioInput(e.target.value)}
-                    maxLength={190}
-                    rows={3}
+                    maxLength={api.MOST_ABOUT}
+                    rows={6}
+                    aria-label="About me"
                     autoFocus
                     placeholder="Tell people about yourself..."
                   />
-                  <div style={{ display: "flex", gap: 4, justifyContent: "flex-end" }}>
+                  <div style={{ display: "flex", gap: 4, justifyContent: "flex-end", alignItems: "center" }}>
+                    <span className="bio-note">Everybody on your servers can read this. {api.MOST_ABOUT - [...bioInput].length} left</span>
                     <button className="xp-button quiet" onClick={() => setEditingBio(false)} style={{ fontSize: 10, padding: "2px 8px" }}>Cancel</button>
                     <button className="xp-button" onClick={saveBio} style={{ fontSize: 10, padding: "2px 8px" }}>Save</button>
                   </div>
@@ -382,6 +367,10 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
             <div className="profile-card-label">MEMBER SINCE</div>
             <div className="profile-card-value">{joinDate}</div>
           </div>
+          {since != null && <div className="profile-card-section">
+            <div className="profile-card-label">WRITING WITH YOU SINCE</div>
+            <div className="profile-card-value">{new Date(since * 1000).toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })}</div>
+          </div>}
 
           {/* Roles */}
           {memberRoles.length > 0 && (
@@ -401,7 +390,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
               </div>
             </div>
           )}
-          {!isSelf && (
+          {!isSelf && mayGiveRoles && (
             <div className="profile-card-section">
               <div className="profile-card-label">MANAGE ROLES</div>
               <div className="profile-card-roles">

@@ -140,3 +140,7 @@ a deletion in the signed history (`apply_tombstone`) are carried out, and keeps 
 ## Tested by
 
 Unit tests in `helpers.rs` and `handlers.rs` (`suggestions_are_voted_on_...`, `get_pending_members_...`); `node scripts/selftest/driver.mjs helpers` with two real apps.
+
+## When too many people join at once
+
+`HelperChange::Crowd` (how many people, within how long, shut for how long) and `HelperChange::Door` (shut or open now), protocol 20. What it does: [server-safety.md](server-safety.md).

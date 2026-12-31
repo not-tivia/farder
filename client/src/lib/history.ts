@@ -25,6 +25,15 @@ export function noteArrival(serverId: string, channelId: number, id: number): vo
   if (arrivals.length > 1000) arrivals.splice(0, 500);
 }
 
+/** How often something changed in a channel's messages: a reaction, an edit, a pin, a deletion. */
+const changes = new Map<string, number>();
+const changesIn = (serverId: string, channelId: number) => changes.get(`${serverId}/${channelId}`) ?? 0;
+
+/** Called for every such change the server pushes (useServerEvents), also when the message is not loaded (yet). */
+export function noteTouched(serverId: string, channelId: number): void {
+  changes.set(`${serverId}/${channelId}`, changesIn(serverId, channelId) + 1);
+}
+
 const arrivedSince = (serverId: string, channelId: number, mark: number) =>
   arrivals.filter((a) => a.n > mark && a.serverId === serverId && a.channelId === channelId).map((a) => a.id);
 
@@ -51,20 +60,33 @@ async function fetchLatest(serverId: string, channel: Loadable, peerPk?: string 
 export async function loadHistory(
   dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null,
 ): Promise<MessageInfo[]> {
-  const mark = count;
+  const mark = count, changed = changesIn(serverId, channel.id);
   const messages = await fetchLatest(serverId, channel, peerPk);
   dispatch({ type: "SET_MESSAGES", serverId, payload: { channelId: channel.id, messages, keep: arrivedSince(serverId, channel.id, mark) } });
+  askAgainIfChanged(dispatch, serverId, channel, peerPk, changed, 3);
   return messages;
 }
 
-/** Add whatever was missed before the server had our subscription to this channel. */
+/** A change that came while the answer was on its way may be missing in it, or be counted twice: then ask once more, a moment later. */
+function askAgainIfChanged(dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk: string | null | undefined, before: number, times: number): void {
+  if (times <= 0) return;
+  setTimeout(() => {
+    if (changesIn(serverId, channel.id) === before) return;
+    catchUp(dispatch, serverId, channel, peerPk, times - 1).catch((e) => console.warn("[history] could not check for changes:", e));
+  }, 400);
+}
+
+/** Add whatever was missed before the server had our subscription to this channel: messages, and what happened to the ones already there. */
 export async function catchUp(
-  dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null,
+  dispatch: Dispatch<AppAction>, serverId: string, channel: Loadable, peerPk?: string | null, times = 3,
 ): Promise<void> {
+  const mark = count, changed = changesIn(serverId, channel.id);
   const messages = await fetchLatest(serverId, channel, peerPk);
+  const keep = arrivedSince(serverId, channel.id, mark);
   // A load that started earlier may still be on its way with an older answer: it must keep these.
   for (const m of messages) noteArrival(serverId, channel.id, m.id);
-  dispatch({ type: "CATCH_UP_MESSAGES", serverId, payload: { channelId: channel.id, messages } });
+  dispatch({ type: "CATCH_UP_MESSAGES", serverId, payload: { channelId: channel.id, messages, keep } });
+  askAgainIfChanged(dispatch, serverId, channel, peerPk, changed, times);
 }
 
 /** What was known of a server when its connection was lost: the newest message, and since when it had told us everything (ms). */

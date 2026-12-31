@@ -359,6 +359,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         )?;
     }
 
+    // Members: what they say about themselves, signed (`farder_crypto::about`).
+    if conn.prepare("SELECT about FROM members").is_err() { conn.execute("ALTER TABLE members ADD COLUMN about BLOB", [])?; }
+
     // Members: profile_hash column for signed-profile sync. The pre-existing
     // (never used) `avatar` BLOB column now stores the member's serialized
     // SignedProfile; profile_hash is its SHA-256 hex (cache key for clients).
@@ -403,6 +406,7 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
     if !has_greeted {
         conn.execute_batch("ALTER TABLE members ADD COLUMN greeted INTEGER NOT NULL DEFAULT 0; UPDATE members SET greeted = 1 WHERE is_bot = 0;")?;
     }
+    crate::trash::init(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS cards (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, message_id INTEGER NOT NULL, body TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS card_votes (card_id INTEGER NOT NULL, member_key BLOB NOT NULL, button INTEGER NOT NULL, PRIMARY KEY (card_id, member_key));
@@ -412,6 +416,10 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS follows (id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, account TEXT NOT NULL, name TEXT NOT NULL, channel_id INTEGER NOT NULL, text TEXT NOT NULL, shorts INTEGER NOT NULL, since INTEGER NOT NULL, seen TEXT NOT NULL DEFAULT '[]', said_at INTEGER NOT NULL DEFAULT 0, looked_at INTEGER, trouble TEXT);
          CREATE TABLE IF NOT EXISTS rules (id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL, by_whom BLOB NOT NULL, is_on INTEGER NOT NULL DEFAULT 1);
          CREATE TABLE IF NOT EXISTS forums (channel_id INTEGER PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS staff_forums (channel_id INTEGER PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS post_labels (id INTEGER PRIMARY KEY AUTOINCREMENT, channel_id INTEGER NOT NULL, name TEXT NOT NULL, staff INTEGER NOT NULL, position INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS labels_of_posts (message_id INTEGER NOT NULL, label_id INTEGER NOT NULL, PRIMARY KEY (message_id, label_id));
+         CREATE TABLE IF NOT EXISTS post_follows (thread_id INTEGER NOT NULL, member BLOB NOT NULL, is_on INTEGER NOT NULL, PRIMARY KEY (thread_id, member));
          CREATE TABLE IF NOT EXISTS closed_posts (thread_id INTEGER PRIMARY KEY, by_whom BLOB NOT NULL, at INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_channels_thread ON channels(thread_parent_message_id);
          CREATE TABLE IF NOT EXISTS twitch_key (client_id TEXT NOT NULL, secret TEXT NOT NULL);

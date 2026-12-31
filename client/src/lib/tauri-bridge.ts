@@ -1,6 +1,6 @@
 import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
-import type { PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
+import type { ForumInfo, PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
 
 export interface UploadOutcome {
@@ -18,12 +18,17 @@ export interface AttachmentCapInput {
 
 // ── Server management (no serverId needed) ───────────────────────────────────
 
+/** Fires with the server's id after every new connection to it. The server knows nothing yet of what this app wants to hear. */
+export const CONNECTED_EVENT = "farder:connected";
+
 export async function connectServer(address: string, inviteCode?: string, setupToken?: string): Promise<ConnectResult> {
-  return invoke<ConnectResult>("connect_server", {
+  const result = await invoke<ConnectResult>("connect_server", {
     address,
     inviteCode: inviteCode ?? null,
     setupToken: setupToken ?? null,
   });
+  window.dispatchEvent(new CustomEvent<string>(CONNECTED_EVENT, { detail: address }));
+  return result;
 }
 
 /** Owner only: allow or stop a member keeping a full copy of the server. A replica sees EVERYTHING the
@@ -132,7 +137,7 @@ export async function promoteCopy(serverId: string, copyAddress: string): Promis
   return invoke<string>("promote_copy", { serverId, copyAddress });
 }
 
-/** Stops being a member of a server. `lib/leaveServer.ts` also takes it off the list. */
+/** Stops being a member of a server. `LeaveServer.tsx` also takes it off the list. */
 export const leaveServer = (serverId: string, logServerId: string | null) => invoke<void>("leave_server", { serverId, logServerId });
 
 export async function disconnectServer(serverId: string): Promise<void> {
@@ -307,6 +312,12 @@ export interface MemberProfileView {
 export async function getMemberProfile(serverId: string, publicKey: string, profileHash: string): Promise<MemberProfileView | null> {
   return invoke<MemberProfileView | null>("get_member_profile", { serverId, publicKey, profileHash });
 }
+
+/** What a member says about themselves, as they signed it. All empty: nothing, or a server that is too old. */
+export interface AboutView { text: string; colour: string; writing_since: number | null }
+export const getAbout = (serverId: string, publicKey: string) => invoke<AboutView>("get_about", { serverId, publicKey });
+/** Characters in `setBio`. */
+export const MOST_ABOUT = 1000;
 
 /** The bundled profile-effect id this identity has chosen, or null. An id the
  *  client renders from what it ships with — never an asset, so opening a profile
@@ -646,6 +657,14 @@ export async function createCategory(serverId: string, name: string): Promise<vo
   return invoke<void>("create_category", { serverId, name });
 }
 
+/** A channel somebody deleted; it can come back until `erase_at` (Unix seconds). */
+export interface DeletedChannel { id: number; name: string; channel_type: string; deleted_at: number; erase_at: number }
+export const getDeletedChannels = (serverId: string) => invoke<DeletedChannel[]>("get_deleted_channels", { serverId });
+export const settleDeletedChannel = (serverId: string, channelId: number, erase: boolean) => invoke<void>("settle_deleted_channel", { serverId, channelId, erase });
+/** The first server version with the parts of managing channels and messages. */
+export const KNOWS_FINER_POWERS = 20;
+/** The first server version that keeps deleted channels for a while. */
+export const KEEPS_DELETED_CHANNELS = 20;
 export async function deleteChannel(serverId: string, channelId: number): Promise<void> {
   return invoke<void>("delete_channel", { serverId, channelId });
 }
@@ -694,9 +713,11 @@ export const setWordFilter = (serverId: string, filter: WordFilter) => invoke<Wo
 export interface Welcome { channel: number | null; text: string; private_text: string; goodbye: string; roles: number[] }
 /** Asked of people who come with an invite that needs approval. */
 export interface JoinQuestions { text: string; questions: string[] }
-export interface Helpers { welcome: Welcome; questions: JoinQuestions; /** Not from an older server. */ message_log?: { days: number; since: number } }
+export interface Helpers { welcome: Welcome; questions: JoinQuestions; /** Not from an older server. */ message_log?: { days: number; since: number }; crowd?: Crowd }
+/** When too many people join at once, nobody new comes in for a while. `most` 0: never. Times are Unix seconds. */
+export interface Crowd { most: number; minutes: number; close_minutes: number; closed_until: number; counted_from: number }
 /** One helper at a time. */
-export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions } | { MessageLog: { days: number } };
+export type HelperChange = { Welcome: Welcome } | { Questions: JoinQuestions } | { MessageLog: { days: number } } | { Crowd: { most: number; minutes: number; close_minutes: number } } | { Door: { closed_minutes: number } };
 export const getHelpers = (serverId: string) => invoke<Helpers>("get_helpers", { serverId });
 /** For somebody who waits to be let in. `answered` is empty until they have sent their answers. */
 export const getJoinQuestions = (serverId: string) => invoke<JoinQuestions & { answered: string[] }>("get_join_questions", { serverId });
@@ -734,7 +755,14 @@ export const addSetup = (serverId: string, setup: string, everybody: boolean, lo
 export const listForums = (serverId: string) => invoke<number[]>("list_forums", { serverId });
 export const createForum = (serverId: string, name: string, categoryId?: number) => invoke<void>("create_forum", { serverId, name, categoryId: categoryId ?? null });
 export const setForum = (serverId: string, channelId: number, on: boolean) => invoke<void>("set_forum", { serverId, channelId, on });
-export const listPosts = (serverId: string, channelId: number, newest: boolean, skip: number, limit: number) => invoke<PostInfo[]>("list_posts", { serverId, channelId, newest, skip, limit });
+export const listPosts = (serverId: string, channelId: number, newest: boolean, skip: number, limit: number, label: number | null = null) => invoke<PostInfo[]>("list_posts", { serverId, channelId, newest, skip, limit, label });
+export const getForum = (serverId: string, channelId: number) => invoke<ForumInfo>("get_forum", { serverId, channelId });
+export const changeForum = (serverId: string, channelId: number, forum: ForumInfo) => invoke<ForumInfo>("change_forum", { serverId, channelId, forum });
+export const getPost = (serverId: string, threadId: number) => invoke<PostInfo | null>("get_post", { serverId, threadId });
+export const labelPost = (serverId: string, messageId: number, labels: number[]) => invoke<void>("label_post", { serverId, messageId, labels });
+export const followPost = (serverId: string, threadId: number, on: boolean) => invoke<void>("follow_post", { serverId, threadId, on });
+/** The first server version with labels on posts, and with following one. */
+export const KNOWS_POST_LABELS = 20;
 export const setPostClosed = (serverId: string, threadId: number, closed: boolean) => invoke<void>("set_post_closed", { serverId, threadId, closed });
 
 /** What sets a rule off, or one thing it does (`server.rs` `RulePart` says which kinds there are and what each needs). */
@@ -2059,6 +2087,9 @@ export const votePollFor = (serverId: string, pollId: number, options: number[])
 export const serverVersion = (serverId: string) => invoke<number>("server_version", { serverId });
 /** Polls with several answers or with names (MIN_VERSION_FOR_POLL_MORE). */
 export const POLL_MORE_VERSION = 19;
+
+/** Puts an event into the downloads folder as a calendar file (`calendarFile`) and says where. */
+export const saveCalendarFile = (name: string, text: string) => invoke<string>("save_calendar_file", { name, text });
 
 /** Retract my vote on an open poll. */
 export async function retractVote(serverId: string, pollId: number): Promise<void> {

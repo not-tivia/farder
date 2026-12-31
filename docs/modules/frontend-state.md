@@ -120,7 +120,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 | Action type | What it mutates |
 |---|---|
 | `SET_MESSAGES` | Replaces the message array for one channel, except messages whose id is in `keep` (they arrived live while the history was loading). Dispatch it through `lib/history.ts` `loadHistory` |
-| `CATCH_UP_MESSAGES` | Adds the messages of the newest page that are missing (sent before the server had our subscription, or while disconnected); `lib/history.ts` `catchUp` |
+| `CATCH_UP_MESSAGES` | Adds the messages of the newest page that are missing (sent before the server had our subscription, or while disconnected) and brings the ones already there up to date: reactions, pins, edits, deletions (`lib/refreshed.ts`); `lib/history.ts` `catchUp` |
 | `PREPEND_MESSAGES` | Prepends older messages to the front of a channel's array (pagination / history load) |
 | `NEW_MESSAGE` | Appends one message; deduplicates by id. A line in a thread is also counted on the message the thread hangs under |
 | `MESSAGE_EDITED` | Patches `content` and `edited_at` on the matching message |

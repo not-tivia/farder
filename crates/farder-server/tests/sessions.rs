@@ -174,6 +174,9 @@ fn a_session_member_is_marked_can_post_in_the_session_channel_and_is_refused_eve
         ("media state", g(ServerRequest::GetMediaState { channel_id: w.general })),
         ("join voice elsewhere", g(ServerRequest::JoinChannelMedia { channel_id: w.general })),
         // Others' people, DMs, search, invites, settings, and the rest.
+        ("deleted channels", g(ServerRequest::GetDeletedChannels)),
+        ("bring a channel back", g(ServerRequest::RestoreChannel { channel_id: w.general })),
+        ("what someone else says about themselves", g(ServerRequest::GetAbout { member_key: other.clone() })),
         ("member profile of someone else", g(ServerRequest::GetMemberProfile { member_key: other.clone() })),
         ("open a DM", g(ServerRequest::OpenDm { target_key: other.clone() })),
         ("list DMs", g(ServerRequest::ListDms)),
@@ -841,4 +844,30 @@ fn on_a_server_with_a_signed_history_a_session_guest_joins_it_posts_in_the_sessi
     let m3 = post(session.channel_id, &m1, "after the end");
     assert_eq!(reason(&submit(&friend, false, &m3)), ENDED);
     assert_eq!(reason(&ask(&conn, &st, &friend, false, ServerRequest::ResolveInvite { code })), ENDED);
+}
+
+/// `crowd.rs`: at a real door. The invite is not used up by those who are sent away.
+#[tokio::test]
+async fn over_real_connections_too_many_newcomers_wait_and_come_in_later_with_the_same_invite() {
+    let st = state();
+    let owner_key = Keypair::generate();
+    let code = {
+        let conn = st.db.lock().unwrap();
+        members::create_role(&conn, "@everyone", permissions::DEFAULT_EVERYONE, None, 0, true, false).unwrap();
+        members::register_member(&conn, &owner_key.public_key(), "Owner").unwrap();
+        conn.execute("UPDATE members SET joined_at = 0", []).unwrap();
+        invites::create_invite(&conn, &owner_key.public_key(), Some(3), None, None).unwrap()
+    };
+    *st.owner.write().await = Some(owner_key.public_key());
+    let addr = wire::start(Arc::clone(&st)).await;
+    let mut owner = wire::Client::connect(addr, &owner_key, None).await.expect("owner signs in");
+    let set = |change| ServerRequest::SetHelper { change };
+    assert!(matches!(owner.ask(set(HelperChange::Crowd { most: 2, minutes: 5, close_minutes: 30 })).await, ServerResponse::Helpers { helpers } if helpers.crowd.most == 2));
+    let people: Vec<Keypair> = (0..3).map(|_| Keypair::generate()).collect();
+    for p in &people[..2] { wire::Client::connect(addr, p, Some(&code)).await.expect("two may come"); }
+    let no = wire::Client::connect(addr, &people[2], Some(&code)).await.err().expect("the third waits");
+    assert!(no.contains("nobody new") && no.contains("30 minutes"), "{no}");
+    wire::Client::connect(addr, &people[0], None).await.expect("who is in stays in, and comes back");
+    assert!(matches!(owner.ask(set(HelperChange::Door { closed_minutes: 0 })).await, ServerResponse::Helpers { .. }));
+    wire::Client::connect(addr, &people[2], Some(&code)).await.expect("the same invite, once it is open");
 }

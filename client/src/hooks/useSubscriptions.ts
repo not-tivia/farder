@@ -34,8 +34,11 @@ export function useSubscriptions(): void {
 
   useEffect(() => {
     const bump = () => setTick((n) => n + 1);
+    // Also a connection that took the place of one that still worked: nothing here says "lost" then.
+    const again = (e: Event) => { last.current.delete((e as CustomEvent<string>).detail); bump(); };
     window.addEventListener(WATCHED_CHANGED_EVENT, bump);
-    return () => window.removeEventListener(WATCHED_CHANGED_EVENT, bump);
+    window.addEventListener(api.CONNECTED_EVENT, again);
+    return () => { window.removeEventListener(WATCHED_CHANGED_EVENT, bump); window.removeEventListener(api.CONNECTED_EVENT, again); };
   }, []);
 
   useEffect(() => {

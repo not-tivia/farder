@@ -12,6 +12,7 @@ import ChatNotices from "./ChatNotices";
 import Icon from "./Icon";
 import Message from "./Message";
 import MessageInput from "./MessageInput";
+import { PostBar } from "./PostLabels";
 import ServerText from "./ServerText";
 
 /** The answers to one message: a thread in a channel, or a post in a forum. */
@@ -85,6 +86,7 @@ export default function ThreadPanel() {
           <button className="xp-button thread-close" onClick={() => void api.setPostClosed(serverId, threadChannelId, !closed).catch((e) => toast.error(`That didn't work: ${e}`))}>{closed ? "Open again" : "Close post"}</button>
         )}
       </div>
+      {forum && start && <PostBar serverId={serverId} forumId={forum.id} threadId={threadChannelId} tick={activeServer?.postTicks[forum.id] ?? 0} moderates={moderates} mine={publicKeyToString(start.author) === ownPk} />}
       <ChatNotices />
       <div className="message-list" onScroll={(e) => void loadOlder(e)}>
         {older === "loading" && <div className="load-more-indicator">Loading...</div>}

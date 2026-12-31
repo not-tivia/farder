@@ -5,6 +5,7 @@
 // `chat:state`) and they only ASK for things (open a conversation, send a line,
 // mark it read). Nothing here touches the DOM or Tauri, so it can be tested.
 
+import { wordsOf } from "./replies";
 import { availabilityOf } from "./myStatus";
 import type { AttachmentInfo, ChannelInfo, DmEntry, MemberInfo, MessageInfo, SealedDecryptEntry } from "./types";
 import { isDeletedUser, memberDisplayName, publicKeyToString } from "./types";
@@ -328,6 +329,7 @@ export function lineText(m: MessageInfo, isOwn: boolean, sealed: SealedDecryptEn
   }
   // A garble rule that covered the author draws other people's copy garbled; the
   // author keeps their own words. A small window must not undo that.
+  text = wordsOf(text);
   if (m.garble && !isOwn) text = displayGarble(text, m.garble, m.event_hash ?? `m${m.id}`);
   const files = attachmentNote(m.attachments ?? []);
   // Only files, forwarded: the mark keeps a line of its own.

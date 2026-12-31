@@ -27,7 +27,7 @@ import { toast } from "./lib/toast";
 import { selectServer } from "./lib/selectServer";
 import JoinConfirmModal from "./components/JoinConfirmModal";
 import * as api from "./lib/tauri-bridge";
-import { parseInviteLink } from "./lib/invite";
+import { parseInviteLink, serverKey } from "./lib/invite";
 import { refreshServerClasses } from "./lib/refreshServerClasses";
 import { connectOnce } from "./lib/connectOnce";
 
@@ -150,6 +150,13 @@ function AppInner() {
     if (!parsed.address) {
       console.error("[deep-link] unrecognized invite:", url);
       toast.error("That invite link is not one Farder can read. Ask for a new one.");
+      return;
+    }
+    // Already in it: joining again would end a call there and count as another use of the invitation.
+    const [hereId, here] = Object.entries(state.servers).find(([id]) => serverKey(id) === serverKey(parsed.address!)) ?? [];
+    if (hereId && here?.connected && here.membershipStatus === "member" && !parsed.setupToken) {
+      dispatch({ type: "SET_ACTIVE_SERVER", serverId: hereId });
+      toast.info(`You are already in ${here.serverName || "this server"}.`);
       return;
     }
     try {

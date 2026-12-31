@@ -134,15 +134,23 @@ pub fn get_display_name() -> Option<String> {
     v["display_name"].as_str().map(|s| s.to_string())
 }
 
-#[tauri::command]
-pub fn set_bio(bio: String) -> Result<(), String> {
+/// One field of `profile.json`, the others as they are.
+pub(crate) fn set_profile_fields(fields: &[(&str, serde_json::Value)]) -> Result<(), String> {
     let path = profile_path();
-    let mut data: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    data["bio"] = serde_json::json!(bio);
+    let mut data: serde_json::Value = std::fs::read_to_string(&path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| serde_json::json!({}));
+    for (k, v) in fields { data[*k] = v.clone(); }
     std::fs::write(&path, data.to_string()).map_err(|e| e.to_string())
+}
+
+/// What I say about myself, on every server I am in (`profile_sync::sync_about`).
+#[tauri::command]
+pub async fn set_bio(state: State<'_, Arc<AppState>>, bio: String) -> Result<(), String> {
+    let most = farder_crypto::about::MOST_TEXT;
+    if bio.chars().count() > most { return Err(format!("too long (max {most} characters)")); }
+    set_profile_fields(&[("bio", serde_json::json!(bio)), ("about_at", serde_json::json!(crate::profile_sync::now()))])?;
+    let state = Arc::clone(state.inner());
+    tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
+    Ok(())
 }
 
 #[tauri::command]
@@ -153,15 +161,14 @@ pub fn get_bio() -> Option<String> {
     v["bio"].as_str().map(|s| s.to_string())
 }
 
+/// The colour of my profile card ("#rrggbb"), on every server I am in.
 #[tauri::command]
-pub fn set_profile_color(color: String) -> Result<(), String> {
-    let path = profile_path();
-    let mut data: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    data["banner_color"] = serde_json::json!(color);
-    std::fs::write(&path, data.to_string()).map_err(|e| e.to_string())
+pub async fn set_profile_color(state: State<'_, Arc<AppState>>, color: String) -> Result<(), String> {
+    if !farder_crypto::about::is_colour(&color) { return Err("that is no colour".into()); }
+    set_profile_fields(&[("banner_color", serde_json::json!(color)), ("about_at", serde_json::json!(crate::profile_sync::now()))])?;
+    let state = Arc::clone(state.inner());
+    tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
+    Ok(())
 }
 
 /// The bundled profile-effect id this identity has chosen, if any.
@@ -171,17 +178,36 @@ pub fn set_profile_color(color: String) -> Result<(), String> {
 /// what keeps a profile from being a way to make your client download a
 /// stranger's file — or to learn your IP by watching for the request.
 #[tauri::command]
-pub fn set_profile_effect(effect: Option<String>) -> Result<(), String> {
-    let path = profile_path();
-    let mut data: serde_json::Value = std::fs::read_to_string(&path)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or_else(|| serde_json::json!({}));
-    match effect {
-        Some(id) => data["effect"] = serde_json::json!(id),
-        None => { data["effect"] = serde_json::json!(""); }
+pub async fn set_profile_effect(state: State<'_, Arc<AppState>>, effect: Option<String>) -> Result<(), String> {
+    set_profile_fields(&[("effect", serde_json::json!(effect.unwrap_or_default()))])?;
+    let state = Arc::clone(state.inner());
+    tokio::spawn(async move { crate::profile_sync::push_profile_everywhere(&state).await; });
+    Ok(())
+}
+
+/// What a member says about themselves: only what they signed, empty if there is nothing.
+#[derive(serde::Serialize, Default)]
+pub struct AboutView {
+    pub text: String,
+    /// "#rrggbb" or empty.
+    pub colour: String,
+    /// The first private message between them and me on this server (Unix seconds).
+    pub writing_since: Option<u64>,
+}
+
+#[tauri::command]
+pub async fn get_about(state: State<'_, Arc<AppState>>, server_id: String, public_key: String) -> Result<AboutView, String> {
+    // An older server: nothing to say, which is no error.
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_ABOUT).is_err() { return Ok(Default::default()); }
+    let who = parse_public_key(&public_key)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::GetAbout { member_key: who.clone() }).await.map_err(|e| e.to_string())? {
+        ServerResponse::About { about, writing_since } => {
+            let (text, colour) = about.and_then(|b| farder_crypto::about::SignedAbout::read(&b, &who).ok()).map(|a| (a.text, a.colour)).unwrap_or_default();
+            Ok(AboutView { text, colour, writing_since })
+        }
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {other:?}")),
     }
-    std::fs::write(&path, data.to_string()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1286,6 +1312,7 @@ async fn negotiate_protocol(state: &AppState, server_id: &str) {
     match negotiated {
         Ok(ServerResponse::ProtocolVersion { server_version, min_client_version_for_e2ee }) => {
             if let Some(c) = state.servers.lock().unwrap().get(server_id) { c.server_version.store(server_version, std::sync::atomic::Ordering::Relaxed); }
+            if let Err(e) = crate::profile_sync::sync_about(state, server_id).await { eprintln!("[profile-sync] about me, at {server_id}: {e}"); }
             eprintln!(
                 "[protocol] {}: negotiated client={} server={} min_client_for_e2ee={}",
                 server_id, SERVER_PROTOCOL_VERSION, server_version, min_client_version_for_e2ee
@@ -2658,6 +2685,29 @@ pub async fn create_category(
     }
 }
 
+/// Deleted channels that can still come back. Empty from a server that keeps none for this.
+#[tauri::command]
+pub async fn get_deleted_channels(state: State<'_, Arc<AppState>>, server_id: String) -> Result<Vec<farder_protocol::server::DeletedChannel>, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_TRASH).is_err() { return Ok(vec![]); }
+    match bridge::send_request(&state, &server_id, ServerRequest::GetDeletedChannels).await.map_err(|e| e.to_string())? {
+        ServerResponse::DeletedChannels { channels } => Ok(channels),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {other:?}")),
+    }
+}
+
+/// Bring a deleted channel back, or (`erase`) have it erased now.
+#[tauri::command]
+pub async fn settle_deleted_channel(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, erase: bool) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_TRASH)?;
+    let ask = if erase { ServerRequest::EraseChannel { channel_id } } else { ServerRequest::RestoreChannel { channel_id } };
+    match bridge::send_request(&state, &server_id, ask).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {other:?}")),
+    }
+}
+
 /// Delete a channel on the server.
 #[tauri::command]
 pub async fn delete_channel(
@@ -2831,6 +2881,7 @@ pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> 
 /// Changes one helper; answers with all of them as they are stored.
 #[tauri::command]
 pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
+    if matches!(change, farder_protocol::server::HelperChange::Crowd { .. } | farder_protocol::server::HelperChange::Door { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CROWD)?; }
     if matches!(change, farder_protocol::server::HelperChange::MessageLog { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?; }
     match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
 }
@@ -2944,14 +2995,48 @@ pub async fn set_forum(state: State<'_, Arc<AppState>>, server_id: String, chann
 
 /// The posts of a forum: pinned ones first, then where somebody wrote last, or the newest.
 #[tauri::command]
-pub async fn list_posts(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, newest: bool, skip: u32, limit: u32) -> Result<Vec<farder_protocol::server::PostInfo>, String> {
-    match forum_request(&state, &server_id, ServerRequest::ListPosts { channel_id, newest, skip, limit }).await? { ServerResponse::Posts { posts } => Ok(posts), other => Err(format!("unexpected: {other:?}")) }
+pub async fn list_posts(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, newest: bool, skip: u32, limit: u32, label: Option<i64>) -> Result<Vec<farder_protocol::server::PostInfo>, String> {
+    match forum_request(&state, &server_id, ServerRequest::ListPosts { channel_id, newest, skip, limit, label }).await? { ServerResponse::Posts { posts } => Ok(posts), other => Err(format!("unexpected: {other:?}")) }
 }
 
 /// Ends a post, or opens it again. `thread_id`: where its answers are.
 #[tauri::command]
 pub async fn set_post_closed(state: State<'_, Arc<AppState>>, server_id: String, thread_id: u64, closed: bool) -> Result<(), String> {
     forum_request(&state, &server_id, ServerRequest::SetPostClosed { thread_id, closed }).await.map(|_| ())
+}
+
+/// The labels of a forum and who may start posts. A server from before there were any has none, and everybody may.
+#[tauri::command]
+pub async fn get_forum(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64) -> Result<farder_protocol::server::ForumInfo, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POST_LABELS).is_err() { return Ok(Default::default()); }
+    match forum_request(&state, &server_id, ServerRequest::GetForum { channel_id }).await? { ServerResponse::Forum { forum } => Ok(forum), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// One post as the list shows it. None on a server from before there were labels, and when it is gone.
+#[tauri::command]
+pub async fn get_post(state: State<'_, Arc<AppState>>, server_id: String, thread_id: u64) -> Result<Option<farder_protocol::server::PostInfo>, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POST_LABELS).is_err() { return Ok(None); }
+    match forum_request(&state, &server_id, ServerRequest::GetPost { thread_id }).await? { ServerResponse::Posts { posts } => Ok(posts.into_iter().next()), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// A label with id 0 is new; one that is left out goes, from the posts too.
+#[tauri::command]
+pub async fn change_forum(state: State<'_, Arc<AppState>>, server_id: String, channel_id: u64, forum: farder_protocol::server::ForumInfo) -> Result<farder_protocol::server::ForumInfo, String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POST_LABELS)?;
+    match forum_request(&state, &server_id, ServerRequest::ChangeForum { channel_id, forum }).await? { ServerResponse::Forum { forum } => Ok(forum), other => Err(format!("unexpected: {other:?}")) }
+}
+
+#[tauri::command]
+pub async fn label_post(state: State<'_, Arc<AppState>>, server_id: String, message_id: u64, labels: Vec<i64>) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POST_LABELS)?;
+    forum_request(&state, &server_id, ServerRequest::LabelPost { message_id, labels }).await.map(|_| ())
+}
+
+/// Hear of new answers in a post, or not. `thread_id`: where its answers are.
+#[tauri::command]
+pub async fn follow_post(state: State<'_, Arc<AppState>>, server_id: String, thread_id: u64, on: bool) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_POST_LABELS)?;
+    forum_request(&state, &server_id, ServerRequest::FollowPost { thread_id, on }).await.map(|_| ())
 }
 
 async fn setup_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<ServerResponse, String> {
@@ -6149,6 +6234,8 @@ pub fn restart_local_servers(
 
     for entry in &entries {
         if let Some(ref local) = entry.local {
+            // Our own from before, when only the page was loaded again: it says goodbye and gives its port back.
+            let _ = crate::server_manager::stop_server_in(&procs, &local.data_dir);
             reap_orphan_servers_for_data_dir(&local.data_dir);
 
             // A relayed server's id is its relay link (stable across restarts);
@@ -8752,6 +8839,13 @@ pub async fn vote_poll_for(state: State<'_, Arc<AppState>>, server_id: String, p
 #[tauri::command]
 pub fn server_version(state: State<'_, Arc<AppState>>, server_id: String) -> Result<u32, String> {
     Ok(state.get_server(&server_id)?.server_version.load(std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Puts an event into the downloads folder as a calendar file and says where. Only this kind of file, whatever the name says.
+#[tauri::command]
+pub async fn save_calendar_file(name: String, text: String) -> Result<String, String> {
+    let path = tauri::async_runtime::spawn_blocking(move || crate::downloads::save(&format!("{}.ics", name.chars().take(60).collect::<String>()), text.as_bytes())).await.map_err(|e| e.to_string())??;
+    Ok(path.to_string_lossy().into_owned())
 }
 
 /// Retract my vote on an open poll.

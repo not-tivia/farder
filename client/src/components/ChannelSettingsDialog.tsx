@@ -4,6 +4,7 @@ import type { ChannelInfo, WebhookInfo, WebhookTokenResult } from "../lib/types"
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { isE2eeChannel } from "../lib/types";
 import { E2eeConfirmDialog } from "./ConfirmDialog";
+import { ForumSettings } from "./PostLabels";
 import Icon from "./Icon";
 import { SLOW_STEPS, waitWords } from "../lib/slowMode";
 import ChannelPermissions from "./settings/ChannelPermissions";
@@ -184,6 +185,7 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
                   <p className="settings-help">Every message becomes a post with a title, and the answers stay together under it. Counts at once; you can switch back and nothing is lost.</p>
                 </div>
               )}
+              {serverId && activeServer?.forums.includes(channel.id) && <ForumSettings serverId={serverId} channelId={channel.id} />}
               {error && <div className="error-text">{error}</div>}
               {success && <div className="success-text">Saved!</div>}
               <div className="connect-actions">

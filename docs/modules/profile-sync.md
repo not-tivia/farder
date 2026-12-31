@@ -174,3 +174,10 @@ broadcasts `MemberProfileUpdated` to all clients, which `bridge.rs` re-emits as
   different times produce different hashes. The client cache key in
   `useMemberProfile.ts` is the hash from the server's `MemberInfo.profile_hash`,
   which was stored at push time: the hash is stable as long as the profile is unchanged.
+## What people say about themselves (`farder_crypto::about`, `sync_about`)
+
+The text and the colour of a profile card are a signed thing of their own (`SignedAbout`: key, text, colour, time), because older apps and servers count the fields of `SignedProfile` and would refuse a longer one.
+`sync_about` runs after every connection says its version, when we are let into a server, and after each change (`sync_about_everywhere`): it asks the server what it has (`GetAbout`) and the newest wins. Ours is
+newer: it is sent (`SetAbout`). Theirs is, written on another device: it is taken over into `profile.json`. The server refuses an older one, one with a time more than a day ahead, and anything not signed by the member; it keeps
+it in `members.about`, so it goes when the member does. It is read when somebody opens the card, not before. Servers before protocol 20 are left alone.
+

@@ -256,10 +256,12 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `getPublicKey()` | `get_public_key` | Returns the current public key string, or null. |
 | `setDisplayName(name)` | `set_display_name` | Persists the display name locally; the server learns it on next connect or profile update. |
 | `getDisplayName()` | `get_display_name` | Returns the stored display name or null. |
-| `setBio(bio)` | `set_bio` | Persists the profile bio. |
+| `setBio(bio)` | `set_bio` | Keeps my text about me and sends it to my servers. |
 | `getBio()` | `get_bio` | Returns the stored bio or null. |
-| `setProfileColor(color)` | `set_profile_color` | Persists a CSS hex color used as the user's accent color in the UI. |
+| `setProfileColor(color)` | `set_profile_color` | Keeps the colour of my profile card and sends it to my servers. |
 | `getProfileColor()` | `get_profile_color` | Returns the stored color or null. |
+| `getAbout(serverId, publicKey)` | `get_about` | What a member says about themselves: text, colour, and since when we write. |
+| `getDeletedChannels(serverId)` / `settleDeletedChannel(serverId, channelId, erase)` | `get_deleted_channels` / `settle_deleted_channel` | Deleted channels that can come back; bring one back or erase it. |
 | `getLastServer()` | `get_last_server` | Returns the ID of the last-connected server (for auto-select on startup). |
 | `pickFile()` | `pick_file` | Opens the OS file-picker dialog. Returns the selected file path or null if the user cancelled. |
 | `setAvatar(filePath)` | `set_avatar` | Encodes the file at `filePath` and stores it as the local user avatar. Returns a data URL. |
@@ -347,7 +349,8 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `leaveServer(serverId, logServerId)` | `leave_server` | Stops being a member; `LeaveServer.tsx` then takes the server off the list. |
 | `getSetup(serverId)` / `saveSetup(serverId)` / `addSetup(serverId, setup, everybody, look)` | `get_setup` / `save_setup` / `add_setup` | A server's roles and channels as text (`server-setup.md`). |
 | `listForums(serverId)` / `createForum(serverId, name, categoryId?)` / `setForum(serverId, channelId, on)` | `list_forums` / `create_forum` / `set_forum` | Forum channels (`forums.md`). |
-| `listPosts(serverId, channelId, newest, skip, limit)` / `setPostClosed(serverId, threadId, closed)` | `list_posts` / `set_post_closed` | The posts of one. |
+| `listPosts(serverId, channelId, newest, skip, limit, label?)` / `setPostClosed(serverId, threadId, closed)` | `list_posts` / `set_post_closed` | The posts of one. |
+| `getForum(serverId, channelId)` / `changeForum(serverId, channelId, forum)` / `getPost(serverId, threadId)` / `labelPost(serverId, messageId, labels)` / `followPost(serverId, threadId, on)` | `get_forum` / `change_forum` / `get_post` / `label_post` / `follow_post` | Labels, who starts posts, following. |
 | `getHelpers(serverId)` / `setHelper(serverId, change)` | `get_helpers` / `set_helper` | What the server does by itself, one helper at a time (`helpers.md`). |
 | `getCard` / `pressCard(serverId, cardId, button, answers?)` | `get_card` / `press_card` | A message of the server with buttons; `mine` are the ones that are on for us. |
 | `getJoinQuestions(serverId)` / `answerJoinQuestions(serverId, answers)` | `get_join_questions` / `answer_join_questions` | For somebody who waits to be let in; `answered` is empty until they have answered. |

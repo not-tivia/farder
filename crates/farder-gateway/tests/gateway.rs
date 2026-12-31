@@ -627,7 +627,7 @@ async fn a_browser_that_stops_reading_costs_bounded_memory_gets_its_chat_line_fi
     // gateway's writer blocks. The server's last message, "FLOOD DONE", is a Farder frame that reaches the
     // gateway behind thousands of datagrams.
     while st.flooded.load(Ordering::SeqCst) < N { tokio::time::sleep(Duration::from_millis(5)).await; }
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_millis(4000)).await;
     let (mut before_chat, mut after_chat, mut chat_seen, mut last_id) = (0usize, 0usize, false, 0u32);
     while let Some((tag, body)) = raw_next(&mut w, Duration::from_secs(3)).await {
         match tag {

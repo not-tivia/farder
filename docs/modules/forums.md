@@ -44,15 +44,24 @@ listed there under the channel. The app is told with `ChannelDeleted` and closes
 
 - a new post is a `NewMessage` in the channel, with the usual unread mark and pop-up;
 - `PostChanged` goes to everybody reading the forum, for the list only: no mark;
-- `PostAnswered` goes to the others who wrote in that post and may still read the forum. The app marks the forum and shows a pop-up by the
+- `PostAnswered` goes to who wrote in that post or follows it, may still read the forum, and has not said no. The app marks the forum and shows a pop-up by the
   usual rules; replying from it answers in the post.
 
 The small chat windows of the buddy list leave forums out: every line in them would be a new post.
 
-## Not there yet
+## Labels, who may start posts, following
 
-Tags, and choosing to follow a post without writing in it.
+Protocol version 20 (`MIN_VERSION_FOR_POST_LABELS`); on an older server the app shows none of it.
+
+- **Labels** (`post_labels`, `labels_of_posts`): up to 20 in a forum, up to 5 on a post, made in Channel Settings (`ForumSettings` in
+  `PostLabels.tsx`, EDIT_CHANNELS). Whoever wrote the post and MANAGE_MESSAGES change them (`LabelPost`); a `staff` label only the latter.
+  `ListPosts.label` lists only the posts with one. Removing a label takes it off the posts.
+- **A new post gets its labels right after it is sent.** Sending does not say which post it became, so the app looks for its own newest one
+  with that title (`ForumView.sent`). If that fails the post stays, and the app says that the labels are missing.
+- **Only moderators start posts** (`staff_forums`): `may_write` refuses the others in the forum itself, not in the posts.
+- **Following** (`post_follows`, `FollowPost`): yes or no for one post. Who never said hears of answers when they wrote there.
+- Labels are not in the signed history and not in a setup (`server-setup.md`).
 
 ## Tests
 
-`cargo test -p farder-server --lib forum`, `client/tests/forum.test.mjs`, selftest `forum`.
+`cargo test -p farder-server --lib forum`, `… --lib post`, `client/tests/forum.test.mjs`, selftest `forum`.

@@ -277,6 +277,7 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             if us {
                 tauri::async_runtime::spawn(async move {
                     if let Err(e) = crate::profile_sync::push_profile_on_connect(&state, &server).await { eprintln!("[profile-sync] after a change of membership at {server}: {e}"); }
+                    if let Err(e) = crate::profile_sync::sync_about(&state, &server).await { eprintln!("[profile-sync] about me, at {server}: {e}"); }
                 });
             }
             app.emit("server:membership_changed", serde_json::json!({ "server_id": sid, "public_key": public_key.to_string() }))

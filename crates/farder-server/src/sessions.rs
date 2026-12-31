@@ -420,7 +420,7 @@ fn classify(req: &ServerRequest) -> Scope {
     use ServerRequest as R;
     match req {
         // --- the allowlist ---
-        R::GetServerInfo | R::GetServerInfoV2 | R::GetMembers | R::ListSessions | R::UpdateProfile { .. }
+        R::GetServerInfo | R::GetServerInfoV2 | R::GetMembers | R::ListSessions | R::UpdateProfile { .. } | R::SetAbout { .. }
         | R::NegotiateProtocol { .. } | R::GetMembershipStatus
         // The signed history: the handler allows only joining and posting in the session channel.
         | R::SubmitEvent { .. }
@@ -430,7 +430,7 @@ fn classify(req: &ServerRequest) -> Scope {
         R::Subscribe { .. } => Scope::Subscribe,
         R::ExtendSession { session_id } => Scope::Session(*session_id),
         R::ResolveInvite { code } => Scope::Invite(code.clone()),
-        R::GetMemberProfile { member_key } => Scope::Person(member_key.clone()),
+        R::GetMemberProfile { member_key } | R::GetAbout { member_key } => Scope::Person(member_key.clone()),
         R::SendMessage { channel_id, .. } | R::FetchHistory { channel_id, .. } | R::FetchHistoryV2 { channel_id, .. }
         | R::Typing { channel_id } | R::JoinChannelMedia { channel_id } | R::LeaveChannelMedia { channel_id }
         | R::GetMediaState { channel_id } | R::JoinStream { channel_id } => Scope::Channel(*channel_id),
@@ -439,7 +439,7 @@ fn classify(req: &ServerRequest) -> Scope {
 
         // --- everything else is refused ---
         R::PinMessage { .. } | R::UnpinMessage { .. } | R::Search { .. } | R::CreateChannel { .. }
-        | R::UpdateChannel { .. } | R::DeleteChannel { .. } | R::CreateCategory { .. } | R::UpdateCategory { .. }
+        | R::UpdateChannel { .. } | R::DeleteChannel { .. } | R::GetDeletedChannels | R::RestoreChannel { .. } | R::EraseChannel { .. } | R::CreateCategory { .. } | R::UpdateCategory { .. }
         | R::DeleteCategory { .. } | R::CreateRole { .. } | R::UpdateRole { .. } | R::DeleteRole { .. }
         | R::AssignRole { .. } | R::RemoveRole { .. } | R::KickMember { .. } | R::BanMember { .. }
         | R::UnbanMember { .. } | R::TimeoutMember { .. } | R::RemoveTimeout { .. } | R::ListAuditEvents { .. }
@@ -467,7 +467,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::NotifyHostTerm { .. } | R::AnnounceCopy { .. } | R::AskForCopy { .. } | R::GetCopyStatus | R::OfferCopy { .. } | R::FetchHeld { .. } | R::CallLetter { .. } | R::GetWordFilter | R::SetWordFilter { .. }
         | R::SetMessageHidden { .. } | R::ListHiddenMessages | R::SayProgram | R::SearchFor { .. } | R::CopyRole { .. }
         | R::LeaveServer | R::GetJoinQuestions | R::AnswerJoinQuestions { .. } | R::GetJoinAnswers | R::GetHelpers | R::SetHelper { .. } | R::GetCard { .. } | R::PressCard { .. } | R::PostCard { .. } | R::ListTickets | R::SetTicket { .. } | R::MakePlan { .. } | R::ListPlans | R::StopPlan { .. } | R::GetMessageLog { .. } | R::GetKept | R::ListFollows | R::AddFollow { .. } | R::RemoveFollow { .. } | R::SetTwitchKey { .. }
-        | R::ListForums | R::CreateForum { .. } | R::SetForum { .. } | R::ListPosts { .. } | R::SetPostClosed { .. } | R::GetSetup | R::AddSetup { .. } | R::ListRules | R::SaveRule { .. } | R::SwitchRule { .. } | R::RemoveRule { .. }
+        | R::ListForums | R::CreateForum { .. } | R::SetForum { .. } | R::ListPosts { .. } | R::SetPostClosed { .. } | R::GetForum { .. } | R::GetPost { .. } | R::ChangeForum { .. } | R::LabelPost { .. } | R::FollowPost { .. } | R::GetSetup | R::AddSetup { .. } | R::ListRules | R::SaveRule { .. } | R::SwitchRule { .. } | R::RemoveRule { .. }
         // Sessions: a temporary member never makes, ends or keeps sessions.
         | R::CreateSession { .. } | R::EndSession { .. } | R::KeepSessionMember { .. } => Scope::Deny,
     }

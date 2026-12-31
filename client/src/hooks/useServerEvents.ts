@@ -1,3 +1,4 @@
+import { wordsOf } from "../lib/replies";
 import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
 import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
@@ -15,7 +16,7 @@ import { getPrefs, onPrefs } from "../lib/channelMarks";
 import { isMuted, shouldNotify } from "../lib/notifyRules";
 import { hideSpoilers } from "../lib/spoiler";
 import { playNotifySound } from "../lib/notifySound";
-import { noteArrival } from "../lib/history";
+import { noteArrival, noteTouched } from "../lib/history";
 import { toast } from "../lib/toast";
 import { getAutoplay, shouldAutoplay, firstDirectMediaUrl, prefersReducedMotion } from "../lib/autoplay";
 import { getDataSaver } from "../lib/dataSaver";
@@ -84,7 +85,7 @@ export function getOwnPk(): Promise<string | null> {
  */
 function notifyIfWanted(serverId: string, message: MessageInfo, text: string, answerIn: number | null = null, onlySound = false): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
-  const said = text;
+  const said = text = wordsOf(text);
   text = hideSpoilers(text) || "(spoiler)"; // a pop-up cannot be clicked open
   const isDm = !!serverLookup?.(serverId)?.dms.some((d) => d.channel.id === message.channel_id);
   if (notifPrefs && !shouldNotify({ serverId, channelId: message.channel_id, author: publicKeyToString(message.author), content: said, isDm }, notifPrefs)) { console.log("[notify] skipped: notification settings say no for this server/channel/user"); return; }
@@ -305,6 +306,7 @@ export function useServerEvents(): void {
 
     listen("server:message_edited", (e) => {
       const data = e.payload as any;
+      noteTouched(data.server_id, data.channel_id);
       const serverId = data.server_id as string;
       const server = stateRef.current.servers[serverId], channelId = data.channel_id as number, messageId = data.message_id as number;
       // Nobody loaded it: there is nothing to change.
@@ -318,6 +320,7 @@ export function useServerEvents(): void {
 
     listen("server:message_deleted", (e) => {
       const data = e.payload as MessageDeletedPayload;
+      noteTouched(data.server_id, data.channel_id);
       const serverId = data.server_id;
       // Every server: the local decrypted copy must be dropped even when this is
       // not the server on screen (a delete that only worked on screen would leave
@@ -340,6 +343,7 @@ export function useServerEvents(): void {
 
     listen("server:message_restored", (e) => {
       const { server_id: serverId, message } = e.payload as { server_id: string; message: MessageInfo };
+      noteTouched(serverId, message.channel_id);
       const dm = stateRef.current.servers[serverId]?.dms.find((d) => d.channel.id === message.channel_id);
       void (dm ? readMessage(peerOf(dm), message) : Promise.resolve(message))
         .then((payload) => dispatch({ type: "MESSAGE_RESTORED", serverId, payload }))
@@ -360,6 +364,7 @@ export function useServerEvents(): void {
 
     listen("server:sealed_message_edited", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message: MessageInfoV2 };
+      noteTouched(data.server_id, data.channel_id);
       const serverId = data.server_id;
       if (serverId !== activeRef.current && !stateRef.current.servers[serverId]?.messages[data.channel_id]) return;
       const message = flattenMessageInfoV2([data.message])[0];
@@ -368,6 +373,7 @@ export function useServerEvents(): void {
 
     listen("server:message_tombstoned", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message_id: number };
+      noteTouched(data.server_id, data.channel_id);
       const serverId = data.server_id;
       // Every server (see message_deleted): the local readable copy must go.
       dispatch({
@@ -491,6 +497,7 @@ export function useServerEvents(): void {
     listen("server:reaction_added", (e) => {
       const data = e.payload as ReactionAddedPayload;
       const serverId = data.server_id;
+      noteTouched(data.server_id, data.channel_id);
       if (serverId !== activeRef.current) return;
       getOwnPk().then((ownPk) => {
         const isMe = ownPk != null && data.public_key === ownPk;
@@ -511,6 +518,7 @@ export function useServerEvents(): void {
     listen("server:reaction_removed", (e) => {
       const data = e.payload as ReactionRemovedPayload;
       const serverId = data.server_id;
+      noteTouched(data.server_id, data.channel_id);
       if (serverId !== activeRef.current) return;
       dispatch({
         type: "REACTION_REMOVED",
@@ -751,6 +759,7 @@ export function useServerEvents(): void {
     // audit reported both of these as orphan emits, which is the check working.
     listen("server:message_pinned", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message_id: number };
+      noteTouched(data.server_id, data.channel_id);
       if (data.server_id !== activeRef.current) return;
       dispatch({
         type: "MESSAGE_PIN_CHANGED",
@@ -761,6 +770,7 @@ export function useServerEvents(): void {
 
     listen("server:message_unpinned", (e) => {
       const data = e.payload as { server_id: string; channel_id: number; message_id: number };
+      noteTouched(data.server_id, data.channel_id);
       if (data.server_id !== activeRef.current) return;
       dispatch({
         type: "MESSAGE_PIN_CHANGED",

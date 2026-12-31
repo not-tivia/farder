@@ -5,12 +5,49 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## After opening an invite link to a server one is already in, no new messages come (2026-12-30)
+
+Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it, whichever invite code it has (`serverKey`): a relayed server's address contains the code, so a second invite put the same server in the list twice.
+
+## An invite link in a chat is plain text: no card, no Join button (2026-12-30)
+
+Cause: the messages looked for the web address used before farder.xyz. Fix: `lib/invite.ts` finds them with the same host it makes them for (`invitesIn`).
+
+## Scrolling up loads no older messages, after looking at another server (2026-12-30)
+
+Cause: "there is nothing older" was forgotten only when the number of the channel changed, and #general has the same number on every server. A chosen reply stayed the same way. Fix: `ChatPanel.tsx` looks at the server too.
+
+## A reaction, an edit or a deletion never shows after the app was loaded again or reconnected (2026-12-30)
+
+Cause: between reading a channel's history and the server knowing that we want its news, changes are pushed to nobody; `catchUp` asked again but took over only new messages. Fix: `lib/refreshed.ts` brings the messages already there up to date too, and `lib/history.ts` asks once more when a change came while an answer was on its way (`noteTouched`).
+
+## An answer does not move its forum post to the top (2026-12-30)
+
+Cause: times are whole seconds; with a newer post in the same second the newer post won. Fix: the later message wins then (`forums.rs`, `latest`).
+
+## People cannot get back into a server that is reached directly after the host's page was loaded again (2026-12-29)
+
+Cause: the app starts its servers again with the page, and it never gives out a port twice (`GIVEN` in `server_manager.rs`), so the server came back on the next port. The others know the old address. Closing and opening Farder was fine. Fix: `restart_local_servers` ends its own server first (`stop_server_in`), which gives the port back.
+
+## An administrator is refused things that are about the whole server; a role cannot be given most powers (2026-12-29)
+Cause: the "administrator may do everything" step was only in the rules of a single channel (`resolve`), not in `resolve_base_perms`; and the app had switches for two powers of a role only, though the server knew fifteen. Changing a role also did not look at what the person changing it may do. Fix: `permissions::with_parts` in both, `require_own_powers`, `settings/RolePowers.tsx`. Test: `a_part_of_a_power_is_enough…` in `handlers.rs`, selftest `wishes`.
+
+## A deleted channel's messages and files stay on the server for ever (2026-12-29)
+Cause: deleting only hid the channel, though the question before it said that everything goes; and what a role allows was worked out for a channel that was not there as if it were an ordinary one. Fix: `trash.rs` erases it after 30 days (until then it can come back), `resolve_member_perms` gives nobody anything in a deleted channel. Test: `trash.rs` tests, selftest `wishes`.
+
+## The colour and the effect of my own profile card cannot be clicked (2026-12-29)
+Cause: the row with the profile picture lies over the lower part of the strip where they were, and the list of effects opened inside that strip, which cuts off what does not fit. Fix: `UserProfilePopup.tsx`, buttons at the top, the list in the card.
+
+## Nobody else sees what I wrote under "About me", or my colour; a new effect shows up only later (2026-12-29)
+Cause: both were saved on this computer and never sent; the effect was in the signed profile, but choosing one did not send it. Fix: `crates/farder-crypto/src/about.rs`, `profile_sync.rs` `sync_about`; `set_profile_effect` sends. Test: selftest `wishes`.
+
 ## A poll shows fewer votes than it has until the next one comes in (2026-12-29)
 Cause: the answer to "how does this poll stand" replaced a count that had arrived in the meantime; asking two things in a row made it frequent. Fix: `lib/poll.ts` `merged`, what changed while asking stays. Test: selftest `polls`.
 The cards of giveaways and events ask once and have the same small gap.
 
 ## A new slash command does not show up for people who are in the server already (2026-12-29)
 Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.
+
 ## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
 Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
 Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.

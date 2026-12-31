@@ -14,6 +14,12 @@ pub const BAN_MEMBERS: u64 = 1 << 11;
 pub const ADMIN: u64 = 1 << 12;
 pub const CREATE_INVITES: u64 = 1 << 13;
 pub const TIMEOUT_MEMBERS: u64 = 1 << 14;
+// Parts of MANAGE_CHANNEL and of MANAGE_MESSAGES. Who has the whole has its parts (`with_parts`), so older roles and apps need not know them.
+pub const CREATE_CHANNELS: u64 = 1 << 15;
+pub const EDIT_CHANNELS: u64 = 1 << 16;
+/// Also bringing one back.
+pub const DELETE_CHANNELS: u64 = 1 << 17;
+pub const PIN_MESSAGES: u64 = 1 << 18;
 
 pub const ALL_PERMISSIONS: u64 = VIEW_CHANNEL
     | READ_MESSAGES
@@ -29,7 +35,19 @@ pub const ALL_PERMISSIONS: u64 = VIEW_CHANNEL
     | BAN_MEMBERS
     | ADMIN
     | CREATE_INVITES
-    | TIMEOUT_MEMBERS;
+    | TIMEOUT_MEMBERS
+    | CREATE_CHANNELS
+    | EDIT_CHANNELS
+    | DELETE_CHANNELS
+    | PIN_MESSAGES;
+
+/// What these bits come to: an administrator may do everything, and the whole has its parts.
+pub fn with_parts(mut bits: u64) -> u64 {
+    if has(bits, ADMIN) { return ALL_PERMISSIONS; }
+    if has(bits, MANAGE_CHANNEL) { bits |= CREATE_CHANNELS | EDIT_CHANNELS | DELETE_CHANNELS; }
+    if has(bits, MANAGE_MESSAGES) { bits |= PIN_MESSAGES; }
+    bits
+}
 
 /// What every member of a NEW server may do. CONNECT and SPEAK are included: without
 /// them nobody but the owner could join or talk in a voice channel, which made voice
@@ -38,7 +56,7 @@ pub const ALL_PERMISSIONS: u64 = VIEW_CHANNEL
 /// everybody could share, and leaving it out would have taken that away. Existing servers
 /// keep what was stored when they were created, except for [`allow_voice_once`].
 /// What can be allowed or forbidden for one channel or category. The rest is about the whole server.
-pub const OF_ONE_CHANNEL: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | MANAGE_MESSAGES | CONNECT | SPEAK | STREAM | MANAGE_CHANNEL;
+pub const OF_ONE_CHANNEL: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | MANAGE_MESSAGES | CONNECT | SPEAK | STREAM | MANAGE_CHANNEL | EDIT_CHANNELS | DELETE_CHANNELS | PIN_MESSAGES;
 
 pub const DEFAULT_EVERYONE: u64 = VIEW_CHANNEL | READ_MESSAGES | SEND_MESSAGES | CREATE_INVITES | CONNECT | SPEAK | STREAM;
 
@@ -139,12 +157,8 @@ pub fn resolve(ctx: ResolutionContext) -> u64 {
         perms |= ADMIN;
     }
 
-    // Step 6: ADMIN bit → all permissions
-    if has(perms, ADMIN) {
-        return ALL_PERMISSIONS;
-    }
-
-    perms
+    // Step 6: ADMIN bit → all permissions; the whole has its parts.
+    with_parts(perms)
 }
 
 #[cfg(test)]
@@ -168,6 +182,10 @@ mod tests {
         ADMIN,
         CREATE_INVITES,
         TIMEOUT_MEMBERS,
+        CREATE_CHANNELS,
+        EDIT_CHANNELS,
+        DELETE_CHANNELS,
+        PIN_MESSAGES,
     ];
 
     #[test]
