@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import Icon from "./Icon";
 import type { ToastEvent } from "../lib/toast";
 
 const AUTO_DISMISS_MS = 4500;
@@ -36,7 +37,7 @@ export default function ToastContainer() {
           <span className="toast-message">{t.message}</span>
           {t.action && <button className="xp-button toast-action" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}
           <button className="toast-close" title="Dismiss" onClick={() => dismiss(t.id)}>
-            &#10005;
+            <Icon name="leave" slot="close" />
           </button>
         </div>
       ))}

@@ -6,6 +6,7 @@ import { useApp } from "../context/ServerContext";
 import { changeLayout } from "../lib/layoutWindow";
 import { parseInviteLink } from "../lib/invite";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
+import { pressable } from "../lib/pressable";
 
 type Step = "setup" | "choice" | "create-1" | "create-2" | "join";
 
@@ -230,7 +231,7 @@ export default function ConnectDialog() {
 
             <div className="server-choice">
               <div
-                className="server-choice-card"
+                className="server-choice-card" {...pressable}
                 onClick={() => { setError(null); setStep("create-1"); }}
               >
                 <div className="choice-icon">+</div>
@@ -239,7 +240,7 @@ export default function ConnectDialog() {
               </div>
 
               <div
-                className="server-choice-card"
+                className="server-choice-card" {...pressable}
                 onClick={() => { setError(null); setStep("join"); }}
               >
                 <div className="choice-icon">&#x2192;</div>
@@ -336,7 +337,7 @@ export default function ConnectDialog() {
                 {DEFAULT_TEMPLATES.map((t) => (
                   <div
                     key={t.id}
-                    className={`template-card${selectedTemplate === t.id ? " selected" : ""}`}
+                    className={`template-card${selectedTemplate === t.id ? " selected" : ""}`} {...pressable}
                     onClick={() => setSelectedTemplate(t.id)}
                   >
                     <div className="tmpl-name">{t.name}</div>

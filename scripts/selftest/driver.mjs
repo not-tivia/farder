@@ -5790,6 +5790,37 @@ async function helpers() {
 
 /** "When this happens, do that": A puts rules together, B sets them off. Needs `core`. */
 /** Polls with several answers and with names (docs/modules/server-widgets.md). Run after `core`. */
+// With the keyboard alone, as somebody who cannot use a mouse.
+async function keyboard() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), p = A.page, nap = (ms) => new Promise((r) => setTimeout(r, ms));
+  if (await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  const icon = p.locator(`.server-icon[title="SelfTest ${stamp}"]`), general = p.locator(".channel-item", { hasText: "general" }).first();
+  const focused = () => p.evaluate(() => `${document.activeElement?.className ?? ""} ${document.activeElement?.textContent ?? ""}`);
+  await check("Tab reaches the servers, the channels and the people, and Enter opens a channel", async () => {
+    await icon.click(); await general.waitFor(); await p.evaluate(() => document.activeElement?.blur()); const met = [];
+    for (let i = 0; i < 60; i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
+    for (const what of [/^server-icon/, /^channel-item.*general/, /^member-item/]) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
+    await general.focus(); await p.keyboard.press("Enter"); await p.locator('.channel-item[aria-current="true"]', { hasText: "general" }).waitFor({ timeout: 5000 });
+  });
+  await check("after a click with the mouse, Enter and Space do nothing to the row: Space may be the key to talk", async () => {
+    await general.click(); const clicks = () => p.evaluate(() => window.__rowClicks); await p.evaluate(() => { window.__rowClicks = 0; document.addEventListener("click", () => { window.__rowClicks++; }, true); });
+    await general.focus(); await p.keyboard.press("Space"); await p.keyboard.press("Enter"); if (await clicks()) throw new Error("the keys pressed the row"); await p.keyboard.press("Shift+Tab"); await p.keyboard.press("Tab");
+  });
+  await check("the menu of a channel by keyboard: it takes the focus, the arrows go round, Escape closes it and the channel has the focus again", async () => {
+    await general.focus(); await p.keyboard.press("Shift+F10"); const items = p.locator('.context-menu[role="menu"] .context-menu-item'); await items.first().waitFor({ timeout: 5000 });
+    if (!/^context-menu-item/.test(await focused())) throw new Error("the focus is on " + await focused());
+    const first = await focused(), n = await items.count(); await shot(p, "A-keyboard-menu"); if (n > 1) { await p.keyboard.press("ArrowDown"); if (await focused() === first) throw new Error("the arrow does nothing"); }
+    for (let i = 1; i < n; i++) await p.keyboard.press("ArrowDown"); if (n > 1 && await focused() !== first) throw new Error("it does not go round");
+    await p.keyboard.press("Escape"); await items.first().waitFor({ state: "detached", timeout: 3000 }); await nap(200); if (!/^channel-item/.test(await focused())) throw new Error("afterwards the focus is on " + await focused());
+  });
+  await check("Enter on a person opens the card beside them, not in the corner", async () => {
+    const row = p.locator(".member-item").first(), at = await row.boundingBox(); await row.focus(); await p.keyboard.press("Enter"); const card = p.locator(".profile-card").first(); await card.waitFor({ timeout: 5000 });
+    const box = await card.boundingBox(); if (box.x + box.width < at.x - 80) throw new Error(`the card is at ${box.x}, the person at ${at.x}`); await p.keyboard.press("Escape"); await p.mouse.click(600, 20);
+  });
+  await A.browser.close().catch(() => {});
+}
+
 async function polls() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -5875,6 +5906,7 @@ async function wishes() {
     // B leaves, and is somebody new for the server.
     const icon = B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`);
     await icon.click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Leave server" }).click(); await B.page.getByRole("button", { name: "Leave", exact: true }).click(); await icon.waitFor({ state: "detached", timeout: 15000 });
+    await A.page.waitForFunction(() => /1\b/.test(document.querySelector(".member-list")?.textContent ?? ""), null, { timeout: 10000 }).catch(() => {}); const names = await A.page.locator(".message-author").allTextContents(); if (!names.some((n) => n.includes("Bob")) || names.some((n) => n.includes("vk_"))) throw new Error("what B wrote is from " + [...new Set(names)].join(", "));
     const add = B.page.getByTitle("Add Server"); if (await add.count()) await add.click(); joinWithLink(B, url).catch(() => {}); await B.page.getByText(/lets nobody new in at the moment/).first().waitFor({ timeout: 30000 }); await shot(B.page, "B-crowd-wait");
     await f.getByRole("button", { name: "Let people in again" }).click(); await f.getByText("People with an invite can join").waitFor(); await A.page.keyboard.press("Escape"); await A.page.locator(".server-settings").waitFor({ state: "detached", timeout: 4000 }).catch(() => A.page.locator(".modal-close").first().click()); await general(A);
     if (await add.count()) { while (await B.page.locator(".modal-close:visible").count()) { await B.page.locator(".modal-close:visible").first().click(); await nap(300); } await add.click(); } // the refused one still stands there
@@ -6870,6 +6902,7 @@ try {
   else if (scenario === "rules") await rules();
   else if (scenario === "polls") await polls();
   else if (scenario === "wishes") await wishes();
+  else if (scenario === "keyboard") await keyboard();
   else if (scenario === "forum") await forum();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();

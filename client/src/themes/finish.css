@@ -25,7 +25,7 @@
 .connect-input { padding: 7px 10px; border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); color: var(--f-ink); border: 1px solid var(--f-line); }
 .connect-input::placeholder { color: var(--f-dim); opacity: 1; }
 .buddy-unread { background: var(--f-badge, var(--xp-blue)); color: var(--f-badge-ink, var(--f-on)); }
-:where(input, textarea, select, button):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
+:where(input, textarea, select, button, [role="button"], [role^="menuitem"]):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
 
 /* icons */
 .ico { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; line-height: 0; border-radius: calc(4px * var(--f-soft, 1)); }
@@ -274,6 +274,7 @@ button.context-menu-item { display: block; width: 100%; background: none; border
 .buddy-me-words:hover, .buddy-group:hover, .buddy-bar button:hover, .buddy-bar button[aria-pressed="true"] { background: color-mix(in srgb, currentColor 14%, transparent); }
 .buddy-me .connect-input { width: 100%; box-sizing: border-box; margin: 2px 0 0; padding: 3px 7px; font-size: 12px; }
 .buddy-group { display: flex; align-items: center; gap: 4px; width: calc(100% - 12px); margin: 8px 6px 2px; padding: 4px 6px; border: none; border-radius: calc(6px * var(--f-soft, 1)); background: transparent; color: inherit; font: inherit; font-size: 12px; font-weight: 600; text-align: left; cursor: pointer; }
+.giveaway-prize .ico, .event-title .ico, .event-location .ico, .widget-link-pill .ico, .widget-copy-link .ico, .widget-chip .ico { width: 1.15em; height: 1.15em; vertical-align: -0.2em; }
 .buddy-group .ico { width: 14px; height: 14px; opacity: 0.75; }
 .buddy-list .connect-input { font-size: 13px; }
 .buddy-list .channel-item, .buddy-list .channel-item.unread { color: inherit; }

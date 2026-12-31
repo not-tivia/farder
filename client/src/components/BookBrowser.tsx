@@ -105,7 +105,7 @@ export default function BookBrowser({ onClose }: Props) {
           }}
         >
           <span>Reaction Book</span>
-          <button
+          <button aria-label="Close"
             onClick={onClose}
             style={{
               font: "inherit", color: "#fff", background: "transparent",

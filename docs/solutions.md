@@ -5,6 +5,14 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## What somebody wrote shows "vk_..." instead of their name after they left (2026-12-30)
+
+Cause: names were only looked up among the people who are in the server now. Fix: the app remembers the names it has seen (`lib/knownNames.ts`, `useKnownNames`), also after a restart. Who joins later never saw the name and still gets the key.
+
+## The log says "Cannot read properties of undefined (reading 'handlerId')" (2026-12-30)
+
+Cause: part of a window that closes right after it opened ends its event listener before the page has written it down; Tauri's own code throws, and the listener stays and goes on running. Fix: `lib/events.ts` `listen`, which tries again until it has ended and passes nothing on meanwhile. Import `listen` from there, not from Tauri.
+
 ## After opening an invite link to a server one is already in, no new messages come (2026-12-30)
 
 Cause: the app connects anew, and the server forgets what the old connection wanted to hear; the page never saw a connection lost and did not say it again. Fix: every `connectServer` fires `CONNECTED_EVENT`, on which `useSubscriptions` sends its list again; and a link to a server one is in only opens it, whichever invite code it has (`serverKey`): a relayed server's address contains the code, so a second invite put the same server in the list twice.

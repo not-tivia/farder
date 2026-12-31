@@ -5,6 +5,7 @@ import Icon from "./Icon";
 import { useDensity } from "../hooks/useDensity";
 import { foldsRepeatedAuthors, shortClock } from "../lib/density";
 import type { MessageInfo, AttachmentInfo, SealedDecryptEntry, SealedAttachmentRef } from "../lib/types";
+import { knownNames } from "../lib/knownNames";
 import { publicKeyToString, isDeletedUser, memberDisplayName, isSealedBeforeJoined } from "../lib/types";
 import { deleteWithUndo } from "../lib/deleteMessage";
 import * as api from "../lib/tauri-bridge";
@@ -45,6 +46,8 @@ import { imageIsGated, needsDownloadConsent } from "../lib/dataSaver";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { displayGarble } from "../lib/garble";
 import { attachLimiter } from "../lib/audioLimiter";
+import { menuItem, pressable } from "../lib/pressable";
+import { useEscape } from "../hooks/useEscape";
 
 // Shareable widget links: farder://widget/(poll|giveaway|event)/<channel_id>/<widget_id>.
 // They share the farder:// scheme, so `invitesIn` / `splitAtInvites` already
@@ -147,10 +150,10 @@ function parseWidgetLink(link: string): WidgetLink | null {
 }
 
 /** Pill label for a widget-link token (already validated by isWidgetLink). */
-function widgetPillLabel(seg: string): string {
-  if (/^farder:\/\/widget\/poll\//i.test(seg)) return "📊 Poll link";
-  if (/^farder:\/\/widget\/event\//i.test(seg)) return "📅 Event link";
-  return "🎉 Giveaway link";
+function widgetPillLabel(seg: string) {
+  if (/^farder:\/\/widget\/poll\//i.test(seg)) return <><Icon name="poll" /> Poll link</>;
+  if (/^farder:\/\/widget\/event\//i.test(seg)) return <><Icon name="calendar" slot="event" /> Event link</>;
+  return <><Icon name="gift" slot="giveaway" /> Giveaway link</>;
 }
 
 /** Prefix test: is this token in the channel-link namespace (even if
@@ -236,7 +239,7 @@ function renderContent(
       return (
         <span
           key={`wpill-${si}`}
-          className="widget-link-pill"
+          className="widget-link-pill" {...pressable}
           title={seg}
           onClick={(e) => {
             e.stopPropagation();
@@ -256,7 +259,7 @@ function renderContent(
         return (
           <span
             key={`cpill-${si}`}
-            className="widget-link-pill"
+            className="widget-link-pill" {...pressable}
             title={seg}
             onClick={(e) => {
               e.stopPropagation();
@@ -272,7 +275,7 @@ function renderContent(
       return (
         <span
           key={`pill-${si}`}
-          className="invite-link-pill"
+          className="invite-link-pill" {...pressable}
           title={seg}
           onClick={(e) => {
             e.stopPropagation();
@@ -285,6 +288,12 @@ function renderContent(
     }
     return <span key={`seg-${si}`}>{renderMentions(seg, memberNames, ownDisplayName)}</span>;
   });
+}
+
+/** Also of somebody who left. */
+function nameOf(pk: string, serverId: string, memberNames: Record<string, string>): string | null {
+  const name = memberNames[pk] ?? knownNames(serverId)[pk];
+  return name != null ? memberDisplayName(name) : null;
 }
 
 export default function Message({ message, memberNames, grouped: groupedProp = false, serverId, highlighted = false, onReply, onReplyAlso, replyPicked, sealedDecrypt }: MessageProps) {
@@ -301,6 +310,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const [ownDisplayName, setOwnDisplayName] = useState(cachedOwnDisplayName);
   const [bookIndex, setBookIndex] = useState<BookItem[]>(cachedBookIndex);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  useEscape(!!contextMenu, () => setContextMenu(null));
   const [memberMenu, setMemberMenu] = useState<{ x: number; y: number } | null>(null);
   const [editing, setEditing] = useState(false);
   // Widget fallback signal: when the widget's data can't be fetched (deleted/
@@ -356,7 +366,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     ? message.author_name_override
     : deleted
       ? "Deleted User"
-      : (memberNames[pkStr] != null ? memberDisplayName(memberNames[pkStr]) : pkStr.slice(0, 16) + "…");
+      : nameOf(pkStr, serverId, memberNames) ?? pkStr.slice(0, 16) + "…";
   const color = deleted ? "#999" : `color-mix(in srgb, hsl(${hueOf(displayName || "?")} 80% 50%) 50%, var(--xp-text-normal, #1b1b1b))`;
   const member = deleted ? null : (activeServer?.members.find((m) => publicKeyToString(m.public_key) === pkStr) ?? null);
   const roles = activeServer?.roles ?? [];
@@ -745,7 +755,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         // "Replying to a message"). The target may not be loaded (older history).
         const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === answered);
         if (!target) return <div key={answered} className="message-reply-context">&#8618; Replying to an earlier message</div>;
-        const who = memberNames[publicKeyToString(target.author)] ?? "someone";
+        const who = nameOf(publicKeyToString(target.author), serverId, memberNames) ?? "someone";
         const words = target.content ? hideSpoilers(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
         return (
@@ -1005,7 +1015,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       </div>
 
       {message.thread_id !== null && (
-        <div className="thread-link" onClick={handleThreadClick}>
+        <div className="thread-link" {...pressable} onClick={handleThreadClick}>
           &gt; {message.thread_message_count > 0 ? `${message.thread_message_count} replies` : "View thread"}
         </div>
       )}
@@ -1013,13 +1023,13 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
       {contextMenu && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setContextMenu(null)} />
-          <div ref={contextMenuRef} className="context-menu" style={contextMenuPos}>
+          <div ref={contextMenuRef} className="context-menu" role="menu" style={contextMenuPos}>
             {/* The ONE list of message actions (also used by the attachment menu). This menu used to be a
                 hand-made copy that lacked Pin and Report, so neither could be reached from a right-click. */}
             {messageActions.map((action) => (
               <div
                 key={action.label}
-                className={`context-menu-item${action.label === "Delete Message" ? " delete" : ""}`}
+                className={`context-menu-item${action.label === "Delete Message" ? " delete" : ""}`} {...menuItem}
                 onClick={() => { setContextMenu(null); action.onClick(); }}
               >{action.label}</div>
             ))}
@@ -1247,6 +1257,7 @@ function AttachmentDisplay({
   const [big, setBig] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; isRightClick: boolean } | null>(null);
   const attachMenuRef = useRef<HTMLDivElement | null>(null);
+  useEscape(!!menu, () => setMenu(null));
   const attachMenuPos = useClickAnchoredPosition(attachMenuRef, menu ?? { x: 0, y: 0 }, { anchor: "auto" });
   const isImage = attachment.mime_type.startsWith("image/");
   const isAudio = attachment.mime_type.startsWith("audio/");
@@ -1409,14 +1420,14 @@ function AttachmentDisplay({
         {menu && (
           <>
             <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setMenu(null)} />
-            <div ref={attachMenuRef} className="context-menu" style={attachMenuPos}>
-              <div className="context-menu-item" onClick={() => { setMenu(null); setBig(true); }}>See it big</div>
-              <div className="context-menu-item" onClick={handleCopyLink}>Copy Image Link</div>
+            <div ref={attachMenuRef} className="context-menu" role="menu" style={attachMenuPos}>
+              <div className="context-menu-item" {...menuItem} onClick={() => { setMenu(null); setBig(true); }}>See it big</div>
+              <div className="context-menu-item" {...menuItem} onClick={handleCopyLink}>Copy Image Link</div>
               {/* "Favorite" was removed: it wrote to a legacy favorites store
                   nothing in the UI reads anymore — the book replaced it. */}
-              <div className="context-menu-item" onClick={() => { void handleSaveToBook(); }}>Save to book</div>
+              <div className="context-menu-item" {...menuItem} onClick={() => { void handleSaveToBook(); }}>Save to book</div>
               {logServerId && attachment.redacted_by_moderator == null && attachment.content_hash && (isOwnMessage || canTakeDown) && (
-                <div className="context-menu-item" onClick={async () => {
+                <div className="context-menu-item" {...menuItem} onClick={async () => {
                   try { await api.redactAttachment(serverId, logServerId, attachment.content_hash!); }
                   catch (e) { console.error("[attachment:redact]", e); }
                   setMenu(null);
@@ -1430,7 +1441,7 @@ function AttachmentDisplay({
                   {messageActions.map((action) => (
                     <div
                       key={action.label}
-                      className="context-menu-item"
+                      className="context-menu-item" {...menuItem}
                       onClick={() => { setMenu(null); action.onClick(); }}
                     >
                       {action.label}

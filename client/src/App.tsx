@@ -1,13 +1,14 @@
 import GroupHost from "./components/GroupHost";
 import ForwardHost from "./components/ForwardDialog";
 import { useState, useEffect } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./lib/events";
 import { AppProvider, useApp } from "./context/ServerContext";
 import { MediaPlayersProvider } from "./context/MediaPlayersContext";
 import { DataSaverProvider } from "./context/DataSaverContext";
 import { useSmallWindows } from "./hooks/useSmallWindows";
 import { useSubscriptions } from "./hooks/useSubscriptions";
 import { useForums } from "./hooks/useForums";
+import { useKnownNames } from "./hooks/useKnownNames";
 import { useServerEvents } from "./hooks/useServerEvents";
 import { useMlsSteward } from "./hooks/useMlsSteward";
 import { useSealedDecrypt } from "./hooks/useSealedDecrypt";
@@ -62,6 +63,7 @@ function AppInner() {
   useSmallWindows();
   useSubscriptions();
   useForums();
+  useKnownNames();
   useMlsSteward();
   // Order matters: hydration sets the gate `useSealedDecrypt` waits on.
   useLocalHistory();

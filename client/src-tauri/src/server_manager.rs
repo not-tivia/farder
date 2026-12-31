@@ -244,7 +244,9 @@ fn server_command(bin: &std::path::Path) -> Command {
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        cmd.creation_flags(CREATE_NO_WINDOW);
+        // It passes the voices of a call on: a game that uses the whole processor would make holes in them.
+        const ABOVE_NORMAL_PRIORITY_CLASS: u32 = 0x8000;
+        cmd.creation_flags(CREATE_NO_WINDOW | ABOVE_NORMAL_PRIORITY_CLASS);
     }
     cmd
 }

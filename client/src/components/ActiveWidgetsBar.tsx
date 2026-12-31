@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
+import Icon, { type IconName } from "./Icon";
 import PollWidget from "./PollWidget";
 import GiveawayWidget from "./GiveawayWidget";
 import EventWidget from "./EventWidget";
 import { visibleInterval } from "../lib/visibleInterval";
+
+const WIDGET_ICON: Record<"poll" | "giveaway" | "event", { name: IconName; slot: string }> = { poll: { name: "poll", slot: "poll" }, giveaway: { name: "gift", slot: "giveaway" }, event: { name: "calendar", slot: "event" } };
 
 interface ActiveWidgetsBarProps {
   serverId: string;
@@ -159,7 +162,7 @@ export default function ActiveWidgetsBar({ serverId, channelId }: ActiveWidgetsB
               className="widget-chip"
               onClick={(e) => toggleChip(c.kind, c.id, e)}
             >
-              <span>{c.kind === "poll" ? "📊" : c.kind === "giveaway" ? "🎉" : "📅"}</span>
+              <Icon {...WIDGET_ICON[c.kind]} />
               <span style={{ maxWidth: "24ch", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                 {c.label}
               </span>

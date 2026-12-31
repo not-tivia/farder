@@ -137,6 +137,12 @@ of key to filename.
 Asks every connected server which of its channels are forums (`forums.md`): after connecting, and when the text channels it has are others than
 before. Puts them in `forums` with `SET_FORUMS`; changes in between come with `server:forum_changed`.
 
+## `useKnownNames` (mounted in `App.tsx`)
+
+Writes down what the people of each server are called (`lib/knownNames.ts`, in the browser storage of this computer, at most 2000 a server), so
+that messages, replies, posts and search results of somebody who left still show their name. A server that goes off the list takes its names
+along. Somebody who joined later never knew the name and sees the start of the key.
+
 ## `useSubscriptions` (mounted in `App.tsx` after `useSmallWindows`)
 
 Sends each connected server the list of channels we want live messages for: every

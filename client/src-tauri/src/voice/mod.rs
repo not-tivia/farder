@@ -114,6 +114,28 @@ fn ahead_of_games() -> impl Drop {
     Back
 }
 
+/// The whole app goes a little ahead of others while it is in a call: what sends and receives runs in shared threads, which `ahead_of_games`
+/// does not reach. One count for all calls; the last one to end puts it back.
+struct InCall;
+static IN_CALL: std::sync::Mutex<usize> = std::sync::Mutex::new(0);
+impl InCall {
+    fn begin() -> Self { Self::change(|n| n + 1); InCall }
+    fn change(f: impl Fn(usize) -> usize) {
+        let mut n = IN_CALL.lock().unwrap_or_else(|e| e.into_inner());
+        let before = *n;
+        *n = f(before);
+        if (before == 0) == (*n == 0) { return; }
+        #[cfg(windows)]
+        unsafe {
+            use windows::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
+            let _ = SetPriorityClass(GetCurrentProcess(), if *n == 0 { NORMAL_PRIORITY_CLASS } else { ABOVE_NORMAL_PRIORITY_CLASS });
+        }
+    }
+}
+impl Drop for InCall {
+    fn drop(&mut self) { Self::change(|n| n.saturating_sub(1)); }
+}
+
 /// Convert raw QUIC path stats into (rtt_ms, loss_pct). Cumulative estimate;
 /// loss = lost / max(1, sent) * 100. Display-only. Pure so it is unit-testable
 /// without a live connection.
@@ -393,6 +415,7 @@ pub struct AudioPipelineFactory;
 
 struct AudioPipelineHandle {
     backend: Box<dyn crate::audio::AudioBackend>,
+    _first: InCall,
 }
 
 impl VoicePipelineHandle for AudioPipelineHandle {
@@ -471,7 +494,7 @@ impl VoicePipelineFactory for AudioPipelineFactory {
             );
         });
 
-        Ok(Box::new(AudioPipelineHandle { backend }))
+        Ok(Box::new(AudioPipelineHandle { backend, _first: InCall::begin() }))
     }
 }
 

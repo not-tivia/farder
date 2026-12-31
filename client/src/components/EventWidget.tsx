@@ -1,6 +1,7 @@
 import ServerText from "./ServerText";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
+import Icon from "./Icon";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
 import { publicKeyToString } from "../lib/types";
@@ -204,7 +205,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
         className="event-title"
         style={cancelled ? { textDecoration: "line-through" } : undefined}
       >
-        📅 <ServerText serverId={serverId} text={event.title} />
+        <Icon name="calendar" slot="event" /> <ServerText serverId={serverId} text={event.title} />
       </div>
 
       {cancelled && <div className="event-cancelled">Event cancelled</div>}
@@ -222,7 +223,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
         )}
       </div>
 
-      {event.location && <div className="event-location">📍 {event.location}</div>}
+      {event.location && <div className="event-location"><Icon name="place" slot="event-place" /> {event.location}</div>}
       {event.description && <div className="event-description"><ServerText serverId={serverId} text={event.description} /></div>}
 
       <div className="event-rsvp-row">
@@ -265,7 +266,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
         </div>
       )}
 
-      {/* Footer mirroring PollWidget/GiveawayWidget: 🔗 stays reachable in every
+      {/* Footer mirroring PollWidget/GiveawayWidget: the link stays reachable in every
           state so a started/cancelled event is still linkable. */}
       <div className="poll-footer">
         <span>{event.remind_lead != null ? "reminder set" : ""}</span>
@@ -282,7 +283,7 @@ export default function EventWidget({ serverId, eventId, onUnavailable, refetch 
             </>
           )}
           <button className="widget-copy-link" title="Copy widget link" onClick={copyWidgetLink}>
-            🔗
+            <Icon name="link" slot="copy-widget-link" />
           </button>
         </span>
       </div>

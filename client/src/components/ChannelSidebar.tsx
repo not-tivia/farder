@@ -34,6 +34,8 @@ import { getLastChannel } from "../lib/lastChannel";
 import { selectChannel } from "../lib/selectChannel";
 import type { UseVoice } from "../hooks/useVoice";
 import { useSessions } from "../hooks/useSessions";
+import { menuItem, pressable } from "../lib/pressable";
+import { useEscape } from "../hooks/useEscape";
 
 function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("../lib/types").RoleInfo[] }) {
   const serverId = useActiveServerId();
@@ -124,11 +126,11 @@ function CategoryEditForm({ category, onClose, serverId }: { category: CategoryI
     <div>
       <div className="connect-section">
         <label className="connect-label">Category Name</label>
-        <input className="connect-input" value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="connect-input" aria-label="Category Name" value={name} onChange={(e) => setName(e.target.value)} />
       </div>
       <div className="connect-section">
         <label className="connect-label">Position</label>
-        <input className="connect-input" type="number" min="0" value={position} onChange={(e) => setPosition(e.target.value)} />
+        <input className="connect-input" aria-label="Position" type="number" min="0" value={position} onChange={(e) => setPosition(e.target.value)} />
       </div>
       {error && <div className="error-text">{error}</div>}
       <div className="connect-actions">
@@ -147,6 +149,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   const [showInvite, setShowInvite] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; channelId: number; type: "channel" | "category"; categoryId?: number } | null>(null);
+  useEscape(!!contextMenu, () => setContextMenu(null));
   /** A destructive action waiting on the user. Deleting a channel takes every
    *  message in it and cannot be undone, so it goes through a dialog that says
    *  so — and, unlike the old one-click path, reports failure instead of
@@ -431,7 +434,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         <div
           data-drag-id={ch.id}
           data-drag-type="channel"
-          className={`channel-item voice-channel${isInThisChannel ? " active" : ""}${dragOverId === ch.id ? " drag-over" : ""}`}
+          className={`channel-item voice-channel${isInThisChannel ? " active" : ""}${dragOverId === ch.id ? " drag-over" : ""}`} {...pressable}
           onClick={async () => {
             if (!serverId) return;
             // A session's voice channel is also its chat: show that chat as well as joining the call.
@@ -523,7 +526,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
         key={ch.id}
         data-drag-id={ch.id}
         data-drag-type="channel"
-        className={`channel-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}${dragOverId === ch.id ? " drag-over" : ""}`}
+        className={`channel-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}${dragOverId === ch.id ? " drag-over" : ""}`} {...pressable} aria-current={isActive || undefined}
         onClick={() => handleSelectChannel(ch)}
         onMouseDown={(e) => startDrag(e, "channel", ch.id)}
         onContextMenu={(e) => {
@@ -549,7 +552,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     return (
       <div
         key={dm.channel.id}
-        className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}`}
+        className={`channel-item dm-item${isActive ? " active" : ""}${hasUnread ? " unread" : ""}${muted ? " muted" : ""}`} {...pressable} aria-current={isActive || undefined}
         onClick={() => handleSelectChannel(dm.channel)}
         onContextMenu={(e) => { e.preventDefault(); setDmMenu({ x: e.clientX, y: e.clientY, serverId: serverId!, channelId: dm.channel.id }); }}
       >
@@ -658,7 +661,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
       {contextMenu && (
         <>
           <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setContextMenu(null)} />
-          <div ref={contextMenuRef} className="context-menu" style={contextMenuPos}>
+          <div ref={contextMenuRef} className="context-menu" role="menu" style={contextMenuPos}>
             {contextMenu.type === "channel" && (() => {
               const ch = channels.find(c => c.id === contextMenu.channelId);
               const siblingsInCategory = visibleChannels
@@ -670,9 +673,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                   {serverId && <MarkItems serverId={serverId} channelId={contextMenu.channelId} onDone={() => setContextMenu(null)} />}
                   {mayEdit && <>
                   <div className="context-menu-separator" />
-                  <div className="context-menu-item" onClick={() => { if (ch) setEditChannel(ch); setContextMenu(null); }}>Edit Channel</div>
+                  <div className="context-menu-item" {...menuItem} onClick={() => { if (ch) setEditChannel(ch); setContextMenu(null); }}>Edit Channel</div>
                   {currentIndex > 0 && (
-                    <div className="context-menu-item" onClick={async () => {
+                    <div className="context-menu-item" {...menuItem} onClick={async () => {
                       if (!serverId) return;
                       try {
                         for (let i = 0; i < siblingsInCategory.length; i++) {
@@ -687,7 +690,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     }}>Move Up</div>
                   )}
                   {currentIndex < siblingsInCategory.length - 1 && (
-                    <div className="context-menu-item" onClick={async () => {
+                    <div className="context-menu-item" {...menuItem} onClick={async () => {
                       if (!serverId) return;
                       try {
                         for (let i = 0; i < siblingsInCategory.length; i++) {
@@ -707,14 +710,14 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                       {categories
                         .filter(cat => cat.id !== ch?.category_id)
                         .map(cat => (
-                          <div key={cat.id} className="context-menu-item" onClick={async () => {
+                          <div key={cat.id} className="context-menu-item" {...menuItem} onClick={async () => {
                             await handleMoveChannel(contextMenu.channelId, cat.id, 0);
                             setContextMenu(null);
                           }}>Move to {cat.name}</div>
                         ))
                       }
                       {ch?.category_id !== null && (
-                        <div className="context-menu-item" onClick={async () => {
+                        <div className="context-menu-item" {...menuItem} onClick={async () => {
                           await handleMoveChannel(contextMenu.channelId, null, 0);
                           setContextMenu(null);
                         }}>Remove from Category</div>
@@ -723,7 +726,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                   )}
                   </>}
                   {may(PERMISSIONS.DELETE_CHANNELS) && <><div className="context-menu-separator" />
-                  <div className="context-menu-item delete" onClick={() => {
+                  <div className="context-menu-item delete" {...menuItem} onClick={() => {
                     setPendingDelete({ kind: "channel", id: contextMenu.channelId, name: ch?.name ?? "this channel" });
                     setContextMenu(null);
                   }}>Delete Channel</div></>}
@@ -734,13 +737,13 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
               const catIndex = sortedCategories.findIndex(c => c.id === contextMenu.categoryId);
               return (
                 <>
-                  <div className="context-menu-item" onClick={() => {
+                  <div className="context-menu-item" {...menuItem} onClick={() => {
                     const cat = categories.find(c => c.id === contextMenu.categoryId);
                     if (cat) setEditCategory(cat);
                     setContextMenu(null);
                   }}>Edit Category</div>
                   {catIndex > 0 && (
-                    <div className="context-menu-item" onClick={async () => {
+                    <div className="context-menu-item" {...menuItem} onClick={async () => {
                       if (!serverId) return;
                       try {
                         for (let i = 0; i < sortedCategories.length; i++) {
@@ -755,7 +758,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     }}>Move Up</div>
                   )}
                   {catIndex < sortedCategories.length - 1 && (
-                    <div className="context-menu-item" onClick={async () => {
+                    <div className="context-menu-item" {...menuItem} onClick={async () => {
                       if (!serverId) return;
                       try {
                         for (let i = 0; i < sortedCategories.length; i++) {
@@ -770,7 +773,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     }}>Move Down</div>
                   )}
                   <div className="context-menu-separator" />
-                  <div className="context-menu-item delete" onClick={() => {
+                  <div className="context-menu-item delete" {...menuItem} onClick={() => {
                     const cat = sortedCategories.find(c => c.id === contextMenu.categoryId);
                     setPendingDelete({ kind: "category", id: contextMenu.categoryId!, name: cat?.name ?? "this category" });
                     setContextMenu(null);

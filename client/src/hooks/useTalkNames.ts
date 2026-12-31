@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
-import { emitTo, listen } from "@tauri-apps/api/event";
+import { emitTo } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
 import { getCall } from "../lib/calls";
 import { TALK_PEOPLE_EVENT, TALK_READY_EVENT, talkPeople } from "../lib/talk";

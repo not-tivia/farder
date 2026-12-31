@@ -1,6 +1,6 @@
 // Signal's chats, as signal.rs keeps them. Nothing is kept here but a copy for drawing.
 
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "../events";
 import * as api from "../tauri-bridge";
 import type { Connector, ExternalChat } from "./types";
 

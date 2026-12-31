@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "./events";
 import * as api from "./tauri-bridge";
 
 /** How others see you while you are connected. */

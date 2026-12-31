@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
+import Icon from "./Icon";
 import * as api from "../lib/tauri-bridge";
 import { toast } from "../lib/toast";
 import { publicKeyToString } from "../lib/types";
@@ -178,7 +179,7 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
 
   return (
     <div className="giveaway-widget">
-      <div className="giveaway-prize">🎉 {giveaway.prize}</div>
+      <div className="giveaway-prize"><Icon name="gift" slot="giveaway" /> {giveaway.prize}</div>
 
       {giveaway.status === "open" && (
         <>
@@ -206,7 +207,7 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
         <>
           <div className="giveaway-winner">
             {giveaway.winner
-              ? `🎉 Winner: ${giveaway.winner_name ?? shortKey(giveaway.winner)}`
+              ? `Winner: ${giveaway.winner_name ?? shortKey(giveaway.winner)}`
               : "No entries."}
           </div>
           {canModerate && giveaway.winner && (
@@ -224,14 +225,14 @@ export default function GiveawayWidget({ serverId, giveawayId, onUnavailable, re
       )}
 
       {error && <div className="error-text">{error}</div>}
-      {/* Always-rendered footer mirroring PollWidget's: entry count left, 🔗
+      {/* Always-rendered footer mirroring PollWidget's: entry count left, the link
           bottom-right — keeps ended/cancelled giveaways linkable. */}
       <div className="poll-footer">
         <span>
           {entries} entr{entries === 1 ? "y" : "ies"}
         </span>
         <button className="widget-copy-link" title="Copy widget link" onClick={copyWidgetLink}>
-          🔗
+          <Icon name="link" slot="copy-widget-link" />
         </button>
       </div>
     </div>
