@@ -5,6 +5,7 @@ import { useActiveServer, useActiveServerId } from "../../context/ServerContext"
 import { backupWarningText } from "../../lib/accountBackup";
 import { PinField } from "../IdentityGate";
 import More from "./More";
+import { DEVICE } from "../../lib/system";
 import SettingsSection from "./SettingsSection";
 
 const note: React.CSSProperties = { fontSize: 12, color: "var(--xp-text-muted)", marginTop: 6 };
@@ -65,7 +66,7 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
   return (
     <div className="settings-panel account-recovery">
       <h2 className="settings-panel-title">Account recovery</h2>
-      <p style={{ marginTop: 0 }}>Your account lives on this computer. Nobody can reset it for you, so keep at least one way back.</p>
+      <p style={{ marginTop: 0 }}>Your account lives on this {DEVICE}. Nobody can reset it for you, so keep at least one way back.</p>
 
       <SettingsSection label="Your 24 words">
         {phrase === null ? (
@@ -97,7 +98,7 @@ function RecoveryPage({ serverId }: { serverId: string | null }) {
               </>
             ) : (
               <>
-                <div>Lost your computer? Get your account back with the digits in your authenticator app and six words. <b>{serverName}</b> keeps a locked copy of your account for that.</div>
+                <div>Lost your {DEVICE}? Get your account back with the digits in your authenticator app and six words. <b>{serverName}</b> keeps a locked copy of your account for that.</div>
                 <button className="xp-button" style={{ marginTop: 8 }} onClick={() => setStep("pin")}>Set up</button>
               </>
             ))}

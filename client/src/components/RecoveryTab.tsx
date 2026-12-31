@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
+import { DEVICE } from "../lib/system";
 import { useActiveServer } from "../context/ServerContext";
 import { publicKeyToString, memberDisplayName } from "../lib/types";
 import { describeWait, looksLikeRecoveryPhrase, normalizePhrase, takeoverState } from "../lib/recovery";
@@ -71,7 +72,7 @@ export default function RecoveryTab({ serverId, logServerId, isOwner, ownPk }: P
   return (
     <div style={{ padding: 8 }}>
       <div style={box("info")}>
-        A <b>recovery key</b> is a second key, written on paper and kept away from this computer. If
+        A <b>recovery key</b> is a second key, written on paper and kept away from this {DEVICE}. If
         your everyday account is ever lost or taken over by someone else, the recovery key can take the
         server back. It always waits for <b>{status ? describeWait(status.wait_secs) : "a few days"}</b> first,
         and every member can see it happening. Your everyday account cannot stop it.
@@ -108,7 +109,7 @@ export default function RecoveryTab({ serverId, logServerId, isOwner, ownPk }: P
             style={{ width: "100%", boxSizing: "border-box", fontFamily: "monospace" }}
             onFocus={(e) => e.currentTarget.select()} aria-label="Recovery words" />
           <div style={{ marginTop: 6, fontSize: 11 }}>
-            Keep them on paper, away from this computer. Anyone who has them can take this server after the
+            Keep them on paper, away from this {DEVICE}. Anyone who has them can take this server after the
             waiting time, and your everyday account cannot stop them. If you lose them, make a new key.
           </div>
           <label style={{ display: "block", marginTop: 6 }}>

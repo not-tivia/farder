@@ -63,7 +63,7 @@ Data crosses several hard boundaries; each is a place bugs hide.
 chats into the buddy list and chat windows. They run in the client only; nothing
 of theirs reaches a Farder server (`docs/modules/connectors.md`). Discord is its own website in a
 walled-off window (`client/src-tauri/src/web_chats/`, `docs/modules/web-chats.md`). What the app asks of the computer (screens, keys, idle
-time, games, music, program sound) has a Windows and a Linux version: `docs/modules/linux.md`.
+time, games, music, program sound) has a Windows and a Linux version: `docs/modules/linux.md`. The same code is the Android app: `docs/modules/phone.md`.
 
 ## Two end-to-end flows (the ones worth knowing)
 

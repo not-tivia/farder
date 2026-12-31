@@ -1,0 +1,62 @@
+# Farder on a phone (Android)
+
+> **File(s):** `client/src-tauri/gen/android/` (the Android project; `MainActivity.kt` is ours), `client/src/lib/phone.ts`, `client/src/lib/phoneFiles.ts`, `client/src/lib/system.ts` (`PHONE`, `DEVICE`, `HOLD`), `client/src-tauri/src/phone_files.rs`, `scripts/release/build-android.sh`, `scripts/selftest/phone-*.mjs`
+> **Layer:** the desktop app's own code, built for Android
+> **Last reviewed:** 2026-12-29
+
+## Purpose
+
+The same app and the same account as on a computer, for joining servers and writing. It is the small window layout (`small-window.md`) at
+full size: one list, one chat, one step back. It does not host servers and does not take calls yet. iOS is not built.
+
+**Tried only on an emulator** (Android 16, x86_64). No real phone, no older Android, and the ARM build was never started.
+
+## What works, what is left out
+
+| | |
+|---|---|
+| **Works** (seen on the emulator) | a new account, or the same one as on the computer by its 24 words; joining by a pasted link and by a tapped `farder://` link; channels, threads, forums, private messages, search, members and profiles; sending a file from the phone's file chooser, saving one to its Downloads; all nine skins; settings; leaving a server |
+| **Hidden**, because a phone cannot do it | hosting a server, taking one over from a copy, more windows, tray, start with the system, updates by itself, the buddy list, other services' chats, sharing the game or song, away by itself, pop-up settings, switching between accounts |
+| **Hidden**, not built yet | calls, voice channels, voice messages, camera and screen sharing, the camera for a photo to send |
+| **Messages while Farder is closed or asleep** | do not arrive; they are there when it is opened. Anything else needs Google's push service or a service that always runs, which is a decision for its owner to make |
+| **`https://farder.xyz/join/...`** | opens the browser, whose button "Open in Farder" opens the app (`website/js/invite.js`; the page that is online says so only once it is updated). Straight into Farder needs a file with the app's signature on that site |
+
+**On a computer and a phone at once:** both get everything, if the server is new enough (`MIN_VERSION_FOR_DEVICES`,
+`server-connection.md`). On an older server only the device that connected last does, and its app is not told.
+
+## How it works
+
+- `PHONE` (`lib/system.ts`) is true in the Android and iOS app, by the web view's name of itself. A thing a phone cannot do is not offered:
+  `!PHONE && ...`. Sentences use `DEVICE` ("phone" / "computer") and `HOLD` ("press and hold" / "right-click"). Commands that exist only on
+  a computer have a stub in Rust (`portability.md`).
+- **Going back:** `MainActivity` asks the page (`window.__farderBack`) and only leaves the app when it says no. `backStep` decides, from the top
+  layer down: a menu, a page of the settings, a dialog, members, a thread, the chat, the list of servers. One that must be answered stays.
+- **`window.farderPhone`** is a message channel to `MainActivity`, only for Farder's own page: `{ ready }`, `{ bars: [r, g, b] }` (the colour
+  behind the clock) and `{ save: { id, path, type } }`, which is answered with `{ id, where }` or `{ id, error }`, as is
+  `{ open: { id, url } }`: a web address goes to the browser (`openWeb()`; the desktop's way of opening a link does nothing on Android). No other kind of address does.
+- **Links:** `farder://` opens Farder, which hands it to the page (`window.__farderLink`) once that says `ready`. It asks before joining.
+- **Choosing a file:** `pickOnPhone()` uses the phone's chooser and passes the file on in pieces (`keep_picked_file`) into a folder only
+  Farder can read; the rest of Farder works with that path. Only the last one is kept, and it goes at the next start.
+- **Saving a file:** `downloads.rs` puts it into a temporary folder, `toDownloads()` has `MainActivity` move it to the phone's Downloads.
+- **Asleep:** Android freezes Farder in the background, also while the file chooser is open. When it is looked at again it reconnects at once
+  (`useReconnect`), and an upload waits for that.
+- **Keys and messages** are in the app's own folder. Copies of it to Google or to a new phone are switched off (`allowBackup`,
+  `no_copies.xml`): moving is what the 24 words are for.
+
+## Building
+
+`scripts/release/build-android.sh x86_64|aarch64 [folder]` makes a **debug** `.apk` in a container. It needs Google's SDK licences, accepted by
+whoever builds (`LICENSES=`). Debug builds can be looked into (`chrome://inspect`) and may use plain http; release builds should not (set in the build file, never built or checked). There is
+no signed release yet. Nothing is put online.
+
+## Testing
+
+`scripts/selftest/phone-app.mjs` walks through the app on an emulator with real taps, against a Linux app on an invisible screen
+(`phone-other.mjs`). It **wipes Farder** on the device it is pointed at: never a phone somebody uses.
+
+## Gotchas
+
+- `confirm()` and `prompt()` show the phone's own box and work, but nothing in the page goes on until it is answered. For new ones use `ConfirmDialog`.
+- New menus need no code for Back when they close on Escape, on a press beside them, or by a clear sheet behind them. Look at it once.
+- New screens: 360 wide is a common phone.
+- `gen/android` came from `tauri android init` and is ours since: do not generate it again.

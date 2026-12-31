@@ -99,6 +99,7 @@ webkit2gtk = { version = "2.0", features = ["v2_40"] }
 gtk = "0.18"
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 rcgen = "0.13"
 

@@ -18,6 +18,7 @@ import Messenger from "./components/Messenger";
 import { useMessengerScreen } from "./hooks/useMessengerScreen";
 import { getLayout, setLayout } from "./lib/layout";
 import { useLayout } from "./hooks/useLayout";
+import { PHONE, initPhone } from "./lib/phone";
 import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
 import IdentityGate from "./components/IdentityGate";
@@ -80,6 +81,9 @@ function AppInner() {
     return () => { unlisten.then((u) => u()); };
   }, []);
 
+  // On a phone the system hands over a tapped link, and asks what "Back" does.
+  useEffect(() => { initPhone(setPendingInvite); }, []);
+
   useEffect(() => {
     if (!unlocked) return;
     if (initStarted) return;
@@ -139,7 +143,7 @@ function AppInner() {
   }, [unlocked]);
 
   // Messenger mode: once the PIN is right, the buddy list takes over from this window.
-  useEffect(() => { if (unlocked) startMessenger().catch((e) => console.warn("[messenger] could not open the buddy list:", e)); }, [unlocked]);
+  useEffect(() => { if (unlocked && !PHONE) startMessenger().catch((e) => console.warn("[messenger] could not open the buddy list:", e)); }, [unlocked]);
 
   /** A refused join in plain words; the server's own reason otherwise. */
   function joinErrorText(reason: string): string {

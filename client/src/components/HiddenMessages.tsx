@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useApp } from "../context/ServerContext";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
+import { HOLD } from "../lib/system";
 
 interface Props {
   serverId: string;
@@ -35,7 +36,7 @@ export default function HiddenMessages({ serverId, channelName, changed, remove 
   return (
     <div style={{ marginTop: 14 }}>
       <div className="connect-section-title">Hidden messages ({list.length})</div>
-      <p className="settings-help">Taken out of sight, but not deleted. To hide one, right-click it in its channel.</p>
+      <p className="settings-help">Taken out of sight, but not deleted. To hide one, {HOLD} it in its channel.</p>
       {error && <div className="error-text">{error}</div>}
       {list.map(({ message: m, hidden_by, hidden_at }) => (
         <div key={m.id} className="connect-section hidden-message" style={{ marginBottom: 10 }}>

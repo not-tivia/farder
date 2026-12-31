@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 const LONGEST: usize = 200;
 
 /// The name as one plain file name: no folders, no drives, nothing that makes it look like another name.
-fn plain(raw: &str) -> String {
+pub fn plain(raw: &str) -> String {
     let s: String = raw.chars()
         .filter(|c| !c.is_control() && !matches!(*c, '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' | '\u{200B}'..='\u{200F}' | '\u{061C}' | '\u{FEFF}'))
         .map(|c| if matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') { '_' } else { c })
@@ -50,8 +50,14 @@ fn save_in(folder: &Path, raw: &str, data: &[u8]) -> Result<PathBuf, String> {
     Err("there are too many files with this name in the downloads folder".into())
 }
 
-/// Saves a download into this computer's downloads folder and says where.
+/// Saves a download into this computer's downloads folder and says where. An app on a phone may not write there: the page hands the file over
+/// to the phone (`toDownloads` in client/src/lib/phoneFiles.ts), from a folder of its own.
 pub fn save(raw: &str, data: &[u8]) -> Result<PathBuf, String> {
+    if cfg!(target_os = "android") {
+        let own = std::env::temp_dir().join("saved");
+        std::fs::create_dir_all(&own).map_err(|e| format!("the file could not be saved: {e}"))?;
+        return save_in(&own, raw, data);
+    }
     save_in(&dirs::download_dir().or_else(dirs::home_dir).ok_or("this computer has no downloads folder")?, raw, data)
 }
 

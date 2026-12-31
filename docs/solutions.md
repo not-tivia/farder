@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## On the phone a tapped link does nothing (2026-12-30)
+Cause: the shell plugin's `open` starts a program, which Android forbids ("Permission denied"). Fix: `openWeb` (`lib/phoneFiles.ts`) hands web addresses to `MainActivity`. Never call the plugin's `open` directly for a link.
+
 ## A message with several lines is shown as one long line (2026-12-30)
 Cause: nothing told the page to keep the line breaks (`white-space`), which is what a browser leaves out by itself. Fix: `finish.css`, `span.message-content` and `.mini-chat-text`.
 
@@ -81,6 +84,37 @@ Not a loss: gaps of 0.6 s every 7 s in a recording of the selftest are the pause
 ## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
 Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
 Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.
+
+## Reactions count double, or everything arrives twice, after the page loaded anew (2026-12-29)
+Cause: `connect_server` put the new connection in the list and left the old one open; its reader kept it alive. Older servers sent nothing there, newer ones serve every connection. Fix: `ServerConnection::end` (`state.rs`).
+
+## Farder open on two computers: one of them stands still (2026-12-29)
+Cause: the server kept one connection per person, the newest. Fix: `lines.rs`, one line per device.
+
+## Somebody whose app crashed stays listed in a voice channel (2026-12-29)
+Cause: the end of a connection closed the sound, not the place in the channel. Fix: `out_of_every_call` (`handlers.rs`).
+
+## Your name turns into "vk_..." after leaving a server and joining it again within a minute (2026-12-29)
+Cause: open requests of the old connection failed up to a minute later and were taken for an old server; no profile was sent any more. Fix: end the connection at once, and `we_ended` (`profile_sync.rs`).
+
+## "Confirm PIN" does not take the digits after "Choose PIN" (2026-12-29)
+Cause: `autoFocus` counts only when a field first appears, not when it changes later. Fix: `PinField` (`IdentityGate.tsx`).
+
+## On Linux the app closes as soon as a call starts (2026-12-29)
+Two causes. The small window with who is talking was told to let clicks through before it had ever been shown, and the window library ends the program then: `show_through` shows it first. On Ubuntu 22.04 also asking for the list of screens outside the main thread: `screens()` in `test_window.rs`.
+
+## With no microphone the call seems fine, but nobody hears you and nothing says so (2026-12-29)
+Cause: a pretend sound system for tests was used when the real one failed. Fix: it is only used in tests, the app says what is wrong.
+
+## Two servers hosted from one app turn into one (2026-12-29)
+Cause: both read the same key file. Fix: every hosted server keeps its key in its own folder.
+
+## A pinned or muted chat is forgotten when another one is changed right after it (2026-12-29)
+Cause: both changes started from the same file. Fix: `changePrefs` (`channelMarks.ts`) does one after the other.
+
+## Somebody who joins a call late does not get what is being shared (2026-12-29, 95db7d40)
+Cause: announced tracks waited for "the" key of that person, and the key of the voice used up the notices of the picture and its sound. Now each waits for its own key.
+
 
 ## A downloaded file replaces one that was there, or would land somewhere else (2026-12-29, 5b8db99a)
 Cause: the name came from the other side and was used as it was. Fix: `downloads.rs`, a plain file name only, "name (2)" when it is taken. Every new way to save a file goes through it.

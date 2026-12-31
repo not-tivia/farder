@@ -1,4 +1,6 @@
 import { loadFresh } from "./freshInfo";
+import { pickOnPhone, toDownloads } from "./phoneFiles";
+import { PHONE } from "./system";
 import { invoke } from "@tauri-apps/api/core";
 import type { ForumInfo, PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
@@ -283,7 +285,7 @@ export async function setLastServer(address: string): Promise<void> {
 }
 
 export async function pickFile(): Promise<string | null> {
-  return invoke<string | null>("pick_file");
+  return PHONE ? pickOnPhone() : invoke<string | null>("pick_file");
 }
 
 export async function setAvatar(filePath: string): Promise<string> {
@@ -522,7 +524,8 @@ export type SealedDownloadResult =
  *  the backend sanitizes the name and sniffs the bytes BEFORE anything is written
  *  or rendered, and returns `refused` rather than a file when either fails. */
 export async function downloadSealedFile(serverId: string, fileId: number, keyHex: string, claimedName: string, claimedMime: string): Promise<SealedDownloadResult> {
-  return invoke<SealedDownloadResult>("download_sealed_file", { serverId, fileId, keyHex, claimedName, claimedMime });
+  const r = await invoke<SealedDownloadResult>("download_sealed_file", { serverId, fileId, keyHex, claimedName, claimedMime });
+  return r.kind === "opened" ? toDownloads(r) : r;
 }
 
 /** The wire shape of `decrypt_sealed_message`: a tag-discriminated result.
@@ -962,7 +965,7 @@ export interface DownloadResult {
 }
 
 export async function downloadFile(serverId: string, fileId: number): Promise<DownloadResult> {
-  return invoke<DownloadResult>("download_file", { serverId, fileId });
+  return toDownloads(await invoke<DownloadResult>("download_file", { serverId, fileId }));
 }
 
 /** The same for an attachment as the message has it: one of a private conversation is unlocked and checked here. */
@@ -2108,7 +2111,8 @@ export const serverVersion = (serverId: string) => invoke<number>("server_versio
 export const POLL_MORE_VERSION = 19;
 
 /** Puts an event into the downloads folder as a calendar file (`calendarFile`) and says where. */
-export const saveCalendarFile = (name: string, text: string) => invoke<string>("save_calendar_file", { name, text });
+export const saveCalendarFile = async (name: string, text: string) =>
+  (await toDownloads({ saved_path: await invoke<string>("save_calendar_file", { name, text }), mime_type: "text/calendar" })).saved_path!;
 
 /** Retract my vote on an open poll. */
 export async function retractVote(serverId: string, pollId: number): Promise<void> {

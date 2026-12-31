@@ -27,6 +27,7 @@ import { getAlwaysFloat, setAlwaysFloat } from "../lib/floatAnchor";
 import More from "./settings/More";
 import GameSettings from "./settings/GameSettings";
 import SettingsSection from "./settings/SettingsSection";
+import { PHONE } from "../lib/system";
 
 export default function PrivacyDataSettings() {
   const [ytEmbeds, setYtEmbeds] = useState<boolean>(false);
@@ -180,7 +181,8 @@ export default function PrivacyDataSettings() {
     <div className="settings-panel">
       <h2 className="settings-panel-title">Privacy &amp; Data</h2>
 
-      <SettingsSection label="Direct calls">
+      {/* A phone cannot take calls yet. */}
+      {!PHONE && <SettingsSection label="Direct calls">
         <label className="settings-row">
           <input type="checkbox" checked={directCalls ?? false} disabled={directCalls === null} onChange={(e) => chooseDirectCalls(e.target.checked)} />
           In a call between two, connect the computers directly
@@ -194,7 +196,7 @@ export default function PrivacyDataSettings() {
           encrypted either way. When a direct line cannot be made, or drops, the call goes on through the server. Calls in
           groups and voice channels always go through the server.
         </More>
-      </SettingsSection>
+      </SettingsSection>}
 
       <SettingsSection label="Data Saver">
         <label className="settings-row">
@@ -321,7 +323,8 @@ export default function PrivacyDataSettings() {
         </label>
       </SettingsSection>
 
-      <SettingsSection label="Activity">
+      {/* A phone does not say which game or song it plays, nor how long it was left alone. */}
+      {!PHONE && <SettingsSection label="Activity">
         <label className="settings-row">
           <input type="checkbox" checked={presenceEnabled} onChange={(e) => choosePresenceEnabled(e.target.checked)} />
           Share my activity (let others see what you're doing)
@@ -344,7 +347,7 @@ export default function PrivacyDataSettings() {
           Show me as away when I have not used this computer for 10 minutes
         </label>
         {!awayWorks && <p className="settings-help">This desktop does not tell programs how long nobody has used the computer, so this does nothing here. You can still choose "Away" yourself.</p>}
-      </SettingsSection>
+      </SettingsSection>}
 
       <SettingsSection label="Blocked Members">
         {!activeServerId && (

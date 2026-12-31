@@ -32,7 +32,8 @@ export function setEverything(on: boolean): void {
 }
 
 /** On a phone-width screen, which pane is showing: the list of conversations or one chat. */
-export type PhoneView = "list" | "chat";
+/** `members`: who is on the server, in the app on a phone only. */
+export type PhoneView = "list" | "chat" | "members";
 export function setPhoneView(v: PhoneView, root: { dataset: Record<string, string | undefined> } = document.documentElement): void {
   root.dataset.phoneView = v;
 }
@@ -100,6 +101,8 @@ html[data-layout="small"] .phone-back { display: none; }
   /* One pane at a time: the list (default) or the chat. */
   html[data-layout="small"] .compact-list { width: 100%; min-width: 0; flex: 1 1 auto; }
   html[data-layout="small"]:not([data-phone-view="chat"]) .chat-panel { display: none; }
+  html[data-layout="small"][data-phone-view="members"] .compact-list { display: none; }
+  html[data-layout="small"][data-phone-view="members"] .member-sidebar { display: flex; width: 100%; flex: 1 1 auto; }
   html[data-layout="small"][data-phone-view="chat"] .compact-list { display: none; }
   html[data-layout="small"][data-phone-view="chat"] .chat-panel { width: 100%; flex: 1 1 auto; }
   html[data-layout="small"] .phone-back { display: inline-block; margin-right: 6px; }

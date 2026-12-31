@@ -123,8 +123,8 @@ function GarbledByOthers() {
                 They can then garble up to this many of your messages at a time. You can stop it or take
                 the permission back at any moment.
             </div>
-            <div style={{ display: "flex", gap: 6, alignItems: "center" }}>
-                <select className="connect-input" value={pick} onChange={(e) => setPick(e.target.value)}>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 6, alignItems: "center" }}>
+                <select className="connect-input" style={{ flex: "1 1 130px", width: "auto", minWidth: 0 }} value={pick} onChange={(e) => setPick(e.target.value)}>
                     <option value="">Choose a person...</option>
                     {candidates.map((m) => {
                         const pk = publicKeyToString(m.public_key);

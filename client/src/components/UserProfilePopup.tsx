@@ -1,3 +1,4 @@
+import { setPhoneView } from "../lib/layout";
 import { useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import type { MemberInfo, RoleInfo } from "../lib/types";
@@ -435,6 +436,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
                   const dms = await api.listDms(serverId);
                   dispatch({ type: "SET_DMS", serverId, payload: dms });
                   dispatch({ type: "SELECT_CHANNEL", serverId, payload: result.channel.id });
+                  setPhoneView("chat");
                   await loadHistory(dispatch, serverId, result.channel, pkStr);
                   onClose();
                 } catch (e) {

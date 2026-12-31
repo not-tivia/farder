@@ -1201,6 +1201,3 @@ body {
 }
 /*@ .buddy-list */
 .buddy-list { color: #f1f5ff; }
-/*@ .reconnect-pill */
-/* This skin sets no --xp-text-normal, so the notice had the dark skin's light grey on cream. */
-.reconnect-pill { color: #1a1a1a; }

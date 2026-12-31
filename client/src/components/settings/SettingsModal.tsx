@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import AppearanceSettings from "../AppearanceSettings";
 import DensitySettings from "./DensitySettings";
@@ -22,6 +22,7 @@ import MyReminders from "./MyReminders";
 import HostedServers from "./HostedServers";
 import Icon from "../Icon";
 import { CLOSE_SETTINGS } from "../../lib/layoutWindow";
+import { PHONE } from "../../lib/phone";
 
 interface Props {
   onClose: () => void;
@@ -39,7 +40,13 @@ const GROUPS: { name: string; sections: { id: SectionId; label: string }[] }[] =
   { name: "Account and computer", sections: [{ id: "privacy", label: "Privacy & Data" }, { id: "recovery", label: "Account recovery" }, { id: "startup", label: "Startup & tray" }, { id: "hosted", label: "Hosted Servers" }, { id: "updates", label: "Updates" }, { id: "about", label: "About Farder" }] },
 ];
 
+/** Needs more than one window, a tray, a program next to Farder, or calls: not on a phone. */
+const NOT_ON_A_PHONE: SectionId[] = ["layout", "strip", "buddy", "voice", "startup", "hosted", "updates"];
+const SHOWN = PHONE ? GROUPS.map((g) => ({ name: g.name.replace("computer", "phone"), sections: g.sections.filter((s) => !NOT_ON_A_PHONE.includes(s.id)) })) : GROUPS;
+
 export default function SettingsModal({ onClose, start = "appearance" }: Props) {
+  // A phone shows the list of pages or one of them (`data-page`); Back goes from the page to the list.
+  const both = useRef<HTMLDivElement>(null);
   const [active, setActive] = useState<SectionId>(start);
 
   useEffect(() => { window.addEventListener(CLOSE_SETTINGS, onClose); return () => window.removeEventListener(CLOSE_SETTINGS, onClose); }, [onClose]);
@@ -65,13 +72,13 @@ export default function SettingsModal({ onClose, start = "appearance" }: Props) 
           <span>Your settings</span>
           <button className="modal-close" onClick={onClose} title="Close" aria-label="Close"><Icon name="leave" slot="close" /></button>
         </div>
-        <div className="settings-layout">
+        <div className="settings-layout" ref={both}>
           <nav className="settings-sidebar">
-            {GROUPS.map((g) => (
+            {SHOWN.map((g) => (
               <div key={g.name} role="group" aria-label={g.name}>
                 <div className="settings-nav-group-label">{g.name}</div>
                 {g.sections.map((s) => (
-                  <button key={s.id} className={`settings-nav-item${active === s.id ? " active" : ""}`} onClick={() => setActive(s.id)}>{s.label}</button>
+                  <button key={s.id} className={`settings-nav-item${active === s.id ? " active" : ""}`} onClick={() => { setActive(s.id); if (PHONE && both.current) both.current.dataset.page = s.id; }}>{s.label}</button>
                 ))}
               </div>
             ))}

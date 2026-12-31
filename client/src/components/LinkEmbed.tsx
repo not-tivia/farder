@@ -1,6 +1,6 @@
 import Icon from "./Icon";
 import { useState } from "react";
-import { open as openExternal } from "@tauri-apps/plugin-shell";
+import { openWeb as openExternal } from "../lib/phoneFiles";
 import { useLinkEmbed } from "../hooks/useLinkEmbed";
 import { useProxiedMedia } from "../hooks/useProxiedMedia";
 import { useMediaPlayers } from "../context/MediaPlayersContext";

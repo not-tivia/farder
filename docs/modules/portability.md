@@ -54,17 +54,7 @@ own `tauri android build` needs Windows Developer Mode (for a symbolic link), so
 script does those steps by hand. The app crate is now a library with a mobile entry point
 (see "App layout for mobile").
 
-**Never run on a phone yet.** An APK that builds is not an app that works. Running it needs
-a device or emulator, and the machine's only Android targets are the LDPlayer instance used
-by another project and the owner's own phone, so nothing was installed. Expect first-run
-problems: the desktop-only stubs return "not available" errors, the file picker and
-microphone permissions are not wired, and the layout has never been seen at phone size.
-
-**What is still not done for Android:** type-checking is not a build. Nobody has
-produced an APK, linked the native libraries, or run it. Still open: the mobile entry
-point (`tauri android init`), a system file-picker plugin, microphone/capture
-permissions, push notifications instead of pop-ups, and the one-window layout as the
-default on phones (the small-window layout, checklist Part 10, is the starting point).
+**Since 2026-12-29 the Android app is walked through on an emulator:** `phone.md` says what works and what is left out. Not on a real phone.
 
 **iOS:** `farder-protocol` and `farder-crypto` type-check for `aarch64-apple-ios`
 (`scripts/portability_check.sh`). The SQLite crates and the app need the Apple SDK,

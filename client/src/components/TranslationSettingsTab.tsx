@@ -12,6 +12,7 @@ import {
 import { displayName, ISO_1_TO_3 } from "../lib/translation/lang";
 import type { LocalModel, AvailablePair, TranslationSettings } from "../lib/translation/types";
 import { useServer } from "../context/ServerContext";
+import { toast } from "../lib/toast";
 import SettingsSection from "./settings/SettingsSection";
 
 export function TranslationSettingsTab() {
@@ -145,7 +146,7 @@ export function TranslationSettingsTab() {
                     onClick={async () => {
                       setBusy(`downloading-${p.src}-${p.trg}`);
                       try { await downloadModel({ src: p.src, trg: p.trg }); await refresh(); }
-                      catch (e) { alert(`Download failed: ${e}`); }
+                      catch (e) { toast.error(`Download failed: ${e}`); }
                       finally { setBusy(null); }
                     }}
                   >

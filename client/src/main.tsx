@@ -1,6 +1,7 @@
 import React from "react";
 import { initDensity } from "./lib/density";
 import { initLayout } from "./lib/layoutWindow";
+import { PHONE } from "./lib/phone";
 import ReactDOM from "react-dom/client";
 import App from "./App";
 import { CamerasWindow } from "./components/CameraStage";
@@ -41,6 +42,7 @@ function showSmallWindowDiagnostics() {
 async function bootstrap() {
   showSmallWindowDiagnostics();
   watchTyping();
+  if (PHONE) Object.assign(document.documentElement.dataset, { phone: "", maximized: "true" }); // no window frame
   // Detached screen-share preview window: render JUST the popout view (no
   // servers/voice/full app) so it only decodes the app-wide frame events.
   if (new URLSearchParams(window.location.search).get("popout") === "screenshare") {

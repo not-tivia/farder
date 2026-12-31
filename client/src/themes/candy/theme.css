@@ -570,7 +570,14 @@
 /*@ .voice-avatar.speaking */
 .voice-avatar.speaking { box-shadow: 0 0 0 2px var(--xp-blue-dark, #bf5388); }
 /*@ .voice-participant */
-.voice-participant { color: var(--xp-text-normal); }
+.voice-participant {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 0;
+  font-size: 10px;
+  color: var(--xp-text-normal);
+}
 /*@ .voice-participant.speaking .voice-participant-name */
 .voice-participant.speaking .voice-participant-name { color: var(--xp-blue-dark, #bf5388); }
 /*@ .voice-control-bar */

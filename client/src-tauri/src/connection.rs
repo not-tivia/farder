@@ -196,18 +196,38 @@ pub async fn run_client_handshake(
     }
 }
 
+/// No answer for this long: ask once more. A phone or computer that just woke up can lose everything the first attempt sends, and that one
+/// would only give up after ten seconds.
+const AGAIN: std::time::Duration = std::time::Duration::from_millis(2500);
+
+/// Tries, and next to it once more when nothing came of it for `wait`. The first that works counts. An attempt that failed is an answer.
+async fn twice<T, F: std::future::Future<Output = Result<T>>>(wait: std::time::Duration, attempt: impl Fn() -> F) -> Result<T> {
+    let first = attempt();
+    tokio::pin!(first);
+    if let Ok(answer) = tokio::time::timeout(wait, &mut first).await { return answer; }
+    let second = attempt();
+    tokio::pin!(second);
+    tokio::select! {
+        r = &mut first => if r.is_ok() { r } else { second.await },
+        r = &mut second => if r.is_ok() { r } else { first.await },
+    }
+}
+
 /// Reach a relayed server through any relay that has it (no login yet). Keep the endpoint as long as the connection.
 async fn open_via_any_relay(target: &RelayTarget) -> Result<(Endpoint, Connection, SendStream, RecvStream)> {
     let all = target.everywhere();
     let mut last = None;
     for (i, t) in all.iter().enumerate() {
-        let endpoint = crate::tls::make_pinned_relay_endpoint(t.cert_fp.clone())?;
-        let attempt = open_via_relay(endpoint.clone(), t);
+        let attempt = twice(AGAIN, || async move {
+            let endpoint = crate::tls::make_pinned_relay_endpoint(t.cert_fp.clone())?;
+            let (conn, send, recv) = open_via_relay(endpoint.clone(), t).await?;
+            Ok((endpoint, conn, send, recv))
+        });
         let got = if i + 1 < all.len() {
             tokio::time::timeout(crate::default_relay::TRY_NEXT, attempt).await.unwrap_or_else(|_| Err(anyhow::anyhow!("the relay {} did not answer", t.relay_addr)))
         } else { attempt.await };
         match got {
-            Ok((conn, send, recv)) => return Ok((endpoint, conn, send, recv)),
+            Ok(open) => return Ok(open),
             Err(e) => last = Some(e),
         }
     }
@@ -1035,5 +1055,27 @@ mod relay_it {
         let decoded: UploadRequest = codec::decode(&first_frame).unwrap();
         assert_eq!(decoded.file_name, "fox.txt");
         assert_eq!(decoded.channel_id, 42);
+    }
+}
+
+#[cfg(test)]
+mod twice_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
+    use std::time::Duration;
+
+    #[tokio::test(start_paused = true)]
+    async fn silence_is_asked_again_and_an_answer_is_not() {
+        // (how long each attempt takes, whether it works) -> what comes out, after how long, with how many attempts
+        for (does, want, after, tries) in [
+            ([(1, true), (1, true)], true, 1, 1), ([(1, false), (1, true)], false, 1, 1), ([(9000, true), (100, true)], true, 2600, 2),
+            ([(3000, true), (9000, true)], true, 3000, 2), ([(3000, false), (2000, true)], true, 4500, 2), ([(9000, false), (100, false)], false, 9000, 2),
+        ] {
+            let n = AtomicU32::new(0);
+            let start = tokio::time::Instant::now();
+            let got = twice(AGAIN, || { let (ms, ok) = does[n.fetch_add(1, SeqCst) as usize]; async move { tokio::time::sleep(Duration::from_millis(ms)).await; if ok { Ok(()) } else { bail!("no") } } }).await;
+            assert_eq!((got.is_ok(), n.load(SeqCst)), (want, tries), "{does:?}");
+            assert!(start.elapsed().as_millis().abs_diff(after) <= 5, "{does:?}: {:?}", start.elapsed());
+        }
     }
 }

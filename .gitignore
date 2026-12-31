@@ -7,7 +7,8 @@ node_modules/
 .DS_Store
 .superpowers/
 client/dist/
-client/src-tauri/gen/
+client/src-tauri/gen/*
+!client/src-tauri/gen/android/
 client/src-tauri/farder-*.key
 client/src-tauri/farder-*.json
 farder-server.db
