@@ -15,6 +15,7 @@ import android.os.PowerManager
 import androidx.core.app.NotificationChannelCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import androidx.core.app.ServiceCompat
 import org.json.JSONObject
@@ -43,9 +44,43 @@ class Awake : Service() {
   override fun onTaskRemoved(rootIntent: Intent?) { stopSelf() }
 }
 
+/** While a call is on: keeps the microphone and Farder awake with the screen off, and says so where everybody sees it. */
+class InCall : Service() {
+  private var lock: PowerManager.WakeLock? = null
+
+  override fun onDestroy() { lock?.release(); lock = null; super.onDestroy() }
+
+  override fun onBind(intent: Intent?): IBinder? = null
+
+  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+    if (intent?.action == LEAVE) {
+      // The page ends the call, and that ends this. Without a page there is no call.
+      if (MainActivity.running?.hangUp() != true) stopSelf()
+      return START_NOT_STICKY
+    }
+    Notes.channels(this)
+    val leave = PendingIntent.getService(this, 0, Intent(this, InCall::class.java).setAction(LEAVE), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+    val n = NotificationCompat.Builder(this, Notes.CALL).setSmallIcon(R.drawable.ic_note).setContentText("You are in a call. Farder uses the microphone.")
+      // The phone's own look for a call: its button is there without unfolding anything.
+      .setStyle(NotificationCompat.CallStyle.forOngoingCall(Person.Builder().setName("Farder").setImportant(true).build(), leave))
+      .setOngoing(true).setSilent(true).setCategory(NotificationCompat.CATEGORY_CALL).setContentIntent(Notes.open(this, null))
+      .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE).build()
+    try { ServiceCompat.startForeground(this, 3, n, if (Build.VERSION.SDK_INT >= 30) ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE else 0) }
+    catch (_: Exception) { stopSelf(); return START_NOT_STICKY } // the phone changed its mind: the call goes on as long as Farder is in front
+    if (lock == null) lock = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "farder:call").apply { setReferenceCounted(false); acquire() }
+    return START_NOT_STICKY
+  }
+
+  // Swiped away: the call ends with Farder. All of it, so that no microphone goes on without a window.
+  override fun onTaskRemoved(rootIntent: Intent?) { stopSelf(); android.os.Process.killProcess(android.os.Process.myPid()) }
+
+  companion object { const val LEAVE = "com.farder.app.LEAVE" }
+}
+
 /** The notifications about messages: one for each chat, the newest. The page decides what they say. */
 object Notes {
   const val QUIET = "awake"
+  const val CALL = "call"
   private const val LOUD = "messages"
   private const val WORDS = "words"
 
@@ -54,6 +89,7 @@ object Notes {
 
   fun channels(c: Context) = NotificationManagerCompat.from(c).createNotificationChannelsCompat(listOf(
     NotificationChannelCompat.Builder(LOUD, NotificationManagerCompat.IMPORTANCE_HIGH).setName("Messages").build(),
+    NotificationChannelCompat.Builder(CALL, NotificationManagerCompat.IMPORTANCE_LOW).setName("A call that is on").setShowBadge(false).build(),
     NotificationChannelCompat.Builder(QUIET, NotificationManagerCompat.IMPORTANCE_MIN).setName("Staying connected").setShowBadge(false).build()))
 
   /** `chat`: "server|channel", or null for Farder itself. */

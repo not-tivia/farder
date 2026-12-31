@@ -25,6 +25,29 @@ pub async fn keep_picked_file(name: String, part: String, more: bool) -> Result<
     keep_in(&crate::commands::farder_data_dir().join("picked"), &name, &part, more)
 }
 
+/// Tells the sound library (cpal) which app it is in. Without it, its first question about the microphone ends the sound thread.
+#[cfg(target_os = "android")]
+pub fn sound_ready(window: &tauri::WebviewWindow) {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    let r = window.with_webview(|w| {
+        w.jni_handle().exec(|env, activity, _| {
+            let mut tell = || -> jni::errors::Result<()> {
+                // The app, not its window: Android may make that one again.
+                let app = env.call_method(activity, "getApplicationContext", "()Landroid/content/Context;", &[])?.l()?;
+                let (vm, app) = (env.get_java_vm()?, env.new_global_ref(app)?);
+                ONCE.call_once(|| {
+                    // SAFETY: once, and both stay for as long as Farder runs: the reference is never given back.
+                    unsafe { ndk_context::initialize_android_context(vm.get_java_vm_pointer().cast(), app.as_obj().as_raw().cast()) };
+                    std::mem::forget(app);
+                });
+                Ok(())
+            };
+            if let Err(e) = tell() { eprintln!("[audio] the phone's sound is not ready: {e}"); }
+        });
+    });
+    if let Err(e) = r { eprintln!("[audio] the phone's sound is not ready: {e}"); }
+}
+
 /// Files that a former run left behind.
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub fn clean() {

@@ -2,6 +2,9 @@ package com.farder.app
 
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -36,9 +39,20 @@ class MainActivity : TauriActivity() {
   private var looking = false
   /** "Stay connected" is on. */
   private var staying = false
-  /** What waits for the phone's own question whether Farder may show notifications. */
+  /** A call is on. */
+  private var calling = false
+  /** What waits for the phone's own question: whether Farder may show notifications, or use the microphone. */
   private var asked: (() -> Unit)? = null
-  private val mayI = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asked?.invoke(); asked = null }
+  private val mayI = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { val then = asked; asked = null; then?.invoke() }
+
+  /** A connection that waited for a lost network tries again ever later. So the page is told when there is one again, or another one. */
+  private val networks = object : ConnectivityManager.NetworkCallback() {
+    private var last: Network? = null
+    override fun onAvailable(network: Network) {
+      val new = last != null && last != network; last = network
+      if (new) runOnUiThread { if (ready) page?.evaluateJavascript("window.__farderNetwork && window.__farderNetwork()", null) }
+    }
+  }
 
   companion object { /** The one Farder that runs, for words written in a notification. */ var running: MainActivity? = null }
 
@@ -50,6 +64,7 @@ class MainActivity : TauriActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     running = this
+    try { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks) } catch (_: RuntimeException) { }
     // The page stays clear of the clock, the camera's hole, the bar at the bottom and the keyboard.
     ViewCompat.setOnApplyWindowInsetsListener(findViewById<View>(android.R.id.content)) { v, all ->
       val i = all.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
@@ -60,7 +75,8 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onDestroy() {
-    if (running === this) { running = null; stopService(Intent(this, Awake::class.java)); Notes.allGone(this) }
+    try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks) } catch (_: RuntimeException) { }
+    if (running === this) { running = null; stopService(Intent(this, Awake::class.java)); stopService(Intent(this, InCall::class.java)); Notes.allGone(this) }
     super.onDestroy()
   }
 
@@ -70,7 +86,7 @@ class MainActivity : TauriActivity() {
     looking = false; away(true); super.onStop()
     // Android stops the clocks of a page nobody sees, and with them the way back after a lost connection. Told that it is seen, it goes on;
     // twice, because the window says it is gone a moment after this.
-    if (staying) for (ms in longArrayOf(300, 2000)) page?.postDelayed({ if (!looking && staying) page?.let { it.onResume(); it.dispatchWindowVisibilityChanged(View.VISIBLE) } }, ms)
+    if (staying || calling) for (ms in longArrayOf(300, 2000)) page?.postDelayed({ if (!looking && (staying || calling)) page?.let { it.onResume(); it.dispatchWindowVisibilityChanged(View.VISIBLE) } }, ms)
   }
   private fun away(yes: Boolean) { if (ready) page?.evaluateJavascript("window.__farderAway($yes)", null) }
 
@@ -95,6 +111,7 @@ class MainActivity : TauriActivity() {
           // Away from the thread that draws: a big file takes a while.
           m.optJSONObject("open")?.let { o -> reply.postMessage(browse(o.optString("url")).put("id", o.optInt("id")).toString()) }
           m.optJSONObject("stay")?.let { s -> stay(s.optBoolean("on")) { reply.postMessage(it.put("id", s.optInt("id")).toString()) } }
+          m.optJSONObject("call")?.let { c -> call(c.optBoolean("on")) { reply.postMessage(it.put("id", c.optInt("id")).toString()) } }
           m.optJSONObject("note")?.let { n -> if (!looking) Notes.show(this, n) }
           m.optJSONObject("save")?.let { s -> Thread { val said = save(s).put("id", s.optInt("id")).toString(); runOnUiThread { reply.postMessage(said) } }.start() }
         } catch (_: Exception) { }
@@ -148,7 +165,36 @@ class MainActivity : TauriActivity() {
       say(if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) JSONObject().put("error", "this phone does not let Farder show notifications: allow them in the phone's settings first")
       else try { ContextCompat.startForegroundService(this, service); staying = true; JSONObject().put("where", "on") } catch (e: Exception) { JSONObject().put("error", "the phone did not allow it") })
     }
-    if (Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(this).areNotificationsEnabled()) { asked = go; mayI.launch(Manifest.permission.POST_NOTIFICATIONS) } else go()
+    if (Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(this).areNotificationsEnabled()) { asked = go; mayI.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } else go()
+  }
+
+  /** A call begins or is over. The phone asks for the microphone the first time. */
+  private fun call(on: Boolean, say: (JSONObject) -> Unit) {
+    val service = Intent(this, InCall::class.java)
+    if (!on) { calling = false; stopService(service); return say(JSONObject().put("where", "off")) }
+    val may = { ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED }
+    val go = {
+      if (!may()) say(JSONObject().put("error", "Farder may not use the microphone. Allow it in the phone's settings, under Apps, Farder, Permissions."))
+      else {
+        // Not allowed from the background: the call works then, but only while Farder is in front.
+        try { ContextCompat.startForegroundService(this, service) } catch (_: Exception) { }
+        calling = true; say(JSONObject().put("where", "on"))
+      }
+    }
+    if (may()) go() else {
+      // Then notifications, for the one with a button to hang up: a call works without.
+      asked = {
+        if (may() && Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(this).areNotificationsEnabled()) { asked = go; mayI.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) } else go()
+      }
+      mayI.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+    }
+  }
+
+  /** The button in the notification of a call. False: no page. */
+  fun hangUp(): Boolean {
+    val p = page?.takeIf { ready } ?: return false
+    p.evaluateJavascript("window.__farderHangUp && window.__farderHangUp()", null)
+    return true
   }
 
   /** Words written in a notification go to the page, which sends them. False: it is not there. */

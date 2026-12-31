@@ -245,7 +245,7 @@ export default function ChatPanel() {
           <ServerText className="channel-header-topic" serverId={serverId} text={currentChannel.topic} />
         )}
         {openDm?.group && <button className="search-toggle group-count" title="Who is in this group" onClick={() => showGroup(serverId, openDm.channel.id)}><Icon name="people" />{openDm.group.members.length}</button>}
-        {!PHONE && currentChannel?.channel_type === "Dm" && (
+        {currentChannel?.channel_type === "Dm" && (
           <button className={`search-toggle${calling ? " calling" : ""}`} title={calling ? `${calling} in the call now` : openDm?.group ? "Call everybody in this group" : "Call"} aria-label={calling ? "Join the call" : "Call"} onClick={() => void emit(CALL_DO_EVENT, { action: "call", server_id: serverId, channel_id: currentChannelId, name: "" })}><Icon name="phone" slot="call" />{calling ? "Join" : null}</button>
         )}
         {!PHONE && currentChannel?.channel_type === "Dm" && (

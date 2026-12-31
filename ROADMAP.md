@@ -24,7 +24,7 @@ Missing something? Open an issue and say what you want to do with it, that helps
 - Forum channels, and copying the setup of one server to another.
 - The app for Linux.
 - One account on several devices at once.
-- The app for Android phones: reading and writing. Not calls yet, and nothing arrives while it is closed.
+- The app for Android phones: reading, writing and calls with sound. No cameras or shared screens yet, and nothing arrives while it is closed.
 
 ## Next
 

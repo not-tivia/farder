@@ -51,7 +51,7 @@ const setting = async (on) => {
   await P.press("KEYCODE_BACK"); await P.press("KEYCODE_BACK"); await P.tap(channel("general"));
 };
 await check("staying connected: in the background for 90 seconds a message is told at once, and an answer written in the notification arrives", async () => {
-  await setting(true); must(stays(), "nothing keeps Farder running"); must(/farder:connected/.test(String(P.adb("shell", "dumpsys", "power")).split("Wake Locks:")[1] ?? ""), "the processor may sleep"); await theyWrite("in front"); await shows("in front"); must(!notes().includes("in front"), "a notification while it is looked at");
+  await setting(true); must(stays(), "nothing keeps Farder running"); must(/farder:connected/.test(String(P.adb("shell", "dumpsys", "power")).split("Wake Locks:")[1]?.split("Suspend Blockers:")[0] ?? ""), "the processor may sleep"); await theyWrite("in front"); await shows("in front"); must(!notes().includes("in front"), "a notification while it is looked at");
   await P.press("KEYCODE_HOME"); await wait(90000); const from = Date.now(); await theyWrite("tea is ready"); while (!notes().includes("tea is ready")) { must(Date.now() - from < 15000, "no notification"); await wait(300); } const took = Date.now() - from;
   P.adb("shell", "cmd", "statusbar", "expand-notifications"); await P.phoneFind(/tea is ready/); P.shot("note"); await P.phoneTap(/^Reply$/i); await P.type("On my way"); P.shot("note-reply"); await P.phoneTap(/remote_input_send/); await theySee("On my way"); await theyWrite("with cake"); await wait(7000); must(notes().includes("with cake"), "an answer that comes quickly is taken away with \"Sent\"");
   for (const end = Date.now() + 20000; notes().includes("tea is ready") || notes().includes("On my way");) { must(Date.now() < end, "the notification stays"); await wait(400); }
@@ -78,7 +78,7 @@ await check("Back: menu, chat, settings page, settings, and only then out of the
 await check("nothing is offered that a phone cannot do", async () => {
   P.adb("shell", "am", "start", "-n", `${APP}/.MainActivity`); await wait(3000); await P.tap(".server-invite-btn"); const all = await P.js(`return [...document.querySelectorAll(".settings-nav-item")].map((e) => e.textContent.trim())`);
   const wrong = []; for (const p of all) { await P.tap(`//button[contains(@class,"settings-nav-item")][normalize-space(.)=${JSON.stringify(p)}]`); const t = await P.js(`return document.querySelector(".settings-content").innerText`); if (/this computer|right-click|Ctrl\+|system tray|pop-up window/i.test(t)) wrong.push(p); await P.press("KEYCODE_BACK"); }
-  await P.press("KEYCODE_BACK"); must(!wrong.length, `speaks of a computer: ${wrong}`); must(!all.some((p) => /Voice|Hosted|Startup|Updates|Buddy/.test(p)), all); return `${all.length} pages`;
+  await P.press("KEYCODE_BACK"); must(!wrong.length, `speaks of a computer: ${wrong}`); must(!all.some((p) => /Hosted|Startup|Updates|Buddy/.test(p)), all); return `${all.length} pages`;
 });
 await check("closed for good and opened again: the PIN, and everything is still there", async () => { stop(); await start(); await P.tap(PIN); await P.type("1234"); await P.tap(channel("general"), 30000); await shows("while you slept"); });
 await check("a forum: a post written on the phone, an answer from the other one", async () => {

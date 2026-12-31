@@ -1,4 +1,6 @@
-import { PHONE } from "../lib/system";
+import { phoneAway } from "../lib/system";
+import { beginPhoneCall, endPhoneCall, initPhoneCall } from "../lib/phoneCall";
+import { noteOnPhone } from "../lib/phoneNotes";
 import { useEffect, useRef } from "react";
 import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
@@ -48,8 +50,7 @@ export function useCalls(voice: UseVoice): void {
   const lost = !!call && isBusy(call) && (!state.servers[call.server_id] || !state.servers[call.server_id].connected || !!state.servers[call.server_id].connectionLost);
 
   useEffect(() => {
-    if (PHONE) return; // it cannot take calls yet, so it does not ring either
-    let ring: number | undefined, giveUp: number | undefined, fade: number | undefined, ctx: AudioContext | undefined;
+    let ring: number | undefined, giveUp: number | undefined, fade: number | undefined, ctx: AudioContext | undefined, told = false;
     const quiet = () => { window.clearInterval(ring); window.clearTimeout(giveUp); void ctx?.close().catch(() => {}); ctx = undefined; };
     const ringing = (every: number, loud: number) => {
       quiet();
@@ -59,7 +60,9 @@ export function useCalls(voice: UseVoice): void {
       const c = getCall();
       quiet();
       if (!c) return;
-      if (c.phase === "on") api.voiceLeave().catch(() => {});
+      if (c.phase === "on") api.voiceLeave().catch(() => {}); else endPhoneCall();
+      // Instead of "is calling you", which would stay there.
+      if (c.phase === "in" && told && phoneAway()) noteOnPhone("Farder", "Missed call", null, true);
       setCall({ server_id: c.server_id, channel_id: c.channel_id, name: c.name, phase: "over", words });
       window.clearTimeout(fade);
       fade = window.setTimeout(() => { if (getCall()?.phase === "over") setCall(null); }, 6000);
@@ -100,6 +103,7 @@ export function useCalls(voice: UseVoice): void {
         const view = stateRef.current.servers[r.server_id];
         if (!view) return;
         try {
+          await beginPhoneCall();
           if (id === 0) {
             const { channel } = await api.openDm(r.server_id, r.key!);
             dispatch({ type: "SET_DMS", serverId: r.server_id, payload: await api.listDms(r.server_id) });
@@ -128,7 +132,7 @@ export function useCalls(voice: UseVoice): void {
       if (!c || !sameCall(c, r.server_id, r.channel_id)) return;
       if (r.action === "hangup") { if (c.phase === "over") setCall(null); else await leave(); return; }
       if (r.action === "answer" && c.phase === "in") {
-        try { await leaveChannels(); await api.joinVoice(c.server_id, c.channel_id); } catch (e) { over(`Could not answer: ${e}`); return; }
+        try { await leaveChannels(); await beginPhoneCall(); await api.joinVoice(c.server_id, c.channel_id); } catch (e) { over(`Could not answer: ${e}`); return; }
         await talk();
         return;
       }
@@ -182,7 +186,8 @@ export function useCalls(voice: UseVoice): void {
       const from = memberDisplayName(p.caller_name), dm = stateRef.current.servers[p.server_id]?.dms.find((d) => d.channel.id === p.channel_id), group = dm?.group ? chatName(dm) : undefined;
       setCall({ server_id: p.server_id, channel_id: p.channel_id, name: group ?? from, phase: "in", ...(group ? { group: true, from } : { peer: p.caller }) });
       quiet();
-      if (announceCall(p.server_id, p.channel_id, p.caller, from, group)) ringing(2600, 0.09);
+      told = announceCall(p.server_id, p.channel_id, p.caller, from, group);
+      if (told) ringing(2600, 0.09);
       giveUp = window.setTimeout(() => { const l = getCall(); if (l) over(overWords(l)); }, RING_MS + 5000);
     }));
     keep(listen("server:call_ended", (e) => {
@@ -199,7 +204,8 @@ export function useCalls(voice: UseVoice): void {
     }));
     const hang = (e: Event) => { void leave().then(() => (e as CustomEvent<() => void>).detail()); };
     window.addEventListener(HANG_UP, hang);
-    return () => { gone = true; un.forEach((u) => u()); window.removeEventListener(HANG_UP, hang); quiet(); window.clearTimeout(fade); };
+    const phone = initPhoneCall(() => { void leave(); void leaveChannels(); });
+    return () => { gone = true; phone(); un.forEach((u) => u()); window.removeEventListener(HANG_UP, hang); quiet(); window.clearTimeout(fade); };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Who shares, for the call bar in every window.

@@ -64,6 +64,11 @@ qrcodegen = "1"
 rfd = "0.15"
 tauri-plugin-updater = "2"
 
+# The sound library asks the phone about its devices, and has to be told which app it is in (phone_files.rs).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"
+ndk-context = "0.1"
+
 [target.'cfg(windows)'.dependencies]
 # Windows Graphics Capture — screen/window/fullscreen capture. Windows-only;
 # on other hosts the mock display backend is used and this isn't compiled.

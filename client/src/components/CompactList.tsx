@@ -13,6 +13,7 @@ import { selectServer } from "../lib/selectServer";
 import { changeLayout } from "../lib/layoutWindow";
 import { setPhoneView } from "../lib/layout";
 import { PHONE } from "../lib/phone";
+import { PhoneVoiceChannels } from "./PhoneVoice";
 import LeaveServer from "./LeaveServer";
 import { PointMenu } from "./ChannelMenu";
 import type { UseVoice } from "../hooks/useVoice";
@@ -145,11 +146,12 @@ export default function CompactList({ voice }: { voice: UseVoice }) {
                 {row(ch.id).marks}
               </div>
             ))}
+            {PHONE && serverId && <PhoneVoiceChannels serverId={serverId} voice={voice} />}
           </>
         )}
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 6 }}>
-        {server?.currentVoiceChannelId != null && (
+        {!PHONE && server?.currentVoiceChannelId != null && (
           <button className="xp-button" onClick={() => void leaveVoice()}>Leave voice</button>
         )}
         {!PHONE && <button className="xp-button" onClick={() => changeLayout("full")} title="Back to the full window">Full window</button>}

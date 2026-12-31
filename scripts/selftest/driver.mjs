@@ -3094,7 +3094,10 @@ async function voice() {
       for (let i = 1; i <= 6; i++) { await back(); await badge.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
       if (missed.length) throw new Error(`B came back 6 times and did not get the sound at: ${missed}`);
       await nap(1500);
-      const later = await loud(); if (later < 80 || !(await badge.count())) throw new Error(`B came back and hears ${later}, badge ${await badge.count()}`);
+      const later = await loud(); if (later < 80 || !(await badge.count())) { // which side went quiet?
+        const n = await badge.count(), again = await loud(); await back(); await nap(2500); const anew = await loud(), a = await own();
+        throw new Error(`B came back and hears ${later}, badge ${n}; a moment later ${again}, after joining once more ${anew}; A shares: ${a.sharing}, only sound: ${a.sound_only}`);
+      }
       await bar.getByTitle("Stop sharing sound").click(); await badge.waitFor({ state: "detached" });
       await nap(500); const stopped = await loud(1500); if (stopped) throw new Error("after Stop B still hears " + stopped);
       // Another program, while the tone plays on.
