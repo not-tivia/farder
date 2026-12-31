@@ -68,7 +68,7 @@ export default function SignalSettings() {
             <More>
                 Farder is linked to your phone like Signal's own program for computers. The helper is signal-cli, which is free and open; unpacked it takes 310 MB.
                 Messages are protected by Signal's encryption on their way. On this computer the helper keeps the keys of your link in Farder's folder, so anybody
-                who can use your Windows account could read along.
+                who can use your account on this computer could read along.
             </More>
             {error && <div className="error-text" style={{ marginTop: 6 }}>{error}</div>}
         </div>

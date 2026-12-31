@@ -34,7 +34,7 @@ export default function TalkOverlaySettings() {
         </div>
       )}
       <p className="settings-help">Only names and pictures of who is talking right now. Clicks go through it to the game.</p>
-      <More>Some games have a setting called exclusive full screen. Windows shows nothing on top of those: choose borderless or windowed full screen in the game. When you share your whole screen, viewers see the names too.</More>
+      <More>Some games have a setting called exclusive full screen. Nothing can be shown on top of those: choose borderless or windowed full screen in the game. When you share your whole screen, viewers see the names too.</More>
       {failed && <div className="error-text" role="alert">That did not work. Try again.</div>}
     </SettingsSection>
   );

@@ -146,7 +146,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
       <div className="screen-stage-mini" style={posStyle} onMouseDown={startDrag}>
         <span className="screen-stage-mini-dot" />
         <span className="screen-stage-mini-label">Popped out</span>
-        <button className="screen-stage-min" title="Bring preview back into the app" onClick={() => void closePopout()}>&#x21F2;</button>
+        <button className="screen-stage-min" title="Bring preview back into the app" onClick={() => void closePopout()}><Icon name="dock" /></button>
       </div>
     );
   }
@@ -156,7 +156,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
       <div className="screen-stage-mini" style={posStyle} onMouseDown={startDrag}>
         <span className="screen-stage-mini-dot" />
         <span className="screen-stage-mini-label">{showSelf ? "Sharing" : "Watching"}</span>
-        <button className="screen-stage-min" title="Show preview" onClick={() => { setMinimized(false); void voiceRequestKeyframe(); }}>&#x25A2;</button>
+        <button className="screen-stage-min" title="Show preview" onClick={() => { setMinimized(false); void voiceRequestKeyframe(); }}><Icon name="window" slot="restore" /></button>
       </div>
     );
   }
@@ -173,13 +173,13 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
           />
         )}
         {showSelf && <button className="screen-stage-min" title="Turn the picture off and go on with the sound" aria-label="Turn the picture off and go on with the sound" onClick={() => void voice.dropPicture()}><Icon name="voice-channel" slot="share-sound" /></button>}
-        <button className="screen-stage-min" title="Pop out into a floating window" onClick={() => void openPopout()}>&#x29C9;</button>
-        <button className="screen-stage-min" title="Hide preview (keep sharing)" onClick={() => setMinimized(true)}>&#x2013;</button>
+        <button className="screen-stage-min" title="Pop out into a floating window" onClick={() => void openPopout()}><Icon name="pop-out" /></button>
+        <button className="screen-stage-min" title="Hide preview (keep sharing)" onClick={() => setMinimized(true)}><Icon name="down" slot="hide-preview" /></button>
         <button
           className="screen-stage-close"
           title={showSelf ? "Stop sharing" : "Stop watching"}
           onClick={() => { if (showSelf) void voice.stopShare(); else if (watchedPubkey) voice.toggleWatch(watchedPubkey); }}
-        >&#x2715;</button>
+        ><Icon name="leave" slot="close" /></button>
       </div>
       <canvas ref={canvasRef} className="screen-stage-canvas" />
     </div>

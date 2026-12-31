@@ -1,5 +1,6 @@
 // client/src/components/SourceLanguagePicker.tsx
 
+import Icon from "./Icon";
 import { useEffect, useState } from "react";
 import { downloadModel, listLocalModels } from "../lib/translation/api";
 import { displayName } from "../lib/translation/lang";
@@ -154,7 +155,7 @@ export function SourceLanguagePicker({ value, onChange, onClear, target, variant
             onMouseEnter={(e) => (e.currentTarget.style.background = "color-mix(in srgb, var(--xp-blue, #0058E6) 12%, transparent)")}
             onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
           >
-            <span style={{ width: 12 }}>{isSelected ? "✓" : ""}</span>
+            <span style={{ width: 18 }}>{isSelected && <Icon name="check" />}</span>
             <span>{displayName(iso)}</span>
           </div>
         );

@@ -1460,6 +1460,8 @@ export interface VoiceState {
   push_to_talk: boolean;
   /** A program that hides the voice keys from Farder ("" without a name). */
   keys_blocked: string | null;
+  /** A microphone or loudspeaker that is missing or stopped: the sentence to show. */
+  sound_problem: string | null;
   may_not_speak: boolean;
   camera: boolean;
   /** You share your screen, from whichever window it was started. */
@@ -1952,6 +1954,8 @@ export const setPresenceEnabled = (enabled: boolean) => invoke<void>("set_presen
 export const getMyStatus = () => invoke<string>("get_my_status");
 export const setMyStatus = (status: "online" | "away" | "busy") => invoke<void>("set_my_status", { status });
 export const getAutoAway = () => invoke<boolean>("get_auto_away");
+/** Can this computer say how long nobody touched it? Some Linux desktops do not. */
+export const autoAwayWorks = () => invoke<boolean>("auto_away_works");
 export const setAutoAway = (enabled: boolean) => invoke<void>("set_auto_away", { enabled });
 export const getPresenceMusic = () => invoke<boolean>("get_presence_music");
 export const setPresenceMusic = (enabled: boolean) => invoke<void>("set_presence_music", { enabled });

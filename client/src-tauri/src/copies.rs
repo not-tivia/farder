@@ -665,11 +665,14 @@ mod tests {
     #[test]
     fn a_copy_that_is_moving_out_is_not_opened_again() {
         let _env = crate::test_env::lock();
-        let refused = || open_saved("farder://relay/moving/").unwrap_err().contains("runs on this computer now");
+        // Where the server program lies beside the tests, the copy (an empty one) really opens once it may.
+        let refused = || matches!(open_saved("farder://relay/moving/"), Err(e) if e.contains("runs on this computer now"));
         let moving = move_out("farder://relay/moving/");
         assert!(refused());
         drop(moving);
         assert!(!refused());
+        OPEN.lock().unwrap_or_else(|e| e.into_inner()).as_mut().and_then(|o| o.remove(&folder("farder://relay/moving/")));
+        let _ = std::fs::remove_dir_all(folder("farder://relay/moving/"));
     }
 
     #[test]

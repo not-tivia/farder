@@ -68,6 +68,8 @@ fn steam_name(path: &str, files: &dyn Fn(&str) -> Vec<String>) -> Option<String>
     let low = path.to_lowercase().replace('/', "\\");
     let at = low.find("\\steamapps\\common\\")?;
     let folder = parts(&path[at..]).get(2)?.to_string();
+    // What Steam itself needs to run Windows games on Linux lies there too.
+    if folder.starts_with("Proton") || folder.starts_with("SteamLinuxRuntime") || folder == "Steamworks Shared" { return None; }
     if parts(&path[at..]).len() < 4 { return None; }
     let about = files(&path[..at + "\\steamapps".len()]).into_iter().find(|t| steam_value(t, "installdir").is_some_and(|d| d.eq_ignore_ascii_case(&folder)));
     Some(about.and_then(|t| steam_value(&t, "name")).unwrap_or(folder))
@@ -112,7 +114,10 @@ struct Installed {
 fn name_of(path: &str, says: &Says, inst: &Installed, files: &dyn Fn(&str) -> Vec<String>, own: &dyn Fn(&str) -> Option<String>) -> Option<String> {
     let low = path.to_lowercase();
     if let Some(s) = says.get(&low) { return s.name.clone(); }
-    let file = file_of(&low);
+    // A Windows program has the same name on Linux, and most games made for Linux have it without the end.
+    let named = file_of(&low);
+    let file = &if named.ends_with(".exe") { named.to_string() } else { format!("{}.exe", named.trim_end_matches(".x86_64").trim_end_matches(".x86")) };
+    let file = file.as_str();
     if NEVER.contains(&file) { return None; }
     if let Some((_, n)) = KNOWN.iter().find(|(f, _)| *f == file) { return Some(n.to_string()); }
     if let Some(n) = steam_name(path, files) { return Some(n); }
@@ -200,7 +205,7 @@ pub async fn get_games() -> Games {
     let says = says();
     let mut open: Vec<Say> = os::open_programs().into_iter()
         .filter(|o| !says.contains_key(&o.path.to_lowercase()) && now.as_ref().is_none_or(|n| n.path != o.path))
-        .filter(|o| !matches!(file_of(&o.path.to_lowercase()), "explorer.exe" | "applicationframehost.exe" | "textinputhost.exe" | "farder-client.exe"))
+        .filter(|o| !matches!(file_of(&o.path.to_lowercase()), "explorer.exe" | "applicationframehost.exe" | "textinputhost.exe" | "farder-client.exe" | "farder-client"))
         .map(|o| Say { name: Some(tidy(&os::own_name(&o.path).unwrap_or_else(|| stem(&o.path).to_string()))), path: o.path }).collect();
     open.sort_by_key(|s| s.name.clone().unwrap_or_default().to_lowercase());
     Games { on, now, says: says.into_values().collect(), open }
@@ -226,7 +231,43 @@ pub fn set_presence_game(enabled: bool) -> Result<(), String> {
     r
 }
 
-#[cfg(not(windows))]
+/// Linux: the windows of an X11 desktop, and whatever runs out of a Steam folder (all that can be known under Wayland).
+#[cfg(target_os = "linux")]
+mod os {
+    use super::*;
+
+    pub fn open_programs() -> Vec<Open> {
+        let mut all: Vec<Open> = Vec::new();
+        let mut add = |path: String, front: bool| match all.iter_mut().find(|o| o.path == path) { Some(o) => o.front |= front, None => all.push(Open { path, front }) };
+        for (pid, front) in crate::x11::programs() { if let Some(p) = path_of(pid) { add(p, front); } }
+        for pid in std::fs::read_dir("/proc").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.parse::<u32>().ok()) {
+            if let Some(p) = path_of(pid).filter(|p| p.to_lowercase().contains("/steamapps/common/")) { add(p, false); }
+        }
+        all
+    }
+
+    fn path_of(pid: u32) -> Option<String> {
+        let exe = std::fs::read_link(format!("/proc/{pid}/exe")).ok()?.to_string_lossy().trim_end_matches(" (deleted)").to_string();
+        if !file_of(&exe).starts_with("wine") { return Some(exe); }
+        let said = std::fs::read(format!("/proc/{pid}/cmdline")).ok()?;
+        behind_wine(&said.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect::<Vec<_>>())
+    }
+
+    pub fn installed() -> Installed { let _ = (epic_game("{}"), Path::new("")); Installed::default() }
+    pub fn own_name(_path: &str) -> Option<String> { None }
+}
+
+/// Wine runs a Windows program: which one, as a path of this computer. Its drive Z is the whole computer.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn behind_wine(said: &[String]) -> Option<String> {
+    let exe = said.iter().find(|a| a.to_lowercase().ends_with(".exe"))?;
+    let path = exe.replace('\\', "/");
+    let system = path.to_lowercase();
+    if system.contains("/windows/system32/") || system.contains("/windows/syswow64/") { return None; }
+    Some(path.strip_prefix("Z:").or(path.strip_prefix("z:")).unwrap_or(&path).to_string())
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
 mod os {
     use super::*;
     pub fn open_programs() -> Vec<Open> { vec![] }
@@ -363,6 +404,23 @@ mod tests {
         for no in ["C:\\Windows\\notepad.exe", "C:\\x\\RobloxStudioBeta.exe", "D:\\SteamLibrary\\steamapps\\common\\wallpaper_engine\\wallpaper64.exe", "D:\\SteamLibrary\\steamapps\\common\\loose.exe", ""] {
             assert_eq!(n(no), None, "{no}");
         }
+    }
+
+    #[test]
+    fn games_on_linux_with_and_without_wine() {
+        let n = |p: &str| named(p, &Says::new());
+        let steam = "/home/me/.local/share/Steam/steamapps/common";
+        assert_eq!(n(&format!("{steam}/Hades II/Ship/Hades2")).as_deref(), Some("Hades II"));
+        assert_eq!(n(&format!("{steam}/Proton 9.0/files/bin/wine64")), None);
+        assert_eq!(n(&format!("{steam}/SteamLinuxRuntime_sniper/pressure-vessel/bin/pv-adverb")), None);
+        assert_eq!(n("/usr/bin/firefox"), None);
+        assert_eq!(n("/opt/osu/osu!").as_deref(), Some("osu!"));
+        let said = |a: &[&str]| behind_wine(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        let game = said(&[r"Z:\home\me\.local\share\Steam\steamapps\common\ELDEN RING\Game\eldenring.exe", "-x"]).unwrap();
+        assert_eq!(game, format!("{steam}/ELDEN RING/Game/eldenring.exe"));
+        assert_eq!(n(&game).as_deref(), Some("ELDEN RING"));
+        assert_eq!(said(&[r"C:\windows\system32\services.exe"]), None);
+        assert_eq!(said(&["wine64", "/home/me/x/Setup.exe"]).as_deref(), Some("/home/me/x/Setup.exe"));
     }
 
     #[test]

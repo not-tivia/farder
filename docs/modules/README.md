@@ -39,6 +39,7 @@ module relevant to what you're touching. New docs use
 - [`server-system-identity.md`](server-system-identity.md) — the server's own lazily-created "Farder" keypair: DM senders (`send_bot_dm_as` / `send_system_dm`) and the four roster-exclusion points.
 
 ## Shared crates
+- [`linux.md`](linux.md) — the app on Linux: what works under X11 and Wayland, the files behind it, building the packages, the tests.
 - [`protocol.md`](protocol.md) — the wire contract: `ServerRequest` / `ServerResponse` / `ServerEvent` catalogs + shared structs.
 - [`crypto.md`](crypto.md) — identity (Ed25519), DM E2EE (X25519 + AES-GCM), voice media key wrapping.
 

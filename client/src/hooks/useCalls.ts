@@ -161,8 +161,8 @@ export function useCalls(voice: UseVoice): void {
     // The microphone's own state, however it was changed: by the button, a key in a game, or the settings.
     keep(listen<api.VoiceState>("voice://state-changed", ({ payload: s }) => {
       const c = getCall(), talking = s.push_to_talk ? s.transmitting : undefined;
-      if (c?.phase !== "on" || !s.channel_id || (c.muted === s.muted && c.talking === talking && (c.blocked ?? null) === s.keys_blocked)) return;
-      setCall({ ...c, muted: s.muted, talking, blocked: s.keys_blocked });
+      if (c?.phase !== "on" || !s.channel_id || (c.muted === s.muted && c.talking === talking && (c.blocked ?? null) === s.keys_blocked && (c.problem ?? null) === s.sound_problem)) return;
+      setCall({ ...c, muted: s.muted, talking, blocked: s.keys_blocked, problem: s.sound_problem });
     }));
     keep(listen<{ server_id: string; channel_id: number; on: boolean }>("voice://direct", ({ payload: d }) => {
       const c = getCall();

@@ -36,6 +36,10 @@
 .ico { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; line-height: 0; border-radius: calc(4px * var(--f-soft, 1)); }
 .ico svg { width: 100%; height: 100%; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ico img { width: 100%; height: 100%; object-fit: contain; }
+.ico-word { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.ico-word > .ico { width: 1.25em; height: 1.25em; }
+:is(.mp-btn, .mp-pop, .screen-stage-min, .screen-stage-close, .share-popover-refresh, .widget-copy-link, .widget-chip, .link-embed-chip, .link-embed-play, .embed-watch-btn, .embed-open-external, .media-slot-play, .media-slot-chip, .message-reply-context, .toast-close, .voice-participant-status, .avatar-change-btn) .ico { width: 15px; height: 15px; vertical-align: -3px; }
+.choice-icon .ico { width: 1em; height: 1em; }
 .icon-editor {
   position: fixed; left: 0; right: 0; top: 0; z-index: 4000; box-sizing: border-box; min-height: 34px;
   display: flex; align-items: center; justify-content: center; gap: 10px; padding: 4px 12px; font-size: 12px; line-height: 1.3;
@@ -668,6 +672,8 @@ summary.connect-label { display: list-item; cursor: pointer; }
 .post-facts { display: flex; align-items: center; gap: 5px; color: var(--f-dim); font-size: 11px; }
 .setup-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .setup-row .connect-input { width: auto; max-width: 100%; }
+.recovery-banner { line-height: 1.6; }
+.recovery-banner :is(button, .xp-button) { margin: 3px 0 3px 6px; vertical-align: middle; }
 .poll-rules, .poll-names { color: var(--f-dim); font-size: 0.85em; overflow-wrap: anywhere; }
 .poll-names { padding: 0 8px; }
 .profile-card-bio { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 150px; overflow-y: auto; }

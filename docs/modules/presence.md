@@ -156,6 +156,13 @@ presence existed closes the connection each time.
 
 ---
 
+## Linux
+
+`presence/music_linux.rs` asks each player that speaks MPRIS on the session bus; `games.rs` reads `/proc` and the Steam folders; idle time comes from
+the X server's screen saver or, under Wayland, from GNOME. See [linux.md](linux.md).
+
+---
+
 ## Windows GSMTC music source
 
 `client/src-tauri/src/presence/music_windows.rs` (`#[cfg(windows)]` — never compiled on Linux/macOS):

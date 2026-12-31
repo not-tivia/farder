@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useRef, useState } from "react";
 import { useProxiedMedia } from "../hooks/useProxiedMedia";
 import { setFloatAnchor } from "../lib/floatAnchor";
@@ -109,20 +110,20 @@ export default function MediaPlayer({ player }: { player: MediaPlayerInfo }) {
           <span className="mp-title">{player.title}</span>
           <input className="mp-opacity" type="range" min={0.2} max={1} step={0.05} value={player.opacity}
                  title="Opacity" onChange={(e) => updatePlayer(player.id, { opacity: Number(e.target.value) })} />
-          {player.hostId && <button className="mp-btn" title="Dock back into chat" onClick={() => setPlayerState(player.id, "docked")}>&#x21F2;</button>}
-          <button className="mp-btn" title="Minimize" onClick={() => setPlayerState(player.id, "minimized")}>&#x2013;</button>
-          <button className="mp-btn" title="Close" onClick={() => closePlayer(player.id)}>&#x2715;</button>
+          {player.hostId && <button className="mp-btn" title="Dock back into chat" onClick={() => setPlayerState(player.id, "docked")}><Icon name="dock" /></button>}
+          <button className="mp-btn" title="Minimize" onClick={() => setPlayerState(player.id, "minimized")}><Icon name="down" slot="hide-preview" /></button>
+          <button className="mp-btn" title="Close" onClick={() => closePlayer(player.id)}><Icon name="leave" slot="close" /></button>
         </div>
       )}
       {minimized && (
         <div className="mp-mini-bar" onPointerDown={startDrag} onPointerMove={onDragMove} onPointerUp={endDrag} onPointerCancel={endDrag}>
           <span className="mp-title">{player.title}</span>
-          <button className="mp-btn" title="Restore" onClick={() => setPlayerState(player.id, "floating")}>&#x25A2;</button>
-          <button className="mp-btn" title="Close" onClick={() => closePlayer(player.id)}>&#x2715;</button>
+          <button className="mp-btn" title="Restore" onClick={() => setPlayerState(player.id, "floating")}><Icon name="window" slot="restore" /></button>
+          <button className="mp-btn" title="Close" onClick={() => closePlayer(player.id)}><Icon name="leave" slot="close" /></button>
         </div>
       )}
       {!floating && !minimized && (
-        <button className="mp-pop" title="Pop out" onClick={() => setPlayerState(player.id, "floating")}>&#x2197;</button>
+        <button className="mp-pop" title="Pop out" onClick={() => setPlayerState(player.id, "floating")}><Icon name="pop-out" /></button>
       )}
       <div className="mp-media-wrap" style={minimized ? { display: "none" } : undefined}>
         {media}

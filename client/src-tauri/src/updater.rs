@@ -81,7 +81,7 @@ fn unavailable_reason() -> Option<&'static str> {
 
 fn unavailable_for(windows: bool, development: bool, installed: bool) -> Option<&'static str> {
     if !windows {
-        Some("Farder can only update itself on Windows for now.")
+        Some("Farder can update itself only on Windows for now. On this computer, get the newest version from farder.xyz.")
     } else if development || !installed {
         Some("This copy of Farder was not installed with the installer, so it cannot update itself.")
     } else {

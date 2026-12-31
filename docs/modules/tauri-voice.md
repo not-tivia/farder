@@ -388,8 +388,13 @@ Defines the interface used by `AudioPipelineFactory`: `start_capture(device_id, 
 
 `make_audio_backend()` (in `audio.rs`) selects the implementation at startup:
 - `FARDER_AUDIO_BACKEND=mock` → `MockAudioBackend` (sine wave or the WAV in `FARDER_MOCK_AUDIO_FILE` as source, /dev/null sink at real speed; used in CI, WSL and the self-test).
-- `FARDER_AUDIO_BACKEND=real` → `CpalAudioBackend` (forced even without hardware).
-- Unset → `CpalAudioBackend` if at least one input device exists; otherwise `MockAudioBackend` with a one-time warning.
+- Everything else → `CpalAudioBackend`, also on a computer without a microphone or loudspeaker (the made-up one used to stand in there:
+  its tone went into the call and nobody was heard).
+
+**A missing or broken device** never ends a call. `Half` stands for one direction: while there is no stream it passes silence on (or takes what
+would be played) in real time and looks for a device again after 2, 4, ... 16 seconds. A stream counts as broken when its device is gone, after five
+errors in a row, or when nothing came for 6 seconds. `audio_cpal::problem()` gives the sentence for the person; `VoiceController::watch_devices` puts it
+into `VoiceState.sound_problem` once a second, and the voice bar and the call bar show it.
 
 ### `CpalAudioBackend` (`audio_cpal.rs`)
 

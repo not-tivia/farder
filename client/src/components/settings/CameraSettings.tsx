@@ -29,7 +29,7 @@ export default function CameraSettings() {
       <p className="settings-help">Your camera is off until you press the camera button in a call. "Try my camera" shows it only to you.</p>
       {list.length > 0 && (
         <select className="connect-input" aria-label="Which camera" value={chosen && list.some((d) => d.id === chosen) ? chosen : ""} onChange={(e) => { chooseCamera(e.target.value || null); setChosen(e.target.value || null); void look(); }}>
-          <option value="">The first one Windows finds</option>
+          <option value="">The first one that is found</option>
           {list.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
         </select>
       )}

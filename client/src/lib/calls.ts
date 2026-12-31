@@ -25,6 +25,8 @@ export interface CallView {
   /** Push-to-talk: is the key held? Not there with Open Mic. */
   talking?: boolean;
   blocked?: string | null;
+  /** The microphone or loudspeaker is missing: the sentence to show. */
+  problem?: string | null;
   /** You share your screen; they share theirs; you look at it. */
   sharing?: boolean;
   shared?: boolean;

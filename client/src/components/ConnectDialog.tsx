@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import AccountPicker from "./AccountPicker";
 import SettingsModal from "./settings/SettingsModal";
 import { useState, useEffect } from "react";
@@ -234,7 +235,7 @@ export default function ConnectDialog() {
                 className="server-choice-card" {...pressable}
                 onClick={() => { setError(null); setStep("create-1"); }}
               >
-                <div className="choice-icon">+</div>
+                <div className="choice-icon"><Icon name="plus" slot="new-server" /></div>
                 <div className="choice-title">Create a Server</div>
                 <div className="choice-desc">Start your own community</div>
               </div>
@@ -243,7 +244,7 @@ export default function ConnectDialog() {
                 className="server-choice-card" {...pressable}
                 onClick={() => { setError(null); setStep("join"); }}
               >
-                <div className="choice-icon">&#x2192;</div>
+                <div className="choice-icon"><Icon name="right" slot="join-server" /></div>
                 <div className="choice-title">Join a Server</div>
                 <div className="choice-desc">Enter an invite link</div>
               </div>

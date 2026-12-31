@@ -17,8 +17,9 @@ use crate::audio::{
 };
 use cpal::traits::{DeviceTrait, HostTrait};
 use cpal::Sample;
-use std::sync::{mpsc, Arc};
-use std::time::Instant;
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering::Relaxed};
+use std::sync::{mpsc, Arc, Mutex};
+use std::time::{Duration, Instant};
 
 pub struct CpalAudioBackend {
     cmd_tx: mpsc::Sender<AudioCommand>,
@@ -76,60 +77,157 @@ impl Default for CpalAudioBackend {
     }
 }
 
+/// Bits of `PROBLEM`: what this computer lacks while a call runs.
+const NO_MICROPHONE: u8 = 1;
+const NO_LOUDSPEAKER: u8 = 2;
+static PROBLEM: AtomicU8 = AtomicU8::new(0);
+
+/// What to tell the person in a call, if a microphone or loudspeaker is missing or stopped working.
+pub fn problem() -> Option<&'static str> {
+    match PROBLEM.load(Relaxed) {
+        0 => None,
+        NO_MICROPHONE => Some("No microphone works on this computer, so nobody hears you. You still hear them."),
+        NO_LOUDSPEAKER => Some("No loudspeaker or headphones work on this computer, so you hear nobody."),
+        _ => Some("No microphone and no loudspeaker work on this computer."),
+    }
+}
+
+/// How a stream is doing, told by its own callbacks.
+#[derive(Clone)]
+struct Health(Arc<(AtomicU32, AtomicBool, AtomicU64)>, Instant);
+
+impl Health {
+    fn new() -> Self { Self(Arc::default(), Instant::now()) }
+    fn works(&self) {
+        self.0.0.store(0, Relaxed);
+        self.0.2.store(self.1.elapsed().as_millis() as u64, Relaxed);
+    }
+    fn error(&self, what: &str, e: cpal::StreamError) {
+        // A sound server that went away reports thousands a second: say it once.
+        if self.0.0.fetch_add(1, Relaxed) == 0 { eprintln!("[audio] cpal {what} error: {e}"); }
+        if matches!(e, cpal::StreamError::DeviceNotAvailable) { self.0.1.store(true, Relaxed); }
+    }
+    /// The device is gone, only errors come, or nothing has come for a while (some systems just stop calling).
+    fn broken(&self) -> bool {
+        self.0.1.load(Relaxed) || self.0.0.load(Relaxed) >= 5 || self.1.elapsed().as_millis() as u64 > self.0.2.load(Relaxed) + STALLED.as_millis() as u64
+    }
+}
+
+const STALLED: Duration = Duration::from_secs(6);
+const AGAIN: Duration = Duration::from_secs(2);
+
+/// One direction of the sound of a call. It lasts as long as the call, whatever the device does: while there is none, `idle` stands
+/// in for it in real time, and it is looked for again now and then (a headset that was unplugged, a sound server that restarted).
+struct Half<S> {
+    bit: u8,
+    open: Box<dyn FnMut(Health) -> Result<S, String>>,
+    idle: Box<dyn FnMut()>,
+    live: Option<(S, Health)>,
+    tries: u32,
+    again: Instant,
+    due: Instant,
+}
+
+impl<S> Half<S> {
+    fn new(bit: u8, open: Box<dyn FnMut(Health) -> Result<S, String>>, idle: Box<dyn FnMut()>) -> Self {
+        let now = Instant::now();
+        let mut h = Self { bit, open, idle, live: None, tries: 0, again: now, due: now };
+        h.step(now);
+        h
+    }
+
+    fn step(&mut self, now: Instant) {
+        if self.live.as_ref().is_some_and(|(_, h)| h.broken()) {
+            eprintln!("[audio] the {} stopped working", if self.bit == NO_MICROPHONE { "microphone" } else { "loudspeaker" });
+            (self.live, self.tries, self.again, self.due) = (None, 0, now, now);
+        }
+        if self.live.is_none() && now >= self.again {
+            let health = Health::new();
+            match (self.open)(health.clone()) {
+                Ok(s) => {
+                    self.live = Some((s, health));
+                    PROBLEM.fetch_and(!self.bit, Relaxed);
+                }
+                Err(e) => {
+                    if self.tries == 0 { eprintln!("[audio] {e}"); }
+                    PROBLEM.fetch_or(self.bit, Relaxed);
+                    self.tries += 1;
+                    self.again = Instant::now() + AGAIN * self.tries.min(8);
+                }
+            }
+        }
+        if self.live.is_none() {
+            // What was missed while a device was looked for is not made good.
+            if now > self.due + CHUNK * 8 { self.due = now; }
+            while self.due <= now { (self.idle)(); self.due += CHUNK; }
+        }
+    }
+}
+
+impl<S> Drop for Half<S> {
+    fn drop(&mut self) { PROBLEM.fetch_and(!self.bit, Relaxed); }
+}
+
+const CHUNK: Duration = Duration::from_millis(20);
+
 /// The dedicated audio thread. Owns the cpal host and the live streams, so
 /// every stream is created and dropped here, never across threads. Exits when
 /// the backend (and thus the command sender) is dropped.
 fn audio_thread(rx: mpsc::Receiver<AudioCommand>) {
-    let host = cpal::default_host();
-    let mut capture: Option<cpal::Stream> = None;
-    let mut playback: Option<cpal::Stream> = None;
-    while let Ok(cmd) = rx.recv() {
+    let mut capture: Option<Half<cpal::Stream>> = None;
+    let mut playback: Option<Half<cpal::Stream>> = None;
+    loop {
+        let halves = [&capture, &playback];
+        let cmd = if halves.iter().all(|h| h.is_none()) {
+            match rx.recv() { Ok(c) => Some(c), Err(_) => return }
+        } else {
+            let wait = if halves.iter().any(|h| h.as_ref().is_some_and(|h| h.live.is_none())) { CHUNK / 2 } else { Duration::from_millis(500) };
+            match rx.recv_timeout(wait) { Ok(c) => Some(c), Err(mpsc::RecvTimeoutError::Timeout) => None, Err(_) => return }
+        };
         match cmd {
-            AudioCommand::EnumInputs(reply) => {
-                let _ = reply.send(enumerate_inputs(&host));
+            None => {}
+            Some(AudioCommand::EnumInputs(reply)) => {
+                let _ = reply.send(enumerate_inputs(&cpal::default_host()));
             }
-            AudioCommand::EnumOutputs(reply) => {
-                let _ = reply.send(enumerate_outputs(&host));
+            Some(AudioCommand::EnumOutputs(reply)) => {
+                let _ = reply.send(enumerate_outputs(&cpal::default_host()));
             }
-            AudioCommand::StartCapture { device_id, format, reply } => {
-                if capture.is_some() {
-                    let _ = reply.send(Err("capture already active".into()));
-                    continue;
-                }
-                match build_capture_stream(&host, device_id.as_deref(), format) {
-                    Ok((stream, data_rx)) => {
-                        capture = Some(stream);
-                        let _ = reply.send(Ok(data_rx));
-                    }
-                    Err(e) => {
-                        let _ = reply.send(Err(e));
-                    }
-                }
+            Some(AudioCommand::StartCapture { device_id, format, reply }) => {
+                if capture.is_some() { let _ = reply.send(Err("capture already active".into())); continue; }
+                if format.channels == 0 || format.samples_per_chunk == 0 { let _ = reply.send(Err(format!("invalid AudioFormat: {format:?}"))); continue; }
+                let (tx, data_rx) = mpsc::sync_channel::<PcmChunk>(8);
+                let (quiet, started) = (tx.clone(), Instant::now());
+                capture = Some(Half::new(
+                    NO_MICROPHONE,
+                    Box::new(move |health| build_capture_stream(&cpal::default_host(), device_id.as_deref(), format, tx.clone(), started, health)),
+                    Box::new(move || { let _ = quiet.try_send(PcmChunk { samples: vec![0.0; format.samples_per_chunk], timestamp_ms: started.elapsed().as_millis() as u64 }); }),
+                ));
+                let _ = reply.send(Ok(data_rx));
             }
-            AudioCommand::StopCapture(reply) => {
+            Some(AudioCommand::StopCapture(reply)) => {
                 capture = None; // dropped here, on the owning thread
                 let _ = reply.send(Ok(()));
             }
-            AudioCommand::StartPlayback { device_id, format, played, reply } => {
-                if playback.is_some() {
-                    let _ = reply.send(Err("playback already active".into()));
-                    continue;
-                }
-                match build_playback_stream(&host, device_id.as_deref(), format, played) {
-                    Ok((stream, data_tx)) => {
-                        playback = Some(stream);
-                        let _ = reply.send(Ok(data_tx));
-                    }
-                    Err(e) => {
-                        let _ = reply.send(Err(e));
-                    }
-                }
+            Some(AudioCommand::StartPlayback { device_id, format, played, reply }) => {
+                if playback.is_some() { let _ = reply.send(Err("playback already active".into())); continue; }
+                if format.channels == 0 || format.samples_per_chunk == 0 { let _ = reply.send(Err(format!("invalid AudioFormat: {format:?}"))); continue; }
+                let (data_tx, data_rx) = mpsc::sync_channel::<PcmChunk>(PLAYBACK_QUEUE);
+                let data_rx = Arc::new(Mutex::new(data_rx));
+                let nowhere = data_rx.clone();
+                playback = Some(Half::new(
+                    NO_LOUDSPEAKER,
+                    Box::new(move |health| build_playback_stream(&cpal::default_host(), device_id.as_deref(), format, played.clone(), data_rx.clone(), health)),
+                    Box::new(move || { let _ = nowhere.lock().unwrap_or_else(|e| e.into_inner()).try_recv(); }),
+                ));
+                let _ = reply.send(Ok(data_tx));
             }
-            AudioCommand::StopPlayback(reply) => {
+            Some(AudioCommand::StopPlayback(reply)) => {
                 playback = None;
                 let _ = reply.send(Ok(()));
             }
         }
+        let now = Instant::now();
+        for h in [&mut capture, &mut playback].into_iter().flatten() { h.step(now); }
     }
     // Sender dropped: `capture` / `playback` drop here as the thread unwinds.
 }
@@ -333,6 +431,7 @@ fn run_input_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut process: impl FnMut(&[f32]) + Send + 'static,
+    health: Health,
 ) -> Result<cpal::Stream, String>
 where
     T: cpal::SizedSample + Send + 'static,
@@ -340,16 +439,18 @@ where
 {
     let mut scratch: Vec<f32> = Vec::new();
     let mut urgent = Urgent(false);
+    let errors = health.clone();
     let stream = device
         .build_input_stream(
             config,
             move |raw: &[T], _: &cpal::InputCallbackInfo| {
                 urgent.once();
+                health.works();
                 scratch.clear();
                 scratch.extend(raw.iter().map(|&s| f32::from_sample(s)));
                 process(&scratch);
             },
-            |err| eprintln!("[audio] cpal capture error: {err}"),
+            move |err| errors.error("capture", err),
             None,
         )
         .map_err(|e| format!("build_input_stream: {e}"))?;
@@ -364,17 +465,20 @@ fn run_output_stream<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut fill: impl FnMut(&mut [f32]) + Send + 'static,
+    health: Health,
 ) -> Result<cpal::Stream, String>
 where
     T: cpal::SizedSample + cpal::FromSample<f32> + Send + 'static,
 {
     let mut scratch: Vec<f32> = Vec::new();
     let mut urgent = Urgent(false);
+    let errors = health.clone();
     let stream = device
         .build_output_stream(
             config,
             move |out: &mut [T], _: &cpal::OutputCallbackInfo| {
                 urgent.once();
+                health.works();
                 scratch.clear();
                 scratch.resize(out.len(), 0.0);
                 fill(&mut scratch);
@@ -382,7 +486,7 @@ where
                     *o = T::from_sample(s);
                 }
             },
-            |err| eprintln!("[audio] cpal playback error: {err}"),
+            move |err| errors.error("playback", err),
             None,
         )
         .map_err(|e| format!("build_output_stream: {e}"))?;
@@ -436,16 +540,15 @@ fn build_output_config(
     choose_stream_config(configs, want_sr, format.channels, "output", format)
 }
 
-/// Build (and start) a capture stream on the audio thread, returning it
-/// alongside the channel that delivers mono `PcmChunk`s at the engine rate.
+/// Build (and start) a capture stream on the audio thread. It delivers mono `PcmChunk`s at the engine rate into `tx`.
 fn build_capture_stream(
     host: &cpal::Host,
     device_id: Option<&str>,
     format: AudioFormat,
-) -> Result<(cpal::Stream, mpsc::Receiver<PcmChunk>), String> {
-    if format.channels == 0 || format.samples_per_chunk == 0 {
-        return Err(format!("invalid AudioFormat: {format:?}"));
-    }
+    tx: mpsc::SyncSender<PcmChunk>,
+    started: Instant,
+    health: Health,
+) -> Result<cpal::Stream, String> {
     let device = pick_input_device(host, device_id)?;
     let (cpal_config, sample_fmt) = build_input_config(&device, &format)?;
     let dev_channels = cpal_config.channels as usize;
@@ -453,9 +556,6 @@ fn build_capture_stream(
     let samples_per_chunk = format.samples_per_chunk;
     let device_rate = cpal_config.sample_rate.0;
     let engine_rate = format.sample_rate;
-    let (tx, rx) = mpsc::sync_channel::<PcmChunk>(8);
-
-    let started = Instant::now();
     let mut buffered: Vec<f32> = Vec::with_capacity(samples_per_chunk);
     // Resample the device's native rate to the engine rate (48k) if they
     // differ (e.g. a 96 kHz-only device).
@@ -504,32 +604,28 @@ fn build_capture_stream(
     };
 
     let stream = match sample_fmt {
-        cpal::SampleFormat::F32 => run_input_stream::<f32>(&device, &cpal_config, process)?,
-        cpal::SampleFormat::I16 => run_input_stream::<i16>(&device, &cpal_config, process)?,
-        cpal::SampleFormat::I32 => run_input_stream::<i32>(&device, &cpal_config, process)?,
-        cpal::SampleFormat::U16 => run_input_stream::<u16>(&device, &cpal_config, process)?,
+        cpal::SampleFormat::F32 => run_input_stream::<f32>(&device, &cpal_config, process, health)?,
+        cpal::SampleFormat::I16 => run_input_stream::<i16>(&device, &cpal_config, process, health)?,
+        cpal::SampleFormat::I32 => run_input_stream::<i32>(&device, &cpal_config, process, health)?,
+        cpal::SampleFormat::U16 => run_input_stream::<u16>(&device, &cpal_config, process, health)?,
         other => return Err(format!("unsupported input sample format: {other:?}")),
     };
-    Ok((stream, rx))
+    Ok(stream)
 }
 
-/// Build (and start) a playback stream on the audio thread, returning it
-/// alongside the channel that accepts mono `PcmChunk`s at the engine rate.
+/// Build (and start) a playback stream on the audio thread. It plays the mono `PcmChunk`s at the engine rate that come out of `rx`.
 fn build_playback_stream(
     host: &cpal::Host,
     device_id: Option<&str>,
     format: AudioFormat,
     played: Arc<Played>,
-) -> Result<(cpal::Stream, mpsc::SyncSender<PcmChunk>), String> {
-    if format.channels == 0 || format.samples_per_chunk == 0 {
-        return Err(format!("invalid AudioFormat: {format:?}"));
-    }
+    rx: Arc<Mutex<mpsc::Receiver<PcmChunk>>>,
+    health: Health,
+) -> Result<cpal::Stream, String> {
     let device = pick_output_device(host, device_id)?;
     let (cpal_config, sample_fmt) = build_output_config(&device, &format)?;
     let dev_channels = cpal_config.channels as usize;
     let want_channels = format.channels as usize;
-
-    let (tx, rx) = mpsc::sync_channel::<PcmChunk>(PLAYBACK_QUEUE);
 
     let device_rate = cpal_config.sample_rate.0;
     let engine_rate = format.sample_rate;
@@ -547,6 +643,8 @@ fn build_playback_stream(
     // format): pull engine chunks, resample to device rate, upmix to the device
     // channel count; underrun -> silence.
     let fill = move |out: &mut [f32]| {
+        // Never waited for: only the stand-in of a stream that is gone uses it too.
+        let rx = rx.lock().unwrap_or_else(|e| e.into_inner());
         while pending.len() < out.len() {
             match rx.try_recv() {
                 Ok(chunk) => {
@@ -585,13 +683,13 @@ fn build_playback_stream(
     };
 
     let stream = match sample_fmt {
-        cpal::SampleFormat::F32 => run_output_stream::<f32>(&device, &cpal_config, fill)?,
-        cpal::SampleFormat::I16 => run_output_stream::<i16>(&device, &cpal_config, fill)?,
-        cpal::SampleFormat::I32 => run_output_stream::<i32>(&device, &cpal_config, fill)?,
-        cpal::SampleFormat::U16 => run_output_stream::<u16>(&device, &cpal_config, fill)?,
+        cpal::SampleFormat::F32 => run_output_stream::<f32>(&device, &cpal_config, fill, health)?,
+        cpal::SampleFormat::I16 => run_output_stream::<i16>(&device, &cpal_config, fill, health)?,
+        cpal::SampleFormat::I32 => run_output_stream::<i32>(&device, &cpal_config, fill, health)?,
+        cpal::SampleFormat::U16 => run_output_stream::<u16>(&device, &cpal_config, fill, health)?,
         other => return Err(format!("unsupported output sample format: {other:?}")),
     };
-    Ok((stream, tx))
+    Ok(stream)
 }
 
 impl AudioBackend for CpalAudioBackend {
@@ -638,6 +736,34 @@ impl AudioBackend for CpalAudioBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// No device at first, then one, then it breaks: the call gets a chunk every 20 ms all the while, and the person is told.
+    #[test]
+    fn a_call_outlives_its_microphone() {
+        let (tx, rx) = mpsc::channel();
+        let there = Arc::new(AtomicBool::new(false));
+        let last: Arc<Mutex<Option<Health>>> = Arc::default();
+        let (t, l) = (there.clone(), last.clone());
+        let mut h = Half::<()>::new(NO_MICROPHONE, Box::new(move |health| { if !t.load(Relaxed) { return Err("no default input device".into()); } *l.lock().unwrap() = Some(health); Ok(()) }), Box::new(move || tx.send(()).unwrap()));
+        assert!(problem().unwrap().starts_with("No microphone"));
+        let t0 = Instant::now();
+        for ms in (0..=1000).step_by(10) { h.step(t0 + Duration::from_millis(ms)); }
+        let n = rx.try_iter().count();
+        assert!((50..=52).contains(&n), "{n} chunks in a second");
+        there.store(true, Relaxed);
+        h.step(Instant::now() + AGAIN);
+        assert!(h.live.is_some() && problem().is_none());
+        let health = last.lock().unwrap().clone().unwrap();
+        health.works();
+        h.step(Instant::now());
+        assert!(h.live.is_some() && rx.try_iter().count() == 0, "silence next to a working microphone");
+        there.store(false, Relaxed);
+        health.error("capture", cpal::StreamError::DeviceNotAvailable);
+        h.step(Instant::now());
+        assert!(h.live.is_none() && problem().is_some() && rx.try_iter().count() > 0);
+        drop(h);
+        assert!(problem().is_none());
+    }
 
     #[test]
     fn cpal_backend_constructs_without_panicking() {

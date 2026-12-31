@@ -1,6 +1,6 @@
 # Module: updates (`client/src-tauri/src/updater.rs`)
 
-**Purpose:** find a newer Farder, and install it only when it is all right to. Windows, installed copies only.
+**Purpose:** find a newer Farder, and install it only when it is all right to. Windows, installed copies only (on Linux Settings says where the newest one is: [linux.md](linux.md)).
 
 ## Two lists, two kinds of release
 | file on farder.xyz | who sees it |

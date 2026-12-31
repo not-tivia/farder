@@ -1,0 +1,21 @@
+{
+  "mainBinaryName": "farder-client",
+  "bundle": {
+    "active": true,
+    "targets": ["deb", "rpm", "appimage"],
+    "createUpdaterArtifacts": false,
+    "category": "SocialNetworking",
+    "linux": {
+      "deb": {
+        "depends": ["libpulse0", "libasound2t64 | libasound2"],
+        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "gstreamer1.0-pipewire", "libasound2-plugins", "fonts-noto-color-emoji"],
+        "section": "net"
+      },
+      "rpm": {
+        "depends": ["pulseaudio-libs", "alsa-lib", "gstreamer1-plugins-good", "gstreamer1-plugins-bad-free"],
+        "recommends": ["pipewire-gstreamer", "gstreamer1-plugin-openh264", "alsa-plugins-pulseaudio", "google-noto-color-emoji-fonts"]
+      },
+      "appimage": { "bundleMediaFramework": true }
+    }
+  }
+}

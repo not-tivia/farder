@@ -82,7 +82,10 @@ pub fn set_tray_available(ok: bool) {
 }
 
 pub fn tray_available() -> bool {
-    TRAY_AVAILABLE.load(Ordering::Acquire)
+    let ours = TRAY_AVAILABLE.load(Ordering::Acquire);
+    #[cfg(target_os = "linux")]
+    let ours = ours && crate::linux::tray_shown();
+    ours
 }
 
 pub fn close_to_tray_setting() -> bool {

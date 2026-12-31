@@ -6,6 +6,8 @@
 //! deletes exactly that value. The registry is the source of truth (the setting is
 //! never cached), so what the screen shows is what Windows will do.
 //!
+//! On Linux it is one small file in the person's own `~/.config/autostart`, which every desktop reads.
+//!
 //! Only offered in an installed (release) build: a development build's path will
 //! not exist or will need a dev server at the next sign-in.
 
@@ -37,11 +39,11 @@ pub fn reg_query_args() -> Vec<String> {
 
 /// Why autostart cannot be offered here, or `None` if it can.
 pub fn unavailable_reason() -> Option<&'static str> {
-    if !cfg!(windows) {
-        return Some("Starting with the computer is only supported on Windows.");
+    if !cfg!(any(windows, target_os = "linux")) {
+        return Some("Starting with the computer is not possible on this computer.");
     }
     if cfg!(debug_assertions) {
-        return Some("Starting with Windows is only available in an installed build, not a development build.");
+        return Some("Starting with the computer is only available in an installed build, not a development build.");
     }
     None
 }
@@ -53,13 +55,34 @@ fn reg(args: &[String]) -> std::io::Result<std::process::Output> {
     std::process::Command::new("reg").args(args).creation_flags(CREATE_NO_WINDOW).output()
 }
 
-/// Whether the sign-in entry exists right now (asks Windows, never a cached flag).
+#[cfg(target_os = "linux")]
+fn entry() -> Option<std::path::PathBuf> { Some(dirs::config_dir()?.join("autostart").join("farder.desktop")) }
+
+/// An AppImage unpacks itself into a new place each time; what has to be started is the file the person has.
+#[cfg(target_os = "linux")]
+pub fn program() -> Result<String, String> {
+    match std::env::var("APPIMAGE") { Ok(p) if !p.is_empty() => Ok(p), _ => std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).map_err(|e| e.to_string()) }
+}
+
+/// The path in quotes, as the rules for these files want it: some characters are written in another way, twice over.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn desktop_entry(program: &str) -> String {
+    let quoted: String = program.chars().flat_map(|c| match c { '\\' => "\\\\\\\\".chars().collect::<Vec<_>>(), '"' | '`' | '$' => vec!['\\', '\\', c], '%' => vec!['%', '%'], c => vec![c] }).collect();
+    format!("[Desktop Entry]\nType=Application\nName=Farder\nExec=\"{quoted}\" --minimized\nIcon=farder-client\nTerminal=false\n")
+}
+
+/// Whether the sign-in entry exists right now (asks the computer, never a cached flag).
 pub fn is_enabled() -> bool {
     #[cfg(windows)]
     {
         return reg(&reg_query_args()).map(|o| o.status.success()).unwrap_or(false);
     }
-    #[cfg(not(windows))]
+    // Desktops switch an entry off by writing this into it.
+    #[cfg(target_os = "linux")]
+    {
+        entry().and_then(|p| std::fs::read_to_string(p).ok()).is_some_and(|t| !t.lines().any(|l| matches!(l.trim(), "Hidden=true" | "X-GNOME-Autostart-enabled=false")))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
@@ -84,7 +107,16 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
         }
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_string());
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        let at = entry().ok_or("this computer has no folder for it")?;
+        if !enabled {
+            return match std::fs::remove_file(&at) { Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.to_string()), _ => Ok(()) };
+        }
+        std::fs::create_dir_all(at.parent().unwrap_or(&at)).map_err(|e| e.to_string())?;
+        std::fs::write(&at, desktop_entry(&program()?)).map_err(|e| e.to_string())
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = enabled;
         Err("not supported on this platform".into())
@@ -110,6 +142,12 @@ mod tests {
             let v = args.iter().position(|x| x == "/v").unwrap();
             assert_eq!(args[v + 1], "Farder");
         }
+    }
+
+    #[test]
+    fn the_linux_entry_keeps_a_strange_path_in_one_piece() {
+        assert!(desktop_entry("/home/me/My Apps/Farder.AppImage").contains("\nExec=\"/home/me/My Apps/Farder.AppImage\" --minimized\n"));
+        assert!(desktop_entry(r#"/a$b"c%d"#).contains(r#"Exec="/a\\$b\\"c%%d" --minimized"#));
     }
 
     #[test]

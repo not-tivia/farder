@@ -18,8 +18,14 @@ const EVERY: Duration = Duration::from_millis(10);
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 const LOOKS: u32 = 4;
 
-/// Works while another program is in front. Elsewhere the key is only heard in Farder's own window.
-pub const EVERYWHERE: bool = cfg!(windows);
+/// Do the keys work while another program is in front? Elsewhere the talk key is only heard in Farder's own window. On Linux that
+/// depends on the desktop: Wayland does not tell a program about keys that are pressed in another one.
+pub fn everywhere() -> bool {
+    #[cfg(target_os = "linux")]
+    { crate::x11::real() }
+    #[cfg(not(target_os = "linux"))]
+    { cfg!(windows) }
+}
 
 /// The chosen keys: `KeyboardEvent.code` names, or `Mouse3` to `Mouse5`, with `Ctrl+`, `Shift+`, `Alt+` before them.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -85,6 +91,23 @@ fn place(key: &str) -> Option<u32> {
         "Minus" => 0x0C, "Equal" => 0x0D, "BracketLeft" => 0x1A, "BracketRight" => 0x1B, "Semicolon" => 0x27, "Quote" => 0x28,
         "Backquote" => 0x29, "Backslash" => 0x2B, "Comma" => 0x33, "Period" => 0x34, "Slash" => 0x35, "IntlBackslash" => 0x56,
         _ => return None,
+    })
+}
+
+/// The number the Linux kernel gives a key; for keys that write it is their place.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+fn kernel_code(key: &str) -> Option<u8> {
+    let n = |s: &str| s.parse::<u8>().ok();
+    if let Some(n) = key.strip_prefix("Numpad").and_then(n).filter(|n| *n <= 9) { return Some([82, 79, 80, 81, 75, 76, 77, 71, 72, 73][n as usize]); }
+    if let Some(n) = key.strip_prefix('F').and_then(n) { return match n { 1..=10 => Some(58 + n), 11 | 12 => Some(76 + n), 13..=24 => Some(170 + n), _ => None }; }
+    Some(match key {
+        "Backspace" => 14, "Tab" => 15, "Enter" => 28, "Pause" => 119, "CapsLock" => 58, "Space" => 57,
+        "PageUp" => 104, "PageDown" => 109, "End" => 107, "Home" => 102,
+        "ArrowLeft" => 105, "ArrowUp" => 103, "ArrowRight" => 106, "ArrowDown" => 108,
+        "Insert" => 110, "Delete" => 111, "NumLock" => 69, "ScrollLock" => 70,
+        "NumpadMultiply" => 55, "NumpadAdd" => 78, "NumpadSubtract" => 74, "NumpadDecimal" => 83, "NumpadDivide" => 98,
+        "ShiftLeft" => 42, "ShiftRight" => 54, "ControlLeft" => 29, "ControlRight" => 97, "AltLeft" => 56, "AltRight" => 100,
+        _ => return place(key).map(|p| p as u8),
     })
 }
 
@@ -170,7 +193,14 @@ fn pretended() -> Option<String> {
 fn is_down(key: &str) -> bool {
     #[cfg(windows)]
     { windows_keys::is_down(key) }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        // The middle button and the two on the side, as X11 counts them.
+        if let Some(b) = [("Mouse3", 2), ("Mouse4", 8), ("Mouse5", 9)].iter().find(|b| b.0 == key) { return crate::x11::button_down(b.1); }
+        let either: &[&str] = match key { "Ctrl" => &["ControlLeft", "ControlRight"], "Shift" => &["ShiftLeft", "ShiftRight"], "Alt" => &["AltLeft", "AltRight"], _ => &[key] };
+        either.iter().filter_map(|k| kernel_code(k)).any(crate::x11::key_down)
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     { let _ = key; false }
 }
 
@@ -178,6 +208,8 @@ fn is_down(key: &str) -> bool {
 fn farder_in_front() -> bool {
     #[cfg(windows)]
     if !crate::test_window::on() { return windows_keys::farder_in_front(); }
+    #[cfg(target_os = "linux")]
+    if crate::x11::real() { return crate::x11::program_in_front() == Some(std::process::id()); }
     true
 }
 
@@ -247,6 +279,21 @@ mod windows_keys {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_key_that_can_be_chosen_has_a_place_on_linux_and_no_two_share_one() {
+        let mut all: Vec<String> = ["Backspace", "Tab", "Enter", "Pause", "CapsLock", "Space", "PageUp", "PageDown", "End", "Home", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown",
+            "Insert", "Delete", "NumLock", "ScrollLock", "NumpadMultiply", "NumpadAdd", "NumpadSubtract", "NumpadDecimal", "NumpadDivide", "ShiftLeft", "ShiftRight", "ControlLeft",
+            "ControlRight", "AltLeft", "AltRight", "Minus", "Equal", "BracketLeft", "BracketRight", "Semicolon", "Quote", "Backquote", "Backslash", "Comma", "Period", "Slash",
+            "IntlBackslash"].map(String::from).to_vec();
+        all.extend((0..=9).flat_map(|n| [format!("Numpad{n}"), format!("Digit{n}")]));
+        all.extend((1..=24).map(|n| format!("F{n}")));
+        all.extend(('A'..='Z').map(|c| format!("Key{c}")));
+        let mut seen = std::collections::HashSet::new();
+        for k in &all { assert!(known(k), "{k}"); assert!(seen.insert(kernel_code(k).unwrap_or_else(|| panic!("{k}"))), "{k}"); }
+        assert_eq!((kernel_code("KeyM"), kernel_code("Backquote"), kernel_code("F12"), kernel_code("F13")), (Some(50), Some(41), Some(88), Some(183)));
+    }
+
 
     fn keys(talk: &str, mute: &str) -> Keys { Keys { talk: Some(talk.into()), mute: Some(mute.into()), deafen: None } }
 

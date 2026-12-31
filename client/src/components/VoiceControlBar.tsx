@@ -47,6 +47,7 @@ export default function VoiceControlBar({ voice, channelName, selfInitial, onDis
         {voice.localSpeaking && <span className="vcb-self-status">speaking</span>}
       </div>
       {voice.mayNotSpeak && <p className="hold-talk-note" role="status">This server lets you listen here, but not talk.</p>}
+      {voice.soundProblem && <p className="hold-talk-note" role="status">{voice.soundProblem}</p>}
       {voice.pushToTalk && !voice.mayNotSpeak && <HoldToTalk on={voice.transmitting} muted={voice.muted} blocked={voice.keysBlocked} />}
       <div className="vcb-buttons">
         <button

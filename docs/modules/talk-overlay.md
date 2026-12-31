@@ -23,6 +23,7 @@ works). In voice channels and private calls. Settings > Voice > "Show who is tal
 
 ## Limits
 
+- On Linux the window is not managed by the desktop while the names show, or a full-screen game would cover it (`linux::over_games`).
 - Above a game in EXCLUSIVE full-screen Windows shows no other window at all. Borderless or windowed full-screen works.
 - Whoever watches your whole shared screen sees the names too; sharing only the game's window does not include them.
 - Not on phones.

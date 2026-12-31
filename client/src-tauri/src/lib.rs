@@ -59,6 +59,14 @@ mod audio_limit;
 mod site_sound;
 mod soundboard;
 mod autostart;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+mod x11;
+#[cfg(target_os = "linux")]
+mod wayland;
+#[cfg(target_os = "linux")]
+mod screen_audio_pulse;
 mod edge_strip;
 mod buddy;
 mod web_chats;
@@ -95,6 +103,8 @@ pub fn run() {
         std::env::set_var("FARDER_DATA", dir);
         std::env::set_var(test_window::ENV, "second");
     }
+    #[cfg(target_os = "linux")]
+    linux::prepare();
     accounts::begin();
     rustls::crypto::ring::default_provider()
         .install_default()
@@ -115,7 +125,7 @@ pub fn run() {
     // Exception: a copy started with FARDER_DATA set is a deliberately separate
     // identity (the way to test with two people on one PC), so it must not be
     // folded into the first.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     let builder = if !accounts::one_copy_only() {
         builder
     } else {
@@ -147,6 +157,13 @@ pub fn run() {
             }
         })
         .setup(move |app| {
+            #[cfg(target_os = "linux")]
+            if accounts::one_copy_only() && !linux::first_copy() {
+                eprintln!("Farder is already running.");
+                std::process::exit(0);
+            }
+            #[cfg(target_os = "linux")]
+            accounts::make_main(app)?;
             // Pages may read files of `$HOME/.farder` (tauri.conf.json: language files, book pictures). A copy with its own
             // FARDER_DATA keeps them elsewhere and needs the same, or it can neither translate nor show them.
             if std::env::var_os("FARDER_DATA").is_some() {
@@ -158,6 +175,7 @@ pub fn run() {
             // Constructed here because it needs an AppHandle for event emission.
             let voice_controller = Arc::new(voice::VoiceController::new(app.handle().clone()));
             tauri::async_runtime::spawn(voice::keys::run(voice_controller.clone()));
+            tauri::async_runtime::spawn(voice_controller.clone().watch_devices());
             tauri::async_runtime::spawn(voice::watch_talking(voice_controller.clone()));
             #[cfg(not(any(target_os = "android", target_os = "ios")))]
             tauri::async_runtime::spawn(talk_overlay::run(app.handle().clone(), voice_controller.clone()));
@@ -197,7 +215,11 @@ pub fn run() {
             // Discord, when the person turned it on: hidden, so its messages are noticed.
             web_chats::start(app.handle());
             signal::start(app.handle());
-            let tray_ok = match tray::setup_tray(&app.handle()) {
+            #[cfg(target_os = "linux")]
+            let there = linux::tray_library();
+            #[cfg(not(target_os = "linux"))]
+            let there = true;
+            let tray_ok = there && match tray::setup_tray(&app.handle()) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("Failed to setup tray: {}", e);
@@ -216,6 +238,16 @@ pub fn run() {
             let args: Vec<String> = std::env::args().collect();
             if !window_behavior::should_start_hidden(window_behavior::start_minimized_setting(), &args, tray_ok) {
                 window_behavior::show_main(&app.handle());
+            }
+            #[cfg(target_os = "linux")]
+            if tray_ok {
+                // Hidden at sign-in, and the panel may come up after Farder. If none came, the window must not stay hidden.
+                let app = app.handle().clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(20));
+                    let hidden = app.get_webview_window("main").is_some_and(|w| !w.is_visible().unwrap_or(true));
+                    if hidden && !window_behavior::tray_available() { window_behavior::show_main(&app); }
+                });
             }
             Ok(())
         })
@@ -630,6 +662,7 @@ pub fn run() {
             commands::get_my_status,
             commands::set_my_status,
             commands::get_auto_away,
+            commands::auto_away_works,
             commands::set_auto_away,
             commands::submit_event,
             commands::redact_attachment,
@@ -661,7 +694,7 @@ pub fn run() {
             commands::list_my_reminders,
             commands::cancel_reminder,
         ])
-        .build(test_window::quiet(context()))
+        .build(accounts::main_apart(test_window::quiet(context())))
         .expect("error while building tauri application")
         .run(|app_handle, event| {
             // Kill all locally-spawned farder-server children when the app exits,

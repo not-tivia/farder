@@ -115,7 +115,7 @@ mod desktop {
 
     fn build(app: &AppHandle) -> Result<(), String> {
         empty();
-        let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?talk=1".into()))
+        let win = crate::accounts::apart(WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html?talk=1".into())))
             .title("Farder who is talking").inner_size(WIDTH, 40.0)
             .decorations(false).transparent(true).shadow(false).resizable(false)
             .always_on_top(true).skip_taskbar(true).focusable(false).focused(false).visible(false)
@@ -125,6 +125,8 @@ mod desktop {
         // On Linux only once it shows (`show_through`).
         #[cfg(not(target_os = "linux"))]
         win.set_ignore_cursor_events(true).map_err(|e| e.to_string())?;
+        #[cfg(target_os = "linux")]
+        crate::linux::over_games(&win, !CHOOSING.load(Relaxed));
         Ok(())
     }
 
@@ -149,6 +151,8 @@ mod desktop {
         let (x, y) = s.place().corner(screens::rect(&mon), w as i32, h as i32);
         let stays = win.outer_position().is_ok_and(|p| p == PhysicalPosition::new(x, y)) && win.outer_size().is_ok_and(|z| (z.width, z.height) == (w, h));
         if !stays { notify_popup::place_window(win, x, y, WIDTH, height, mon.scale_factor())?; }
+        #[cfg(target_os = "linux")]
+        if visible { crate::linux::lift(win); }
         if visible { return Ok(()); }
         notify_popup::show_through(win, !choosing)
     }
@@ -158,6 +162,8 @@ mod desktop {
         empty();
         if let Some(win) = app.get_webview_window(LABEL) {
             let _ = win.hide(); // it comes back at the present place, with the sample in it
+            #[cfg(target_os = "linux")]
+            crate::linux::over_games(&win, false);
             focusable(&win);
         }
         changed(app);
@@ -179,6 +185,8 @@ mod desktop {
         #[cfg(not(target_os = "linux"))]
         let _ = win.set_ignore_cursor_events(true);
         let _ = win.hide();
+        #[cfg(target_os = "linux")]
+        crate::linux::over_games(&win, true);
         let r = place.map_or(Ok(()), |p| save(&Saved { place: Some(p?), ..load() }));
         changed(app);
         r

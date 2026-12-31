@@ -26,7 +26,8 @@ Windows hides the keyboard from ordinary programs while such a program is in fro
 
 ## Outside Windows
 
-`EVERYWHERE` is false: the talk key is heard in Farder's own window only (`ChannelSidebar.tsx`), and there are no mute and deafen keys.
+On Linux with X11 the keys work everywhere too, the state of the keyboard being asked the same way (`x11::key_down`). Under Wayland, and on other
+systems, `everywhere()` is false: the talk key is heard in Farder's own window only (`ChannelSidebar.tsx`), and there are no mute and deafen keys.
 
 ## Tests
 

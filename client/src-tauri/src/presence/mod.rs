@@ -6,6 +6,8 @@ pub mod availability;
 pub mod games;
 #[cfg(windows)]
 pub mod music_windows;
+#[cfg(target_os = "linux")]
+mod music_linux;
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -78,13 +80,17 @@ impl PresenceManager {
 
 /// Build the set of presence sources for the current platform.
 ///
-/// Windows only; on other platforms the list is empty (presence manager always returns `None`).
+/// Games before songs. Empty on a phone.
 pub fn default_sources() -> Vec<Box<dyn PresenceSource>> {
     #[cfg(windows)]
     {
         vec![Box::new(games::GameSource), Box::new(music_windows::MusicSource)]
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        vec![Box::new(games::GameSource), Box::new(music_linux::MusicSource)]
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         Vec::new()
     }

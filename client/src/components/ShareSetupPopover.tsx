@@ -17,7 +17,7 @@ export default function ShareSetupPopover({ voice, onClose }: { voice: ShareSetu
     <div className="share-popover" role="dialog" aria-label="Start sharing" onClick={(e) => e.stopPropagation()}>
       <div className="share-popover-head">
         <span>Start sharing</span>
-        <button className="share-popover-refresh" title="Refresh sources" onClick={() => void voice.refreshDisplaySources()}>&#x21BB;</button>
+        <button className="share-popover-refresh" title="Refresh sources" onClick={() => void voice.refreshDisplaySources()}><Icon name="refresh" /></button>
       </div>
       <label className="settings-check">
         <input type="checkbox" checked={only} onChange={(e) => voice.setShareSoundOnly(e.target.checked)} />
@@ -42,7 +42,7 @@ export default function ShareSetupPopover({ voice, onClose }: { voice: ShareSetu
         {windows.map((s) => (
           <button key={s.id} title={s.label} className={`share-popover-item${voice.sourceId === s.id ? " selected" : ""}`} onClick={() => voice.setSourceId(s.id)}>{s.label}</button>
         ))}
-        {voice.displaySources.length === 0 && <div className="share-popover-empty">No capture sources found.</div>}
+        {voice.displaySources.length === 0 && <div className="share-popover-empty">{voice.displayProblem ?? "No screen or window was found."}</div>}
       </div>}
       {!only && <label className="share-popover-audio">
         <span><Icon name="voice-channel" slot="share-sound" />Sound</span>

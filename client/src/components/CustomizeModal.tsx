@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import * as api from "../lib/tauri-bridge";
 import { REGIONS } from "../lib/customizer/regions";
@@ -334,7 +335,7 @@ export default function CustomizeModal({ themeId, initialName, onClose, onSaved 
               style={{ ...headerBtn, background: "linear-gradient(to bottom, #ee5a5a, #c83030)", color: "#fff", border: "1px solid #fff" }}
               title="Close"
             >
-              ✕
+              <Icon name="leave" slot="close" />
             </button>
           </div>
         </div>

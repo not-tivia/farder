@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import * as api from "../../lib/tauri-bridge";
+import { SYSTEM } from "../../lib/system";
 import More from "./More";
 import type { WindowBehavior } from "../../lib/tauri-bridge";
 
@@ -34,6 +35,7 @@ export default function StartupSettings() {
                 {!b.tray_available && (
                     <div className="error-text" style={{ marginBottom: 8 }}>
                         The system tray is not available, so closing the window quits Farder and it cannot start hidden.
+                        {SYSTEM === "Linux" && " On GNOME, the extension \"AppIndicator and KStatusNotifierItem Support\" adds a tray."}
                     </div>
                 )}
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
@@ -49,7 +51,7 @@ export default function StartupSettings() {
                 <label style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6, opacity: b.autostart_unavailable ? 0.6 : 1 }}>
                     <input type="checkbox" checked={b.autostart} disabled={!!b.autostart_unavailable}
                         onChange={(e) => void saveAutostart(e.target.checked)} />
-                    <span>Start Farder when I sign in to Windows (in the tray)</span>
+                    <span>Start Farder when I sign in to {SYSTEM === "Windows" ? "Windows" : "this computer"} (in the tray)</span>
                 </label>
                 {b.autostart_unavailable && (
                     <div className="settings-help">{b.autostart_unavailable}</div>
@@ -57,7 +59,7 @@ export default function StartupSettings() {
                 <More>
                     Click the tray icon to open Farder; right-click it for Open / Quit. While it is in the
                     tray, messages still raise pop-ups (see Notifications), so you can reply without opening
-                    the window. &ldquo;Sign in&rdquo; adds one entry to your own Windows startup list and turning it off removes it.
+                    the window. &ldquo;Sign in&rdquo; adds one entry to your own startup list and turning it off removes it.
                 </More>
             </div>
             {error && <div className="error-text">{error}</div>}

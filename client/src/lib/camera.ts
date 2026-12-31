@@ -1,8 +1,10 @@
 // The own camera: opened, recorded and compressed here in the page (Chromium knows every camera and its formats), locked and sent by
 // the engine (`voice/mod.rs`, `send_camera`). Nothing here runs before somebody clicks a camera button.
 
+import { SYSTEM } from "./system";
+
 const CHOSEN = "farder-camera";
-/** Which camera; null: whichever Windows offers first. The numbers are this computer's own, so it is kept in this window's storage. */
+/** Which camera; null: whichever the computer offers first. The numbers are this computer's own, so it is kept in this window's storage. */
 export const chosenCamera = (): string | null => { try { return localStorage.getItem(CHOSEN); } catch { return null; } };
 export function chooseCamera(id: string | null): void { try { if (id) localStorage.setItem(CHOSEN, id); else localStorage.removeItem(CHOSEN); } catch { /* not kept, then */ } }
 
@@ -11,7 +13,7 @@ export function cameraTrouble(e: unknown): string {
   switch ((e as { name?: string } | null)?.name) {
     case "NotFoundError": return "No camera was found. Is it plugged in?";
     case "NotReadableError": case "AbortError": return "The camera did not start. Another program may be using it.";
-    case "NotAllowedError": case "SecurityError": return "Windows does not let Farder use the camera. Look in Windows Settings > Privacy & security > Camera.";
+    case "NotAllowedError": case "SecurityError": return SYSTEM === "Windows" ? "Windows does not let Farder use the camera. Look in Windows Settings > Privacy & security > Camera." : "This computer does not let Farder use the camera.";
     default: return e instanceof Error ? e.message : String(e);
   }
 }

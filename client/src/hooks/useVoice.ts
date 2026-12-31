@@ -21,6 +21,8 @@ export interface ShareSetup {
   shareNote: string | null;
   setShareNote: (note: string | null) => void;
   displaySources: api.DisplaySource[];
+  /** Why no screen can be shared on this computer. */
+  displayProblem: string | null;
   sourceId: string | null;
   setSourceId: (id: string | null) => void;
   refreshDisplaySources: () => Promise<void>;
@@ -43,6 +45,7 @@ export function useShareSetup(): ShareSetup {
     api.listAudioOutputDevices().then(setAudioDevices).catch(() => {});
   }, []);
   const [displaySources, setDisplaySources] = useState<api.DisplaySource[]>([]);
+  const [displayProblem, setDisplayProblem] = useState<string | null>(null);
   const [sourceId, setSource] = useState<string | null>(null);
   // The sound of one program goes with a shared screen; a shared window has its own.
   const setSourceId = useCallback((id: string | null) => {
@@ -53,16 +56,17 @@ export function useShareSetup(): ShareSetup {
     api.listDisplaySources().then((s) => {
       setDisplaySources(s);
       setSource((cur) => cur ?? s[0]?.id ?? null);
-    }).catch(() => {});
+    }).catch((e) => setDisplayProblem(String(e)));
   }, []);
   const refreshDisplaySources = useCallback(async () => {
     try {
       const s = await api.listDisplaySources();
       setDisplaySources(s);
+      setDisplayProblem(null);
       setSource((cur) => (cur && s.some((x) => x.id === cur)) ? cur : (s[0]?.id ?? null));
       // Its window was closed.
       setShareSound((cur) => (cur?.startsWith("window:") && !s.some((x) => x.id === cur) ? null : cur));
-    } catch { /* ignore */ }
+    } catch (e) { setDisplaySources([]); setSource(null); setDisplayProblem(String(e)); }
   }, []);
   // User-selectable quality (the share popover sets these). Resolution maps to a
   // max width/height the backend downscales to; "source" = no downscale.
@@ -82,7 +86,7 @@ export function useShareSetup(): ShareSetup {
       setShareNote(`Sharing did not start. ${e}`);
     }
   }, [shareFps, shareResId, sourceId, shareSound, shareSoundOnly]);
-  return { audioDevices, shareSound, setShareSound, shareNote, setShareNote, displaySources, sourceId, setSourceId, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId, shareSoundOnly, setShareSoundOnly, startShare };
+  return { audioDevices, shareSound, setShareSound, shareNote, setShareNote, displaySources, displayProblem, sourceId, setSourceId, refreshDisplaySources, shareFps, setShareFps, shareResId, setShareResId, shareSoundOnly, setShareSoundOnly, startShare };
 }
 
 export interface UseVoice extends ShareSetup {
@@ -98,6 +102,7 @@ export interface UseVoice extends ShareSetup {
   setDeafen: (deafened: boolean) => Promise<void>;
   pushToTalk: boolean;
   keysBlocked: string | null;
+  soundProblem: string | null;
   mayNotSpeak: boolean;
   camera: UseCamera;
   connectionQuality: { rttMs: number; lossPct: number } | null;
@@ -141,6 +146,7 @@ export function useVoice(): UseVoice {
   const [transmitting, setTransmitting] = useState(false);
   const [pushToTalk, setPushToTalk] = useState(false);
   const [keysBlocked, setKeysBlocked] = useState<string | null>(null);
+  const [soundProblem, setSoundProblem] = useState<string | null>(null);
   const [mayNotSpeak, setMayNotSpeak] = useState(false);
   const [localSpeaking, setLocalSpeaking] = useState(false);
   const [peers, setPeers] = useState<VoiceUiPeer[]>([]);
@@ -164,6 +170,7 @@ export function useVoice(): UseVoice {
     setTransmitting(s.transmitting);
     setPushToTalk(s.push_to_talk);
     setKeysBlocked(s.keys_blocked);
+    setSoundProblem(s.sound_problem);
     setMayNotSpeak(s.may_not_speak);
     setPeers(n.peers);
     setIsSharing(s.sharing);
@@ -273,5 +280,5 @@ export function useVoice(): UseVoice {
     await api.voiceSetPeerVolume(pubkey, clamped);
   }, []);
 
-  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, mayNotSpeak, camera, connectionQuality, peerVolume, setPeerVolume, isSharing, soundOnly, dropPicture, soundPeers, sharedVolume, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
+  return { ...share, inCall, muted, deafened, transmitting, localSpeaking, peers, join, leave, setMute, setDeafen, pushToTalk, keysBlocked, soundProblem, mayNotSpeak, camera, connectionQuality, peerVolume, setPeerVolume, isSharing, soundOnly, dropPicture, soundPeers, sharedVolume, stopShare, shareByProcessor, someoneElseSharing, sharingPeers, watching, toggleWatch, setGameAudioVolume };
 }

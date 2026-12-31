@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer } from "../context/ServerContext";
@@ -256,7 +257,7 @@ export default function BotsTab({ serverId }: Props) {
                   onClick={() => toggleAlertsExpanded(botPk)}
                   style={{ marginRight: 4 }}
                 >
-                  {expanded ? "▲ Alerts" : "▼ Alerts"}
+                  <span className="ico-word"><Icon name={expanded ? "up" : "down"} />Alerts</span>
                 </button>
                 <button
                   className="organizer-btn organizer-delete"

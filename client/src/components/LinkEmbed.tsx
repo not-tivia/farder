@@ -1,3 +1,4 @@
+import Icon from "./Icon";
 import { useState } from "react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { useLinkEmbed } from "../hooks/useLinkEmbed";
@@ -77,8 +78,8 @@ export default function LinkEmbed({ url, authorPk }: { url: string; authorPk?: s
         <div className="link-embed-player-wrap">
           <MediaSlot hostId={hostId} kind="iframe" src={player.src} title={e.author ?? e.title ?? "Video"} thumbUrl={thumbBlob} aspect={player.provider === "spotify" ? 0.32 : 0.5625} manualTrigger />
           <div className="link-embed-slot-actions">
-            <button className="embed-watch-btn" onClick={watchHere}>&#9654; Watch here</button>
-            <button className="embed-open-external" onClick={() => { void openExternal(e.url); }}>Open externally &#8599;</button>
+            <button className="embed-watch-btn" onClick={watchHere}><Icon name="play" /> Watch here</button>
+            <button className="embed-open-external" onClick={() => { void openExternal(e.url); }}>Open externally <Icon name="pop-out" slot="open-link" /></button>
           </div>
           {player.provider === "spotify" && (
             <div className="embed-player-note">30-second preview in Farder &mdash; open externally for the full track.</div>
@@ -92,7 +93,7 @@ export default function LinkEmbed({ url, authorPk }: { url: string; authorPk?: s
           {thumbBlob && <img className="link-embed-thumb" src={thumbBlob} alt={e.title ?? ""} />}
           {(e.kind === "Video" || e.kind === "Audio") && (
             <button className="link-embed-play" onClick={() => { void openExternal(e.url); }}>
-              &#9654; {e.kind === "Video" ? "Play" : "Open"}
+              <Icon name="play" /> {e.kind === "Video" ? "Play" : "Open"}
             </button>
           )}
         </div>

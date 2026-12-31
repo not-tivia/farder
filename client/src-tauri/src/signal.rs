@@ -28,7 +28,10 @@ const RECENT: usize = 5;
 /// (address, SHA-256, size at most)
 const ENGINE: [(&str, &str, u64); 2] = [
     ("https://github.com/AsamK/signal-cli/releases/download/v0.14.11/signal-cli-0.14.11.tar.gz", "8653c5eb2b6ca7ba7561a198142b5534b7aa082460e4080afa2968948d969c77", 130_684_494),
+    #[cfg(not(target_os = "linux"))]
     ("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_windows_hotspot_25.0.5.1_2.zip", "3260a1b9899f30ac80d737daafc053042c525249f52d066101fbf81d78d73f25", 58_599_439),
+    #[cfg(target_os = "linux")]
+    ("https://github.com/adoptium/temurin25-binaries/releases/download/jdk-25.0.5.1%2B2/OpenJDK25U-jre_x64_linux_hotspot_25.0.5.1_2.tar.gz", "2edef9e4f81ec5ee426d023336d4cfbd7b4644e99884e7a73a6a867b70b17acf", 61_751_939),
 ];
 /// signal-cli's arguments after its folder.
 const REST: [&str; 7] = ["-o", "json", "jsonRpc", "--ignore-attachments", "--ignore-stories", "--ignore-avatars", "--ignore-stickers"];
@@ -281,18 +284,17 @@ fn find(dir: &Path, start: &str) -> Option<PathBuf> {
 fn engine() -> Option<(PathBuf, Vec<String>)> {
     if let Some(js) = stand_in() { return Some(("node".into(), vec![js.to_string_lossy().into_owned()])); }
     let e = dir().join(ENGINE_NAME);
-    let java = find(&e, "jdk-")?.join("bin").join("java.exe");
+    let java = find(&e, "jdk-")?.join("bin").join(if cfg!(windows) { "java.exe" } else { "java" });
     let lib = find(&e, "signal-cli-")?.join("lib").join("*");
     java.exists().then(|| (java, ["-Xmx256m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "--enable-native-access=ALL-UNNAMED", "-Dfile.encoding=UTF-8", "-Dstdin.encoding=UTF-8", "-Dstdout.encoding=UTF-8", "-cp"]
         .into_iter().map(String::from).chain([lib.to_string_lossy().into_owned(), "org.asamk.signal.Main".into()]).collect()))
 }
 
 /// Download, check and unpack. `tell` hears how far it is and says whether to go on. Everything happens in a folder of its own that gets its real name only at the end.
-#[cfg(all(windows, target_arch = "x86_64"))]
+#[cfg(all(any(windows, target_os = "linux"), target_arch = "x86_64"))]
 async fn get_engine(tell: impl Fn(u8) -> bool) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
-    use std::os::windows::process::CommandExt;
     let half = dir().join("getting");
     let _ = std::fs::remove_dir_all(&half);
     std::fs::create_dir_all(half.join("out")).map_err(|e| e.to_string())?;
@@ -317,9 +319,14 @@ async fn get_engine(tell: impl Fn(u8) -> bool) -> Result<(), String> {
         if hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<String>() != *print { return Err("The download is not the file it should be.".into()); }
         let (out, half) = (half.join("out"), half.clone());
         tauri::async_runtime::spawn_blocking(move || {
-            // Windows' own unpacker, by its full path. It reads both kinds.
-            let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32").join("tar.exe");
-            let r = std::process::Command::new(tar).arg("-xf").arg(&to).arg("-C").arg(&out).current_dir(&half).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
+            // The computer's own unpacker, on Windows by its full path. It reads both kinds.
+            #[cfg(windows)]
+            let mut tar = std::process::Command::new(PathBuf::from(std::env::var_os("SystemRoot").unwrap_or("C:\\Windows".into())).join("System32").join("tar.exe"));
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::creation_flags(&mut tar, 0x0800_0000);
+            #[cfg(not(windows))]
+            let mut tar = std::process::Command::new("tar");
+            let r = tar.arg("-xf").arg(&to).arg("-C").arg(&out).current_dir(&half).output().map_err(|e| e.to_string())?;
             let _ = std::fs::remove_file(&to);
             if r.status.success() { Ok(()) } else { Err(format!("Could not unpack it: {}", String::from_utf8_lossy(&r.stderr))) }
         }).await.map_err(|e| e.to_string())??;
@@ -330,10 +337,10 @@ async fn get_engine(tell: impl Fn(u8) -> bool) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(all(windows, target_arch = "x86_64")))]
+#[cfg(not(all(any(windows, target_os = "linux"), target_arch = "x86_64")))]
 async fn get_engine(_tell: impl Fn(u8) -> bool) -> Result<(), String> {
     let _ = ENGINE;
-    Err("Signal in Farder works only on Windows so far.".into())
+    Err("Signal in Farder does not work on this computer yet.".into())
 }
 
 /// A question to the program. `wait`: how long an answer may take.
@@ -651,7 +658,7 @@ mod tests {
 
     /// The real program from the real address: 190 MB, so only when asked for. Nobody is linked.
     /// `cargo test --lib signal::tests::the_real_helper -- --ignored`, with FARDER_DATA at an empty folder.
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     #[ignore]
     fn the_real_helper_downloads_starts_and_gives_a_code_to_scan() {
@@ -661,7 +668,10 @@ mod tests {
             let (program, args) = engine().expect("the program is where it should be");
             let account = dir().join("account");
             std::fs::create_dir_all(&account).unwrap();
-            let mut c = tokio::process::Command::new(program).args(args).arg("--config").arg(&account).args(REST).creation_flags(0x0800_0000)
+            let mut c = tokio::process::Command::new(program);
+            #[cfg(windows)]
+            c.creation_flags(0x0800_0000);
+            let mut c = c.args(args).arg("--config").arg(&account).args(REST)
                 .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).kill_on_drop(true).spawn().unwrap();
             let mut to = c.stdin.take().unwrap();
             to.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"listAccounts\",\"params\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"startLink\",\"params\":{}}\n").await.unwrap();
