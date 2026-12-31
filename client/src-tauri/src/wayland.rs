@@ -19,7 +19,7 @@ pub fn idle() -> Option<Duration> {
 // A program cannot look at the screen by itself. It asks, the desktop shows its own window ("which screen or window?"), and what the
 // person chose there comes as a PipeWire stream, read here with GStreamer.
 
-use crate::display::{downscale_nearest, fit_dims, DisplayBackend, DisplayFormat, DisplaySource, DisplaySourceKind, Pace, VideoFrame};
+use crate::display::{downscale, fit_dims, DisplayBackend, DisplayFormat, DisplaySource, DisplaySourceKind, Pace, VideoFrame};
 use ashpd::desktop::{screencast::{CursorMode, Screencast, SourceType}, PersistMode, ResponseError};
 use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
 use std::os::fd::{AsRawFd, OwnedFd};
@@ -186,7 +186,7 @@ impl Gst {
                 let Some(f) = picture else { continue };
                 if last.is_none() { let _ = began.send(Ok(())); }
                 let (w, h) = fit_dims(f.width, f.height, format.max_width, format.max_height);
-                let f = if (w, h) == (f.width, f.height) { f } else { downscale_nearest(&f, w, h) };
+                let f = if (w, h) == (f.width, f.height) { f } else { downscale(&f, w, h) };
                 last = Some(VideoFrame { pixels: f.pixels.clone(), gpu: None, ..f });
                 if matches!(tx.try_send(f), Err(mpsc::TrySendError::Disconnected(_))) { return Ok(()); }
             }

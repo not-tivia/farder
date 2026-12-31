@@ -1954,11 +1954,8 @@ impl VoiceController {
         let (force_t, ask_t) = (force_keyframe.clone(), force_keyframe.clone());
         let server_t = server.clone();
         let emitter_t = self.emitter.clone();
-        // Bitrate ~ pixels × fps (≈0.1 bit/px/frame), clamped to a sane range.
-        let video_bitrate = ((max_width as u64 * max_height as u64 * fps as u64 / 10)
-            .clamp(1_000_000, 16_000_000)) as u32;
         let thread = std::thread::spawn(move || {
-            let mut encoder = crate::video_encoder::VideoEncoder::new(fps, video_bitrate);
+            let mut encoder = crate::video_encoder::VideoEncoder::new(fps, 16_000_000);
             let told = emitter_t.clone();
             encoder.tell = Box::new(move |r| told.emit("voice://share-encoder", serde_json::to_value(r).unwrap_or_default()));
             let mut sender = crate::voice::send_video::VideoSender::new(TrackKind::Video, video_key, my_session_id, my_pk_bytes);

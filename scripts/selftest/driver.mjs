@@ -3104,8 +3104,20 @@ async function voice() {
       await call(A.page, "voice_stop_screen_share", {}); await nap(700);
       // A picture of one window with the sound of the game; then the picture goes and the sound stays.
       await open(); await choose.getByLabel("Only the sound, no picture").uncheck();
+      const quality = choose.locator(".share-popover-quality select"), chosen = async () => [await quality.nth(0).inputValue(), await quality.nth(1).inputValue()].join(" ");
+      if (await chosen() !== "1080 30") throw new Error("the quality at first: " + await chosen());
+      await quality.nth(0).selectOption("source"); await quality.nth(1).selectOption("60"); await choose.getByRole("button", { name: "Cancel" }).click();
+      await A.page.evaluate(() => { window.__kept = localStorage.getItem("farder.shareQuality"); }); await open();
+      if (await chosen() !== "source 60" || !/source/.test(await A.page.evaluate(() => window.__kept))) throw new Error("the chosen quality is forgotten: " + await chosen());
+      await quality.nth(0).selectOption("1080"); await quality.nth(1).selectOption("30"); if (await choose.getByLabel("Only the sound, no picture").isChecked()) await choose.getByLabel("Only the sound, no picture").uncheck();
       await choose.getByRole("button", { name: "Farder test game" }).click(); await choose.getByRole("button", { name: "Go Live" }).click();
       await join.waitFor();
+      // The picture fills the window and goes back, with the button and with a double click; nothing of it sticks out.
+      const stage = A.page.locator(".screen-stage"), box = () => stage.boundingBox(), first = await box();
+      await A.page.getByRole("button", { name: "Make the picture bigger" }).click(); const [iw, ih] = await A.page.evaluate(() => [innerWidth, innerHeight]), large = await box(), seen = await stage.locator("canvas").boundingBox();
+      if (large.width < iw - 20 || large.height < ih - 50 || large.x < 0 || large.y < 30 || large.x + large.width > iw || large.y + large.height > ih || seen.y + seen.height > ih) throw new Error("the big picture: " + JSON.stringify([large, seen, iw, ih]));
+      await skins(A.page, "A-share-big"); await stage.locator("canvas").dblclick(); const back1 = await box();
+      if (Math.abs(back1.width - first.width) > 2) throw new Error("it does not get small again: " + JSON.stringify([first, back1]));
       for (let i = 1; i <= 4; i++) { await back(); await join.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
       if (missed.length) throw new Error(`B came back 4 times and did not get the picture at: ${missed}`);
       await nap(1500); const both = await loud();

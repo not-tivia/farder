@@ -12,7 +12,7 @@ or with the processor. How the result reaches friends is in `voice-video-transpo
 ```
 Windows Graphics Capture -> Pace (is this one due?)
   graphics card:  Shrinker (video processor: scale, NV12) -> GpuEncoder (Media Foundation) -> EncodedFrame
-  processor:      copy to normal memory -> downscale_nearest -> H264Encoder (openh264)     -> EncodedFrame
+  processor:      copy to normal memory -> downscale -> H264Encoder (openh264)     -> EncodedFrame
 ```
 
 ## Who compresses: the setting and the way back

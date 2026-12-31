@@ -36,7 +36,9 @@ pub struct DisplayFormat {
 /// Largest (even) `WxH` that fits `(sw, sh)` within `(max_w, max_h)` keeping the
 /// aspect ratio. NEVER upscales (returns the source dims unchanged when it
 /// already fits). Downscaled dims are forced even (H.264 / YUV420 requires it).
+/// The larger of the two limits is for the longer side: an upright window keeps as much detail as a wide one.
 pub fn fit_dims(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
+    let (max_w, max_h) = if (sh > sw) == (max_h > max_w) { (max_w, max_h) } else { (max_h, max_w) };
     if sw == 0 || sh == 0 || (sw <= max_w && sh <= max_h) {
         return (sw, sh);
     }
@@ -46,19 +48,20 @@ pub fn fit_dims(sw: u32, sh: u32, max_w: u32, max_h: u32) -> (u32, u32) {
     (dw, dh)
 }
 
-/// Nearest-neighbour downscale of a packed-RGBA `VideoFrame` to `dw x dh`.
-/// Cheap (no filtering) — fine for a live screen share and far cheaper than
-/// encoding native resolution on a software encoder.
-pub fn downscale_nearest(frame: &VideoFrame, dw: u32, dh: u32) -> VideoFrame {
+/// Downscale of a packed-RGBA `VideoFrame` to `dw x dh`: each pixel is the middle of four spread over the area it stands for.
+/// Taking only one of them would drop whole strokes of small letters.
+pub fn downscale(frame: &VideoFrame, dw: u32, dh: u32) -> VideoFrame {
     let (sw, sh) = (frame.width, frame.height);
     let mut pixels = vec![0u8; dw as usize * dh as usize * 4];
-    for dy in 0..dh {
-        let sy = (((dy as u64 * sh as u64) / dh as u64) as u32).min(sh.saturating_sub(1));
-        for dx in 0..dw {
-            let sx = (((dx as u64 * sw as u64) / dw as u64) as u32).min(sw.saturating_sub(1));
-            let si = sy as usize * frame.stride + sx as usize * 4;
-            let di = (dy as usize * dw as usize + dx as usize) * 4;
-            pixels[di..di + 4].copy_from_slice(&frame.pixels[si..si + 4]);
+    // A quarter and three quarters of the way through what pixel `i` stands for.
+    let two = |i: u32, from: u32, to: u32| [1u64, 3].map(|q| (((4 * i as u64 + q) * from as u64 / (4 * to as u64)) as usize).min(from.saturating_sub(1) as usize));
+    let columns: Vec<[usize; 2]> = (0..dw).map(|x| two(x, sw, dw).map(|x| x * 4)).collect();
+    for (dy, line) in pixels.chunks_exact_mut((dw as usize * 4).max(1)).enumerate() {
+        let [a, b] = two(dy as u32, sh, dh).map(|y| &frame.pixels[y * frame.stride..][..sw as usize * 4]);
+        for (out, [l, r]) in line.chunks_exact_mut(4).zip(&columns) {
+            for c in 0..4 {
+                out[c] = ((a[l + c] as u16 + a[r + c] as u16 + b[l + c] as u16 + b[r + c] as u16 + 2) / 4) as u8;
+            }
         }
     }
     VideoFrame { width: dw, height: dh, stride: dw as usize * 4, pixels, timestamp_ms: frame.timestamp_ms, gpu: None }

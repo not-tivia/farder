@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { emit } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { listen } from "../lib/events";
 import { picturePlayer, type PictureFrame } from "../lib/picture";
 
@@ -30,8 +31,17 @@ export default function ScreenSharePopout() {
     };
   }, []);
 
+  const whole = async (on?: boolean) => { const w = getCurrentWindow(); await w.setFullscreen(on ?? !(await w.isFullscreen())); };
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === "Escape") void whole(false); };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, []);
+
   return (
     <canvas
+      title="Double-click for the whole screen, Esc to go back"
+      onDoubleClick={() => void whole()}
       ref={canvasRef}
       style={{ position: "fixed", inset: 0, width: "100%", height: "100%", background: "#000", objectFit: "contain", display: "block" }}
     />

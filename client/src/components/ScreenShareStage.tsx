@@ -40,6 +40,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   voiceRef.current = voice;
   const [minimized, setMinimized] = useState(false);
   const [poppedOut, setPoppedOut] = useState(false);
+  const [big, setBig] = useState(false);
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
   // One sharer per channel: show your self-preview when sharing, else the peer you joined.
@@ -101,7 +102,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
         ...(at.x > -30000 /* minimised: it has no place */ ? { x: at.x + 40, y: at.y + 60 } : {}),
         url: "index.html?popout=screenshare",
         title: "Farder — Screen share",
-        width: 640, height: 400, minWidth: 320, minHeight: 200,
+        width: Math.min(1120, Math.round(window.screen.availWidth * 0.7)), height: Math.min(660, Math.round(window.screen.availHeight * 0.7)), minWidth: 320, minHeight: 200,
         decorations: true, alwaysOnTop: true, resizable: true,
       });
       w.once("tauri://created", () => { console.info("[popout] open"); setPoppedOut(true); });
@@ -168,8 +169,8 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   }
 
   return (
-    <div className="screen-stage" ref={panelRef} style={posStyle}>
-      <div className="screen-stage-head" onMouseDown={startDrag}>
+    <div className={`screen-stage${big ? " big" : ""}`} ref={panelRef} style={big ? undefined : posStyle}>
+      <div className="screen-stage-head" onMouseDown={big ? undefined : startDrag}>
         <span className="screen-stage-title">{title}</span>
         {showPeer && watchedPubkey && (
           <input
@@ -179,6 +180,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
           />
         )}
         {showSelf && <button className="screen-stage-min" title="Turn the picture off and go on with the sound" aria-label="Turn the picture off and go on with the sound" onClick={() => void voice.dropPicture()}><Icon name="voice-channel" slot="share-sound" /></button>}
+        <button className="screen-stage-min" title={big ? "Make the picture smaller" : "Make the picture bigger"} aria-label={big ? "Make the picture smaller" : "Make the picture bigger"} onClick={() => setBig(!big)}><Icon name={big ? "shrink" : "expand"} slot={big ? "smaller-picture" : "bigger-picture"} /></button>
         <button className="screen-stage-min" title="Pop out into a floating window" onClick={() => void openPopout()}><Icon name="pop-out" /></button>
         <button className="screen-stage-min" title="Hide preview (keep sharing)" onClick={() => setMinimized(true)}><Icon name="down" slot="hide-preview" /></button>
         <button
@@ -187,7 +189,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
           onClick={() => { if (showSelf) void voice.stopShare(); else if (watchedPubkey) voice.toggleWatch(watchedPubkey); }}
         ><Icon name="leave" slot="close" /></button>
       </div>
-      <canvas ref={canvasRef} className="screen-stage-canvas" />
+      <canvas ref={canvasRef} className="screen-stage-canvas" title={big ? undefined : "Double-click to make it bigger"} onDoubleClick={() => setBig(!big)} />
     </div>
   );
 }

@@ -768,3 +768,7 @@ button.profile-pronouns { cursor: text; }
 .call-games-box { width: min(420px, 92vw); max-height: 84vh; overflow-y: auto; }
 .call-games-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .call-games-box .server-card { margin-top: 8px; }
+
+/* A shared screen as big as the window allows. */
+.screen-stage.big { top: 38px; right: 8px; bottom: 8px; left: 8px; width: auto; max-width: none; transform: none; }
+.screen-stage.big .screen-stage-canvas { flex: 1; min-height: 0; max-height: none; }

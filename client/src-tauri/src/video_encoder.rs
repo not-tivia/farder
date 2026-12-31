@@ -107,18 +107,26 @@ pub fn nal_kinds(data: &[u8]) -> Vec<u8> {
 /// fails, at the start or later, it is told to stop (`GpuFrame::refuse`), and the pictures after that come in normal memory.
 pub struct VideoEncoder {
     fps: u32,
-    bitrate: u32,
+    /// The most bits a second. How many it takes depends on the picture (`bits_for`).
+    limit: u32,
     #[cfg(windows)]
     gpu: Option<crate::gpu_video::GpuEncoder>,
     cpu: Option<H264Encoder>,
+    /// The size `cpu` was made for.
+    cpu_size: (u32, u32),
     failed: Option<String>,
     /// Called when it is known who does it, and when that changes.
     pub tell: Box<dyn FnMut(&Running)>,
 }
 
 impl VideoEncoder {
-    pub fn new(fps: u32, bitrate: u32) -> Self {
-        Self { fps, bitrate, #[cfg(windows)] gpu: None, cpu: None, failed: None, tell: Box::new(|_| {}) }
+    pub fn new(fps: u32, limit: u32) -> Self {
+        Self { fps, limit, #[cfg(windows)] gpu: None, cpu: None, cpu_size: (0, 0), failed: None, tell: Box::new(|_| {}) }
+    }
+
+    /// A tenth of a bit for each pixel of the picture that is really sent, not of the largest allowed one; small ones get enough for letters.
+    fn bits_for(&self, (w, h): (u32, u32)) -> u32 {
+        (w as u64 * h as u64 * self.fps as u64 / 10).max(2_500_000).min(self.limit as u64) as u32
     }
 
     fn say(&mut self, by: Choice, name: String) {
@@ -156,13 +164,16 @@ impl VideoEncoder {
         let small;
         let frame = if frame.width > mw || frame.height > mh {
             let (w, h) = crate::display::fit_dims(frame.width, frame.height, mw, mh);
-            small = crate::display::downscale_nearest(frame, w & !1, h & !1);
+            small = crate::display::downscale(frame, w & !1, h & !1);
             &small
         } else { frame };
+        let size = (frame.width, frame.height);
+        if self.cpu.is_some() && self.bits_for(self.cpu_size) != self.bits_for(size) { self.cpu = None; }
         // The capture may have found out that the card cannot do it, before any picture came.
         let fresh = self.cpu.is_none();
         if fresh {
-            self.cpu = Some(H264Encoder::new(self.fps, self.bitrate)?);
+            self.cpu = Some(H264Encoder::new(self.fps, self.bits_for(size))?);
+            self.cpu_size = size;
             #[cfg(windows)]
             { if self.failed.is_none() { self.failed = frame_refused(); } }
         }
@@ -179,7 +190,7 @@ impl VideoEncoder {
         let fresh = !self.gpu.as_ref().is_some_and(|e| e.fits(g));
         if fresh {
             self.gpu = None; // before the new one: some cards allow only a few at once
-            self.gpu = Some(crate::gpu_video::GpuEncoder::new(g, self.fps, self.bitrate)?);
+            self.gpu = Some(crate::gpu_video::GpuEncoder::new(g, self.fps, self.bits_for((g.width, g.height)))?);
         }
         let e = self.gpu.as_mut().expect("just made");
         let all = e.encode(g, timestamp_ms, key || fresh)?;
