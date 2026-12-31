@@ -6267,6 +6267,27 @@ async function safety() {
     await box(B).press("Enter"); await seesText(A, `${t} flood ${n}`);
     return `stopped after ${n}`;
   });
+  await check("somebody whose messages keep being stopped gets a timeout by itself: B, not A; B sees why; the audit log has it; A ends it early", async () => {
+    const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+    const id = aSid, bob = async () => (await call(A.page, "get_members", { serverId: id })).find((m) => m.display_name === "Bob");
+    await call(A.page, "set_word_filter", { serverId: id, filter: { words: ["zebra"], links: false, invites: false } });
+    await settings("Helpers"); const f = A.page.locator(".server-settings details.helper", { hasText: "messages keep being stopped" }); await f.locator("summary").click();
+    await f.getByText("Give a timeout by itself").click(); await f.getByLabel("After this many stopped messages").fill("3"); await f.getByLabel("Within").selectOption({ label: "5 minutes" }); await f.getByLabel("The timeout lasts").selectOption({ label: "10 minutes" });
+    await shot(A.page, "A-misuse"); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor(); await close(A);
+    try {
+      for (let i = 0; i < 4; i++) { await sendText(A, `${t} zebra by the owner ${i}`); await wait(300); }
+      for (let i = 0; i < 2; i++) await refused(B, `${t} zebra ${i}`, /not allowed on this server/);
+      if ((await bob()).timeout_until) throw new Error("already after two");
+      await sendText(B, `${t} zebra again`); await B.page.getByText(/By the server itself/).first().waitFor({ timeout: 10000 }); await shot(B.page, "B-misuse");
+      const left = (await bob()).timeout_until - Date.now(); if (!(left > 8 * 60000 && left <= 10 * 60000)) throw new Error("the timeout lasts " + left);
+      const log = JSON.stringify(await call(A.page, "list_audit_events", { serverId: id, beforeId: null, limit: 20 })); if (!log.includes("auto_timeout")) throw new Error("not in the audit log: " + log.slice(0, 300));
+    } finally {
+      await call(A.page, "set_word_filter", { serverId: id, filter: { words: [], links: false, invites: false } });
+      await call(A.page, "set_helper", { serverId: id, change: { Misuse: { most: 0, minutes: 5, timeout_minutes: 10 } } });
+      const b = await bob(); if (b.timeout_until) await call(A.page, "remove_timeout", { serverId: id, memberKey: "vk_" + b.public_key.bytes.map((x) => x.toString(16).padStart(2, "0")).join("") });
+    }
+    await wait(1000); await box(B).fill(""); await sendText(B, `${t} may write again`); await seesText(A, `${t} may write again`);
+  });
   await check("B deletes a line: gone for A at once; Undo brings it back in its old place; deleted again and left alone it is gone for good", async () => {
     await wait(5000);
     await sendText(B, `${t} oops`); await seesText(A, `${t} oops`);

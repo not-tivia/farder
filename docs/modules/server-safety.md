@@ -57,6 +57,17 @@ MANAGE_SERVER (at most 20), and puts `too_many_joined` into the audit log. Off u
 - **What it does not do:** it removes nobody. It does not tell accounts of one person from real people.
 - Kept in the helpers setting (`Helpers.crowd`); `HelperChange::Crowd` and `Door`, MANAGE_SERVER, protocol 20.
 
+## A timeout by itself (`misuse.rs`)
+
+The word filter and the limit on floods (`pace.rs`) only refuse a message; the writer can try for ever. When `most` messages of one member were stopped within `minutes`, the server gives them an ordinary timeout of
+`timeout_minutes`: everybody's app hears it (`MemberTimeoutChanged`), the reason says that it was the server, and `auto_timeout` is in the audit log. Off until somebody sets it (Server Settings, Helpers, `Misuse.tsx`).
+
+- **What counts:** every message, change, thread name, event or command the word filter stopped, and a flood once per burst (tries less than 10 s apart are one). Not slow mode, not rules (`rules.md`), not what a copy hands over, nor a signed message
+  that somebody else brings again.
+- **Who never gets one:** the owner, and people with MANAGE_SERVER, MANAGE_MESSAGES or TIMEOUT_MEMBERS. Somebody in a temporary session is no member and cannot have a timeout.
+- **What it does not see:** what is written in encrypted channels and private chats (the filter does not either); floods count there too.
+- Counted in memory, by the server's clock: a restart forgets it. Kept in the helpers setting (`Helpers.misuse`); `HelperChange::Misuse`, MANAGE_SERVER, protocol 21.
+
 ## Deleting a channel, and bringing it back (`trash.rs`)
 
 `DeleteChannel` hides a channel from everybody: no number opens it, for the owner neither (`resolve_member_perms`), nor the threads in it. For 30 days (`KEPT_SECS`) it is in the table `deleted_channels`, and whoever could

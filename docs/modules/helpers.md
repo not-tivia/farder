@@ -141,6 +141,10 @@ a deletion in the signed history (`apply_tombstone`) are carried out, and keeps 
 
 Unit tests in `helpers.rs` and `handlers.rs` (`suggestions_are_voted_on_...`, `get_pending_members_...`); `node scripts/selftest/driver.mjs helpers` with two real apps.
 
+## When somebody's messages keep being stopped
+
+`HelperChange::Misuse` (how many messages, within how long, how long the timeout is), protocol 21. What it does: [server-safety.md](server-safety.md).
+
 ## When too many people join at once
 
 `HelperChange::Crowd` (how many people, within how long, shut for how long) and `HelperChange::Door` (shut or open now), protocol 20. What it does: [server-safety.md](server-safety.md).

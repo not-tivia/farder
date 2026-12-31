@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## The whole server stands still after a message was refused (2026-12-30)
+Cause: `SubmitEvent` holds `log_state` while it refuses a message, and what it called there asked `owner_now()`, which waits for the same lock. Fix: `refused_by` (`handlers.rs`) is handed the owner. In that arm never call anything that locks `log_state`, and test with a signed event: the plain `SendMessage` holds no lock and showed nothing. Test: `signed_messages_that_keep_being_stopped_...`.
+
 ## What somebody wrote shows "vk_..." instead of their name after they left (2026-12-30)
 
 Cause: names were only looked up among the people who are in the server now. Fix: the app remembers the names it has seen (`lib/knownNames.ts`, `useKnownNames`), also after a restart. Who joins later never saw the name and still gets the key.
@@ -162,6 +165,9 @@ Cause: `connect_server` saved "last server" on every connection, including the s
 
 ## A kicked or banned member still sees the server (2026-06-28, 85c2c8bb)
 Fix: disconnect, leave voice and remove the server as soon as the event arrives.
+
+## An open menu or profile card ends below the edge after the window was made smaller (2026-12-30)
+Cause: `useClickAnchoredPosition` read the size of the window only when its component rendered. Fix: it renders again on `resize`.
 
 ## A menu or profile card opens off-screen (2026-06-27 to 28, 6720f7a2, b8a40a3a)
 Cause: the webview multiplies `position: fixed` coordinates by the display scale (125 %). Fix: always use `client/src/lib/useClickAnchoredPosition.ts`.

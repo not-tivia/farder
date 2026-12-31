@@ -66,6 +66,11 @@ pub(crate) fn set_at(conn: &Connection, by: &PublicKey, is_owner: bool, change: 
             if now.crowd.most == 0 { now.crowd.counted_from = at; }
             (now.crowd.most, now.crowd.minutes, now.crowd.close_minutes) = (most, minutes, close_minutes);
         }
+        HelperChange::Misuse { most, minutes, timeout_minutes } => {
+            if most == 1 || most > 100 { return Ok(Err("choose from 2 to 100 messages".into())); }
+            if !(1..=1440).contains(&minutes) || !(1..=40_320).contains(&timeout_minutes) { return Ok(Err("choose at least a minute, and at most a day to count and 28 days for the timeout".into())); }
+            now.misuse = farder_protocol::server::Misuse { most, minutes, timeout_minutes };
+        }
         HelperChange::Door { closed_minutes } => {
             if closed_minutes > 10_080 { return Ok(Err("at most a week".into())); }
             return Ok(Ok(shut_door(conn, closed_minutes, at)?));

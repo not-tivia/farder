@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import * as api from "../lib/tauri-bridge";
 
-const TIMES: [number, string][] = [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [360, "6 hours"], [1440, "1 day"], [10080, "1 week"]];
+const TIMES: [number, string][] = [[5, "5 minutes"], [10, "10 minutes"], [30, "30 minutes"], [60, "1 hour"], [360, "6 hours"], [1440, "1 day"], [10080, "1 week"], [40320, "28 days"]];
 const said = (n: number) => TIMES.find(([m]) => m === n)?.[1] ?? `${n} minutes`;
-function Times({ id, value, most, onChange }: { id: string; value: number; most: number; onChange: (n: number) => void }) {
+export function Times({ id, value, most, onChange }: { id: string; value: number; most: number; onChange: (n: number) => void }) {
   const all = [...new Set([...TIMES.map(([m]) => m).filter((m) => m <= most), value])].sort((a, b) => a - b);
   return <select id={id} className="connect-input" value={value} onChange={(e) => onChange(Number(e.target.value))}>{all.map((m) => <option key={m} value={m}>{said(m)}</option>)}</select>;
 }
