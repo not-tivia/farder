@@ -145,7 +145,10 @@ pub fn resolve_member_perms_pub(
 
 /// Dice and games (`games.rs`), after the checks that every command goes through.
 pub fn play(conn: &Connection, state: &Arc<ServerState>, member: &PublicKey, is_owner: bool, channel_id: u64, trigger: &str, words: &str) -> Result<HandleResult> {
-    if !crate::cards::open_to_the_server(conn, channel_id)? { return err("games work in ordinary channels only, not in threads, private messages and encrypted channels"); }
+    // In a voice channel it is between those who are in it: its messages go only to who follows it, which the app does while in the call.
+    let in_call = channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type == ChannelType::Voice);
+    if outside_the_call(conn, member, channel_id)? { return err(NOT_IN_CALL); }
+    if !in_call && !crate::cards::open_to_the_server(conn, channel_id)? { return err("games work in ordinary channels only, not in threads, private messages and encrypted channels"); }
     if crate::forums::is_forum(conn, channel_id)? { return err("games do not work in a forum"); }
     if !matches!(crate::counting::look(conn, channel_id, member, words, true)?, crate::counting::Said::NotHere) { return err("people count together in this channel: play in another one"); }
     // On one line, so nothing in it can look like the result.
@@ -156,7 +159,20 @@ pub fn play(conn: &Connection, state: &Arc<ServerState>, member: &PublicKey, is_
     let body = match crate::games::begin(conn, member, trigger, words)? { Ok(b) => b, Err(reason) => return err(&reason) };
     let (_, events) = crate::cards::post(conn, channel_id, "Farder", &body)?;
     state.pace.wrote(leave);
+    let mut events = events;
+    if in_call {
+        for message_id in crate::games::keep_newest(conn, channel_id)? {
+            events.push(BroadcastEvent { target: EventTarget::Subscribers(channel_id), event: ServerEvent::MessageDeleted { message_id, channel_id } });
+        }
+    }
     ok_with(ServerResponse::Ok, events)
+}
+
+const NOT_IN_CALL: &str = "join the voice channel to play there";
+
+/// A voice channel this person is not in right now.
+fn outside_the_call(conn: &Connection, member: &PublicKey, channel_id: u64) -> Result<bool> {
+    Ok(channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type == ChannelType::Voice) && !channels::everybody_in_voice(conn)?.contains(&(channel_id, *member.as_bytes())))
 }
 
 /// Channel-level authorization check for RunCommand dispatch.
@@ -2439,6 +2455,7 @@ fn handle_request_inner(
             if !state.widget_limiter.allow(member.as_bytes()) { return err("slow down — too many interactions"); }
             if let Some(denied) = require_not_timed_out(conn, member)? { return Ok(denied); }
             let Some(row) = visible_card(conn, member, is_owner, card_id)? else { return err(CARD_NOT_FOUND) };
+            if outside_the_call(conn, member, row.channel_id)? { return err(NOT_IN_CALL); }
             let staff = is_owner || permissions::has(resolve_base_perms(conn, member, is_owner)?, permissions::MANAGE_SERVER);
             if let (crate::cards::Body::Suggestions(b), Some(text)) = (&row.body, answers.first()) {
                 if let Some(stopped) = stopped_by_rule(conn, state, member, b.to.unwrap_or(row.channel_id), text) { return Ok(stopped); }
@@ -8209,6 +8226,24 @@ mod tests {
         }
         let ServerResponse::Card { card, .. } = ask(&bob, ServerRequest::GetCard { card_id }).response else { panic!() };
         assert_eq!((card.buttons[4].label.as_str(), card.buttons[0].label.as_str(), card.buttons[1].label.as_str(), card.status.as_deref()), ("X", "O", "2", Some("Bob (X) is next")));
+
+        // In a voice channel only for who is in it, and only the newest stay.
+        let talk = channels::create_channel(&conn, "talk", ChannelType::Voice, None, 0).unwrap();
+        assert!(matches!(start("coin", "", talk).response, ServerResponse::Error { reason } if reason.contains("join the voice channel")));
+        channels::join_voice(&conn, talk, &bob).unwrap();
+        for n in 0..5 {
+            let r = start("four", "", talk);
+            assert!(r.events.iter().all(|e| matches!(&e.target, EventTarget::Subscribers(at) if *at == talk)), "{:?}", r.response);
+            assert_eq!(r.events.iter().filter(|e| matches!(&e.event, ServerEvent::MessageDeleted { .. })).count(), usize::from(n >= 3), "what goes is told");
+        }
+        let card_id: i64 = conn.query_row("SELECT MAX(id) FROM cards", [], |r| r.get(0)).unwrap();
+        let join = || ask(&owner, ServerRequest::PressCard { card_id, button: 100, answers: vec![] }).response;
+        assert!(matches!(join(), ServerResponse::Error { reason } if reason == NOT_IN_CALL));
+        channels::join_voice(&conn, talk, &owner).unwrap();
+        assert!(matches!(join(), ServerResponse::Card { .. }));
+        let ServerResponse::History { messages } = ask(&bob, ServerRequest::FetchHistory { channel_id: talk, before_id: None, limit: 50 }).response else { panic!() };
+        assert_eq!(messages.len(), 3);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM cards WHERE channel_id = ?1", [talk as i64], |r| r.get::<_, i64>(0)).unwrap(), 3);
 
         // Not where a channel has a use of its own, and nothing typed can look like a result.
         let forum = channels::create_channel(&conn, "help", ChannelType::Text, None, 0).unwrap();

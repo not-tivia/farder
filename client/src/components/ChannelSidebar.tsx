@@ -612,6 +612,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           <VoiceControlBar
             voice={voice}
             channelName={channels.find((c) => c.id === activeServer.currentVoiceChannelId)?.name ?? "Voice"}
+            serverId={serverId!}
+            channelId={activeServer.currentVoiceChannelId}
             selfInitial={(selfName || "Y").charAt(0).toUpperCase()}
             onDisconnect={() => leaveVoiceChannel(activeServer.currentVoiceChannelId!)}
           />

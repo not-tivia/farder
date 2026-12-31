@@ -59,6 +59,7 @@ export function useSubscriptions(): void {
       const ids = subscriptionIds(
         [
           sv.currentChannelId, sv.dmPanelChannelId, sv.threadChannelId,
+          sv.currentVoiceChannelId, // games in the call
           ...sv.channels.filter((c) => c.channel_type !== "Voice").map((c) => c.id),
           ...sv.dms.map((d) => d.channel.id),
         ],
@@ -76,7 +77,7 @@ export function useSubscriptions(): void {
         // What is on screen NOW, not when the list went out: at start it goes out before any channel is open.
         const at = latest.current.servers[sid];
         if (!at) return;
-        const onScreen = subscriptionIds([at.currentChannelId, at.dmPanelChannelId, at.threadChannelId], sid);
+        const onScreen = subscriptionIds([at.currentChannelId, at.dmPanelChannelId, at.threadChannelId, at.currentVoiceChannelId], sid);
         for (const id of onScreen.filter((x) => ids.includes(x) && !before.includes(x))) {
           const dm = at.dms.find((d) => d.channel.id === id);
           const channel = dm?.channel ?? (id === at.threadChannelId ? threadChannel(at, id) : at.channels.find((c) => c.id === id));

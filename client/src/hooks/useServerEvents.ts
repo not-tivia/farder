@@ -257,6 +257,12 @@ export function useServerEvents(): void {
       const serverId = data.server_id as string;
       const message = data.message as MessageInfo;
       noteArrival(serverId, message.channel_id, message.id);
+      // A game in the call we are in: the bar of the call says so (`CallGames`), it is no line to be told about.
+      // (The voice channel of a temporary session is a chat as well: words in it go the ordinary way.)
+      if (message.widget && stateRef.current.servers[serverId]?.channels.some((c) => c.id === message.channel_id && c.channel_type === "Voice")) {
+        dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
+        return;
+      }
 
       // A message for a conversation this window has never heard of is almost
       // always the first message of a NEW direct message (the "new DM" event can be

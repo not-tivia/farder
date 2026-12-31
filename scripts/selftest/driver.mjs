@@ -6048,6 +6048,21 @@ async function games() {
     if (await a.locator('[aria-pressed="true"]').count() || await b.locator('[aria-pressed="true"]').count() !== 1) throw new Error("the wrong one sees it"); await shot(A.page, "A-rps");
     await a.getByRole("button", { name: "Scissors" }).click(); for (const c of [A, B]) await status(c, "Rock, paper, scissors", "Alice won");
   });
+  await check("in a voice channel: A starts four in a row, B's bar of the call says so, they play; nobody outside the call gets a mark", async () => {
+    const inv = (c, cmd, args) => c.page.evaluate(([n, a]) => window.__TAURI_INTERNALS__.invoke(n, a), [cmd, args]), name = "Play" + Date.now().toString(36);
+    const sid = (await inv(A, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; await inv(A, "create_channel", { serverId: sid, name, channelType: "Voice", categoryId: null });
+    const door = (c) => c.page.locator(".channel-item", { hasText: name }).first(), box = (c) => c.page.getByRole("dialog", { name: "Games in this call" });
+    await door(A).click(); await A.page.locator(".vcb-head").waitFor({ timeout: 20000 }); await A.page.getByRole("button", { name: "Play a game" }).click(); await box(A).getByRole("button", { name: "Flip a coin" }).click(); await box(A).getByText("Alice flipped a coin").waitFor(); await box(A).getByLabel("Close").click();
+    const marks = () => B.page.locator(".unread, .server-unread-dot").count(), outside = async (when) => { await nap(2500); if (await marks()) { await shot(B.page, "B-mark"); throw new Error(`B, who is not in the call, has an unread mark ${when}`); } };
+    await outside("after a game in the call"); await door(B).click(); await B.page.locator(".vcb-head").waitFor({ timeout: 20000 });
+    try {
+      await A.page.getByRole("button", { name: "Play a game" }).click(); await box(A).getByRole("button", { name: "Four in a row" }).click(); await box(A).getByText("Waiting for somebody to join").waitFor();
+      const says = B.page.locator(".call-games.fresh", { hasText: "Four in a row with Alice" }); await says.waitFor({ timeout: 10000 }); await shot(B.page, "B-call-game-new"); if (await door(B).locator(".unread, .channel-unread").count()) throw new Error("the voice channel is marked unread");
+      await says.click(); await box(B).getByRole("button", { name: "Join" }).click(); await box(A).getByRole("button", { name: "Column 4, empty" }).click(); await box(B).getByRole("button", { name: "Column 4, from below: X" }).click(); await box(A).getByText("Alice (X) is next").waitFor({ timeout: 10000 });
+      await skinShots(A, "A-call-games"); await box(A).getByLabel("Close").click(); await A.page.getByRole("button", { name: "Play a game" }).waitFor();
+    } finally { for (const c of [A, B]) { await c.page.keyboard.press("Escape"); const x = box(c).getByLabel("Close"); if (await x.count()) await x.click(); await c.page.locator('.vcb-btn.leave').click().catch(() => {}); } }
+    await outside("after leaving");
+  });
   await check("A switches the games off: /coin is then an ordinary message, and on again", async () => {
     const set = async (on) => { await A.page.getByTitle(/server settings/i).first().click(); const s = A.page.locator(".settings-modal"); await s.getByText("Helpers", { exact: true }).first().click(); const d = s.locator("details.helper", { hasText: "Dice and games" }); await d.locator("summary").click(); const tick = d.getByRole("checkbox"); await tick.click(); await d.locator(on ? "input:checked:not(:disabled)" : "input:not(:checked):not(:disabled)").waitFor({ timeout: 5000 }); if (!on) await shot(A.page, "A-games-switch"); await A.page.locator(".modal-close:visible").first().click(); };
     await set(false); await box(B).fill("/co"); await nap(1500); if (await B.page.getByText("Flip a coin").count()) throw new Error("still offered");
