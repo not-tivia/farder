@@ -1,4 +1,6 @@
 // client/src/components/MessageSearchOverlay.tsx
+import { hideSpoilers } from "../lib/spoiler";
+import { NOTHING, fits, toFilter } from "../lib/searchFilter";
 import { useEffect, useMemo, useRef, useState } from "react";
 import Icon from "./Icon";
 import { useActiveServer, useActiveServerId, useApp } from "../context/ServerContext";
@@ -25,6 +27,9 @@ type SearchStatus =
 
 /** How many hits to take from each encrypted channel's local store. */
 const LOCAL_LIMIT_PER_CHANNEL = 20;
+
+/** How many of them are read there when a filter sorts out the rest. */
+const LOCAL_READ = 500;
 
 /** The combined cap, applied after merging so neither source can crowd the
  *  other out. */
@@ -55,12 +60,14 @@ const MERGED_LIMIT = 50;
 async function searchEncryptedChannels(
   channels: ChannelInfo[],
   query: string,
+  filter: api.SearchFilter | null,
 ): Promise<MessageInfo[]> {
   const encrypted = channels.filter((c) => isE2eeChannel(c));
   const pages = await Promise.all(
     encrypted.map((ch) =>
-      api
-        .historySearch(ch.id, query, LOCAL_LIMIT_PER_CHANNEL)
+      // With a filter more are read: those that do not fit fall out here.
+      (query ? api.historySearch(ch.id, query, filter ? LOCAL_READ : LOCAL_LIMIT_PER_CHANNEL) : api.historyPage(ch.id, null, LOCAL_READ))
+        .then((rows) => rows.filter((r) => fits(filter, { author: publicKeyToString({ bytes: r.author }), timestamp: r.timestamp, files: r.attachments.length })).slice(0, LOCAL_LIMIT_PER_CHANNEL))
         .catch(() => []),
     ),
   );
@@ -70,7 +77,7 @@ async function searchEncryptedChannels(
     author: { bytes: row.author },
     // The decrypted text, from our own store. The row keeps `is_e2ee` so the
     // UI can say where it came from.
-    content: row.content,
+    content: row.content || row.attachments.map((a) => a.file_name).join(", "),
     timestamp: row.timestamp,
     edited_at: null,
     reply_to: null,
@@ -90,6 +97,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [query, setQuery] = useState("");
+  const [chosen, setChosen] = useState(NOTHING);
   const [status, setStatus] = useState<SearchStatus>({ kind: "idle" });
   const [selectedIndex, setSelectedIndex] = useState(0);
   // Debounced "stable selection" — what actually drives the preview fetch.
@@ -132,6 +140,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
   useEffect(() => {
     if (!open) {
       setQuery("");
+      setChosen(NOTHING);
       setStatus({ kind: "idle" });
       setSelectedIndex(0);
       setStableIndex(0);
@@ -141,7 +150,8 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
   useEffect(() => {
     if (!open || !serverId) return;
     const trimmed = query.trim();
-    if (trimmed.length === 0) {
+    const filter = toFilter(chosen);
+    if (trimmed.length === 0 && !filter) {
       setStatus({ kind: "idle" });
       return;
     }
@@ -152,8 +162,8 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
         // The server's index covers plaintext channels; this device's store
         // covers the encrypted ones. Neither sees the other's messages.
         const [remote, local] = await Promise.all([
-          api.searchMessages(serverId, trimmed, undefined, MERGED_LIMIT),
-          searchEncryptedChannels(activeServer?.channels ?? [], trimmed),
+          api.searchMessages(serverId, trimmed, undefined, MERGED_LIMIT, filter),
+          searchEncryptedChannels(activeServer?.channels ?? [], trimmed, filter),
         ]);
         if (cancelled) return;
         const results = [...remote, ...local]
@@ -174,7 +184,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [query, open, serverId, retryTick, activeServer?.channels]);
+  }, [query, chosen, open, serverId, retryTick, activeServer?.channels]);
 
   // Debounce stableIndex 200ms behind selectedIndex.
   useEffect(() => {
@@ -235,6 +245,8 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
     }
     return out;
   }, [activeServer?.members]);
+
+  const people = useMemo(() => Object.entries(memberNames).sort((a, b) => a[1].localeCompare(b[1])), [memberNames]);
 
   if (!open) return null;
 
@@ -315,6 +327,17 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
               color: "inherit",
             }}
           />
+          <div className="search-filters">
+            <label>From
+              <select value={chosen.author} onChange={(e) => setChosen({ ...chosen, author: e.target.value })}>
+                <option value="">anybody</option>
+                {people.map(([key, name]) => <option key={key} value={key}>{name}</option>)}
+              </select>
+            </label>
+            <label>Since<input type="date" value={chosen.from} max={chosen.to || undefined} onChange={(e) => setChosen({ ...chosen, from: e.target.value })} /></label>
+            <label>Until<input type="date" value={chosen.to} min={chosen.from || undefined} onChange={(e) => setChosen({ ...chosen, to: e.target.value })} /></label>
+            <label><input type="checkbox" checked={chosen.files} onChange={(e) => setChosen({ ...chosen, files: e.target.checked })} />With a picture or file</label>
+          </div>
         </div>
         <div style={{ flex: 1, display: "flex", flexDirection: "column", overflow: "hidden", minHeight: 0 }}>
           <div
@@ -340,7 +363,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
             )}
             {status.kind === "ready" && results.length === 0 && (
               <div style={{ color: "var(--xp-text-muted, #888880)" }}>
-                No messages match "{query.trim()}".
+                {query.trim() ? `No messages match "${query.trim()}"${toFilter(chosen) ? " and what is chosen above" : ""}.` : "No messages match what is chosen above."}
               </div>
             )}
             {results.map((msg, i) => {
@@ -378,7 +401,7 @@ export function MessageSearchOverlay({ open, openTrigger = 0, onClose }: Props) 
                       textOverflow: "ellipsis",
                     }}
                   >
-                    {msg.content}
+                    {hideSpoilers(msg.content) || msg.attachments.map((a) => a.name).join(", ")}
                   </div>
                 </div>
               );

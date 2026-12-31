@@ -1,3 +1,5 @@
+import { getPrefs } from "../lib/channelMarks";
+import { isMuted } from "../lib/notifyRules";
 import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef, useState } from "react";
 import { useApp } from "../context/ServerContext";
@@ -82,7 +84,7 @@ export function useSubscriptions(): void {
         if (!known) return;
         const seen = sid === latest.current.activeServerId ? onScreen : []; // of a server that is not on screen, nothing is
         const rest = [...at.channels.filter((c) => c.channel_type !== "Voice").map((channel) => ({ channel, peerPk: null as string | null })),
-          ...at.dms.map((d) => ({ channel: d.channel, peerPk: peerOf(d) }))].filter(({ channel }) => ids.includes(channel.id) && !seen.includes(channel.id));
+          ...at.dms.map((d) => ({ channel: d.channel, peerPk: peerOf(d) }))].filter(({ channel }) => ids.includes(channel.id) && !seen.includes(channel.id) && !isMuted(getPrefs(), sid, channel.id));
         const missed = await missedElsewhere(dispatch, sid, rest, known);
         console.log(`[subscribe] back after a lost connection: something new in ${missed} channel(s)`);
         if (missed && sid !== latest.current.activeServerId) dispatch({ type: "INCREMENT_UNREAD", serverId: sid });

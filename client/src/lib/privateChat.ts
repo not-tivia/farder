@@ -12,7 +12,7 @@ import { memberDisplayName, publicKeyToString } from "./types";
 /** `vk_...`, or `group:<channel id>:vk_...,vk_...`. */
 export type Peer = string;
 
-export const GROUP_MAX = 10;
+export const GROUP_MAX = 25;
 /** Written before you were in the group (it was not locked for you), or changed on the way. */
 export const NOT_FOR_YOU = "Earlier messages are not shown: they were written before you were in this group.";
 

@@ -5,6 +5,7 @@ import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import StatusDot from "./StatusDot";
 import StatusItems from "./StatusItems";
+import ChannelMenu, { type MenuAt } from "./ChannelMenu";
 import { availabilityName, useMyStatus } from "../lib/myStatus";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 import { createPortal } from "react-dom";
@@ -79,7 +80,7 @@ export default function BuddyList() {
   const people = shown.filter((e) => e.kind === "person");
   const channels = shown.filter((e) => e.kind === "channel");
   const servers = [...new Set(channels.map((c) => c.server_name))];
-  const unreadTotal = (entries ?? []).reduce((n, e) => n + e.unread, 0);
+  const unreadTotal = (entries ?? []).reduce((n, e) => n + (e.muted ? 0 : e.unread), 0);
 
   const searching = query.trim() !== "";
   const groups = me ? tabGroups(buddyGroups(shown, withServers || searching), searching ? "all" : tab) : [];
@@ -89,7 +90,7 @@ export default function BuddyList() {
   const pick = (e: BuddyEntry) => { open(e); setQuery(""); };
   const id = (r: BuddyEntry) => `${r.server_id}:${r.web?.person ?? r.who?.key ?? r.channel_id}`;
   // One click shows what can be done, two open the chat. Whoever wrote is answered with one click, and a channel has no buttons.
-  const click = (r: BuddyEntry) => { if (r.kind !== "person" || r.group || r.unread > 0 || r.news) pick(r); else setPicked(picked === id(r) ? null : id(r)); };
+  const click = (r: BuddyEntry) => { if (r.kind !== "person" || r.group || (r.unread > 0 && !r.muted) || r.news) pick(r); else setPicked(picked === id(r) ? null : id(r)); };
 
   return (
     <div className={`channel-sidebar buddy-list${me ? " messenger" : ""}`} style={{ width: "100%", minWidth: 0, height: "100%", boxSizing: "border-box" }}>
@@ -266,9 +267,12 @@ function Words({ entry }: { entry: BuddyEntry }) {
 function BuddyRow({ entry, onOpen, onClick, rich, plain }: { entry: BuddyEntry; onOpen: (e: BuddyEntry) => void; onClick?: (e: BuddyEntry) => void; rich?: boolean; plain?: boolean }) {
   const label = plain ? entry.label.replace(` (${entry.server_name})`, "") : entry.label;
   const person = entry.kind === "person";
+  const [menu, setMenu] = useState<MenuAt | null>(null);
+  const can = !entry.web && !entry.fresh && !entry.server_id.startsWith("ext:");
   return (
     <div
-      className={`channel-item${person ? " dm-item" : ""}${entry.unread > 0 || entry.news ? " unread" : ""}`}
+      className={`channel-item${person ? " dm-item" : ""}${!entry.muted && (entry.unread > 0 || entry.news) ? " unread" : ""}${entry.muted ? " muted" : ""}`}
+      onContextMenu={can ? (e) => { e.preventDefault(); setMenu({ x: e.clientX, y: e.clientY, serverId: entry.server_id, channelId: entry.channel_id }); } : undefined}
       role="button"
       tabIndex={0}
       title={entry.web ? `Click to open it on ${entry.server_name}'s website, in a window of its own` : "Click to open a chat window"}
@@ -280,7 +284,10 @@ function BuddyRow({ entry, onOpen, onClick, rich, plain }: { entry: BuddyEntry; 
         ? <span className={`buddy-face${entry.online === false ? " away" : ""}`}>{entry.group ? <span className="group-face"><Icon name="people" /></span> : <Face entry={entry} className="dm-avatar-mini" />}{entry.online && <StatusDot is={entry.availability ?? "online"} className="buddy-dot" />}</span>
         : <span className="channel-prefix"><Icon name={entry.encrypted ? "lock" : "channel"} /></span>}
       <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{label}{rich && entry.who && <Words entry={entry} />}</span>
-      {entry.unread > 0 && <span className="buddy-unread">{badge(entry.unread)}</span>}
+      {entry.pinned && !rich && <span className="channel-mark" title="Pinned"><Icon name="pin" /></span>}
+      {entry.muted && <span className="channel-mark" title="Muted"><Icon name="bell-off" slot="muted-channel" /></span>}
+      {entry.unread > 0 && <span className={`buddy-unread${entry.muted ? " quiet" : ""}`}>{badge(entry.unread)}</span>}
+      {menu && <ChannelMenu at={menu} onClose={() => setMenu(null)} />}
       {entry.unread === 0 && entry.news && <span className="buddy-unread">new</span>}
     </div>
   );

@@ -7,6 +7,7 @@
   --f-hover: color-mix(in srgb, var(--f-ink) 9%, transparent);
   --f-box: var(--xp-window-bg);
   --f-dim: color-mix(in srgb, var(--f-ink) 66%, transparent);
+  --f-shade: rgba(0, 0, 0, 0.75);
   --f-head: color-mix(in srgb, var(--xp-blue) 30%, var(--f-ink));
   --f-round: 10px;
   /* Text on the accent colour, also on one that somebody picked. */
@@ -242,6 +243,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 .context-menu { padding: 4px; border-color: var(--f-line); border-radius: calc(10px * var(--f-soft, 1)); box-shadow: 0 8px 24px rgba(0,0,0,0.35); }
 .context-menu-item { padding: 5px 10px; border-radius: calc(7px * var(--f-soft, 1)); }
 .context-menu-item:hover { color: var(--f-on); }
+button.context-menu-item { display: block; width: 100%; background: none; border: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .context-menu-item.delete { color: var(--f-danger); }
 .modal-body .connect-actions { margin-top: 14px; gap: 8px; }
 .modal-body .connect-actions .quiet { order: -1; }
@@ -496,3 +498,32 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 
 /* "Undo" on a toast */
 .toast-action { flex: none; align-self: center; }
+
+/* Pinned and muted conversations, and the sound of a message. */
+.channel-mark { display: inline-flex; flex: none; margin-left: auto; opacity: 0.6; }
+.channel-mark + .channel-mark, .channel-mark + .buddy-unread { margin-left: 0; }
+.channel-mark .ico { width: 13px; height: 13px; }
+.channel-item.muted:not(.active) { opacity: 0.6; }
+.buddy-unread.quiet { background: transparent; color: inherit; border: 1px solid currentColor; }
+.notify-sound { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.notify-sound > span:first-child { flex: 0 0 120px; }
+.notify-sound > select, .notify-sound > input { flex: 1; min-width: 0; }
+
+/* Spoilers, and one picture over everything. */
+.spoiler { border-radius: 4px; background: color-mix(in srgb, currentColor 75%, var(--f-box)); cursor: pointer; }
+.spoiler > span { visibility: hidden; }
+.spoiler.open { background: color-mix(in srgb, currentColor 12%, transparent); }
+.spoiler.open > span { visibility: visible; }
+.spoiler-files { display: flex; align-items: center; justify-content: center; gap: 8px; width: 260px; max-width: 100%; height: 110px; margin-top: 4px; border: 1px dashed var(--f-line); border-radius: var(--f-round); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.spoiler-files:hover { border-color: var(--xp-blue); }
+.spoiler-tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px; }
+.spoiler-make { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--f-line); border-radius: 999px; background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.spoiler-files .ico, .spoiler-make .ico { width: 15px; height: 15px; }
+.big-picture { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: var(--f-shade); cursor: zoom-out; }
+.big-picture img { min-width: min(320px, 100%); max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--f-round); }
+.profile-face-big { display: block; width: 100%; height: 100%; padding: 0; border: none; border-radius: 50%; background: none; cursor: zoom-in; }
+
+/* Search: who, when, with a file. */
+.search-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; font-size: 12px; }
+.search-filters label { display: inline-flex; align-items: center; gap: 5px; }
+.search-filters select, .search-filters input[type="date"] { max-width: 150px; padding: 4px 6px; border: 1px solid var(--f-line); border-radius: 6px; background: var(--f-box); color: var(--f-ink); font: inherit; }

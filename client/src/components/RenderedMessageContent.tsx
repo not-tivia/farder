@@ -1,4 +1,6 @@
-import { type ReactNode } from "react";
+import { Fragment, type ReactNode } from "react";
+import { spoilerParts } from "../lib/spoiler";
+import { Spoiler } from "./Spoiler";
 import type { AttachmentInfo } from "../lib/types";
 import type { BookItem } from "../lib/book/types";
 import { lookupShorthand, renderUnicodeEmoji } from "../lib/unicodeEmoji";
@@ -47,11 +49,14 @@ export default function RenderedMessageContent({
   renderTextSegment,
 }: Props) {
   const renderText = renderTextSegment ?? ((t: string) => t);
-  const tokens = parseColonTokens(text);
   const usedAttachmentIds = new Set<number>();
+  let key = 0;
+
+  // One stretch of text, covered or not.
+  function draw(text: string): ReactNode[] {
+  const tokens = parseColonTokens(text);
   const out: ReactNode[] = [];
   let cursor = 0;
-  let key = 0;
 
   for (const tok of tokens) {
     // Emit the text segment before this token.
@@ -96,6 +101,9 @@ export default function RenderedMessageContent({
   if (cursor < text.length) {
     out.push(<span key={key++}>{renderText(text.slice(cursor))}</span>);
   }
+  return out;
+  }
+  const out = spoilerParts(text).map((p, i) => (p.covered ? <Spoiler key={`s${i}`}>{draw(p.text)}</Spoiler> : <Fragment key={`s${i}`}>{draw(p.text)}</Fragment>));
 
   // Attachments not consumed as inline emoji render normally below the text.
   const remaining = attachments.filter((a) => !usedAttachmentIds.has(a.file_id));

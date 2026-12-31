@@ -300,7 +300,7 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `decryptSealedMessage(serverId, logServerId, channelId, ciphertext)` | `decrypt_sealed_message` | Opens ONE sealed ciphertext (T10). **Call exactly once per sealed message and cache the result** (the ratchet is consumed on open). Returns `SealedDecryptResult`: `{ kind: "decrypted", envelope: { content, attachment_keys, filenames, mimes } }` or `{ kind: "undecryptable", reason }`. Driven only by `useSealedDecrypt`. |
 | `editMessage(serverId, messageId, newContent)` | `edit_message` | Replaces message content. Server records `edited_at`. |
 | `deleteMessage(serverId, messageId)` | `delete_message` | Permanently deletes a message. |
-| `searchMessages(serverId, query, channelId?, limit?)` | `search_messages` | Full-text search. `channelId` scopes the search to one channel; null searches all subscribed channels. |
+| `searchMessages(serverId, query, channelId?, limit?, filter?)` | `search_messages` | Full-text search. `channelId` scopes the search to one channel; null searches every channel the caller may read. `filter` (`lib/searchFilter.ts`: `toFilter` makes it of what is chosen, `fits` applies it to this computer's copy of encrypted channels) adds the writer, the days and "with a file". |
 | `sendTyping(serverId, channelId)` | `send_typing` | Sends a typing indicator. Call at most once per ~3 s; the server broadcasts `TypingStarted` which expires after 8 s on the client. |
 
 ---
@@ -343,6 +343,7 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `listAuditEvents(serverId, beforeId, limit)` | `list_audit_events` | Paginates the server audit log. `beforeId` null = newest first. `actor`/`target` in each `AuditEvent` are `{ bytes }` objects. |
 | `assignRole(serverId, memberKey, roleId)` | `assign_role` | Adds a role to a member. |
 | `removeRole(serverId, memberKey, roleId)` | `remove_role` | Removes a role from a member. |
+| `copyRole(serverId, roleId)` | `copy_role` | A second role like this one, with what is set for it in single channels. |
 | `createRole(serverId, name, permissions, color?)` | `create_role` | Creates a new role. `permissions` is an integer bitmask. |
 | `deleteRole(serverId, roleId)` | `delete_role` | Deletes a role and strips it from all members. |
 | `updateRole(serverId, roleId, patch)` | `update_role` | Partially updates a role. `patch` fields (`name`, `permissions`, `color`, `position`, `hoist`) are all optional; omitted fields are sent as `null` and left unchanged server-side. |

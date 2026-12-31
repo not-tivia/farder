@@ -537,6 +537,9 @@ export default function ServerSettingsDialog({ onClose }: Props) {
                       }}
                       title="Move down"
                     ><Icon name="down" /></button>
+                    <button className="organizer-btn" onClick={async () => {
+                      if (serverId) try { setError(null); await api.copyRole(serverId, r.id); } catch (e) { setError(String(e)); }
+                    }} title="Copy this role"><Icon name="copy" slot="copy-role" /></button>
                     <button className="organizer-btn organizer-delete" onClick={() => {
                       setPendingDelete({ kind: "role", id: r.id, name: r.name });
                     }} title="Delete"><Icon name="remove" /></button>

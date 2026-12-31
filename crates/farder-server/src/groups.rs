@@ -1,4 +1,4 @@
-//! Group chats: a private conversation of up to ten people who are all on this server (docs/modules/group-chats.md).
+//! Group chats: a private conversation of up to 25 people who are all on this server (docs/modules/group-chats.md).
 //!
 //! It is a direct message (`channel_type = 'dm'`, people in `dm_participants`) with a row in `group_chats`. So only its people see it,
 //! read it and write in it, by the same checks as for a direct message, and no role or server owner gets in. The text arrives locked
@@ -18,6 +18,11 @@ const NOT_YOURS: &str = "not a participant in this DM";
 
 /// What was asked, or why not, in words for the person.
 type Answer<T> = Result<std::result::Result<T, String>>;
+
+/// The most letters of one message in this channel. In a group the keys for its people come on top of the words.
+pub fn longest(conn: &Connection, channel_id: u64) -> Result<usize> {
+    Ok(8000 + if owner_of(conn, channel_id)?.is_some() { farder_crypto::group_message::KEYS_MAX } else { 0 })
+}
 
 fn owner_of(conn: &Connection, channel_id: u64) -> Result<Option<PublicKey>> {
     let key: Option<Vec<u8>> = conn.query_row("SELECT owner_key FROM group_chats WHERE channel_id = ?1", params![channel_id as i64], |r| r.get(0)).optional()?;

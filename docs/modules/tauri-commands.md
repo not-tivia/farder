@@ -748,11 +748,13 @@ are received for those channels.
 
 ---
 
-### `search_messages(state, server_id, query, channel_id, limit) -> Result<Vec<MessageInfo>, String>`
+### `search_messages(state, server_id, query, channel_id, limit, filter) -> Result<Vec<MessageInfo>, String>`
 
 **What it does:** full-text search across message history. Optionally scoped to
 a single channel; default limit 20.
-**ServerRequest:** `Search { query, channel_id, limit }`.
+`filter` (`{ author, since, until, files }`, seconds) also asks who wrote it, when, and whether there is a file; the words
+may then be empty. Fails on a server older than protocol 11.
+**ServerRequest:** `Search { query, channel_id, limit }`, or `SearchFor` with a filter.
 **invoke name:** `"search_messages"` → `searchMessages()`.
 
 ---
@@ -877,6 +879,15 @@ in the activity log is indistinguishable from nobody using the server.
 
 **ServerRequest:** `SetActivityLogging { enabled, retention_days }`.
 **invoke name:** `"set_activity_logging"` → `setActivityLogging()`.
+
+---
+
+### `copy_role(state, server_id, role_id) -> Result<(), String>`
+
+**What it does:** makes a second role like this one, called "... (copy)": colour, permissions, and what is set for it in single
+channels and categories. Nobody has it yet. Fails on a server older than protocol 11.
+**ServerRequest:** `CopyRole { role_id }`.
+**invoke name:** `"copy_role"` → `copyRole()`.
 
 ---
 

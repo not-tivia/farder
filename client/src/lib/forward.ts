@@ -11,7 +11,7 @@ import { isDeletedUser } from "./types";
 import type { BuddyEntry } from "./buddy";
 
 const MARK = "\u21aa Forwarded";
-const IMAGE_URL = /https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?/gi;
+const IMAGE_URL = /https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s|]*)?/gi;
 
 export const withMark = (text: string): string => (text ? `${MARK}\n${text}` : MARK);
 /** The words without the mark, or null when it is not a forwarded message. */

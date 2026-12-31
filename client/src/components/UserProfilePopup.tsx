@@ -10,6 +10,7 @@ import ProfileEffect, { PROFILE_EFFECTS } from "./ProfileEffect";
 import { useDataSaver } from "../context/DataSaverContext";
 import { toast } from "../lib/toast";
 import PresenceLine from "./PresenceLine";
+import BigPicture from "./BigPicture";
 import { useClickAnchoredPosition } from "../lib/useClickAnchoredPosition";
 
 interface Props {
@@ -42,6 +43,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
     useMemberProfile(serverId, pkStr, member.profile_hash);
 
   const [bio, setBio] = useState<string | null>(null);
+  const [big, setBig] = useState(false);
   /** My own chosen effect. Other people's arrive on their signed profile. */
   const [myEffect, setMyEffect] = useState<string | null>(null);
   const [pickingEffect, setPickingEffect] = useState(false);
@@ -141,6 +143,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
   return createPortal(
     <>
       <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={onClose} />
+      {big && shownAvatar && <BigPicture src={shownAvatar} name={memberDisplayName(member.display_name)} onClose={() => setBig(false)} />}
       <div ref={cardRef} className="profile-card" style={style}>
         {/* Banner. Your own is editable: `get_profile_color` has always been
             read here, but nothing ever called `set_profile_color`, so the colour
@@ -219,7 +222,7 @@ export default function UserProfilePopup({ member: initialMember, roles: initial
         <div className="profile-card-avatar-row">
           <div className="profile-card-avatar" style={{ background: shownAvatar ? "none" : bannerColor }}>
             {shownAvatar ? (
-              <img src={shownAvatar} alt="avatar" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} />
+              <button className="profile-face-big" title="See it big" aria-label="See the picture big" onClick={() => setBig(true)}><img src={shownAvatar} alt="" style={{ width: "100%", height: "100%", borderRadius: "50%", objectFit: "cover" }} /></button>
             ) : (
               initial
             )}

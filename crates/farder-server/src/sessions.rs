@@ -465,7 +465,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::FetchLog { .. } | R::SetReplica { .. } | R::ListReplicas | R::SnapshotBegin | R::SnapshotChunk { .. }
         | R::GetOwnChainHead { .. } | R::GetHostTerm | R::PromoteToHost { .. } | R::GetPromotionInfo
         | R::NotifyHostTerm { .. } | R::AnnounceCopy { .. } | R::AskForCopy { .. } | R::GetCopyStatus | R::OfferCopy { .. } | R::FetchHeld { .. } | R::CallLetter { .. } | R::GetWordFilter | R::SetWordFilter { .. }
-        | R::SetMessageHidden { .. } | R::ListHiddenMessages | R::SayProgram
+        | R::SetMessageHidden { .. } | R::ListHiddenMessages | R::SayProgram | R::SearchFor { .. } | R::CopyRole { .. }
         // Sessions: a temporary member never makes, ends or keeps sessions.
         | R::CreateSession { .. } | R::EndSession { .. } | R::KeepSessionMember { .. } => Scope::Deny,
     }

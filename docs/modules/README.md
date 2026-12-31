@@ -18,6 +18,7 @@ module relevant to what you're touching. New docs use
 - [`server-safety.md`](server-safety.md) — what the server does by itself: slow mode, the limit on floods, the word filter; hiding a message, undoing a delete, answering a report.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
+- [`spoilers.md`](spoilers.md) — covered words and pictures; one picture over the whole window.
 - [`forwarding.md`](forwarding.md) — passing a message on to another conversation.
 - [`soundboard.md`](soundboard.md) — short sounds played into a call.
 

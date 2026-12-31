@@ -401,8 +401,11 @@ export async function createThread(serverId: string, messageId: number, name?: s
   return invoke<void>("create_thread", { serverId, messageId, name: name ?? null });
 }
 
-export async function searchMessages(serverId: string, query: string, channelId?: number, limit?: number): Promise<MessageInfo[]> {
-  return invoke<MessageInfo[]>("search_messages", { serverId, query, channelId: channelId ?? null, limit: limit ?? null });
+/** `since` and `until` are seconds: from the first on, and before the second. */
+export interface SearchFilter { author: string | null; since: number | null; until: number | null; files: boolean }
+
+export async function searchMessages(serverId: string, query: string, channelId?: number, limit?: number, filter?: SearchFilter | null): Promise<MessageInfo[]> {
+  return invoke<MessageInfo[]>("search_messages", { serverId, query, channelId: channelId ?? null, limit: limit ?? null, filter: filter ?? null });
 }
 
 export async function createChannel(serverId: string, name: string, channelType: string, categoryId?: number): Promise<void> {
@@ -925,6 +928,11 @@ export async function createRole(serverId: string, name: string, permissions: nu
   return invoke("create_role", { serverId, name, permissions, color: color ?? null });
 }
 
+/** A second role like this one, with what is set for it in single channels. */
+export async function copyRole(serverId: string, roleId: number): Promise<void> {
+  return invoke("copy_role", { serverId, roleId });
+}
+
 export async function deleteRole(serverId: string, roleId: number): Promise<void> {
   return invoke("delete_role", { serverId, roleId });
 }
@@ -1208,6 +1216,15 @@ export interface NotificationPrefs {
   mentionNotifications: boolean;
   keywords: string[];
   mutedUsers: string[];
+  /** "<server>/<channel>" (`notifyRules.ts`), private chats too: no pop-up, no sound, no unread mark that draws the eye. */
+  mutedChannels?: string[];
+  /** The same for the ones on top of the list, in the order they were pinned. */
+  pinnedChannels?: string[];
+  /** "none" (default), one of `NOTES` in notifySound.ts, or "board:<id>" for a sound of the soundboard. */
+  soundPrivate?: string;
+  soundChannel?: string;
+  /** 0 to 1 (default 0.6). */
+  soundVolume?: number;
   // Event triggers
   notifyOnMemberJoin?: boolean;
   notifyOnMemberLeave?: boolean;

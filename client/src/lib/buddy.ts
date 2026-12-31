@@ -12,6 +12,8 @@ import { displayGarble } from "./garble";
 import { formatPresence } from "./presence";
 import { forwardOf, unmark } from "./forward";
 import { inGroupCall, type CallView } from "./calls";
+import type { NotificationPrefs } from "./tauri-bridge";
+import { isMuted, isPinned, markKey, splitPinned } from "./notifyRules";
 
 export const BUDDY_STATE_EVENT = "buddy:state";
 export const BUDDY_READY_EVENT = "buddy:ready";
@@ -63,6 +65,10 @@ export interface BuddyEntry {
   fresh?: boolean;
   /** A group chat: how many people are in it. */
   group?: number;
+  /** On top of the list, in the order they were pinned. */
+  pinned?: boolean;
+  /** Muted: its number does not draw the eye. */
+  muted?: boolean;
 }
 
 export interface BuddyState {
@@ -92,7 +98,7 @@ export const BUDDY_TABS = [["online", "Online"], ["all", "All"], ["pending", "Pe
 export type BuddyTab = (typeof BUDDY_TABS)[number][0];
 /** `online`: only who is there for sure, and who wrote. Nobody knows that about the people of other apps, so they are under All. */
 export function tabGroups(groups: BuddyGroup[], tab: BuddyTab): BuddyGroup[] {
-  return tab === "online" ? groups.filter((g) => g.id === "new" || g.id === "online" || g.id === "groups") : tab === "all" ? groups : [];
+  return tab === "online" ? groups.filter((g) => g.id === "pinned" || g.id === "new" || g.id === "online" || g.id === "groups") : tab === "all" ? groups : [];
 }
 /** Blocked people are under Blocked and nowhere else. */
 export function withoutBlocked(entries: BuddyEntry[], blocked: BuddyOther[]): BuddyEntry[] {
@@ -154,7 +160,7 @@ function stateOf(m: MemberInfo): { online?: boolean; availability?: "away" | "bu
 }
 
 /** Every person (direct message) and text channel across the connected servers. */
-export function buildBuddyState(servers: Record<string, ServerView>, order: string[], ownPk: string | null, activeServerId: string | null = null, everybody = false): BuddyState {
+export function buildBuddyState(servers: Record<string, ServerView>, order: string[], ownPk: string | null, activeServerId: string | null = null, everybody = false, prefs: NotificationPrefs | null = null): BuddyState {
   const people: (BuddyEntry & { last: number })[] = [];
   const channels: BuddyEntry[] = [];
   const known = new Set(everybody ? order.flatMap((sid) => (servers[sid]?.dms ?? []).flatMap((d) => (d.group ? [] : [publicKeyToString(d.participant.public_key)]))) : []);
@@ -207,7 +213,9 @@ export function buildBuddyState(servers: Record<string, ServerView>, order: stri
   }
   // People first, the one who wrote last on top; then channels in server order.
   people.sort((a, b) => b.last - a.last);
-  return { entries: [...people.map(({ last: _l, ...e }) => e), ...fresh.sort((a, b) => a.label.localeCompare(b.label)), ...channels] };
+  const marked = <E extends BuddyEntry>(e: E): E => ({ ...e, ...(isPinned(prefs, e.server_id, e.channel_id) ? { pinned: true } : {}), ...(isMuted(prefs, e.server_id, e.channel_id) ? { muted: true } : {}) });
+  const talks = splitPinned([...people.map(({ last: _l, ...e }) => e), ...channels].map(marked), (e) => markKey(e.server_id, e.channel_id), prefs);
+  return { entries: [...talks.pinned, ...talks.rest.filter((e) => e.kind === "person"), ...fresh.sort((a, b) => a.label.localeCompare(b.label)), ...talks.rest.filter((e) => e.kind === "channel")] };
 }
 
 export const WEB_CHATS_EVENT = "web-chats:changed";
@@ -248,10 +256,11 @@ export interface BuddyGroup { id: string; name: string; rows: BuddyEntry[] }
 /** Messenger mode's groups, in order: who wrote, each chat service, who is online, who is not, and (when wanted) the servers' channels.
  *  A person with something new stands on top once, not in two places. */
 export function buddyGroups(rows: BuddyEntry[], channels: boolean): BuddyGroup[] {
-  const isNew = (e: BuddyEntry) => e.kind === "person" && (e.unread > 0 || !!e.news);
-  const rest = rows.filter((e) => !isNew(e)), people = rest.filter((e) => e.kind === "person" && !e.web && !e.group);
+  const isNew = (e: BuddyEntry) => e.kind === "person" && !e.muted && !e.pinned && (e.unread > 0 || !!e.news);
+  const rest = rows.filter((e) => !isNew(e) && !e.pinned), people = rest.filter((e) => e.kind === "person" && !e.web && !e.group);
   const by = (list: BuddyEntry[], prefix: string) => [...new Set(list.map((e) => e.server_name))].map((name) => ({ id: prefix + name, name, rows: list.filter((e) => e.server_name === name) }));
   return [
+    { id: "pinned", name: "Pinned", rows: rows.filter((e) => e.pinned) },
     { id: "new", name: "New messages", rows: rows.filter(isNew) },
     { id: "online", name: "Online", rows: people.filter((e) => e.online) },
     { id: "groups", name: "Group chats", rows: rest.filter((e) => e.group) },

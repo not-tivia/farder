@@ -251,6 +251,8 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `GetWordFilter` / `SetWordFilter` | — / `filter: WordFilter { words, links, invites }` | What members may not write (`server-safety.md`). Needs `MANAGE_SERVER`. Answered with `WordFilter { filter }`, as it is stored. Protocol version 9. |
 | `SetMessageHidden` | `message_id: u64`, `hidden: bool` | Out of sight without deleting it, or back (`server-safety.md`): its author, or `MANAGE_MESSAGES`. The others get `MessageDeleted`, or the event `MessageRestored { message }`. Protocol version 9. |
 | `ListHiddenMessages` | — | What moderators hid, answered with `HiddenMessages { messages: Vec<HiddenMessage { message, hidden_by, hidden_at }> }`. Protocol version 9. |
+| `SearchFor` | `query: String`, `channel_id: Option<u64>`, `filter: SearchFilter`, `limit: u32` | `Search` with a filter: `author`, `since`, `until` (seconds), `files`. Empty words are fine when something is filtered. Protocol 11 (`MIN_VERSION_FOR_SEARCH_FILTERS`). |
+| `CopyRole` | `role_id: u64` | A second role with the same colour, permissions and overrides. `MANAGE_ROLES` and a role above it. Protocol 11. |
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
@@ -369,7 +371,7 @@ Every request receives exactly one response.
 | `Error` | `reason: String` | The request failed; `reason` is a human-readable explanation (e.g. "permission denied", "not found"). |
 | `MessageSent` | `id: u64`, `timestamp: u64` | Echoes back the server-assigned message ID and its canonical timestamp after `SendMessage`. |
 | `History` | `messages: Vec<MessageInfo>` | Ordered (newest-first) slice of history in response to `FetchHistory`. |
-| `SearchResults` | `messages: Vec<MessageInfo>` | Results of a `Search` request, ordered by relevance. |
+| `SearchResults` | `messages: Vec<MessageInfo>` | Results of a `Search` request, newest first. |
 | `ServerInfo` | `name: String`, `member_count: u32`, `channels: Vec<ChannelInfo>`, `categories: Vec<CategoryInfo>`, `roles: Vec<RoleInfo>`, `owner_public_key: Option<PublicKey>` | Full server metadata in response to `GetServerInfo`. `owner_public_key` defaults to `None` via `#[serde(default)]` for schema evolution. |
 | `Members` | `members: Vec<MemberInfo>` | Full member roster in response to `GetMembers`. |
 | `BannedMembers` | `entries: Vec<BannedMember>` | Ban list in response to `ListBanned`. |

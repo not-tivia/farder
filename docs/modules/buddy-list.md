@@ -55,6 +55,8 @@ saved from it are rows with a `web` mark: a click opens its website (`web-chats.
 - Normal OS title bars and normal focus (unlike the pop-up and the strip, these are
   ordinary windows you type in).
 
+- A right-click pins or mutes a conversation (`notify-popup.md`). Messenger mode has a group "Pinned" on top; who is muted is not under "New messages".
+
 ## Untested on a real display
 
 Window sizing, the look, double-click and focus are checked by unit tests of the pure

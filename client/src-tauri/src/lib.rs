@@ -380,6 +380,7 @@ pub fn run() {
             commands::get_activity_logging,
             commands::set_activity_logging,
             commands::create_role,
+            commands::copy_role,
             commands::delete_role,
             commands::add_bot,
             commands::add_custom_bot,

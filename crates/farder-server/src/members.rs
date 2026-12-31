@@ -410,6 +410,17 @@ pub fn create_role(
     Ok(conn.last_insert_rowid() as u64)
 }
 
+/// What is set for role `from` in single channels and categories, set for `to` as well.
+pub fn copy_overrides(conn: &Connection, from: u64, to: u64) -> Result<()> {
+    for (table, place) in [("channel_overrides", "channel_id"), ("category_overrides", "category_id")] {
+        conn.execute(
+            &format!("INSERT INTO {table} ({place}, role_id, allow_bits, deny_bits) SELECT {place}, ?2, allow_bits, deny_bits FROM {table} WHERE role_id = ?1"),
+            params![from as i64, to as i64],
+        )?;
+    }
+    Ok(())
+}
+
 pub fn get_role(conn: &Connection, id: u64) -> Result<Option<RoleInfo>> {
     let row = conn
         .query_row(

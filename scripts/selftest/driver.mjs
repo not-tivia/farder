@@ -5273,6 +5273,157 @@ async function everyday() {
 // Moderation (ubuntu-suite.sh only moderation): the owner kicks, bans and unbans a member from the member list, the
 // way they would, and the member's own app shows what happened and what they can still do.
 // Slow mode, the word filter, the limit on floods, undoing a delete, hiding a message, and the answer to a report. A owns the server.
+/** Pin, mute and the sound of a message (docs/modules/notify-popup.md). */
+async function marks() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  const [quiet, loud] = ["quiet" + t, "loud" + t];
+  for (const name of [quiet, loud]) await call(A.page, "create_channel", { serverId, name, channelType: "Text", categoryId: null });
+  const row = (c, name) => c.page.locator(".channel-list .channel-item", { hasText: name }), menu = async (name, item) => { await row(B, name).first().click({ button: "right" }); await B.page.getByRole("menuitem", { name: item, exact: true }).click(); };
+  await row(B, "general").first().click();
+  const say = async (where, text) => { await row(A, where).first().click(); await sendText(A, text); await seesText(A, text); };
+  const unread = (name) => row(B, name).first().evaluate((x) => x.classList.contains("unread"));
+  const before = await call(B.page, "get_notification_prefs");
+  // Counts the notes instead of listening to them.
+  await B.page.evaluate(() => { window.__notes = 0; const p = OscillatorNode.prototype, start = p.start; window.__oldStart = start; p.start = function (...a) { window.__notes++; return start.apply(this, a); }; });
+  const notes = () => B.page.evaluate(() => window.__notes);
+  try {
+    await check("B mutes a channel with a right-click: a message there leaves no mark; another channel still does; unmuted it does again", async () => {
+      await menu(quiet, "Mute"); await B.page.locator(".channel-item.muted", { hasText: quiet }).waitFor();
+      await say(quiet, `q1 ${t}`); await say(loud, `l1 ${t}`);
+      await B.page.locator(".channel-item.unread", { hasText: loud }).waitFor({ timeout: 15000 });
+      if (await unread(quiet)) throw new Error("the muted one has a mark");
+      await shot(B.page, "B-muted");
+      await menu(quiet, "Unmute"); await B.page.locator(".channel-item.unread", { hasText: quiet }).waitFor();
+    });
+    await check("B pins a channel and a private chat: both on top, once, in this order, and kept; unpinned they are back", async () => {
+      await menu(loud, "Pin to the top"); await row(B, "Alice").first().click({ button: "right" }); await B.page.getByRole("menuitem", { name: "Pin to the top" }).click();
+      const top = () => B.page.evaluate(() => { const l = [...document.querySelector(".channel-list").children], i = l.findIndex((x) => x.textContent === "Pinned"); return i < 0 ? [] : l.slice(i + 1, i + 3).map((x) => x.textContent); });
+      const right = async () => { await B.page.locator(".channel-category", { hasText: "Pinned" }).waitFor({ timeout: 30000 }); await nap(500); const x = await top(); if (!x[0]?.includes(loud) || !x[1]?.includes("Alice") || await row(B, loud).count() !== 1 || await row(B, "Alice").count() !== 1) throw new Error("on top: " + JSON.stringify(x)); };
+      await right(); await shot(B.page, "B-pinned");
+      const kept = (await call(B.page, "get_notification_prefs")).pinnedChannels; if (kept?.length !== 2) throw new Error("kept: " + JSON.stringify(kept));
+      await menu(loud, "Unpin from the top"); await menu("Alice", "Unpin from the top"); await B.page.locator(".channel-category", { hasText: "Pinned" }).waitFor({ state: "detached" });
+    });
+    await check("B chooses a sound for channels: a message plays it; a muted channel stays silent", async () => {
+      await B.page.locator(".user-footer").getByTitle(/Settings/).first().click(); await B.page.getByText("Notifications", { exact: true }).first().click();
+      const pick = B.page.getByLabel("Sound for channels"); await pick.selectOption("chime");
+      for (let i = 0; i < 40 && await notes() < 2; i++) await nap(50);
+      if (await notes() < 2) throw new Error("choosing it does not play it");
+      await B.page.getByText("Sounds", { exact: true }).scrollIntoViewIfNeeded(); await shot(B.page, "B-sounds");
+      await B.page.locator(".modal-close:visible").first().click(); await menu(quiet, "Mute"); await nap(2000);
+      const was = await notes(); await say(quiet, `q2 ${t}`); await nap(1500);
+      if (await notes() !== was) throw new Error("the muted channel makes a sound");
+      await say(loud, `l2 ${t}`);
+      for (let i = 0; i < 100 && await notes() === was; i++) await nap(50);
+      if (await notes() !== was + 2) throw new Error(`notes: ${was}, then ${await notes()}`);
+    });
+  } finally {
+    await call(B.page, "save_notification_prefs", { prefs: before }).catch(() => {});
+    await B.page.evaluate(() => { OscillatorNode.prototype.start = window.__oldStart; window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "notification-prefs-changed", payload: null }); }).catch(() => {});
+  }
+}
+
+// Spoilers and the big pictures (docs/modules/spoilers.md).
+async function spoiler() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  }
+  const { path, fileName } = await orangePng(t, "spoiler"), at = (c, text) => c.page.locator(".message", { hasText: text }).last();
+  const gone = (page) => page.locator(".big-picture").waitFor({ state: "detached", timeout: 5000 });
+  await check("words made a spoiler with the button: covered for B until a click, and covered again after another", async () => {
+    const box = A.page.locator("textarea.message-input");
+    await box.fill(`ending ${t} he wins`);
+    await box.evaluate((x, n) => { x.focus(); x.setSelectionRange(n, x.value.length); }, `ending ${t} `.length);
+    await A.page.locator(".spoiler-make").waitFor(); await shot(A.page, "A-spoiler-button"); await A.page.locator(".spoiler-make").click();
+    const typed = await box.inputValue(); if (typed !== `ending ${t} ||he wins||`) throw new Error("in the box: " + typed);
+    await box.press("Enter");
+    const words = at(B, `ending ${t}`).locator(".spoiler"), inside = words.locator("> span"), see = () => inside.evaluate((x) => getComputedStyle(x).visibility);
+    await words.waitFor({ timeout: 15000 }); await shot(B.page, "B-spoiler-covered");
+    if (await see() !== "hidden") throw new Error("not covered");
+    await words.click(); if (await see() !== "visible" || (await inside.innerText()) !== "he wins") throw new Error("a click does not show it");
+    await shot(B.page, "B-spoiler-open"); await words.click(); if (await see() !== "hidden") throw new Error("not covered again");
+  });
+  await check("a picture ticked as a spoiler: not on B's screen before the click, there after it; big with a click, closed with Escape", async () => {
+    await A.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
+    await A.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 });
+    await A.page.locator(".spoiler-tick input").check(); await shot(A.page, "A-spoiler-tick"); await sendText(A, `scene ${t}`);
+    const m = at(B, `scene ${t}`), cover = m.locator(".spoiler-files"), picture = m.locator(".attachment-image img");
+    await cover.waitFor({ timeout: 15000 }); await nap(1500); await shot(B.page, "B-spoiler-picture");
+    if (await picture.count()) throw new Error("the picture is there before the click");
+    if ((await m.innerText()).includes("||")) throw new Error("the mark shows as words");
+    await cover.click(); await picture.waitFor({ timeout: 30000 });
+    await picture.click(); await B.page.locator(".context-menu-item", { hasText: "See it big" }).click();
+    await B.page.locator(".big-picture img").waitFor(); await shot(B.page, "B-big-picture"); await B.page.keyboard.press("Escape"); await gone(B.page);
+  });
+  await check("B clicks A's profile picture in the profile: it shows big, and a click closes it", async () => {
+    const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+    await call(A.page, "set_server_avatar_override", { serverId, filePath: path });
+    try {
+      const face = B.page.locator(".profile-face-big");
+      for (let i = 0; ; i++) {
+        await at(B, `scene ${t}`).locator(".message-author").first().click();
+        if (await face.waitFor({ timeout: 4000 }).then(() => true, () => false)) break;
+        if (i > 6) throw new Error("the new picture never showed in the profile");
+        await B.page.mouse.click(5, 400); await nap(1500);
+      }
+      await face.click(); await B.page.locator(".big-picture img").waitFor(); await nap(300);
+      const w = await B.page.locator(".big-picture img").evaluate((x) => x.getBoundingClientRect().width); if (w < 200) throw new Error(`only ${w} wide`);
+      await shot(B.page, "B-big-face"); await B.page.locator(".big-picture").click({ position: { x: 5, y: 5 } }); await gone(B.page);
+      await B.page.mouse.click(5, 400);
+    } finally {
+      await call(A.page, "clear_server_avatar_override", { serverId });
+    }
+  });
+}
+
+// Searching by person, date and files, and copying a role.
+async function find() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+    await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  await check("B finds by words, by person, by day and by file, also without words", async () => {
+    await sendText(A, `needle-${t} from A`); await sendText(B, `needle-${t} from B`); await seesText(B, `needle-${t} from A`); await seesText(A, `needle-${t} from B`);
+    const { path, fileName } = await orangePng(t, "found"); await dropAndSend(A, path, fileName, `needle-${t} with a file`); await seesText(B, `needle-${t} with a file`);
+    await B.page.keyboard.press("Control+k");
+    const panel = B.page.locator(".search-filters"), who = panel.locator("select"), box = B.page.getByPlaceholder("Type to search messages…"); await panel.waitFor();
+    const rows = () => B.page.evaluate((n) => [...document.querySelectorAll("div")].filter((d) => !d.children.length && !d.closest(".message") && d.textContent.includes(n)).map((d) => d.textContent.split(n + " ")[1]).sort().join("|"), `needle-${t}`);
+    const is = async (want, where) => { let r; for (let i = 0; i < 40; i++) { r = await rows(); if (r === want) return; await nap(100); } throw new Error(`${where}: ${JSON.stringify(r)}`); };
+    await box.fill(`needle-${t}`); await is("from A|from B|with a file", "by words");
+    await who.selectOption({ label: "Alice" }); await is("from A|with a file", "by person");
+    await panel.getByText("With a picture or file").click(); await is("with a file", "by file"); await shot(B.page, "B-search-filters");
+    await box.fill(""); await is("with a file", "without words");
+    const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+    await panel.locator('input[type="date"]').first().fill(day(0)); await is("with a file", "today");
+    await panel.locator('input[type="date"]').first().fill(day(1)); await is("", "from tomorrow on");
+    await B.page.getByLabel("Close search").click();
+  });
+  await check("A copies a role with a click: the copy is in the list, with the same colour", async () => {
+    const name = "Role" + t; await call(A.page, "create_role", { serverId, name, permissions: 0x2007, color: "#3366cc" });
+    await A.page.getByTitle(/server settings/i).first().click(); await A.page.locator(".settings-modal").getByText("Roles", { exact: true }).first().click();
+    const row = (n) => A.page.locator(".organizer-row", { has: A.page.getByText(n, { exact: true }) });
+    await row(name).getByTitle("Copy this role").click(); await row(`${name} (copy)`).waitFor({ timeout: 10000 }); await shot(A.page, "A-role-copied");
+    const c = (n) => row(n).locator(".organizer-name").evaluate((x) => x.style.color); if (!(await c(name)) || await c(name) !== await c(`${name} (copy)`)) throw new Error("another colour");
+    await A.page.locator(".modal-close:visible").first().click();
+  });
+}
+
 // An account that a program runs (docs/modules/programs.md): the real farder-program, invited by A, through the relay as anybody else.
 async function program() {
   const { spawn } = await import("node:child_process"), path = await import("node:path"), readline = await import("node:readline");
@@ -6062,6 +6213,9 @@ try {
   else if (scenario === "sound") await sound();
   else if (scenario === "everyday") await everyday();
   else if (scenario === "program") await program();
+  else if (scenario === "marks") await marks();
+  else if (scenario === "spoiler") await spoiler();
+  else if (scenario === "find") await find();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();

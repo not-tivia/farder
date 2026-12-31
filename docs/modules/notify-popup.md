@@ -65,6 +65,20 @@ one. In the lower half the pile is held at its bottom edge and grows upwards. It
   (full-screen, borderless, or full-screen video), one line with only who it is from, and clicks go through it. `"nothing"`: no pop-up;
   `"normal"`: as usual. Only the outline of the window in front is read (`GetWindowRect`); nothing is put into the game. Above a game in EXCLUSIVE full-screen Windows shows no other window at all.
 
+## Which messages are told about (`lib/notifyRules.ts`), and how they sound
+
+`shouldNotify` decides, without the window (`client/tests/notifyrules.test.mjs`): not from a muted person, not in a muted channel or private
+chat (also not for a mention), not on a server set to "None". A private message then follows "Direct Messages" (all, chosen people, none);
+a channel follows its server ("Mentions only": a mention or one of your words).
+
+- **Muted and pinned** (`mutedChannels`, `pinnedChannels` in `notifications.json`, each `"<server>/<channel>"`): set with a right-click in the channel
+  list, the small window's list or the buddy list (`ChannelMenu.tsx`). Only for you: the server is not told. Muted: a dimmed row, no bright mark, no
+  count on the server's icon; calls do not ring. Pinned: on top, in the order they were pinned, and not again below.
+- `lib/channelMarks.ts` holds the settings for every window: `usePrefs()`, `setMark(...)`, `changePrefs(change)`. Change them only through it: it reads the
+  file first, then tells the other windows (`notification-prefs-changed`).
+- **Sounds** (`lib/notifySound.ts`): `soundPrivate`, `soundChannel` (`"none"` by default, a built-in one, or `"board:<id>"` from the soundboard),
+  `soundVolume`. Played when a pop-up would come, also with pop-ups off, at most once in 1.5 seconds, never while Busy. Not for the messages of other chat services.
+
 ## Contracts to keep in step
 
 - `CARD_H`, `GAP`, `CARD_W` in `notify_popup.rs` must match the `.notify-popup-*`
