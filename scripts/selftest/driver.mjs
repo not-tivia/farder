@@ -1833,9 +1833,13 @@ async function messenger() {
     await list.getByRole("button", { name: "Servers and channels" }).click();
     await shot(list, "A-messenger");
   });
+  // One click opens the chat of somebody who wrote; anybody else it picks, and then there is a button. After it Bob is not picked.
+  const openBob = async () => {
+    await bob().click(); const message = list.locator(".buddy-actions").getByRole("button", { name: "Message" });
+    if (await message.waitFor({ timeout: 2000 }).then(() => true, () => false)) { await message.click(); await bob().click(); }
+  };
   await check("A: a click on Bob opens his chat with who he is on top, and a line goes both ways", async () => {
-    await bob().click();
-    await list.locator(".buddy-actions").getByRole("button", { name: "Message" }).click();
+    await openBob();
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-state", { hasText: "Online" }).waitFor();
     await chat.locator(".mini-chat-input").fill("from messenger mode " + stamp);
@@ -1862,10 +1866,7 @@ async function messenger() {
     const call = (page, cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
     await list.locator('[role="tab"]', { hasText: "Online" }).click();
     // He wrote just now: read it first, so that a click picks him instead of opening his chat.
-    await bob().click();
-    // Unless it counts as read already: then the click only picked him, and the button opens it.
-    const message = list.locator(".buddy-actions").getByRole("button", { name: "Message" });
-    if (await message.waitFor({ timeout: 2000 }).then(() => true, () => false)) { await message.click(); await bob().click(); }
+    await openBob();
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-input").click();
     await list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" }).click({ timeout: 30000 });
