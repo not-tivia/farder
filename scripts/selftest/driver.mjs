@@ -3281,9 +3281,9 @@ async function voice() {
       await press("KeyV"); await wait(800);
       const typing = await during(1500);
       await B.page.evaluate(() => document.activeElement.blur()); await wait(800);
-      const not = await during(1500);
+      const not = await during(3000); // the test voice pauses between its words
       await press("");
-      if (typing !== 0 || not < 30) throw new Error(`heard ${typing} while typing, ${not} after`);
+      if (typing !== 0 || not < 60) throw new Error(`heard ${typing} while typing, ${not} after`);
     });
     await check("a mute key is chosen in the settings, works once per press, and a key in use is refused", async () => {
       await B.page.getByRole("button", { name: "Your settings" }).click();

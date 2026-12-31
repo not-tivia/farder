@@ -52,6 +52,7 @@ export default function IconEditor() {
     document.addEventListener("contextmenu", click, true);
     document.addEventListener("keydown", key, true);
     void getCurrentWindow().onDragDropEvent(({ payload: p }) => {
+      if (!alive) return;
       if (p.type === "leave") { light(null); return; }
       const icon = iconAt(document.elementFromPoint(p.position.x / devicePixelRatio, p.position.y / devicePixelRatio));
       light(p.type === "drop" ? null : icon);
