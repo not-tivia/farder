@@ -19,8 +19,8 @@ export function spoilerParts(text: string): Part[] {
   return out;
 }
 
-/** For places where nothing can be clicked open: pop-ups, replies, the search, link previews. */
-export const hideSpoilers = (text: string): string => spoilerParts(withoutFilesMark(text)).map((p) => (p.covered ? "(spoiler)" : p.text)).join("");
+/** For places where nothing can be clicked open: pop-ups, replies, the search, link previews. What a covered picture shows is covered too. */
+export const hideSpoilers = (text: string): string => spoilerParts(coversFiles(text) ? pictureWords(withoutFilesMark(text)).text : text).map((p) => (p.covered ? "(spoiler)" : p.text)).join("");
 
 /** Only as the last line: the same thing in the middle of a text is the word "picture", covered. */
 export const coversFiles = (text: string): boolean => text === FILES_MARK || text.endsWith(`\n${FILES_MARK}`);
@@ -32,6 +32,22 @@ export const withoutFilesMark = (text: string): string =>
 export function markFiles(text: string, spoiler: boolean, pictureLink: RegExp): string {
   const linked = spoilerParts(text).some((p) => p.covered && p.text.search(pictureLink) >= 0);
   return (spoiler || linked) && !coversFiles(text) ? (text ? `${text}\n${FILES_MARK}` : FILES_MARK) : text;
+}
+
+// What a picture shows, in words, for whoever cannot see it: the last line (before the mark for the files), ordinary text too. Whoever has an app
+// that does not know it reads the line.
+const SHOWS = /(?:^|\n)\(picture shows: ([^\n]+)\)$/;
+export const MOST_PICTURE_WORDS = 300;
+
+export function withPictureWords(text: string, shows: string): string {
+  const line = shows.replace(/\s+/g, " ").replace(/\|\|/g, "").trim().slice(0, MOST_PICTURE_WORDS);
+  return line ? `${text ? `${text}\n` : ""}(picture shows: ${line})` : text;
+}
+
+/** The line taken apart from the rest. Give it the words without the mark for the files. */
+export function pictureWords(text: string): { shows: string | null; text: string } {
+  const m = SHOWS.exec(text);
+  return m ? { shows: m[1], text: text.slice(0, m.index) } : { shows: null, text };
 }
 
 /** What is selected becomes a spoiler; one that already is, stops being one. */

@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 const s = await import(process.env.SPOILER_JS);
+const { withPictureWords, pictureWords, markFiles, withoutFilesMark, hideSpoilers } = s;
 const LINK = /https?:\/\/[^\s]+\.(?:png|jpg|jpeg|gif|webp)(?:\?[^\s]*)?/gi;
 
 test("words between bars are covered, also over two lines; lonely bars are just bars", () => {
@@ -33,4 +34,18 @@ test("what is selected becomes a spoiler, and back", () => {
   assert.equal(s.toggleSpoiler("he dies", 3, 7), "he ||dies||");
   assert.equal(s.toggleSpoiler("he ||dies||", 5, 9), "he dies");
   assert.equal(s.toggleSpoiler("he ||dies||", 3, 11), "he dies");
+});
+
+test("what a picture shows is the last line, one line, and covered together with the picture", () => {
+  const said = withPictureWords("look", "  a cat\non a sofa ||x|| ");
+  assert.equal(said, "look\n(picture shows: a cat on a sofa x)");
+  assert.deepEqual(pictureWords(said), { shows: "a cat on a sofa x", text: "look" });
+  assert.deepEqual(pictureWords(withPictureWords("", "(a) smile :)")), { shows: "(a) smile :)", text: "" });
+  assert.equal(withPictureWords("look", "  "), "look");
+  assert.equal(withPictureWords("", "y".repeat(999)).length, 300 + "(picture shows: )".length);
+  assert.deepEqual(pictureWords("(picture shows: a cat) no"), { shows: null, text: "(picture shows: a cat) no" });
+  const covered = markFiles(said, true, /x^/);
+  assert.deepEqual(pictureWords(withoutFilesMark(covered)), { shows: "a cat on a sofa x", text: "look" });
+  assert.equal(hideSpoilers(covered), "look");
+  assert.equal(hideSpoilers(said), said);
 });

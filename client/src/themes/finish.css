@@ -530,7 +530,11 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .spoiler-make { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--f-line); border-radius: 999px; background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
 .spoiler-files .ico, .spoiler-make .ico { width: 15px; height: 15px; }
 .big-picture { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: var(--f-shade); cursor: zoom-out; }
-.big-picture img { min-width: min(320px, 100%); max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--f-round); }
+.big-picture:has(p) { flex-direction: column; gap: 12px; }
+.big-picture p { flex: none; margin: 0; max-width: 640px; padding: 8px 14px; border-radius: var(--f-round); background: var(--xp-window-bg); color: var(--f-ink); }
+.picture-shows { font-size: 12px; color: var(--f-dim); overflow-wrap: anywhere; }
+.connect-input.picture-words { flex: 1 1 200px; min-width: 0; padding: 4px 8px; font-size: 12px; }
+.big-picture img { min-width: min(320px, 100%); min-height: 0; max-width: 100%; max-height: 100%; object-fit: contain; border-radius: var(--f-round); }
 .profile-face-big { display: block; width: 100%; height: 100%; padding: 0; border: none; border-radius: 50%; background: none; cursor: zoom-in; }
 
 /* Search: who, when, with a file. */

@@ -5525,6 +5525,18 @@ async function spoiler() {
     await picture.click(); await B.page.locator(".context-menu-item", { hasText: "See it big" }).click();
     await B.page.locator(".big-picture img").waitFor(); await shot(B.page, "B-big-picture"); await B.page.keyboard.press("Escape"); await gone(B.page);
   });
+  await check("A says what a picture shows: B has it on the picture and under it when it is big, not among the words", async () => {
+    await A.page.evaluate((p) => window.__TAURI_INTERNALS__.invoke("plugin:event|emit", { event: "tauri://drag-drop", payload: { paths: [p], position: { x: 400, y: 400 } } }), path);
+    await A.page.locator(".attachment-preview-name", { hasText: fileName }).first().waitFor({ timeout: 30000 });
+    await A.page.getByLabel("What the picture shows").fill("an orange square"); await shot(A.page, "A-picture-words"); await sendText(A, `orange ${t}`);
+    for (const c of [A, B]) {
+      const m = at(c, `orange ${t}`), picture = m.locator(".attachment-image img"); await picture.waitFor({ timeout: 30000 });
+      if (await picture.getAttribute("alt") !== "an orange square") throw new Error("the picture says " + await picture.getAttribute("alt"));
+      if ((await m.innerText()).includes("picture shows")) throw new Error("the line is among the words");
+    }
+    await at(B, `orange ${t}`).locator(".attachment-image img").click(); await B.page.locator(".context-menu-item", { hasText: "See it big" }).click();
+    await B.page.locator(".big-picture p", { hasText: "an orange square" }).waitFor(); await shot(B.page, "B-picture-words"); await B.page.keyboard.press("Escape"); await gone(B.page);
+  });
   await check("B clicks A's profile picture in the profile: it shows big, and a click closes it", async () => {
     const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
     await call(A.page, "set_server_avatar_override", { serverId, filePath: path });

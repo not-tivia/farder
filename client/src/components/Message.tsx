@@ -26,7 +26,7 @@ import { renderUnicodeEmoji } from "../lib/unicodeEmoji";
 import { TranslatedRow } from "./TranslatedRow";
 import BigPicture from "./BigPicture";
 import { SpoilerFiles } from "./Spoiler";
-import { coversFiles, hideSpoilers, withoutFilesMark } from "../lib/spoiler";
+import { coversFiles, hideSpoilers, pictureWords, withoutFilesMark } from "../lib/spoiler";
 import { TranslationDownloadDialog } from "./TranslationDownloadDialog";
 import { translateMessage, subscribe as subscribeTranslation, dismiss as dismissTranslation } from "../lib/translation/store";
 import { getTranslationSettings } from "../lib/translation/api";
@@ -614,6 +614,9 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const forwardedWords = unmark(shownContent);
   // From the words as they came: garbled ones may have lost the mark, and that must not uncover the pictures.
   const filesCovered = coversFiles(displayContent);
+  // What a picture shows stands on the picture, not under the words. Also from the words as they came. Without a picture it stays a line.
+  const hasPicture = sealedRefs.some((r) => r.mimeType.startsWith("image/")) || message.attachments.some((a) => (a.key?.mimeType ?? a.mime_type).startsWith("image/"));
+  const shows = hasPicture ? pictureWords(withoutFilesMark(displayContent)).shows : null;
   // What the previews below may know of the words.
   const openContent = hideSpoilers(wordsOf(message.content));
 
@@ -809,7 +812,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
             <>
             {forwardedWords !== null && <div className="forwarded"><Icon name="right" />Forwarded</div>}
             <RenderedMessageContent
-              text={withoutFilesMark(forwardedWords ?? shownContent)}
+              text={shows === null ? withoutFilesMark(forwardedWords ?? shownContent) : pictureWords(withoutFilesMark(forwardedWords ?? shownContent)).text}
               // A sealed row's blobs are ciphertext under a neutral name: the
               // plaintext renderer would show "attachment.bin" and try to
               // download bytes it cannot read. They render below instead.
@@ -831,6 +834,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
                         key={att.id}
                         attachment={att}
                         messageContent={message.content}
+                        shows={shows}
                         serverId={serverId}
                         messageActions={messageActions}
                         logServerId={logServerId}
@@ -893,6 +897,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
                   serverId={serverId}
                   attachment={att}
                   sealedRef={sealedRefs[i]}
+                  shows={shows}
                 />
               ))}
             </div></SpoilerFiles>
@@ -1096,10 +1101,13 @@ function SealedAttachmentDisplay({
   serverId,
   attachment,
   sealedRef,
+  shows,
 }: {
   serverId: string;
   attachment: AttachmentInfo;
   sealedRef: SealedAttachmentRef;
+  /** What a picture shows, in words. */
+  shows: string | null;
 }) {
   type State =
     | { kind: "idle" }
@@ -1197,6 +1205,7 @@ function SealedAttachmentDisplay({
                 ? `\u{1F512} Load encrypted image (${formatSize(attachment.size)})`
                 : `\u{1F512} Open encrypted file (${formatSize(attachment.size)})`}
           </button>
+          {gated && shows && <div className="picture-shows">{shows}</div>}
           {tooBigToAutoLoad && (
             <div style={{ fontSize: 11, color: "var(--xp-text-muted)" }}>
               Nothing has been downloaded yet.
@@ -1218,8 +1227,8 @@ function SealedAttachmentDisplay({
   if (state.dataUrl) {
     return (
       <div className="attachment-image">
-        <img src={state.dataUrl} alt={state.fileName} title="See it big" style={{ cursor: "zoom-in" }} onClick={() => setBig(true)} />
-        {big && <BigPicture src={state.dataUrl} name={state.fileName} onClose={() => setBig(false)} />}
+        <img src={state.dataUrl} alt={shows ?? state.fileName} title={shows ?? "See it big"} style={{ cursor: "zoom-in" }} onClick={() => setBig(true)} />
+        {big && <BigPicture src={state.dataUrl} name={state.fileName} shows={shows} onClose={() => setBig(false)} />}
         <div className="attachment-name"><Icon name="lock" /> {state.fileName}</div>
       </div>
     );
@@ -1237,6 +1246,7 @@ function SealedAttachmentDisplay({
 function AttachmentDisplay({
   attachment,
   messageContent,
+  shows,
   serverId,
   messageActions,
   logServerId,
@@ -1245,6 +1255,8 @@ function AttachmentDisplay({
 }: {
   attachment: AttachmentInfo;
   messageContent: string;
+  /** What a picture shows, in words. */
+  shows: string | null;
   serverId: string;
   messageActions?: { label: string; onClick: () => void }[];
   logServerId: string | null;
@@ -1385,6 +1397,7 @@ function AttachmentDisplay({
         <button className="link-embed-chip" onClick={() => setUserLoaded(true)}>
           &#11015; Load image ({formatSize(attachment.size)})
         </button>
+        {shows && <div className="picture-shows">{shows}</div>}
       </div>
     );
   }
@@ -1407,7 +1420,8 @@ function AttachmentDisplay({
       <div className="attachment-image">
         <img
           src={imageUrl}
-          alt={attachment.name}
+          alt={shows ?? attachment.name}
+          title={shows ?? undefined}
           onClick={(e) => setMenu({ x: e.clientX, y: e.clientY, isRightClick: false })}
           onContextMenu={(e) => {
             e.preventDefault();
@@ -1417,7 +1431,7 @@ function AttachmentDisplay({
           style={{ cursor: "pointer", maxWidth: 400, maxHeight: 300, borderRadius: 3 }}
         />
         <div className="attachment-name">{attachment.name} ({formatSize(attachment.size)})</div>
-        {big && <BigPicture src={imageUrl} name={attachment.name} onClose={() => setBig(false)} />}
+        {big && <BigPicture src={imageUrl} name={attachment.name} shows={shows} onClose={() => setBig(false)} />}
         {menu && (
           <>
             <div style={{ position: "fixed", inset: 0, zIndex: 999 }} onClick={() => setMenu(null)} />
