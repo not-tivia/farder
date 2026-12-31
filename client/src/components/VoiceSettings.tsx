@@ -21,6 +21,7 @@ import {
   type VoiceInputLevelPayload,
 } from "../lib/tauri-bridge";
 import SettingsSection from "./settings/SettingsSection";
+import { PHONE } from "../lib/system";
 import RadioOption from "./settings/RadioOption";
 import SoundCleaningSettings from "./settings/SoundCleaningSettings";
 import VoiceKeySettings from "./settings/VoiceKeySettings";
@@ -144,6 +145,8 @@ export default function VoiceSettings() {
     <div className="settings-panel">
       <h2 className="settings-panel-title">Voice</h2>
 
+      {/* A phone chooses the microphone and the loudspeaker itself, and has no keys. */}
+      {!PHONE && <>
       <SettingsSection label="Microphone (input device)">
         <select
           aria-label="Microphone"
@@ -205,6 +208,7 @@ export default function VoiceSettings() {
       </SettingsSection>
 
       <div className="settings-divider" />
+      </>}
       {cleaningError && <p className="settings-help" role="alert">Farder could not read or save these sound settings. Try again.</p>}
       {cleaning && (
         <SoundCleaningSettings value={cleaning} onChange={chooseCleaning} pushToTalk={mode === "PushToTalk"}>
@@ -234,6 +238,7 @@ export default function VoiceSettings() {
         </SoundCleaningSettings>
       )}
 
+      {!PHONE && <>
       <div className="settings-divider" />
       <TalkOverlaySettings />
 
@@ -268,6 +273,7 @@ export default function VoiceSettings() {
         <p className="settings-help">Shows your screen here the way friends would see it. Nobody else sees it.</p>
         <ScreensharePreview />
       </SettingsSection>
+      </>}
     </div>
   );
 }

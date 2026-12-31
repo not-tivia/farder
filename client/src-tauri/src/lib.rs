@@ -161,6 +161,8 @@ pub fn run() {
         .setup(move |app| {
             #[cfg(any(target_os = "android", target_os = "ios"))]
             phone_files::clean();
+            #[cfg(target_os = "android")]
+            if let Some(w) = app.get_webview_window("main") { phone_files::sound_ready(&w); }
             #[cfg(target_os = "linux")]
             if accounts::one_copy_only() && !linux::first_copy() {
                 eprintln!("Farder is already running.");

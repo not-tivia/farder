@@ -2,6 +2,7 @@ import { loadFresh, membersKey } from "./freshInfo";
 import { pickOnPhone, toDownloads } from "./phoneFiles";
 import { PHONE } from "./system";
 import { noteOnPhone } from "./phoneNotes";
+import { beginPhoneCall, endPhoneCall } from "./phoneCall";
 import { amBusy } from "./myStatus";
 import { invoke } from "@tauri-apps/api/core";
 import type { ForumInfo, PollMore, ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
@@ -1501,11 +1502,12 @@ export interface VoicePeerSpeakingPayload {
 }
 
 export async function voiceJoin(serverId: string, channelId: number): Promise<void> {
-  return invoke("voice_join", { serverId, channelId });
+  await beginPhoneCall();
+  try { await invoke("voice_join", { serverId, channelId }); } catch (e) { endPhoneCall(); throw e; }
 }
 
 export async function voiceLeave(): Promise<void> {
-  return invoke("voice_leave");
+  try { await invoke("voice_leave"); } finally { endPhoneCall(); }
 }
 
 export type DisplaySourceKind = "Screen" | "Window";

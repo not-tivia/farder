@@ -19,6 +19,8 @@ import { useVoice } from "../hooks/useVoice";
 import { useTalkNames } from "../hooks/useTalkNames";
 import { useCalls } from "../hooks/useCalls";
 import CallBar, { useCall } from "./CallBar";
+import { PhoneVoiceBar } from "./PhoneVoice";
+import { PHONE } from "../lib/phone";
 import * as api from "../lib/tauri-bridge";
 
 let openSearchRef: (() => void) | null = null;
@@ -145,6 +147,7 @@ export default function AppShell() {
     <>
       <TitleBar />
       {call && <CallBar call={call} />}
+      {PHONE && !call && <PhoneVoiceBar voice={voice} />}
       <div className="main-layout" style={{ position: "relative" }}>
         <ServerStrip />
         <ChannelSidebar voice={voice} />

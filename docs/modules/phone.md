@@ -1,13 +1,13 @@
 # Farder on a phone (Android)
 
-> **File(s):** `client/src-tauri/gen/android/` (the Android project; `MainActivity.kt` and `Awake.kt` are ours), `client/src/lib/phone.ts`, `client/src/lib/phoneFiles.ts`, `client/src/lib/phoneNotes.ts`, `client/src/components/StayConnected.tsx`, `client/src/lib/system.ts` (`PHONE`, `DEVICE`, `HOLD`), `client/src-tauri/src/phone_files.rs`, `scripts/release/build-android.sh`, `scripts/selftest/phone-*.mjs`
+> **File(s):** `client/src-tauri/gen/android/` (the Android project; `MainActivity.kt` and `Awake.kt` are ours), `client/src/lib/phone.ts`, `client/src/lib/phoneFiles.ts`, `client/src/lib/phoneNotes.ts`, `client/src/lib/phoneCall.ts`, `client/src/components/PhoneVoice.tsx`, `client/src/components/StayConnected.tsx`, `client/src/lib/system.ts` (`PHONE`, `DEVICE`, `HOLD`), `client/src-tauri/src/phone_files.rs`, `scripts/release/build-android.sh`, `scripts/selftest/phone-*.mjs`
 > **Layer:** the desktop app's own code, built for Android
-> **Last reviewed:** 2026-12-30
+> **Last reviewed:** 2026-12-31
 
 ## Purpose
 
-The same app and the same account as on a computer, for joining servers and writing. It is the small window layout (`small-window.md`) at
-full size: one list, one chat, one step back. It does not host servers and does not take calls yet. iOS is not built.
+The same app and the same account as on a computer, for joining servers, writing and calls. It is the small window layout (`small-window.md`) at
+full size: one list, one chat, one step back. It does not host servers. iOS is not built.
 
 **Tried only on an emulator** (Android 16, x86_64). No real phone, no older Android, and the ARM build was never started.
 
@@ -15,9 +15,9 @@ full size: one list, one chat, one step back. It does not host servers and does 
 
 | | |
 |---|---|
-| **Works** (seen on the emulator) | a new account, or the same one as on the computer by its 24 words; joining by a pasted link and by a tapped `farder://` link; channels, threads, forums, private messages, search, members and profiles; sending a file from the phone's file chooser, saving one to its Downloads; all nine skins; settings; leaving a server |
+| **Works** (seen on the emulator) | a new account, or the same one as on the computer by its 24 words; joining by a pasted link and by a tapped `farder://` link; channels, threads, forums, private messages, search, members and profiles; voice channels and private calls (sound only); sending a file from the phone's file chooser, saving one to its Downloads; all nine skins; settings; leaving a server |
 | **Hidden**, because a phone cannot do it | hosting a server, taking one over from a copy, more windows, tray, start with the system, updates by itself, the buddy list, other services' chats, sharing the game or song, away by itself, pop-up settings, switching between accounts |
-| **Hidden**, not built yet | calls, voice channels, voice messages, camera and screen sharing, the camera for a photo to send |
+| **Hidden**, not built yet | voice messages, camera and screen sharing in calls (also seeing those of others), the soundboard, the camera for a photo to send |
 | **Messages while another app is in front** | with "Stay connected" (Settings, Notifications; off by default) a notification for each chat, which can be answered right there. Without it Android puts Farder to sleep, and they are there when it is opened |
 | **Messages while Farder is closed** (swiped away, or the phone was restarted) | do not arrive until it is opened and the PIN is typed. Anything else needs Google's push service, which is a decision for its owner to make |
 | **`https://farder.xyz/join/...`** | opens the browser, whose button "Open in Farder" opens the app (`website/js/invite.js`; the page that is online says so only once it is updated). Straight into Farder needs a file with the app's signature on that site |
@@ -50,6 +50,15 @@ full size: one list, one chat, one step back. It does not host servers and does 
   for each chat, the newest; opening Farder takes them away. An answer goes to `window.__farderReply`, which uses the way of the
   pop-up on a computer (`quickReply.ts`), so a private message is locked before it is sent. The notification then
   says "Sent" and goes by itself (`ms`), or says why not. On a locked phone the answer needs the phone's own unlocking (Android 12 and newer).
+- **Calls:** the sound engine is the computer's own (`voice/`, cpal over Oboe). cpal has to be told which app it is in, or its first
+  question about the microphone ends the sound thread: `phone_files::sound_ready`. `api.voiceJoin` first asks `MainActivity`
+  (`{ call: { id, on } }`, `lib/phoneCall.ts`), which asks for the microphone the first time and starts `InCall`: a foreground service of the kind
+  "microphone" with a wake lock and the phone's own notification of a call, with "Hang up" on it. Without it Android silences the microphone in the background. It ends with the
+  call, however that ends; swiping Farder away ends the whole process, so no microphone runs without a window. A phone lets nobody start it from the
+  background, so it stays while a lost connection is waited for (`holdPhoneCall`). Refused: one does not join, and is told where to allow it.
+  `PhoneVoiceBar` and `CallBar` are on top of every view. It uses the **loudspeaker** (or what is plugged in): not the earpiece, and an ordinary phone call does not mute it.
+- **Another network:** a connection that waited for a lost network tries again ever later (seen: 90 s after 15 s without). So `MainActivity` tells the
+  page when there is a network again (`window.__farderNetwork`, `useReconnect`), which asks each server and connects anew where none answers within 4 s.
 - **Asleep, without that:** Android freezes Farder in the background, also while the file chooser is open. When it is looked at again it reconnects at once
   (`useReconnect`), and an upload waits for that.
 - **Keys and messages** are in the app's own folder. Copies of it to Google or to a new phone are switched off (`allowBackup`,
@@ -64,8 +73,10 @@ no signed release yet. Nothing is put online.
 ## Testing
 
 `scripts/selftest/phone-app.mjs` walks through the app on an emulator with real taps, against a Linux app on an invisible screen
-(`phone-other.mjs`). `LONG=1` waits 8 minutes in the background before the network goes away.
+(`phone-other.mjs`). `phone-calls.mjs`, started the same way, is about calls: it counts the pieces of sound, because an emulator has no real microphone. `LONG=1` waits 8 minutes in the background before the network goes away.
 It wants a fresh room each time (start `phone-other.mjs` again). It **wipes Farder** on the device it is pointed at: never a phone somebody uses.
+
+**Calls were never heard:** how they sound, echo from the loudspeaker, Bluetooth, battery and an ordinary phone call coming in need a real phone.
 
 ## Gotchas
 
