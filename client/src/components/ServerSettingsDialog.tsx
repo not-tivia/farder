@@ -5,6 +5,7 @@ import { useState, useEffect } from "react";
 import * as api from "../lib/tauri-bridge";
 import { useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { ConfirmDialog, E2eeConfirmDialog } from "./ConfirmDialog";
+import { ChannelClass } from "./NewRoom";
 import ReportsTab from "./ReportsTab";
 import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
@@ -441,46 +442,7 @@ export default function ServerSettingsDialog({ onClose }: Props) {
               </label>
               <button className="xp-button" onClick={handleCreateChannel} disabled={!newChName.trim()}>Add</button>
             </div>
-            {/* The owner's 2026-08-28 decision: a server is NOT fully encrypted;
-                specific channels are. That is only defensible if the difference is
-                legible AT THE POINT OF CHOICE, so this explains whichever option is
-                currently selected — including what a normal channel already
-                protects, which the old copy never said. */}
-            <div className="channel-class-explainer" style={{ marginBottom: 8 }}>
-              {newChE2ee ? (
-                <>
-                  <strong>Encrypted channel — only the people in it can read the messages.</strong>
-                  <br />
-                  <span className="channel-class-who">
-                    Messages are scrambled on your device and only unscrambled on the devices of
-                    the people in this channel. <strong>Whoever runs this server cannot read
-                    them</strong>, even with full access to the machine — and neither can a relay
-                    or anyone watching the network.
-                  </span>
-                  <br />
-                  <span className="channel-class-cost">
-                    The cost: polls, reactions, threads, bots, link previews and server-side
-                    search do not work here, because those all need the server to read messages.
-                  </span>
-                </>
-              ) : (
-                <>
-                  <strong>Normal channel — the person running this server can read the messages.</strong>
-                  <br />
-                  <span className="channel-class-who">
-                    Messages are protected in transit and stored on your own server rather than a
-                    company&apos;s, and a relay never sees their contents — but they are stored
-                    unscrambled, so <strong>whoever administers this server can read them</strong>.
-                    On your own server that is you; on someone else&apos;s, it is them.
-                  </span>
-                  <br />
-                  <span className="channel-class-cost">
-                    In exchange, everything works: polls, reactions, threads, bots, link previews
-                    and search.
-                  </span>
-                </>
-              )}
-            </div>
+            <ChannelClass encrypted={newChE2ee} />
           </div>
           <div className="organizer-create connect-section">
             <div style={{ display: "flex", gap: 6, alignItems: "flex-end" }}>
