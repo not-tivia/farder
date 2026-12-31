@@ -1148,7 +1148,7 @@ async function pageMatching(c, re, ms = 30000) {
     if (p) { p.setDefaultTimeout(15000); return p; }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error("no window matching " + re);
+  throw new Error("no window matching " + re + await windowsOf(c));
 }
 
 // Names of channels in another language, with a downloaded language (after `core`). It needs one: Chinese to English, as
@@ -1755,7 +1755,15 @@ async function chatWithHead(c, head, ms = 30000) {
     }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error("no chat window titled " + head);
+  throw new Error("no chat window titled " + head + await windowsOf(c));
+}
+/** For a failure: the windows Farder has, the pages the test can see, and what the buddy list says. */
+async function windowsOf(c) {
+  const limit = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("no answer"), 5000))]).catch((e) => String(e).slice(0, 80));
+  const has = await limit(c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:webview|get_all_webviews").then((l) => l.map((w) => w.label ?? w))));
+  const list = c.ctx.pages().find((p) => /[?&]buddy=1/.test(p.url()));
+  const says = list && await limit(list.locator(".buddy-list").evaluate((e) => e.innerText.replace(/\s+/g, " ").slice(0, 400)));
+  return ` (it has ${JSON.stringify(has)}; pages ${JSON.stringify(c.ctx.pages().map((p) => p.url().split("?")[1] ?? "main"))}; the list: ${says})`;
 }
 
 // Messenger mode: the buddy list is the whole app and the main window only comes up when it is asked for. A stays in that mode, for
@@ -1780,6 +1788,17 @@ async function messenger() {
     await mainBecomes(A, false);
   }))) return shot(A.page, "A-messenger-fail");
   const bob = () => list.locator(".buddy-list .channel-item", { hasText: "Bob" }).first();
+  await check("A: the hidden main window is not slowed down: it brings the small windows their news", async () => {
+    // Browsers let a page that nobody sees wake up once a second, and after a while once a minute.
+    const began = Date.now(); let worst = 0, seen = "";
+    while (Date.now() - began < 75000) {
+      const took = A.page.evaluate(async () => { const t = performance.now(); for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 100)); return [performance.now() - t, document.visibilityState]; });
+      const [ms, how] = await Promise.race([took, new Promise((r) => setTimeout(() => r([90000, "?"]), 90000))]);
+      worst = Math.max(worst, ms); seen = how; await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (worst > 3000) throw new Error(`one second took ${Math.round(worst)} ms (${seen})`);
+    return `one second took at most ${Math.round(worst)} ms (${seen})`;
+  });
   await check("A: Bob is in the list, online; servers and channels only when asked for", async () => {
     await list.locator('[role="group"]', { hasText: "Bob" }).first().waitFor();
     await bob().locator(".buddy-dot").waitFor({ timeout: 20000 });
@@ -1819,6 +1838,9 @@ async function messenger() {
     await list.locator('[role="tab"]', { hasText: "Online" }).click();
     // He wrote just now: read it first, so that a click picks him instead of opening his chat.
     await bob().click();
+    // Unless it counts as read already: then the click only picked him, and the button opens it.
+    const message = list.locator(".buddy-actions").getByRole("button", { name: "Message" });
+    if (await message.waitFor({ timeout: 2000 }).then(() => true, () => false)) { await message.click(); await bob().click(); }
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-input").click();
     await list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" }).click({ timeout: 30000 });
@@ -2050,6 +2072,12 @@ async function dm() {
     await box.press("Enter");
     await chat.locator(".mini-chat-text", { hasText: "dm from mini " + stamp }).first().waitFor({ timeout: 30000 });
     await seesText(B, "dm from mini " + stamp, 30000);
+  });
+  await check("A's main window loads its page again: the chat window that stayed open still gets what B writes", async () => {
+    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click({ timeout: 60000 });
+    await sendText(B, "after the page " + stamp);
+    await chat.locator(".mini-chat-text", { hasText: "after the page " + stamp }).first().waitFor({ timeout: 45000 });
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});

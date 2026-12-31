@@ -20,6 +20,8 @@ export const BUDDY_STATE_EVENT = "buddy:state";
 export const BUDDY_READY_EVENT = "buddy:ready";
 export const CHAT_STATE_EVENT = "chat:state";
 export const CHAT_READY_EVENT = "chat:ready";
+/** The main window's page has begun (again): it knows of no chat window, so each one asks once more. */
+export const CHAT_WHO_EVENT = "chat:who";
 export const CHAT_READ_EVENT = "chat:read";
 
 /** Newest messages a chat window shows. */

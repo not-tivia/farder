@@ -5,6 +5,14 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## The shared window was closed, and a black picture goes on being shared (2026-12-30)
+
+Cause: Windows tells a program that films a window when that window was closed, but not every time, and Farder only listened. Fix: `end_with_window` (`voice/mod.rs`) also looks once a second whether the window still exists (`DisplayBackend::is_gone`) and ends the sharing.
+
+## An open chat window gets nothing new any more after the main window's page began again (2026-12-30)
+
+Cause: the main window feeds the chat windows and only knows those that asked it; a window asks once, when it opens. Fix: the main window's page says that it is there (`chat:who`, `useSmallWindows.ts`) and every open chat window asks again.
+
 ## Back in the call after a lost connection, but muted (2026-12-30)
 
 Cause: the app asked how the microphone was after the call had already ended with its connection, got "not known", and stays muted then, to be safe. Fix: `lib/rejoin.ts` remembers it from every news of the call (`noteOwnVoice`, `voiceWas`).

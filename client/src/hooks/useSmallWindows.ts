@@ -1,6 +1,6 @@
 import { peerOf } from "../lib/privateChat";
 import { useEffect, useRef } from "react";
-import { emitTo } from "@tauri-apps/api/event";
+import { emit, emitTo } from "@tauri-apps/api/event";
 import { listen } from "../lib/events";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useApp } from "../context/ServerContext";
@@ -9,7 +9,7 @@ import { loadHistory as loadChannel } from "../lib/history";
 import { setWatched } from "../lib/watchedChannels";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
 import {
-  BUDDY_READY_EVENT, BUDDY_STATE_EVENT, CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT,
+  BUDDY_READY_EVENT, BUDDY_STATE_EVENT, CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, CHAT_WHO_EVENT,
   BUDDY_ERROR_EVENT, BUDDY_START_EVENT, WEB_CHATS_EVENT, buildBuddyState, buildChatState, parseChatRead, parseChatRef, webEntries,
   BUDDY_DO_EVENT, parseBuddyDo, withoutBlocked, type BuddyEntry, type BuddyOther, type ChatRef,
 } from "../lib/buddy";
@@ -224,7 +224,7 @@ export function useSmallWindows(): void {
       void loadHistory(ref);
       lastSent.current.delete(ref.label);
       schedule();
-    }));
+    })).then(() => { if (!cancelled) void emit(CHAT_WHO_EVENT); }); // those that were open before this page began
     keep(listen(CHAT_READ_EVENT, (e) => {
       const r = parseChatRead(e.payload);
       if (!r) return;

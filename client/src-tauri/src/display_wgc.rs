@@ -320,6 +320,11 @@ impl DisplayBackend for WgcDisplayBackend {
 
     fn program_of(&self, source_id: &str) -> Option<u32> { program_of(window_of(source_id)?) }
 
+    fn is_gone(&self, source_id: &str) -> bool {
+        use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsWindow};
+        source_id.strip_prefix("window:").and_then(|w| w.parse::<usize>().ok()).is_some_and(|w| !unsafe { IsWindow(HWND(w as *mut std::ffi::c_void)) }.as_bool())
+    }
+
     fn stop_capture(&self) -> Result<(), String> {
         // Set the belt-and-braces flag first so any in-flight on_frame_arrived
         // callbacks also bail quickly once they see it.
