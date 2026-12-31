@@ -1,5 +1,5 @@
 import { togglePicked, wordsOf } from "../lib/replies";
-import { hideSpoilers } from "../lib/spoiler";
+import { plainWords } from "../lib/format";
 import { NOT_FOR_YOU, chatName, peerOf, readPage } from "../lib/privateChat";
 import { showGroup } from "./GroupHost";
 import ServerText from "./ServerText";
@@ -347,7 +347,7 @@ export default function ChatPanel() {
         </div>
       )}
       {replyTo.length > 0 && <div className="reply-list">{replyTo.map((r, i) => {
-        const words = hideSpoilers(wordsOf(r.content));
+        const words = plainWords(wordsOf(r.content));
         return <div className="reply-preview" key={r.id}>
           <span>{i === 0 ? "Replying to" : "and to"} <strong>{memberNames[publicKeyToString(r.author)] ?? "someone"}</strong></span>
           <span className="reply-preview-text">{words.slice(0, 80)}{words.length > 80 ? "..." : ""}</span>

@@ -30,12 +30,6 @@ test("a picture is covered when it was ticked, and when its link is in a spoiler
   assert.equal(s.withoutFilesMark("||a|| ||b||\n||picture||"), "||a|| ||b||");
 });
 
-test("what is selected becomes a spoiler, and back", () => {
-  assert.equal(s.toggleSpoiler("he dies", 3, 7), "he ||dies||");
-  assert.equal(s.toggleSpoiler("he ||dies||", 5, 9), "he dies");
-  assert.equal(s.toggleSpoiler("he ||dies||", 3, 11), "he dies");
-});
-
 test("what a picture shows is the last line, one line, and covered together with the picture", () => {
   const said = withPictureWords("look", "  a cat\non a sofa ||x|| ");
   assert.equal(said, "look\n(picture shows: a cat on a sofa x)");

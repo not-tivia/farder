@@ -527,7 +527,25 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .spoiler-files { display: flex; align-items: center; justify-content: center; gap: 8px; width: 260px; max-width: 100%; height: 110px; margin-top: 4px; border: 1px dashed var(--f-line); border-radius: var(--f-round); background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
 .spoiler-files:hover { border-color: var(--xp-blue); }
 .spoiler-tick { display: inline-flex; align-items: center; gap: 4px; margin: 0 8px; }
-.spoiler-make { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; display: inline-flex; align-items: center; gap: 5px; padding: 4px 10px; border: 1px solid var(--f-line); border-radius: 999px; background: var(--f-box); color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.format-bar { position: absolute; right: 8px; bottom: calc(100% + 4px); z-index: 5; display: flex; gap: 2px; padding: 3px; border: 1px solid var(--f-line); border-radius: calc(8px * var(--f-soft, 1)); background: var(--f-box); }
+.format-bar button { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 26px; height: 24px; padding: 0 7px; border: none; border-radius: calc(6px * var(--f-soft, 1)); background: transparent; color: var(--f-ink); font: inherit; font-size: 12px; cursor: pointer; }
+.format-bar button:hover { background: var(--f-hover); }
+span.message-content, .mini-chat-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.message-link { color: var(--f-link); text-decoration: underline; cursor: pointer; }
+.message-code, .message-block code { font-family: ui-monospace, "Cascadia Mono", Consolas, "Liberation Mono", monospace; font-size: 0.92em; background: color-mix(in srgb, var(--f-ink) 10%, transparent); }
+.message-code { padding: 1px 4px; border-radius: calc(4px * var(--f-soft, 1)); }
+.message-block { position: relative; display: block; margin: 4px 0; max-width: 720px; }
+.message-block code { display: block; max-height: 340px; padding: 8px 34px 8px 10px; overflow: auto; border: 1px solid var(--f-line); border-radius: calc(6px * var(--f-soft, 1)); white-space: pre; overflow-wrap: normal; word-break: normal; }
+.message-block-copy { position: absolute; top: 5px; right: 5px; width: 24px; height: 24px; padding: 0; border: none; border-radius: calc(5px * var(--f-soft, 1)); background: transparent; color: var(--f-dim); cursor: pointer; }
+.message-block-copy:hover { background: var(--f-hover); color: var(--f-ink); }
+.message-block-copy .ico { width: 14px; height: 14px; }
+.message-quote { display: block; margin: 2px 0; padding-left: 10px; border-left: 3px solid var(--f-line); }
+.message-item { display: block; padding-left: 16px; }
+.message-item::before { content: "\2022"; display: inline-block; width: 12px; margin-left: -12px; }
+.message-head { display: block; margin: 4px 0 2px; font-weight: 700; line-height: 1.3; }
+.message-head.level1 { font-size: 1.5em; }
+.message-head.level2 { font-size: 1.28em; }
+.message-head.level3 { font-size: 1.12em; }
 .spoiler-files .ico, .spoiler-make .ico { width: 15px; height: 15px; }
 .big-picture { position: fixed; inset: 0; z-index: 2000; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; background: var(--f-shade); cursor: zoom-out; }
 .big-picture:has(p) { flex-direction: column; gap: 12px; }

@@ -4,7 +4,7 @@
 > **Last reviewed:** 2026-12-29
 
 - **Words** between two pairs of bars, `||like this||`, are covered until the reader clicks them. Selecting words in the message box shows a
-  "Spoiler" button that puts the bars there, or takes them away again (`toggleSpoiler`).
+  "Spoiler" button that puts the bars there, or takes them away again (`toggleAround`, `lib/format.ts`).
 - **Pictures and files:** the "Spoiler" tick next to a chosen file adds the mark `||picture||` to the text (`markFiles`). It covers all files of
   that message, and they are not fetched before the click (`SpoilerFiles`). The writer sees their own files uncovered. The link of a picture
   inside a spoiler adds the mark as well, because the picture comes along as a file.

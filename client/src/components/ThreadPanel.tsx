@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { hideSpoilers } from "../lib/spoiler";
+import { plainWords } from "../lib/format";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import { postParts } from "../lib/forum";
 import { loadHistory, threadChannel } from "../lib/history";
@@ -60,7 +60,7 @@ export default function ThreadPanel() {
 
   // Threads made before the app was opened are not in `channels`: name them after their message, as the server does.
   const name = forum && start ? postParts(start).title
-    : channels.find((c) => c.id === threadChannelId)?.name ?? hideSpoilers(start?.content ?? "").slice(0, 50);
+    : channels.find((c) => c.id === threadChannelId)?.name ?? plainWords(start?.content ?? "").slice(0, 50);
   const { bits } = ownPk ? getActorPermissions(members, activeServer?.roles ?? [], ownPk, activeServer?.ownerPublicKey ?? null) : { bits: 0n };
   const moderates = hasPermission(bits, PERMISSIONS.MANAGE_MESSAGES);
   const closed = !!activeServer?.closedPosts[threadChannelId];

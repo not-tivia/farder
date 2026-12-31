@@ -1,10 +1,10 @@
 import { wordsOf } from "./replies";
 import type { MessageInfo, PostInfo } from "./types";
-import { hideSpoilers } from "./spoiler";
+import { plainWords } from "./format";
 
 /** The first line of a post is its title (`forums.rs::title`), what follows is shown under it. Covered words stay covered in a list. */
 export function postParts(m: Pick<MessageInfo, "content" | "attachments">): { title: string; rest: string } {
-  const lines = hideSpoilers(wordsOf(m.content)).split("\n").map((l) => l.trim()).filter(Boolean);
+  const lines = plainWords(wordsOf(m.content)).split("\n").map((l) => l.trim()).filter(Boolean);
   return { title: (lines[0] ?? m.attachments[0]?.name ?? "Post").slice(0, 100), rest: lines.slice(1).join(" ").slice(0, 200) };
 }
 

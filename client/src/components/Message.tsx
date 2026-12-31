@@ -26,6 +26,7 @@ import { renderUnicodeEmoji } from "../lib/unicodeEmoji";
 import { TranslatedRow } from "./TranslatedRow";
 import BigPicture from "./BigPicture";
 import { SpoilerFiles } from "./Spoiler";
+import { plainWords } from "../lib/format";
 import { coversFiles, hideSpoilers, pictureWords, withoutFilesMark } from "../lib/spoiler";
 import { TranslationDownloadDialog } from "./TranslationDownloadDialog";
 import { translateMessage, subscribe as subscribeTranslation, dismiss as dismissTranslation } from "../lib/translation/store";
@@ -760,7 +761,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
         const target = activeServer?.messages?.[message.channel_id]?.find((m) => m.id === answered);
         if (!target) return <div key={answered} className="message-reply-context">&#8618; Replying to an earlier message</div>;
         const who = nameOf(publicKeyToString(target.author), serverId, memberNames) ?? "someone";
-        const words = target.content ? hideSpoilers(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
+        const words = target.content ? plainWords(wordsOf(target.content)) || "a picture" : target.sealed ? "an encrypted message" : "an attachment";
         const snippet = words.length > 60 ? words.slice(0, 60) + "..." : words;
         return (
           <div

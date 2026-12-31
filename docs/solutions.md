@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A message with several lines is shown as one long line (2026-12-30)
+Cause: nothing told the page to keep the line breaks (`white-space`), which is what a browser leaves out by itself. Fix: `finish.css`, `span.message-content` and `.mini-chat-text`.
+
 ## A deleted message is back after the server was started again (2026-12-30)
 Cause: a signed message stays in the log, and the start puts every logged message without a row back. The app deletes with a signed deletion, which is remembered; the plain request (older apps, scripts) only took the row away. Fix: `deleted_unsigned` in the database, read by `event_ingest.rs` `reconcile_messages`. Test: `a_signed_message_deleted_with_the_plain_request_...`.
 

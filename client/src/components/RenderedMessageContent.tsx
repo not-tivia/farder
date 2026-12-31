@@ -1,6 +1,6 @@
-import { Fragment, type ReactNode } from "react";
-import { spoilerParts } from "../lib/spoiler";
-import { Spoiler } from "./Spoiler";
+import { useMemo, type ReactNode } from "react";
+import { format } from "../lib/format";
+import { drawAll } from "./Formatted";
 import type { AttachmentInfo } from "../lib/types";
 import type { BookItem } from "../lib/book/types";
 import { lookupShorthand, renderUnicodeEmoji } from "../lib/unicodeEmoji";
@@ -52,7 +52,8 @@ export default function RenderedMessageContent({
   const usedAttachmentIds = new Set<number>();
   let key = 0;
 
-  // One stretch of text, covered or not.
+  const nodes = useMemo(() => format(text), [text]);
+  // One stretch of words between the signs.
   function draw(text: string): ReactNode[] {
   const tokens = parseColonTokens(text);
   const out: ReactNode[] = [];
@@ -103,7 +104,7 @@ export default function RenderedMessageContent({
   }
   return out;
   }
-  const out = spoilerParts(text).map((p, i) => (p.covered ? <Spoiler key={`s${i}`}>{draw(p.text)}</Spoiler> : <Fragment key={`s${i}`}>{draw(p.text)}</Fragment>));
+  const out = drawAll(nodes, draw);
 
   // Attachments not consumed as inline emoji render normally below the text.
   const remaining = attachments.filter((a) => !usedAttachmentIds.has(a.file_id));
