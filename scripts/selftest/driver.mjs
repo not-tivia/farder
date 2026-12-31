@@ -6062,6 +6062,7 @@ async function games() {
     const marks = () => B.page.locator(".unread, .server-unread-dot").count(), outside = async (when) => { await nap(2500); if (await marks()) { await shot(B.page, "B-mark"); throw new Error(`B, who is not in the call, has an unread mark ${when}`); } };
     await outside("after a game in the call"); await door(B).click(); await B.page.locator(".vcb-head").waitFor({ timeout: 20000 });
     try {
+      await nap(10000); // ten presses in ten seconds are the most the server takes from one person
       await A.page.getByRole("button", { name: "Play a game" }).click(); await box(A).getByRole("button", { name: "Four in a row" }).click(); await box(A).getByText("Waiting for somebody to join").waitFor();
       const says = B.page.locator(".call-games.fresh", { hasText: "Four in a row with Alice" }); await says.waitFor({ timeout: 10000 }); await shot(B.page, "B-call-game-new"); if (await door(B).locator(".unread, .channel-unread").count()) throw new Error("the voice channel is marked unread");
       await says.click(); await box(B).getByRole("button", { name: "Join" }).click(); await box(A).getByRole("button", { name: "Column 4, empty" }).click(); await box(B).getByRole("button", { name: "Column 4, from below: X" }).click(); await box(A).getByText("Alice (X) is next").waitFor({ timeout: 10000 });
