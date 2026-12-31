@@ -5918,6 +5918,41 @@ async function polls() {
 }
 
 /** Giveaways with several winners, for a role, for people who are here for a while. Waits for one draw: about 75 seconds. Run after `core`. */
+// People count together in one channel. After `core`.
+async function counting() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36), name = "count" + t;
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
+  await call(A.page, "create_channel", { serverId, name, channelType: "Text", categoryId: null });
+  const line = (c, text) => c.page.locator(".message-content").filter({ hasText: text }).first(), number = (c, n) => c.page.locator(".message-content").filter({ hasText: new RegExp(`^${n}$`) }).last();
+  // The newest line of both, because an older one can have the same number.
+  const says = async (from, to, n) => { await sendText(from, String(n)); for (const c of [from, to]) await c.page.waitForFunction((x) => [...document.querySelectorAll(".message-list .message-content")].at(-1)?.textContent.trim() === x, String(n), { timeout: 10000 }); };
+  const refused = async (c, text, why) => { await sendText(c, text); await c.page.locator(".error-text").filter({ hasText: why }).waitFor({ timeout: 8000 }); await c.page.locator("textarea").first().fill(""); };
+  const settings = async () => { await A.page.getByTitle("Server Settings").first().click(); await A.page.locator(".modal-dialog .settings-nav-item", { hasText: "Helpers" }).click(); const f = A.page.locator(".server-settings details.helper", { hasText: "Counting together" }); await f.locator("summary").click(); return f; };
+  await check("A picks a channel to count in; the server explains it there, and a word, a wrong start and two in a row are refused with the reason", async () => {
+    const f = await settings(); await f.getByLabel("Channel to count in").selectOption({ label: "#" + name }); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor({ timeout: 8000 }); await A.page.locator(".modal-close").last().click();
+    for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: name }).first().click(); await line(c, "Count together here").waitFor({ timeout: 10000 }); }
+    await refused(B, "hello", /only numbers can be written here/); await refused(B, "5", /start with 1/);
+    await says(A, B, 1); await refused(A, "2", /somebody else has to write the next number/); await says(B, A, 2); await says(A, B, 3);
+    await shot(B.page, "B-counting");
+  });
+  await check("a wrong number starts it again and tells the record; the last one deleted still counts; the settings know what comes next", async () => {
+    await sendText(B, "9"); for (const c of [A, B]) await line(c, "Bob wrote 9, but after 3 comes 4. 3 is the new record. Start again with 1!").waitFor({ timeout: 10000 });
+    await says(B, A, 1); await number(B, 1).click({ button: "right" }); await B.page.getByText("Delete Message", { exact: true }).click();
+    await line(A, "The number 1 was deleted, but it counts. The next one is 2.").waitFor({ timeout: 20000 }); await says(A, B, 2);
+    const f = await settings(); await f.getByText("The next number is 3. The furthest they got is 3.").waitFor({ timeout: 5000 }); await shot(A.page, "A-counting-settings");
+    await f.getByLabel("Channel to count in").selectOption({ label: "None" }); await f.getByRole("button", { name: "Save" }).click(); await f.getByText("Saved!").waitFor(); await A.page.locator(".modal-close").last().click();
+    await sendText(B, "just talking " + t); await seesText(A, "just talking " + t);
+    for (const c of [A, B]) await c.page.locator(".channel-item", { hasText: "general" }).first().click();
+  });
+  for (const c of [A, B]) await c.browser.close().catch(() => {});
+}
+
 async function giveaways() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8")), t = Date.now().toString(36);
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
@@ -7035,6 +7070,7 @@ try {
   else if (scenario === "rules") await rules();
   else if (scenario === "polls") await polls();
   else if (scenario === "giveaways") await giveaways();
+  else if (scenario === "counting") await counting();
   else if (scenario === "wishes") await wishes();
   else if (scenario === "keyboard") await keyboard();
   else if (scenario === "forum") await forum();

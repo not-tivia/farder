@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 22;
+pub const SERVER_PROTOCOL_VERSION: u32 = 23;
+
+/// The first version with a channel where people count together (`HelperChange::Counting`).
+pub const MIN_VERSION_FOR_COUNTING: u32 = 23;
 
 /// The first version with giveaways for several winners, or only for a role or for people who are here for a while (`GetGiveawayMore`).
 pub const MIN_VERSION_FOR_GIVEAWAY_MORE: u32 = 22;
@@ -1512,6 +1515,25 @@ pub struct Helpers {
     pub crowd: Crowd,
     #[serde(default)]
     pub misuse: Misuse,
+    #[serde(default)]
+    pub counting: Counting,
+}
+
+/// A channel where people count together (docs/modules/helpers.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Counting {
+    /// None: there is no such channel.
+    pub channel: Option<u64>,
+    /// A wrong number starts it again at 1. Otherwise it is only refused.
+    pub start_again: bool,
+    /// The number that comes next, and how far they ever got.
+    pub next: u64,
+    pub best: u64,
+}
+
+impl Default for Counting {
+    fn default() -> Self { Counting { channel: None, start_again: true, next: 1, best: 0 } }
 }
 
 /// A timeout by itself for somebody whose messages the word filter or the limit on floods keeps stopping (docs/modules/server-safety.md).
@@ -1570,6 +1592,8 @@ pub enum HelperChange {
     Door { closed_minutes: u32 },
     /// MIN_VERSION_FOR_MISUSE. `most` 0: off.
     Misuse { most: u32, minutes: u32, timeout_minutes: u32 },
+    /// MIN_VERSION_FOR_COUNTING. Another channel starts with 1; None ends the game and forgets the record.
+    Counting { channel: Option<u64>, start_again: bool },
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
