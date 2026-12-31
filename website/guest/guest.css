@@ -45,6 +45,17 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); ou
 .msg .who { font-weight: 600; margin-right: 6px; }
 .msg .when { color: var(--muted); font-size: 12px; }
 .msg.mine .who { color: var(--accent); }
+.text { white-space: pre-wrap; }
+.text a { color: var(--accent); }
+.text code { padding: 1px 4px; border-radius: 4px; background: var(--me); font-size: 0.92em; }
+.text pre { margin: 4px 0; padding: 8px 10px; max-height: 340px; overflow: auto; overflow-wrap: normal; border: 1px solid var(--border); border-radius: 6px; background: var(--me); }
+.text blockquote { margin: 2px 0; padding-left: 10px; border-left: 3px solid var(--border); }
+.text .item { padding-left: 16px; }
+.text .item::before { content: "\2022"; display: inline-block; width: 12px; margin-left: -12px; }
+.text .head { font-weight: 700; margin: 4px 0 2px; }
+.text .level1 { font-size: 1.4em; } .text .level2 { font-size: 1.2em; } .text .level3 { font-size: 1.1em; }
+.text .covered { padding: 0 8px; font-size: 0.9em; font-weight: 400; background: var(--border); color: var(--text); }
+.text .uncovered { background: var(--me); }
 #composer { display: flex; gap: 8px; padding: 10px; border-top: 1px solid var(--border); }
 /* A phone: the channel list becomes one row above the messages (it used to eat a third of the width). */
 @media (max-width: 560px) {

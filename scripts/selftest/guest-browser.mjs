@@ -67,6 +67,19 @@ await check("messages are shown as text, never as HTML", async () => {
   if (await page.evaluate(() => window.__pwned)) throw new Error("script ran");
   if (await page.locator("#messages img, #messages b").count()) throw new Error("HTML was rendered");
 });
+await check("signs become looks, a spoiler opens with a click, and a link is only what it says", async () => {
+  await page.locator("#text").fill("**loud** *soft* `a**b**` https://example.org/cake_list, [safe](https://example.org/other) javascript:alert(1) ||he lives||");
+  await page.locator("#composer button").click();
+  const m = page.locator(".msg", { has: page.locator("strong", { hasText: "loud" }) });
+  await m.waitFor({ timeout: 20000 });
+  if ((await m.locator("code").innerText()) !== "a**b**") throw new Error("signs inside code were read");
+  const links = await m.locator("a").evaluateAll((all) => all.map((a) => [a.getAttribute("href"), a.textContent, a.rel].join(" ")));
+  if (links.length !== 2 || links.some((l) => !/^(\S+) \1 noopener noreferrer$/.test(l))) throw new Error("links: " + links.join(" | "));
+  if (/he lives/.test(await m.innerText())) throw new Error("the spoiler is open");
+  await m.getByRole("button", { name: "Spoiler" }).click();
+  await m.locator(".uncovered", { hasText: "he lives" }).waitFor({ timeout: 3000 });
+  await page.screenshot({ path: `${SHOTS}/guest-looks.png` });
+});
 await check("a refresh keeps the same guest (key in this browser): straight back in, history intact", async () => {
   await page.reload();
   await page.locator("#join").waitFor({ timeout: 20000 });
