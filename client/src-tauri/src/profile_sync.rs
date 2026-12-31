@@ -8,7 +8,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use farder_crypto::identity::Keypair;
+use farder_crypto::{about::About, identity::{Keypair, PublicKey}};
 use farder_crypto::profile::{profile_hash_hex, SignedProfile};
 use farder_protocol::server::{ServerRequest, ServerResponse};
 
@@ -195,13 +195,40 @@ pub(crate) fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// What this device has about me: text, colour, and when it was written. One from before it was sent anywhere has no time: 1, older than any.
-fn own_about() -> Option<(String, String, u64)> {
+/// The picture of my card, as it is sent.
+pub(crate) fn banner_path() -> std::path::PathBuf { farder_data_dir().join("banner.jpg") }
+
+/// Any picture as one for a card: its middle, `BANNER` points or fewer, as a JPEG that is small enough. It also loses what a camera wrote into it.
+pub(crate) fn as_banner(data: &[u8]) -> Result<Vec<u8>, String> {
+    use farder_crypto::about::{is_banner, BANNER};
+    if data.len() > 30 * 1024 * 1024 { return Err("that picture is too large (max 30 MB)".into()); }
+    let mut reader = image::ImageReader::new(std::io::Cursor::new(data)).with_guessed_format().map_err(|e| e.to_string())?;
+    let mut most = image::Limits::default(); most.max_image_width = Some(12_000); most.max_image_height = Some(12_000); most.max_alloc = Some(400 << 20);
+    reader.limits(most);
+    use image::ImageDecoder;
+    let mut file = reader.into_decoder().map_err(|_| "that is not a picture Farder can read (PNG, JPEG, GIF or WebP)")?;
+    let turn = file.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(file).map_err(|_| "that picture is damaged")?;
+    picture.apply_orientation(turn);
+    // What can be seen through is white, as on paper.
+    let mut flat = image::RgbaImage::from_pixel(picture.width(), picture.height(), image::Rgba([255; 4])); image::imageops::overlay(&mut flat, &picture.to_rgba8(), 0, 0); picture = flat.into();
+    let small = image::DynamicImage::from(picture.resize_to_fill(BANNER.0, BANNER.1, image::imageops::FilterType::Lanczos3).to_rgb8());
+    for quality in [85, 70, 50, 30] {
+        let mut out = vec![];
+        small.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, quality)).map_err(|e| e.to_string())?;
+        if is_banner(&out) { return Ok(out); }
+    }
+    Err("that picture cannot be made small enough".into())
+}
+
+/// What this device has about me. One from before it was sent anywhere has no time: 1, older than any.
+fn own_about(me: PublicKey) -> Option<About> {
     let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(farder_data_dir().join("profile.json")).ok()?).ok()?;
     let field = |k: &str| v[k].as_str().unwrap_or_default().to_string();
     let (text, colour, at) = (field("bio"), Some(field("banner_color")).filter(|c| farder_crypto::about::is_colour(c)).unwrap_or_default(), v["about_at"].as_u64());
     if at.is_none() && text.is_empty() && colour.is_empty() { return None; }
-    Some((text.chars().take(farder_crypto::about::MOST_TEXT).collect(), colour, at.unwrap_or(1)))
+    let banner = std::fs::read(banner_path()).ok().filter(|b| farder_crypto::about::is_banner(b)).unwrap_or_default();
+    Some(About { public_key: me, text: text.chars().take(farder_crypto::about::MOST_TEXT).collect(), colour, at: at.unwrap_or(1), pronouns: field("pronouns"), banner })
 }
 
 /// What I say about myself is the same everywhere: the newest wins. Sent if this device has the newer one, taken over if the server has.
@@ -216,14 +243,15 @@ pub(crate) async fn sync_about(state: &AppState, server_id: &str) -> Result<(), 
         other => return Err(format!("unexpected response: {other:?}")),
     };
     // Read after the answer: it may have been changed while we asked.
-    let mine = own_about();
-    let (our_time, their_time) = (mine.as_ref().map_or(0, |m| m.2), theirs.as_ref().map_or(0, |t| t.at));
+    let mine = own_about(me.public_key());
+    let (our_time, their_time) = (mine.as_ref().map_or(0, |m| m.at), theirs.as_ref().map_or(0, |t| t.at));
     if their_time > our_time {
         let t = theirs.expect("it has a time");
-        return crate::commands::set_profile_fields(&[("bio", t.text.into()), ("banner_color", t.colour.into()), ("about_at", t.at.into())]);
+        if t.banner.is_empty() { let _ = std::fs::remove_file(banner_path()); } else { std::fs::write(banner_path(), &t.banner).map_err(|e| e.to_string())?; }
+        return crate::commands::set_profile_fields(&[("bio", t.text.into()), ("pronouns", t.pronouns.into()), ("banner_color", t.colour.into()), ("about_at", t.at.into())]);
     }
-    let Some((text, colour, at)) = mine.filter(|_| our_time > their_time) else { return Ok(()) };
-    let about = SignedAbout::new(&me, text, colour, at).to_bytes();
+    let Some(about) = mine.filter(|_| our_time > their_time) else { return Ok(()) };
+    let about = SignedAbout::sign(&me, about).to_bytes();
     match crate::bridge::send_request(state, server_id, ServerRequest::SetAbout { about }).await.map_err(|e| e.to_string())? {
         ServerResponse::Ok => Ok(()),
         ServerResponse::Error { reason } => Err(reason),
@@ -301,6 +329,23 @@ pub(crate) async fn push_profile_on_connect(state: &AppState, server_id: &str) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn any_picture_becomes_one_that_fits_a_card() {
+        use farder_crypto::about::{is_banner, BANNER};
+        let as_png = |p: image::DynamicImage| { let mut o = std::io::Cursor::new(vec![]); p.write_to(&mut o, image::ImageFormat::Png).unwrap(); o.into_inner() };
+        // Noise is the worst for a JPEG.
+        let mut n = 7u32;
+        let noise = image::RgbImage::from_fn(1500, 900, |_, _| { n = n.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); image::Rgb([(n >> 24) as u8, (n >> 16) as u8, (n >> 8) as u8]) });
+        for (what, p) in [("noise", noise.into()), ("tall", image::DynamicImage::new_rgb8(20, 3000)), ("see-through", image::DynamicImage::new_rgba8(300, 300))] {
+            let made = as_banner(&as_png(p)).unwrap_or_else(|e| panic!("{what}: {e}"));
+            assert!(is_banner(&made) && !made.is_empty(), "{what}");
+            let back = image::load_from_memory(&made).unwrap();
+            assert_eq!((back.width(), back.height()), BANNER, "{what}");
+            if what == "see-through" { assert!(back.to_rgb8().get_pixel(100, 100).0.iter().all(|c| *c > 250)); }
+        }
+        assert!(as_banner(b"no picture at all, only words").is_err());
+    }
 
     #[test]
     fn test_push_suppressed_after_transport_failure() {

@@ -134,6 +134,12 @@ pub fn get_display_name() -> Option<String> {
     v["display_name"].as_str().map(|s| s.to_string())
 }
 
+/// A change of my card. Its time is later than that of the change before, also within the same second: the servers keep the newest only.
+fn set_about_fields(fields: &[(&str, serde_json::Value)]) -> Result<(), String> {
+    let before = std::fs::read_to_string(profile_path()).ok().and_then(|s| serde_json::from_str::<serde_json::Value>(&s).ok()).and_then(|v| v["about_at"].as_u64()).unwrap_or(0);
+    set_profile_fields(&[fields, &[("about_at", crate::profile_sync::now().max(before + 1).into())]].concat())
+}
+
 /// One field of `profile.json`, the others as they are.
 pub(crate) fn set_profile_fields(fields: &[(&str, serde_json::Value)]) -> Result<(), String> {
     let path = profile_path();
@@ -147,7 +153,7 @@ pub(crate) fn set_profile_fields(fields: &[(&str, serde_json::Value)]) -> Result
 pub async fn set_bio(state: State<'_, Arc<AppState>>, bio: String) -> Result<(), String> {
     let most = farder_crypto::about::MOST_TEXT;
     if bio.chars().count() > most { return Err(format!("too long (max {most} characters)")); }
-    set_profile_fields(&[("bio", serde_json::json!(bio)), ("about_at", serde_json::json!(crate::profile_sync::now()))])?;
+    set_about_fields(&[("bio", serde_json::json!(bio))])?;
     let state = Arc::clone(state.inner());
     tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
     Ok(())
@@ -165,11 +171,49 @@ pub fn get_bio() -> Option<String> {
 #[tauri::command]
 pub async fn set_profile_color(state: State<'_, Arc<AppState>>, color: String) -> Result<(), String> {
     if !farder_crypto::about::is_colour(&color) { return Err("that is no colour".into()); }
-    set_profile_fields(&[("banner_color", serde_json::json!(color)), ("about_at", serde_json::json!(crate::profile_sync::now()))])?;
+    set_about_fields(&[("banner_color", serde_json::json!(color))])?;
     let state = Arc::clone(state.inner());
     tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
     Ok(())
 }
+
+/// How to speak of me ("they/them"), on my card on every server I am in.
+#[tauri::command]
+pub async fn set_pronouns(state: State<'_, Arc<AppState>>, pronouns: String) -> Result<(), String> {
+    let (pronouns, most) = (pronouns.trim().to_string(), farder_crypto::about::MOST_PRONOUNS);
+    if pronouns.chars().count() > most || pronouns.chars().any(char::is_control) { return Err(format!("too long (max {most} characters)")); }
+    set_about_fields(&[("pronouns", serde_json::json!(pronouns))])?;
+    let state = Arc::clone(state.inner());
+    tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_pronouns() -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(profile_path()).ok()?).ok()?;
+    v["pronouns"].as_str().filter(|s| !s.is_empty()).map(Into::into)
+}
+
+/// The picture of my card, made from any picture; without a path it goes away. Answers with it as a data address.
+#[tauri::command]
+pub async fn set_banner(state: State<'_, Arc<AppState>>, file_path: Option<String>) -> Result<Option<String>, String> {
+    let at = crate::profile_sync::banner_path();
+    let shown = match file_path {
+        Some(p) => {
+            let made = tokio::task::spawn_blocking(move || crate::profile_sync::as_banner(&std::fs::read(p).map_err(|e| e.to_string())?)).await.map_err(|e| e.to_string())??;
+            std::fs::write(&at, &made).map_err(|e| e.to_string())?;
+            Some(image_data_url(&made))
+        }
+        None => { if at.exists() { std::fs::remove_file(&at).map_err(|e| e.to_string())?; } None }
+    };
+    set_about_fields(&[])?;
+    let state = Arc::clone(state.inner());
+    tokio::spawn(async move { crate::profile_sync::sync_about_everywhere(&state).await; });
+    Ok(shown)
+}
+
+#[tauri::command]
+pub fn get_banner() -> Option<String> { std::fs::read(crate::profile_sync::banner_path()).ok().map(|b| image_data_url(&b)) }
 
 /// The bundled profile-effect id this identity has chosen, if any.
 ///
@@ -191,6 +235,9 @@ pub struct AboutView {
     pub text: String,
     /// "#rrggbb" or empty.
     pub colour: String,
+    pub pronouns: String,
+    /// A data address.
+    pub banner: Option<String>,
     /// The first private message between them and me on this server (Unix seconds).
     pub writing_since: Option<u64>,
 }
@@ -202,8 +249,8 @@ pub async fn get_about(state: State<'_, Arc<AppState>>, server_id: String, publi
     let who = parse_public_key(&public_key)?;
     match bridge::send_request(&state, &server_id, ServerRequest::GetAbout { member_key: who.clone() }).await.map_err(|e| e.to_string())? {
         ServerResponse::About { about, writing_since } => {
-            let (text, colour) = about.and_then(|b| farder_crypto::about::SignedAbout::read(&b, &who).ok()).map(|a| (a.text, a.colour)).unwrap_or_default();
-            Ok(AboutView { text, colour, writing_since })
+            let Some(a) = about.and_then(|b| farder_crypto::about::SignedAbout::read(&b, &who).ok()) else { return Ok(AboutView { writing_since, ..Default::default() }) };
+            Ok(AboutView { text: a.text, colour: a.colour, pronouns: a.pronouns, banner: (!a.banner.is_empty()).then(|| image_data_url(&a.banner)), writing_since })
         }
         ServerResponse::Error { reason } => Err(reason),
         other => Err(format!("unexpected response: {other:?}")),

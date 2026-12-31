@@ -925,6 +925,7 @@ dependencies = [
  "rand 0.8.5",
  "rmp-serde",
  "serde",
+ "serde_bytes",
  "sha2 0.10.9",
  "x25519-dalek 2.0.1",
  "zeroize",

@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Of two quick changes of a profile card the others see only the first (2026-12-30)
+Cause: both had the same time in seconds, and a change is sent only when it is newer than what the server has. Fix: `set_about_fields` (`commands.rs`) gives each change a later time than the one before.
+
 ## On the phone a tapped link does nothing (2026-12-30)
 Cause: the shell plugin's `open` starts a program, which Android forbids ("Permission denied"). Fix: `openWeb` (`lib/phoneFiles.ts`) hands web addresses to `MainActivity`. Never call the plugin's `open` directly for a link.
 
