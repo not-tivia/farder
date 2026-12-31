@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## While the search is open, the window cannot be closed, minimised or made bigger (2026-12-31)
+
+Cause: the search panel began at the very top, over the title bar. Fix: it begins under it (`MessageSearchOverlay.tsx`). Test: selftest `find`.
+
 ## A message on a server that is not the open one shows nowhere as unread: not in the buddy list, not in the channel list (2026-12-31)
 
 Cause: `useServerEvents.ts` kept such a message only when its conversation was loaded already, and unread is counted from the messages that are here. Fix: it is always kept, as on the open server.

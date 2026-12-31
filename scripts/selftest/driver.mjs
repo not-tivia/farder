@@ -423,13 +423,14 @@ async function dropped() {
   await check("at the top of a short channel, then the same channel number on another server: older messages still load there", async () => {
     await A.page.evaluate(async ([nm, run]) => { // more than one page of them
       const inv = window.__TAURI_INTERNALS__.invoke, serverId = (await inv("get_saved_servers")).find((x) => x.name === nm).id;
-      const have = (await inv("fetch_history", { serverId, channelId: 1, beforeId: null, limit: 100 })).length;
-      for (let i = have; i < 65; i++) { await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); await new Promise((r) => setTimeout(r, 1100)); }
+      await inv("send_message", { serverId, channelId: 1, content: `the oldest of ${run}`, replyTo: null, attachmentIds: [] });
+      for (let i = 0; i < 55; i++) { await new Promise((r) => setTimeout(r, 1100)); await inv("send_message", { serverId, channelId: 1, content: `filler ${i} ${run}`, replyTo: null, attachmentIds: [] }); }
     }, ["SelfTest " + stamp, run]);
     await general(A, second); await A.page.locator(".message").first().waitFor();
     for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
     await general(A, first); await wait(1000);
-    await seesOldText(A, "hello from A " + stamp); await general(A, first);
+    if (await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count()) throw new Error("it is on the first page: this shows nothing");
+    await seesOldText(A, "the oldest of " + run); await general(A, first);
   });
   await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
     const link = await makeInvite(A), servers = await B.page.locator(".server-icon[title]").count(); let again = 0;
@@ -3383,6 +3384,29 @@ async function voice() {
     await call(B.page, "voice_set_mute", { muted: false }); await nap(500);
     const loud = await aHears(); if (loud < 75) throw new Error("unmuted, A hears " + loud);
     return `back ${took} s after waking; muted A hears ${quiet}, unmuted ${loud}`;
+  });
+  await check("the same with B's microphone on, and the app learns late how it was: B is back without a click, not muted, and is heard", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {}), freeze = await freezer();
+    const roster = async () => (await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA })).length;
+    const aHears = async () => { const n = async () => (await state(A)).peers.reduce((s, p) => s + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
+    if ((await state(B)).muted) throw new Error("B is muted before it");
+    // The question whether B was muted is answered 1.5 s late: the call has ended by then. It counts the calls that ended.
+    await B.page.evaluate(() => { const real = window.fetch, t = window.__late = { asked: 0, left: 0, off: () => { window.fetch = real; } }; window.fetch = async (url, ...rest) => { const u = String(url && url.url || url); if (u.endsWith("/voice_leave")) t.left++; if (u.endsWith("/voice_get_state")) { t.asked++; await new Promise((r) => setTimeout(r, 1500)); } return real(url, ...rest); }; });
+    let late;
+    try {
+      freeze(true); try { await nap(40000); } finally { freeze(false); }
+      const woke = Date.now();
+      for (;; await nap(200)) {
+        late = await B.page.evaluate(() => ({ asked: window.__late.asked, left: window.__late.left }));
+        if (late.left && await B.page.getByTitle("Disconnect").count() && await roster() === 2) break;
+        if (Date.now() - woke > 60000) throw new Error("not back after a minute: " + JSON.stringify({ ...late, roster: await roster() }));
+      }
+      late.took = Math.round((Date.now() - woke) / 1000);
+    } finally { await B.page.evaluate(() => window.__late.off()); }
+    await nap(2000);
+    const st = await state(B), heard = await aHears(), said = JSON.stringify({ ...late, muted: st.muted, heard });
+    if (!late.asked || st.muted || st.channel_id === null || heard < 75) throw new Error(said);
+    return said;
   });
   await check("B's app connects to the server again during the call (as after a reload): the call goes on, or it is over for both and no microphone runs", async () => {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
@@ -6463,6 +6487,8 @@ async function find() {
     await box.fill(`needle-${t}`); await is("from A|from B|with a file", "by words");
     await who.selectOption({ label: "Alice" }); await is("from A|with a file", "by person");
     await panel.getByText("With a picture or file").click(); await is("with a file", "by file"); await shot(B.page, "B-search-filters");
+    const covered = await B.page.evaluate(() => [...document.querySelectorAll(".titlebar button")].filter((b) => { const r = b.getBoundingClientRect(); return !b.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }).length);
+    if (covered) throw new Error(`the search covers ${covered} buttons of the window`);
     await box.fill(""); await is("with a file", "without words");
     const day = (n) => { const d = new Date(Date.now() + n * 864e5); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
     await panel.locator('input[type="date"]').first().fill(day(0)); await is("with a file", "today");
