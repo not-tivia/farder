@@ -30,7 +30,7 @@ await check("an invitation tapped in another app: Farder asks first, then joins"
   open(await invite()); await P.sees("Tea room", 20000); must((await there()) === before, "it joined without asking");
   await P.tap('//button[normalize-space(.)="Join"]'); await P.tap(P.button("Skip"), 30000); await P.find(channel("general"), 30000);
 });
-await check("messages both ways", async () => { await P.tap(channel("general")); await write("hello from the phone"); await theySee("hello from the phone"); await theyWrite("hello phone"); await shows("hello phone"); });
+await check("messages both ways", async () => { await P.tap(channel("general")); await write("Hello from the phone"); await theySee("Hello from the phone"); await theyWrite("hello phone"); await shows("hello phone"); });
 await check("a tapped link opens in the phone's browser, and Farder is still there afterwards", async () => {
   await wait(1500); await theyWrite("**cake**: https://example.org/cake"); await P.tap("a.message-link");
   const front = () => String(P.adb("shell", "dumpsys activity activities | grep -m1 topResumedActivity"));
@@ -51,10 +51,10 @@ const setting = async (on) => {
   await P.press("KEYCODE_BACK"); await P.press("KEYCODE_BACK"); await P.tap(channel("general"));
 };
 await check("staying connected: in the background for 90 seconds a message is told at once, and an answer written in the notification arrives", async () => {
-  await setting(true); must(stays(), "nothing keeps Farder running"); await theyWrite("in front"); await shows("in front"); must(!notes().includes("in front"), "a notification while it is looked at");
+  await setting(true); must(stays(), "nothing keeps Farder running"); must(/farder:connected/.test(String(P.adb("shell", "dumpsys", "power")).split("Wake Locks:")[1] ?? ""), "the processor may sleep"); await theyWrite("in front"); await shows("in front"); must(!notes().includes("in front"), "a notification while it is looked at");
   await P.press("KEYCODE_HOME"); await wait(90000); const from = Date.now(); await theyWrite("tea is ready"); while (!notes().includes("tea is ready")) { must(Date.now() - from < 15000, "no notification"); await wait(300); } const took = Date.now() - from;
-  P.adb("shell", "cmd", "statusbar", "expand-notifications"); await P.phoneFind(/tea is ready/); P.shot("note"); await P.phoneTap(/^Reply$/i); await P.type("on my way"); P.shot("note-reply"); await P.phoneTap(/remote_input_send/); await theySee("on my way");
-  for (const end = Date.now() + 20000; notes().includes("tea is ready") || notes().includes("on my way");) { must(Date.now() < end, "the notification stays"); await wait(400); }
+  P.adb("shell", "cmd", "statusbar", "expand-notifications"); await P.phoneFind(/tea is ready/); P.shot("note"); await P.phoneTap(/^Reply$/i); await P.type("On my way"); P.shot("note-reply"); await P.phoneTap(/remote_input_send/); await theySee("On my way"); await theyWrite("with cake"); await wait(7000); must(notes().includes("with cake"), "an answer that comes quickly is taken away with \"Sent\"");
+  for (const end = Date.now() + 20000; notes().includes("tea is ready") || notes().includes("On my way");) { must(Date.now() < end, "the notification stays"); await wait(400); }
   return `${(took / 1000).toFixed(1)} s`;
 });
 // LONG=1: Android stops the timers of a page in the background only after some minutes.
@@ -90,7 +90,7 @@ await check("a forum: a post written on the phone, an answer from the other one"
 });
 await check("out of the server and in again within a minute: still with a name, also later", async () => {
   await P.press("KEYCODE_BACK"); await P.tap(".compact-list .server-name"); await P.hold(channel("Tea room")); await P.tap('//*[contains(@class,"context-menu-item")][contains(.,"Leave server")]'); await P.tap('//*[contains(@class,"modal-dialog")]//button[normalize-space(.)="Leave"]'); await wait(3000);
-  open(await invite()); await P.tap('//button[normalize-space(.)="Join"]', 20000); await P.tap(channel("general"), 30000); await shows("hello from the phone");
+  open(await invite()); await P.tap('//button[normalize-space(.)="Join"]', 20000); await P.tap(channel("general"), 30000); await shows("Hello from the phone");
   const names = () => P.js(`return [...new Set([...document.querySelectorAll(".message-author")].map((e) => e.textContent))].join()`), now = await names(); await wait(65000); const later = await names(); must(now === later && !/vk_/.test(later) && later.includes("Pia"), `${now} / ${later}`); return later;
 });
 console.log(`${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0);

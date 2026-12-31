@@ -4,6 +4,7 @@
     <!-- Only for whoever switches on "Stay connected" (Awake.kt). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- No copy of the folder with the keys and messages, neither to Google nor to a new phone: moving is what the recovery words are for. -->

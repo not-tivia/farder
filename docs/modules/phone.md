@@ -43,7 +43,8 @@ full size: one list, one chat, one step back. It does not host servers and does 
   connected as it is. The phone first asks whether notifications are allowed, and shows a quiet one of its own as long as it runs. Android
   would still stop the timers of a page nobody sees, and then nothing connects again after a lost network, so `MainActivity.onStop` tells the
   page that it is seen. `document.hidden` is therefore no answer: ask `phoneAway()`. The choice is kept on this phone only (`localStorage`)
-  and starts again once the PIN is right.
+  and starts again once the PIN is right. `Awake` holds a wake lock: without it the processor sleeps while the phone lies there, and the
+  server takes Farder for gone. That costs battery (**never measured, and an emulator never sleeps like a phone: a real phone, screen off, is not tried**).
 - **Notifications:** the page decides, by the same settings as on a computer (`notifyIfWanted`: muted, only mentions, "do not disturb", how much a
   notification may say), and `api.showNotification` sends `{ note: { title, text, chat, reply, quiet } }` instead of opening a pop-up. There is one
   for each chat, the newest; opening Farder takes them away. An answer goes to `window.__farderReply`, which uses the way of the

@@ -62,7 +62,7 @@ export default function NotificationSettings() {
             <div>
 
                     {/* How a notification looks, and how much it may say */}
-                    {PHONE ? <StayConnected /> : <div className="connect-section">
+                    {PHONE ? <StayConnected prefs={prefs} save={save} /> : <div className="connect-section">
                         <div className="connect-section-title">Pop-ups</div>
                         <select className="connect-input" value={prefs.popupStyle ?? "skinned"}
                             onChange={e => save({ ...prefs, popupStyle: e.target.value as NonNullable<NotificationPrefs["popupStyle"]> })}>
