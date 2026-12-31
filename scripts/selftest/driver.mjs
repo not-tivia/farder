@@ -3037,6 +3037,21 @@ async function voice() {
       } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); }
       await new Promise((r) => setTimeout(r, 1000));
     }
+    // As large as the screen allows, at the usual quality: what B can show has 1080 lines, and as many columns as fit the shape.
+    const full = (on) => B.page.evaluate((on) => window.__TAURI_INTERNALS__.invoke(`plugin:window|${on ? "maximize" : "unmaximize"}`, { label: "main" }), on);
+    try {
+      await full(true); await new Promise((r) => setTimeout(r, 1500));
+      const [pw, ph] = await B.page.evaluate(() => [Math.round(innerWidth * devicePixelRatio), Math.round(innerHeight * devicePixelRatio)]);
+      for (const by of ["gpu", "cpu"]) {
+        await call(A.page, "set_video_encoder", { by }); await B.page.evaluate(() => window.__watch());
+        await call(A.page, "voice_start_screen_share", { fps: 30, maxWidth: 4096, maxHeight: 1080, sourceId: w.id, sound: "none" });
+        let s; for (let i = 0; i < 40 && !(s?.shown >= 2); i++) { await new Promise((r) => setTimeout(r, 250)); s = await B.page.evaluate(() => ({ ...window.__seen, decoder: null })); }
+        await call(A.page, "voice_stop_screen_share", {}); await new Promise((r) => setTimeout(r, 1000));
+        const [x, y] = (s.size || "0x0").split("x").map(Number), lines = Math.min(1080, Math.min(pw, ph));
+        if (Math.abs(Math.min(x, y) - lines) > 20 || Math.abs(x / y - pw / ph) > 0.05) throw new Error(`${by}: a window of ${pw}x${ph} arrives as ${s.size}: ${JSON.stringify(s)}`);
+        said.push(`${by}: ${pw}x${ph} arrives as ${s.size}`);
+      }
+    } finally { await call(A.page, "voice_stop_screen_share", {}).catch(() => {}); await call(A.page, "set_video_encoder", { by: "gpu" }).catch(() => {}); await full(false).catch(() => {}); }
     return said.join("; ");
   });
   // A program of the test plays a quiet tone; A's microphone is off, so all that B hears of A is what A shares.
