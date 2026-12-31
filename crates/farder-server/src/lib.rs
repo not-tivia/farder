@@ -21,6 +21,7 @@ pub mod channels;
 pub mod crowd;
 pub mod counting;
 pub mod levels;
+pub mod statistics;
 pub mod misuse;
 pub mod trash;
 pub mod helpers;

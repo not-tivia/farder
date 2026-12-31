@@ -720,6 +720,10 @@ export interface LevelRow { who: { bytes: number[] }; points: number; level: num
 /** `about`: the one who was asked about, or oneself. `hidden`: I do not want to be counted. */
 export interface Levels { on: boolean; top: LevelRow[]; about: LevelRow | null; hidden: boolean }
 export const getLevels = (serverId: string, about: string | null) => invoke<Levels>("get_levels", { serverId, about });
+/** `days`: oldest first, the last one is today. `channels`: the ten busiest, with their messages. */
+export interface Statistics { days: { messages: number; people: number; joined: number }[]; hours: number[]; channels: [number, number][]; messages: number; messages_before: number; people: number; members: number }
+/** A day begins at midnight of this PC. */
+export const getStatistics = (serverId: string, days: number) => invoke<Statistics>("get_statistics", { serverId, days, ahead: -new Date().getTimezoneOffset() });
 export const hideMyLevel = (serverId: string, hidden: boolean) => invoke<void>("hide_my_level", { serverId, hidden });
 /** A channel where people count together: `next` comes next, `best` is how far they ever got. */
 export interface Counting { channel: number | null; start_again: boolean; next: number; best: number }
