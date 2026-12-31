@@ -7,6 +7,7 @@ import type { ChannelInfo } from "../lib/types";
 import BannedMembersTab from "./BannedMembersTab";
 import WordFilterTab from "./WordFilterTab";
 import HelpersTab from "./HelpersTab";
+import ServerSetup from "./ServerSetup";
 import LeaveServer from "./LeaveServer";
 import AuditLogTab from "./AuditLogTab";
 import BotsTab from "./BotsTab";
@@ -371,6 +372,8 @@ export default function ServerSettingsDialog({ onClose }: Props) {
               </div>
             </div>
           </div>
+
+          {serverId && isOwner && <ServerSetup serverId={serverId} />}
 
           {serverId && ownPk && ownPk !== (activeServer?.ownerPublicKey ?? null) && (
             <div className="connect-section">

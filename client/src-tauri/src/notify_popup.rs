@@ -231,6 +231,16 @@ pub(crate) fn emit_when_ready<P: Serialize + Clone + Send + 'static>(app: &AppHa
     }
 }
 
+/// Shows a small window; `through`: clicks reach what is behind it. On Linux a window that has never been shown has nothing to set that on:
+/// asking for it earlier ends the whole program (tao unwraps a missing window), so there it comes after.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+pub(crate) fn show_through(win: &tauri::WebviewWindow, through: bool) -> Result<(), String> {
+    let e = |e: tauri::Error| e.to_string();
+    if cfg!(target_os = "linux") { win.show().map_err(e)?; return win.set_ignore_cursor_events(through).map_err(e); }
+    win.set_ignore_cursor_events(through).map_err(e)?;
+    win.show().map_err(e)
+}
+
 #[cfg(not(any(target_os = "android", target_os = "ios")))]
 /// Called by the pop-up page whenever what it shows changes: `count` cards taking
 /// `height` logical pixels in total (0 cards hides the window).
@@ -265,9 +275,8 @@ pub fn notify_layout(app: AppHandle, count: u32, height: f64) -> Result<(), Stri
     place_window(&win, l.x, l.y, l.width, l.height, monitor.scale_factor())?;
     // In a game a click meant for the game must reach it.
     let through = !CHOOSING.load(std::sync::atomic::Ordering::Relaxed) && desktop::now(&app) == InGame::Small;
-    win.set_ignore_cursor_events(through).map_err(|e| e.to_string())?;
     // `focusable(false)` means this shows without activating.
-    win.show().map_err(|e| e.to_string())
+    show_through(&win, through)
 }
 
 #[cfg(any(target_os = "android", target_os = "ios"))]

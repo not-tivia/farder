@@ -25,6 +25,15 @@ pub enum ServerMode {
     Relay { relays: Vec<SocketAddr> },
 }
 
+/// Direct servers used to keep their key in `server-data` of the folder the app was started from (`old`). One that is there already takes it
+/// along once, or it would be another server to those who know it.
+fn bring_the_key(old: &std::path::Path, data_dir: &std::path::Path) {
+    if !data_dir.join("server.db").exists() || data_dir.join("server_key").exists() { return; }
+    for f in ["server_id.old", "server_id", "server_key"] {
+        if old.join(f).exists() { if let Err(e) = std::fs::copy(old.join(f), data_dir.join(f)) { eprintln!("[server] {f} was not brought along: {e}"); } }
+    }
+}
+
 /// Build the farder-server CLI args for the given mode. Pure (testable).
 pub fn build_server_args(name: &str, template: &str, data_dir: &std::path::Path, mode: &ServerMode) -> Vec<String> {
     let db = data_dir.join("server.db").to_string_lossy().into_owned();
@@ -34,6 +43,8 @@ pub fn build_server_args(name: &str, template: &str, data_dir: &std::path::Path,
         "--template".into(), template.to_string(),
         "--db".into(), db,
         "--storage-dir".into(), files,
+        // Its key too: without this it goes into whatever folder the app was started from.
+        "--data-dir".into(), data_dir.to_string_lossy().into_owned(),
     ];
     match mode {
         ServerMode::Direct { port } => {
@@ -42,8 +53,6 @@ pub fn build_server_args(name: &str, template: &str, data_dir: &std::path::Path,
         }
         ServerMode::Relay { relays } => {
             for r in relays { args.push("--relay".into()); args.push(r.to_string()); }
-            args.push("--data-dir".into());
-            args.push(data_dir.to_string_lossy().into_owned());
         }
     }
     args
@@ -368,6 +377,7 @@ pub fn spawn_server_with_data_dir(
         Some(relays) => ServerMode::Relay { relays },
         None => ServerMode::Direct { port },
     };
+    if matches!(mode, ServerMode::Direct { .. }) { bring_the_key(std::path::Path::new("server-data"), &data_path); }
     let args = build_server_args(name, template, &data_path, &mode);
 
     let child = server_command(&server_bin)
@@ -472,6 +482,22 @@ mod tests {
         assert!(args.iter().any(|a| a == "--bind"));
         assert!(args.iter().any(|a| a == "0.0.0.0:4435"));
         assert!(!args.iter().any(|a| a == "--relay"));
+        assert!(args.windows(2).any(|w| w == ["--data-dir", "/tmp/s"]));
+    }
+
+    #[test]
+    fn a_direct_server_of_before_keeps_its_key_and_a_new_one_gets_its_own() {
+        let t = tempfile::tempdir().unwrap();
+        let (old, here, new) = (t.path().join("old"), t.path().join("here"), t.path().join("new"));
+        for d in [&old, &here, &new] { std::fs::create_dir_all(d).unwrap(); }
+        std::fs::write(old.join("server_key"), b"first").unwrap();
+        bring_the_key(&old, &new);
+        assert!(!new.join("server_key").exists());
+        std::fs::write(here.join("server.db"), b"x").unwrap();
+        bring_the_key(&old, &here);
+        std::fs::write(old.join("server_key"), b"later").unwrap();
+        bring_the_key(&old, &here);
+        assert_eq!(std::fs::read(here.join("server_key")).unwrap(), b"first");
     }
 }
 

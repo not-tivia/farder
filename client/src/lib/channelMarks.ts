@@ -18,7 +18,15 @@ export const getPrefs = (): NotificationPrefs | null => prefs;
 export function onPrefs(f: () => void): () => void { told.add(f); return () => { told.delete(f); }; }
 export const usePrefs = (): NotificationPrefs | null => useSyncExternalStore(onPrefs, getPrefs);
 
-export async function changePrefs(change: (p: NotificationPrefs) => NotificationPrefs): Promise<NotificationPrefs> {
+/** One change after the other: two at once would both start from the same file, and the first would be lost. */
+let turn: Promise<unknown> = Promise.resolve();
+export function changePrefs(change: (p: NotificationPrefs) => NotificationPrefs): Promise<NotificationPrefs> {
+  const mine = turn.then(() => changeNow(change));
+  turn = mine.catch(() => {});
+  return mine;
+}
+
+async function changeNow(change: (p: NotificationPrefs) => NotificationPrefs): Promise<NotificationPrefs> {
   // From the file, not from memory: another window may have changed something else.
   const next = change(await api.getNotificationPrefs());
   await api.saveNotificationPrefs(next);

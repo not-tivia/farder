@@ -725,6 +725,12 @@ export type FollowService = "YouTube" | "Twitch";
 export interface FollowInfo { id: number; service: FollowService; account: string; name: string; channel_id: number; text: string; shorts: boolean; looked_at: number | null; trouble: string | null }
 export interface Follows { follows: FollowInfo[]; twitch_ready: boolean }
 /** Alerts for new videos and live streams. Each of these answers with how it is now. */
+/** What a setup added to a server, or would add (`server.rs` `AddedSetup`). */
+export interface AddedSetup { roles: string[]; powerful: string[]; categories: string[]; channels: string[]; kept: number; everybody: boolean; filter: boolean; encrypted: number }
+export const getSetup = (serverId: string) => invoke<string>("get_setup", { serverId });
+export const saveSetup = (serverId: string) => invoke<boolean>("save_setup", { serverId });
+export const addSetup = (serverId: string, setup: string, everybody: boolean, look: boolean) => invoke<AddedSetup>("add_setup", { serverId, setup, everybody, look });
+
 export const listForums = (serverId: string) => invoke<number[]>("list_forums", { serverId });
 export const createForum = (serverId: string, name: string, categoryId?: number) => invoke<void>("create_forum", { serverId, name, categoryId: categoryId ?? null });
 export const setForum = (serverId: string, channelId: number, on: boolean) => invoke<void>("set_forum", { serverId, channelId, on });

@@ -20,6 +20,10 @@ Farder combines the best of Discord (servers, channels, roles), TeamSpeak (self-
 - `crates/farder-node` -- Personal node library (embedded in client, handles DMs)
 - `client/` -- React + TypeScript + Tauri desktop/web client
 
+## Where it is going
+
+[ROADMAP.md](ROADMAP.md): what works, what is being tested, what comes next, and what is not planned.
+
 ## Building
 
 ```bash

@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 15;
+pub const SERVER_PROTOCOL_VERSION: u32 = 16;
+
+/// The first version that hands out its setup and takes one (`GetSetup`).
+pub const MIN_VERSION_FOR_SETUP: u32 = 16;
 
 /// The first version with forum channels (`ListForums`).
 pub const MIN_VERSION_FOR_FORUMS: u32 = 15;
@@ -1140,6 +1143,29 @@ pub enum ServerRequest {
     /// No more answers, but from who has MANAGE_MESSAGES. For them and for whoever wrote the post; who wrote it cannot open what somebody
     /// else closed. Answer: `Ok`.
     SetPostClosed { thread_id: u64, closed: bool },
+    // --- MIN_VERSION_FOR_SETUP. Both for the owner only. ---
+    /// Roles, categories, channels and their rights as text (`setup.rs`). Answer: `Setup`.
+    GetSetup,
+    /// Adds what a setup has and this server has not. `everybody`: also what everybody may do. `look`: only say what would happen.
+    /// Answer: `SetupAdded`.
+    AddSetup { setup: String, everybody: bool, look: bool },
+}
+
+/// What a setup added to a server, by name.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct AddedSetup {
+    pub roles: Vec<String>,
+    /// Those of `roles` with power over other people or the server.
+    pub powerful: Vec<String>,
+    pub categories: Vec<String>,
+    pub channels: Vec<String>,
+    /// How many things were there already, by name, and stay as they are.
+    pub kept: u32,
+    /// What everybody may do is different there. Only changed if asked for.
+    pub everybody: bool,
+    pub filter: bool,
+    /// How many encrypted channels the other server had, which are not in a setup.
+    pub encrypted: u32,
 }
 
 /// A post in a forum: the message that starts it (`thread_id`: where the answers are).
@@ -1662,6 +1688,10 @@ pub enum ServerResponse {
     Forums { channels: Vec<u64> },
     /// Answer to `ListPosts`.
     Posts { posts: Vec<PostInfo> },
+    /// Answer to `GetSetup`.
+    Setup { setup: String },
+    /// Answer to `AddSetup`.
+    SetupAdded { added: AddedSetup },
     /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {

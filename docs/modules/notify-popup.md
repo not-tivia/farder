@@ -77,7 +77,8 @@ a channel follows its server ("Mentions only": a mention or one of your words).
 - `lib/channelMarks.ts` holds the settings for every window: `usePrefs()`, `setMark(...)`, `changePrefs(change)`. Change them only through it: it reads the
   file first, then tells the other windows (`notification-prefs-changed`).
 - **Sounds** (`lib/notifySound.ts`): `soundPrivate`, `soundChannel` (`"none"` by default, a built-in one, or `"board:<id>"` from the soundboard),
-  `soundVolume`. Played when a pop-up would come, also with pop-ups off, at most once in 1.5 seconds, never while Busy. Not for the messages of other chat services.
+  `soundVolume`. Played when a pop-up would come, also with pop-ups off, at most once in 1.5 seconds, never while Busy. With Farder in front they
+  also play, without a pop-up, for a chat of this server that is not the one on screen (`notifyHere`). Not for the messages of other chat services.
 
 ## Contracts to keep in step
 

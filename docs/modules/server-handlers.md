@@ -189,6 +189,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `GetJoinAnswers` | Their answers | `KICK_MEMBERS` | `helpers::answers_of` | — |
 | `PostCard` | A menu of roles, a suggestion box, a ticket desk | `MANAGE_ROLES` for the first, else `MANAGE_SERVER`; and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
 | `MakePlan` / `ListPlans` / `StopPlan` | What repeats | see helpers.md | `plans::make` / `list` / `stop` | for an event `NewMessage`, `EventUpdated`; for a post `AuditEventCreated` |
+| `GetSetup` / `AddSetup` | A server's setup (`server-setup.md`) | the owner | `setup::read` / `add` | `PermissionsChanged`, `AuditEventCreated` when something was added |
 | `ListForums` | Which channels are forums (`forums.md`) | those the caller sees | `forums::list` | — |
 | `CreateForum` / `SetForum` | A forum channel | `MANAGE_CHANNEL` | `forums::set` | `ChannelCreated`, `ForumChanged`, `AuditEventCreated` |
 | `ListPosts` | The posts of one | reading that channel | `forums::posts` | — |

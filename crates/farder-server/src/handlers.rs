@@ -2449,6 +2449,21 @@ fn handle_request_inner(
             ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id, closed } }])
         }
 
+        ServerRequest::GetSetup | ServerRequest::AddSetup { .. } if !is_owner => err("only the owner of the server can do this"),
+
+        ServerRequest::GetSetup => ok(ServerResponse::Setup { setup: serde_json::to_string_pretty(&crate::setup::read(conn)?)? }),
+
+        ServerRequest::AddSetup { setup, everybody, look } => {
+            let tx = conn.unchecked_transaction()?;
+            let added = match crate::setup::add(&tx, &setup, everybody)? { Ok(a) => a, Err(why) => return err(&why) };
+            // Dropped, it is as if nothing had happened.
+            if look { return ok(ServerResponse::SetupAdded { added }); }
+            tx.commit()?;
+            let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::PermissionsChanged }];
+            events.extend(audit_emit(conn, member, None, "setup_added", json!({ "roles": added.roles.len(), "categories": added.categories.len(), "channels": added.channels.len(), "everybody": everybody && added.everybody })));
+            ok_with(ServerResponse::SetupAdded { added }, events)
+        }
+
         ServerRequest::GetKept => ok(ServerResponse::Kept { message_log_days: crate::helpers::get(conn)?.message_log.days }),
 
         ServerRequest::GetChannelOverrides { channel_id } => {
@@ -5678,6 +5693,23 @@ mod tests {
         }, "", &fake_state()).unwrap();
         match result.response { ServerResponse::Ok => {} other => panic!("expected Ok, got {:?}", other) }
         assert!(!result.events.is_empty());
+    }
+
+    #[test]
+    fn a_setup_is_for_the_owner_and_looking_changes_nothing() {
+        let (conn, owner) = setup();
+        let bob = add_member(&conn, "Bob");
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, *who == owner, r, "", &fake_state()).unwrap();
+        for r in [ServerRequest::GetSetup, ServerRequest::AddSetup { setup: "{\"farder_setup\":1}".into(), everybody: true, look: true }] { assert!(matches!(ask(&bob, r).response, ServerResponse::Error { reason } if reason.contains("owner"))); }
+        let add = |look| ServerRequest::AddSetup { setup: json!({ "farder_setup": 1, "channels": [{ "name": "hall" }] }).to_string(), everybody: true, look };
+        let before = channels::list_channels(&conn).unwrap().len();
+        let r = ask(&owner, add(true));
+        assert!(matches!(&r.response, ServerResponse::SetupAdded { added } if added.channels == ["hall"]) && r.events.is_empty());
+        assert_eq!(channels::list_channels(&conn).unwrap().len(), before);
+        let r = ask(&owner, add(false));
+        assert!(matches!(r.events[0].event, ServerEvent::PermissionsChanged));
+        assert_eq!(channels::list_channels(&conn).unwrap().len(), before + 1);
+        assert!(matches!(ask(&owner, ServerRequest::GetSetup).response, ServerResponse::Setup { setup } if setup.contains("hall")));
     }
 
     #[test]
@@ -12630,6 +12662,8 @@ mod tests {
                 | ServerRequest::SetForum { .. }
                 | ServerRequest::ListPosts { .. }
                 | ServerRequest::SetPostClosed { .. }
+                | ServerRequest::GetSetup
+                | ServerRequest::AddSetup { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }

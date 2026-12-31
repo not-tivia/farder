@@ -345,6 +345,7 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `removeRole(serverId, memberKey, roleId)` | `remove_role` | Removes a role from a member. |
 | `copyRole(serverId, roleId)` | `copy_role` | A second role like this one, with what is set for it in single channels. |
 | `leaveServer(serverId, logServerId)` | `leave_server` | Stops being a member; `LeaveServer.tsx` then takes the server off the list. |
+| `getSetup(serverId)` / `saveSetup(serverId)` / `addSetup(serverId, setup, everybody, look)` | `get_setup` / `save_setup` / `add_setup` | A server's roles and channels as text (`server-setup.md`). |
 | `listForums(serverId)` / `createForum(serverId, name, categoryId?)` / `setForum(serverId, channelId, on)` | `list_forums` / `create_forum` / `set_forum` | Forum channels (`forums.md`). |
 | `listPosts(serverId, channelId, newest, skip, limit)` / `setPostClosed(serverId, threadId, closed)` | `list_posts` / `set_post_closed` | The posts of one. |
 | `getHelpers(serverId)` / `setHelper(serverId, change)` | `get_helpers` / `set_helper` | What the server does by itself, one helper at a time (`helpers.md`). |
