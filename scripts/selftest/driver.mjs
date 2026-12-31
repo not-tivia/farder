@@ -3385,6 +3385,29 @@ async function voice() {
     const loud = await aHears(); if (loud < 75) throw new Error("unmuted, A hears " + loud);
     return `back ${took} s after waking; muted A hears ${quiet}, unmuted ${loud}`;
   });
+  await check("the same with B's microphone on, and the app learns late how it was: B is back without a click, not muted, and is heard", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {}), freeze = await freezer();
+    const roster = async () => (await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA })).length;
+    const aHears = async () => { const n = async () => (await state(A)).peers.reduce((s, p) => s + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
+    if ((await state(B)).muted) throw new Error("B is muted before it");
+    // The question whether B was muted is answered 1.5 s late: the call has ended by then. It counts the calls that ended.
+    await B.page.evaluate(() => { const real = window.fetch, t = window.__late = { asked: 0, left: 0, off: () => { window.fetch = real; } }; window.fetch = async (url, ...rest) => { const u = String(url && url.url || url); if (u.endsWith("/voice_leave")) t.left++; if (u.endsWith("/voice_get_state")) { t.asked++; await new Promise((r) => setTimeout(r, 1500)); } return real(url, ...rest); }; });
+    let late;
+    try {
+      freeze(true); try { await nap(40000); } finally { freeze(false); }
+      const woke = Date.now();
+      for (;; await nap(200)) {
+        late = await B.page.evaluate(() => ({ asked: window.__late.asked, left: window.__late.left }));
+        if (late.left && await B.page.getByTitle("Disconnect").count() && await roster() === 2) break;
+        if (Date.now() - woke > 60000) throw new Error("not back after a minute: " + JSON.stringify({ ...late, roster: await roster() }));
+      }
+      late.took = Math.round((Date.now() - woke) / 1000);
+    } finally { await B.page.evaluate(() => window.__late.off()); }
+    await nap(2000);
+    const st = await state(B), heard = await aHears(), said = JSON.stringify({ ...late, muted: st.muted, heard });
+    if (!late.asked || st.muted || st.channel_id === null || heard < 75) throw new Error(said);
+    return said;
+  });
   await check("B's app connects to the server again during the call (as after a reload): the call goes on, or it is over for both and no microphone runs", async () => {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
     const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
