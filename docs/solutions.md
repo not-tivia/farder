@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Somebody is in the call but missing in my list of who is there (2026-12-30)
+
+Cause: the list is asked for when joining, and the answer replaced it; who came in while the answer was on its way was wiped out again. Fix: `lib/voiceState.ts` `loadVoiceState` asks again then, like the channel list does (`lib/freshInfo.ts`).
+
 ## On the phone nothing is told while another app is in front (2026-12-30)
 Cause: Android's web view goes on saying `document.hasFocus()` when the app is in the background, so Farder thought it was being looked at. Fix: `appIsInBackground` (`useServerEvents.ts`) asks `phoneAway()` (`lib/system.ts`), which `MainActivity` keeps right.
 

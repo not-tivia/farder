@@ -1,7 +1,8 @@
 import type { Dispatch } from "react";
 import type { AppAction } from "../context/ServerContext";
 import * as api from "./tauri-bridge";
-import { publicKeyToString, flattenChannelInfoV2 } from "./types";
+import { loadVoiceState } from "./voiceState";
+import { flattenChannelInfoV2 } from "./types";
 
 /** Switch to a server and load what the screens need (info, members, DMs, voice rosters). */
 export async function selectServer(dispatch: Dispatch<AppAction>, serverId: string): Promise<void> {
@@ -26,12 +27,7 @@ export async function selectServer(dispatch: Dispatch<AppAction>, serverId: stri
     const voiceChannels = flatChannels.filter((c) => c.channel_type === "Voice");
     for (const vc of voiceChannels) {
       try {
-        const vs = await api.getVoiceState(serverId, vc.id);
-        const simplified = (vs || []).filter((v: any) => v && v.public_key).map((v: any) => ({
-          publicKey: typeof v.public_key === "string" ? v.public_key : publicKeyToString(v.public_key),
-          displayName: v.display_name || "Unknown",
-        }));
-        dispatch({ type: "SET_VOICE_STATE", serverId, payload: { channelId: vc.id, participants: simplified } });
+        await loadVoiceState(dispatch, serverId, vc.id);
       } catch {}
     }
   } catch (e) {

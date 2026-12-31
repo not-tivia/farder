@@ -203,7 +203,7 @@ These actions update `voiceStates` (who the server says is in each voice channel
 |---|---|
 | `VOICE_JOINED` | Appends `{ publicKey, displayName }` to `voiceStates[channelId]`; deduplicates by `publicKey` |
 | `VOICE_LEFT` | Removes the matching entry from `voiceStates[channelId]` by `publicKey` |
-| `SET_VOICE_STATE` | Replaces `voiceStates[channelId]` with a full participant list (used for an authoritative snapshot) |
+| `SET_VOICE_STATE` | Replaces `voiceStates[channelId]` with a full participant list (used for an authoritative snapshot). Only through `loadVoiceState` (`lib/voiceState.ts`), which asks again when somebody came or left meanwhile |
 | `JOIN_VOICE_CHANNEL` | Sets `currentVoiceChannelId = channelId` (local UI intent; does not start audio) |
 | `LEAVE_VOICE_CHANNEL` | Clears `currentVoiceChannelId` (local UI intent; does not stop audio) |
 

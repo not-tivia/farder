@@ -5,6 +5,7 @@ import { useVoiceKeys } from "../hooks/useVoiceKeys";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useApp, useActiveServer, useActiveServerId } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { loadVoiceState } from "../lib/voiceState";
 import { toast } from "../lib/toast";
 import type { ChannelInfo, CategoryInfo, DmEntry, MemberInfo } from "../lib/types";
 import { publicKeyToString, isE2eeChannel } from "../lib/types";
@@ -224,12 +225,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     // LEAVE_VOICE_CHANNEL only clears currentVoiceChannelId; without this the
     // server thinks we left but the list still shows us.
     try {
-      const vs = await api.getVoiceState(serverId, channelId);
-      const simplified = (vs || []).filter((v: any) => v && v.public_key).map((v: any) => ({
-        publicKey: typeof v.public_key === "string" ? v.public_key : publicKeyToString(v.public_key),
-        displayName: v.display_name || "Unknown",
-      }));
-      dispatch({ type: "SET_VOICE_STATE", serverId, payload: { channelId, participants: simplified } });
+      await loadVoiceState(dispatch, serverId, channelId);
     } catch {}
   };
 

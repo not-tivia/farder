@@ -6474,6 +6474,19 @@ async function program() {
       await shot(A.page, "A-program-buttons"); await tell({ do: "react", message: b.message, emoji: "\u2705" });
     });
     if (process.env.NO_SOUND) return;
+    await check("somebody who joins while my list of who is in the call is on its way is in that list", async () => {
+      await B.page.evaluate(() => { // the server's answer waits
+        const real = window.fetch; window.__held = 0; const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+        window.fetch = async (url, ...rest) => { const v = await real(url, ...rest); if (String(url && url.url || url).endsWith("/get_voice_state")) { window.__held++; await gate; } return v; };
+      });
+      const into = (c) => c.page.locator(".channel-item", { hasText: vname }).first().click();
+      await into(B); await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 15000 }); await nap(500);
+      await into(A); await A.page.getByTitle("Disconnect").waitFor(); await nap(1500); await B.page.evaluate(() => window.__release()); await nap(1500);
+      const names = await B.page.locator(".voice-participant").allInnerTexts();
+      for (const c of [A, B]) { await c.page.getByTitle("Disconnect").click(); await c.page.getByTitle("Disconnect").waitFor({ state: "detached" }); }
+      if (!names.some((n) => n.includes("Alice"))) throw new Error("B sees only " + JSON.stringify(names));
+      await nap(700);
+    });
     await check("in a call the program plays a sound file: A and B hear it, see SOUND at its name and B turns it down; who comes later hears it; it ends by itself", async () => {
       const wav = path.join(data, "program-tone.wav"), n = 48000 * 25, b = Buffer.alloc(44 + n * 2);
       b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);

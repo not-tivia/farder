@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { listen } from "../lib/events";
 import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
+import { loadVoiceState } from "../lib/voiceState";
 import { CALL_DO_EVENT, RING_MS, getCall, inGroupCall, isBusy, overWords, parseCallRequest, sameCall, setCall, type CallRequest } from "../lib/calls";
 import { chatName } from "../lib/privateChat";
 import { memberDisplayName, publicKeyToString } from "../lib/types";
@@ -234,7 +235,7 @@ export function useCalls(voice: UseVoice): void {
     const now = new Set(groups.split(" ").filter(Boolean));
     for (const g of now) if (!asked.current.has(g)) {
       const at = g.indexOf("@"), channelId = Number(g.slice(0, at)), serverId = g.slice(at + 1);
-      api.getVoiceState(serverId, channelId).then((v) => dispatch({ type: "SET_VOICE_STATE", serverId, payload: { channelId, participants: v.map((x) => ({ publicKey: publicKeyToString(x.public_key), displayName: x.display_name })) } }))
+      loadVoiceState(dispatch, serverId, channelId)
         .catch(() => { /* an older server has no calls in groups */ });
     }
     asked.current = now;

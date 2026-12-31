@@ -10,6 +10,7 @@ import { useApp, type PerServerState } from "../context/ServerContext";
 import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, PollMore, CardInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
+import { noteVoice } from "../lib/voiceState";
 import { amBusy, useMyStatus } from "../lib/myStatus";
 import { PHONE, phoneAway } from "../lib/system";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
@@ -1068,6 +1069,7 @@ export function useServerEvents(): void {
     listen("server:voice_joined", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;
+      noteVoice(serverId, data.channel_id);
       dispatch({ type: "VOICE_JOINED", serverId, payload: {
         channelId: data.channel_id as number,
         publicKey: data.public_key as string,
@@ -1091,6 +1093,7 @@ export function useServerEvents(): void {
     listen("server:voice_left", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;
+      noteVoice(serverId, data.channel_id);
       dispatch({ type: "VOICE_LEFT", serverId, payload: {
         channelId: data.channel_id as number,
         publicKey: data.public_key as string,
