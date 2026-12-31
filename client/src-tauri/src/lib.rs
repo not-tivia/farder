@@ -647,6 +647,8 @@ pub fn run() {
             commands::leave_giveaway,
             commands::cancel_giveaway,
             commands::reroll_giveaway,
+            commands::reroll_giveaway_for,
+            commands::get_giveaway_more,
             commands::list_active_widgets,
             commands::get_event,
             commands::rsvp_event,

@@ -9001,6 +9001,29 @@ pub async fn reroll_giveaway(
     }
 }
 
+/// Somebody else in place of one winner; the other winners stay.
+#[tauri::command]
+pub async fn reroll_giveaway_for(state: State<'_, Arc<AppState>>, server_id: String, giveaway_id: i64, winner: String) -> Result<(), String> {
+    needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_GIVEAWAY_MORE)?;
+    let winner = parse_public_key(&winner)?;
+    match bridge::send_request(&state, &server_id, ServerRequest::RerollGiveawayFor { giveaway_id, winner }).await.map_err(|e| e.to_string())? {
+        ServerResponse::Ok => Ok(()),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
+/// How many win, who may enter, and everybody who won. `None` from a server that is too old for it: one winner, everybody may.
+#[tauri::command]
+pub async fn get_giveaway_more(state: State<'_, Arc<AppState>>, server_id: String, giveaway_id: i64) -> Result<Option<farder_protocol::server::GiveawayMore>, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_GIVEAWAY_MORE).is_err() { return Ok(None); }
+    match bridge::send_request(&state, &server_id, ServerRequest::GetGiveawayMore { giveaway_id }).await.map_err(|e| e.to_string())? {
+        ServerResponse::GiveawayMore { more } => Ok(Some(more)),
+        ServerResponse::Error { reason } => Err(reason),
+        other => Err(format!("unexpected response: {:?}", other)),
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Event widget interactions
 // ---------------------------------------------------------------------------

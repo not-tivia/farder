@@ -5,6 +5,12 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A giveaway says "Enter" though I entered, an event forgot my answer, after a restart (2026-12-30)
+Cause: the list of what is going on in the channel often came before the card and carries no answer of one's own; the card then thought it knew everything and did not ask. Fix: `GiveawayWidget.tsx` and `EventWidget.tsx` always ask once. A count that arrives while asking stays (`merged`), as for polls. Test: selftest `giveaways`.
+
+## The count of a poll, giveaway or event linked from another channel stands still (2026-12-30)
+Cause: the refresh every 20 seconds compared with what was known when the card was made, so every newer answer looked older than what is there. Fix: it compares with what is known when it asks (`known`).
+
 ## The whole server stands still after a message was refused (2026-12-30)
 Cause: `SubmitEvent` holds `log_state` while it refuses a message, and what it called there asked `owner_now()`, which waits for the same lock. Fix: `refused_by` (`handlers.rs`) is handed the owner. In that arm never call anything that locks `log_state`, and test with a signed event: the plain `SendMessage` holds no lock and showed nothing. Test: `signed_messages_that_keep_being_stopped_...`.
 
@@ -54,7 +60,6 @@ Cause: both were saved on this computer and never sent; the effect was in the si
 
 ## A poll shows fewer votes than it has until the next one comes in (2026-12-29)
 Cause: the answer to "how does this poll stand" replaced a count that had arrived in the meantime; asking two things in a row made it frequent. Fix: `lib/poll.ts` `merged`, what changed while asking stays. Test: selftest `polls`.
-The cards of giveaways and events ask once and have the same small gap.
 
 ## A new slash command does not show up for people who are in the server already (2026-12-29)
 Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.

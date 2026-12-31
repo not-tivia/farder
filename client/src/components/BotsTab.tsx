@@ -565,7 +565,7 @@ export default function BotsTab({ serverId }: Props) {
 
             {cmdKind === "giveaway" && (
               <div style={{ color: "var(--xp-text-muted)", marginTop: 6, fontSize: 12 }}>
-                Usage: <code>{"/<trigger> <duration> <prize>"}</code> — e.g. <code>/giveaway 24h Steam key</code> (moderators only)
+                Usage: <code>{"/<trigger> <duration> <prize> [| winners:3] [| role:Name] [| days:7]"}</code> — e.g. <code>/giveaway 24h Steam key</code> (moderators only)
               </div>
             )}
 

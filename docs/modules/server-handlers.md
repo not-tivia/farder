@@ -1128,12 +1128,12 @@ Fifteen synchronous arms in `handle_request` servicing the message widgets — s
 
 | `ServerRequest` | Permission | Action |
 |---|---|---|
-| `GetPoll` / `GetGiveaway` | visibility only (read; not rate-limited) | Returns `Poll { poll, my_vote }` / `Giveaway { giveaway, my_entered }` — the `my_*` field is the caller's own state only. |
+| `GetPoll` / `GetGiveaway` / `GetGiveawayMore` | visibility only (read; not rate-limited) | Returns `Poll { poll, my_vote }` / `Giveaway { giveaway, my_entered }` — the `my_*` field is the caller's own state only. |
 | `VotePoll` / `RetractVote` | visibility + not timed out + limiter | `polls::vote` / `polls::retract` on an open poll; broadcasts `PollUpdated` → `Subscribers(channel_id)`. |
 | `ClosePoll` | creator or `MANAGE_SERVER` | `polls::close` (idempotent); broadcasts `PollUpdated`. |
 | `EnterGiveaway` / `LeaveGiveaway` | visibility + not timed out + limiter | `giveaways::enter` / `leave` (idempotent) on an open giveaway; broadcasts `GiveawayUpdated`. |
 | `CancelGiveaway` | creator or `MANAGE_SERVER` | `giveaways::cancel` — no draw, no announcement; broadcasts `GiveawayUpdated`. |
-| `RerollGiveaway` | creator or `MANAGE_SERVER` | `giveaways::reroll_and_announce` on an `"ended"` giveaway with a winner; broadcasts `GiveawayUpdated` then the announcement `NewMessage`. |
+| `RerollGiveaway` / `RerollGiveawayFor` | creator or `MANAGE_SERVER` | `giveaways::reroll_and_announce` on an `"ended"` giveaway with a winner; broadcasts `GiveawayUpdated` then the announcement `NewMessage`. |
 | `ListActiveWidgets` | visibility only (read; not rate-limited; allowed while timed out) | Visibility is checked on the requested `channel_id` itself (the only client-supplied field) with an opaque `Error { "channel not found" }` for missing AND invisible channels. Calls `polls::list_open_in_channel` + `giveaways::list_open_in_channel` + `channel_events::list_upcoming_in_channel` (each `LIMIT 20`), **three-way** merges by `created_at` ascending (ties ordered poll → giveaway → event), truncates to 20 combined, `build_info`s each; returns `ActiveWidgets { polls, giveaways, events }`. No per-viewer fields, no broadcasts. |
 | `GetEvent` | visibility only (read; not rate-limited; allowed while timed out) | Returns `Event { event, my_rsvp }` — `my_rsvp` is the caller's own RSVP only and never rides in the broadcast. |
 | `RsvpEvent` | visibility + not timed out + limiter | Response must be `"going"`/`"maybe"`/`"no"` (else `"invalid RSVP"`); rejected on a cancelled event and once `now >= starts_at` (exact before the sweeper ticks). `channel_events::rsvp` upsert; broadcasts `EventUpdated` → `Subscribers(channel_id)`. |

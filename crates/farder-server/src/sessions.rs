@@ -454,7 +454,7 @@ fn classify(req: &ServerRequest) -> Scope {
         | R::RegenerateWebhookToken { .. } | R::AddCustomBot { .. } | R::ListCommands {} | R::AddCommand { .. }
         | R::DeleteCommand { .. } | R::RunCommand { .. } | R::GetPoll { .. } | R::VotePoll { .. } | R::GetPollMore { .. } | R::VotePollFor { .. }
         | R::RetractVote { .. } | R::ClosePoll { .. } | R::EnterGiveaway { .. } | R::LeaveGiveaway { .. }
-        | R::CancelGiveaway { .. } | R::RerollGiveaway { .. } | R::GetGiveaway { .. } | R::ListActiveWidgets { .. }
+        | R::CancelGiveaway { .. } | R::RerollGiveaway { .. } | R::GetGiveawayMore { .. } | R::RerollGiveawayFor { .. } | R::GetGiveaway { .. } | R::ListActiveWidgets { .. }
         | R::ListMyReminders | R::CancelReminder { .. } | R::GetEvent { .. } | R::RsvpEvent { .. }
         | R::ClearRsvp { .. } | R::CancelEvent { .. } | R::EditEvent { .. } | R::FetchWelcomes { .. }
         | R::FetchKeyPackages { .. } | R::FetchMlsControl { .. } | R::FetchDeviceCerts { .. } | R::ListBlocked

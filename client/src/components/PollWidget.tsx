@@ -58,8 +58,12 @@ export default function PollWidget({ serverId, pollId, onUnavailable, refetch }:
     }
   }, []);
 
+  // What is known now, also for a refresh that was set up long ago.
+  const known = useRef(entry);
+  known.current = entry;
+
   function fetchPoll() {
-    const before = entry;
+    const before = known.current;
     api.getPoll(serverId, pollId)
       .then((s) => {
         dispatch({ type: "POLL_STATE", serverId, payload: { poll: s.poll, mine: s.mine, more: s.more }, before });

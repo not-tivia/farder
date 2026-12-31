@@ -789,6 +789,12 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
         [],
     )?;
     conn.execute(
+        "CREATE TABLE IF NOT EXISTS giveaway_kinds (giveaway_id INTEGER PRIMARY KEY, winners INTEGER NOT NULL, role_id INTEGER, days INTEGER NOT NULL)",
+        [],
+    )?;
+    // The second winner and further; the first one stands in `giveaways`.
+    conn.execute("CREATE TABLE IF NOT EXISTS giveaway_more_winners (giveaway_id INTEGER NOT NULL, place INTEGER NOT NULL, member BLOB NOT NULL, PRIMARY KEY (giveaway_id, place))", [])?;
+    conn.execute(
         "CREATE TABLE IF NOT EXISTS giveaway_entries (
             giveaway_id INTEGER NOT NULL,
             member      BLOB    NOT NULL,

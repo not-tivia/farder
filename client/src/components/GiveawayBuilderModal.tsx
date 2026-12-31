@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { useApp } from "../context/ServerContext";
 import * as api from "../lib/tauri-bridge";
 import Icon from "./Icon";
 
@@ -48,6 +49,12 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
   const [duration, setDuration] = useState("1h");
   const [customAmount, setCustomAmount] = useState("");
   const [customUnit, setCustomUnit] = useState("m");
+  const [canMore, setCanMore] = useState(false);
+  useEffect(() => { api.serverVersion(serverId).then((v) => setCanMore(v >= api.GIVEAWAY_MORE_VERSION)).catch(() => {}); }, [serverId]);
+  const roles = (useApp().state.servers[serverId]?.roles ?? []).filter((r) => r.name !== "@everyone");
+  const [winners, setWinners] = useState("1");
+  const [role, setRole] = useState("");
+  const [days, setDays] = useState("0");
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -64,7 +71,8 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
       return;
     }
     // Server syntax: <duration> <prize>
-    const args = `${token} ${p}`;
+    if (canMore && !(Number.isInteger(+winners) && +winners >= 1 && +winners <= 20)) { setError("Choose from 1 to 20 winners"); return; }
+    const args = `${token} ${p}` + (canMore ? `${+winners > 1 ? ` | winners:${+winners}` : ""}${role ? ` | role:${role}` : ""}${+days ? ` | days:${days}` : ""}` : "");
     setSubmitting(true);
     try {
       await api.runCommand(serverId, trigger, channelId, args);
@@ -136,6 +144,25 @@ export default function GiveawayBuilderModal({ serverId, channelId, trigger, onC
               </div>
             )}
           </div>
+          {canMore && <>
+            <div className="connect-section">
+              <label className="connect-label" htmlFor="giveaway-winners">Winners</label>
+              <input id="giveaway-winners" className="connect-input crowd-most" type="number" min={1} max={20} value={winners} onChange={(e) => setWinners(e.target.value)} />
+            </div>
+            {roles.length > 0 && <div className="connect-section">
+              <label className="connect-label" htmlFor="giveaway-role">Who can enter</label>
+              <select id="giveaway-role" className="connect-input" value={role} onChange={(e) => setRole(e.target.value)}>
+                <option value="">Everybody</option>
+                {roles.map((r) => <option key={r.id} value={r.id}>Only {r.name}</option>)}
+              </select>
+            </div>}
+            <div className="connect-section">
+              <label className="connect-label" htmlFor="giveaway-days">Member for at least</label>
+              <select id="giveaway-days" className="connect-input" value={days} onChange={(e) => setDays(e.target.value)}>
+                {[["0", "No matter how long"], ["1", "1 day"], ["7", "7 days"], ["30", "30 days"], ["90", "90 days"], ["365", "1 year"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+              </select>
+            </div>
+          </>}
           {error && <div className="error-text">{error}</div>}
           <div className="connect-actions">
             <button className="xp-button" onClick={handleCreate} disabled={submitting}>
