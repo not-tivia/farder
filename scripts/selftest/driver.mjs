@@ -6048,6 +6048,12 @@ async function games() {
     if (await a.locator('[aria-pressed="true"]').count() || await b.locator('[aria-pressed="true"]').count() !== 1) throw new Error("the wrong one sees it"); await shot(A.page, "A-rps");
     await a.getByRole("button", { name: "Scissors" }).click(); for (const c of [A, B]) await status(c, "Rock, paper, scissors", "Alice won");
   });
+  await check("A looks for one more to play with; B comes, everybody is told, B leaves again, and only A can close it", async () => {
+    await type(A, "/players 2 Old maid"); const a = card(A, "looks for people to play Old maid"), b = card(B, "looks for people to play Old maid"); await b.getByText("1 of 2", { exact: true }).waitFor({ timeout: 10000 });
+    await b.getByRole("button", { name: "I'm in" }).click(); await a.getByText("Alice, Bob").waitFor({ timeout: 10000 }); await A.page.locator(".message-content", { hasText: "Old maid: everybody is there. Alice, Bob" }).last().waitFor(); await shot(B.page, "B-players");
+    await b.getByRole("button", { name: "I'm in" }).click(); await a.getByText("1 of 2", { exact: true }).waitFor({ timeout: 10000 }); await b.getByRole("button", { name: "Close" }).click(); await b.getByText("only who started this can close it").waitFor();
+    await a.getByRole("button", { name: "Close" }).click(); await b.getByText("Closed", { exact: true }).waitFor({ timeout: 10000 });
+  });
   await check("in a voice channel: A starts four in a row, B's bar of the call says so, they play; nobody outside the call gets a mark", async () => {
     const inv = (c, cmd, args) => c.page.evaluate(([n, a]) => window.__TAURI_INTERNALS__.invoke(n, a), [cmd, args]), name = "Play" + Date.now().toString(36);
     const sid = (await inv(A, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; await inv(A, "create_channel", { serverId: sid, name, channelType: "Voice", categoryId: null });

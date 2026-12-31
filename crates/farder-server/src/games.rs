@@ -13,10 +13,11 @@ use crate::{cards::{Answer, Body}, members};
 pub const KIND: &str = "game";
 
 /// Trigger, what it does, whether something can follow it.
-const COMMANDS: [(&str, &str, bool); 6] = [
+const COMMANDS: [(&str, &str, bool); 7] = [
     ("coin", "Flip a coin", false),
     ("four", "Four in a row, for two people", false),
     ("pick", "Pick one of several: /pick pizza, soup, pasta", true),
+    ("players", "Find people to play with: /players 4 Minecraft", true),
     ("roll", "Roll dice: /roll 2d6+3", true),
     ("rps", "Rock, paper, scissors, for two people", false),
     ("tictactoe", "Tic-tac-toe, for two people", false),
@@ -86,6 +87,7 @@ pub fn begin(conn: &Connection, who: &PublicKey, trigger: &str, words: &str) -> 
     let mut rng = rand::thread_rng();
     match trigger {
         "tictactoe" => new(Kind::TicTacToe),
+        "players" => Ok(match Players::read(who, words) { Some(p) => Ok(Body::Players(p)), None => Err("write how many you want to be and the game: /players 4 Minecraft (2 to 50, or no number for any)".into()) }),
         "four" => new(Kind::Four),
         "rps" => new(Kind::Rps),
         "coin" => luck("flipped a coin".into(), format!("**{}**", if rng.gen::<bool>() { "Heads" } else { "Tails" })),
@@ -101,6 +103,72 @@ pub fn begin(conn: &Connection, who: &PublicKey, trigger: &str, words: &str) -> 
             luck(format!("asked to pick from {}", of.len()), format!("{}\nPicked: **{}**", of.join(", "), of[rng.gen_range(0..of.len())]))
         }
         _ => Ok(Err("there is no such game".into())),
+    }
+}
+
+/// Somebody looks for people to play a game with.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Players {
+    pub by: PublicKey,
+    pub game: String,
+    /// How many they want to be. None: any number.
+    pub places: Option<usize>,
+    pub who: Vec<PublicKey>,
+    /// It was said that everybody is there: once, however often somebody leaves and joins again.
+    pub told: bool,
+    pub closed: bool,
+}
+
+pub const IN: u64 = 1;
+const CLOSE: u64 = 2;
+const MOST_PLAYERS: usize = 50;
+
+impl Players {
+    /// `4 Left 4 Dead 2`: only a number at the start is how many.
+    fn read(by: &PublicKey, words: &str) -> Option<Players> {
+        let words = words.trim();
+        let (places, game) = match words.split_once(char::is_whitespace) { Some((n, rest)) if n.bytes().all(|b| b.is_ascii_digit()) => (Some(n.parse().ok()?), rest.trim()), _ => (None, words) };
+        ((1..=100).contains(&game.chars().count()) && !game.bytes().all(|b| b.is_ascii_digit()) && places.is_none_or(|n| (2..=MOST_PLAYERS).contains(&n)))
+            .then(|| Players { by: by.clone(), game: game.into(), places, who: vec![by.clone()], told: false, closed: false })
+    }
+
+    fn full(&self) -> bool { self.who.len() >= self.places.unwrap_or(MOST_PLAYERS) }
+
+    /// How it is after this press, and whether everybody is there now for the first time.
+    pub fn press(&self, who: &PublicKey, staff: bool, button: u64) -> std::result::Result<(Players, bool), &'static str> {
+        let mut p = self.clone();
+        if p.closed { return Err("this is closed"); }
+        match button {
+            IN => match p.who.iter().position(|w| w == who) {
+                Some(i) => { p.who.remove(i); }
+                None if p.full() => return Err("everybody is there already"),
+                None => p.who.push(who.clone()),
+            },
+            CLOSE if staff || *who == p.by => p.closed = true,
+            CLOSE => return Err("only who started this can close it"),
+            _ => return Err("there is no such button"),
+        }
+        let now = p.places.is_some() && p.full() && !p.told;
+        p.told |= now;
+        Ok((p, now))
+    }
+
+    fn names(&self, conn: &Connection) -> Result<String> { Ok(self.who.iter().map(|w| name(conn, w)).collect::<Result<Vec<_>>>()?.join(", ")) }
+
+    pub fn all_there(&self, conn: &Connection) -> Result<String> { Ok(format!("{}: everybody is there. {}", self.game, self.names(conn)?)) }
+
+    pub fn info(&self, conn: &Connection, blank: CardInfo) -> Result<CardInfo> {
+        let button = |id: u64, label: &str, count: Option<u32>| CardButton { id, label: label.into(), count, colour: None, ask: vec![], staff: false };
+        let status = match self.places {
+            _ if self.closed => "Closed".into(),
+            Some(_) if self.full() => "Everybody is there".into(),
+            Some(n) => format!("{} of {n}", self.who.len()),
+            None => format!("{} so far", self.who.len()),
+        };
+        Ok(CardInfo {
+            kind: "players".into(), title: format!("{} looks for people to play {}", name(conn, &self.by)?, self.game), text: self.names(conn)?, status: Some(status),
+            buttons: if self.closed { vec![] } else { vec![button(IN, "I'm in", Some(self.who.len() as u32)), button(CLOSE, "Close", None)] }, ..blank
+        })
     }
 }
 
@@ -223,6 +291,24 @@ mod tests {
 
     fn people() -> (PublicKey, PublicKey, PublicKey) { (Keypair::generate().public_key(), Keypair::generate().public_key(), Keypair::generate().public_key()) }
     fn new(kind: Kind, a: &PublicKey) -> Game { Game { kind, players: vec![a.clone()], board: kind.empty(), turn: 0, end: None } }
+    #[test]
+    fn people_for_a_game_come_and_go_and_a_full_one_is_told_once() {
+        let (a, b, c) = people();
+        for bad in ["", "4", "1 Chess", "51 Chess", "4 ", "99999999999999999999999 x", &"x".repeat(101)] { assert_eq!(Players::read(&a, bad), None, "{bad}"); }
+        assert_eq!(Players::read(&a, "Left 4 Dead 2").map(|p| (p.places, p.game)), Some((None, "Left 4 Dead 2".into())));
+        let p = Players::read(&a, " 2  Left 4 Dead 2 ").unwrap();
+        assert_eq!((p.places, p.game.as_str(), p.who.len()), (Some(2), "Left 4 Dead 2", 1));
+        let (p, full) = p.press(&b, false, IN).unwrap();
+        assert!(full);
+        assert!(p.press(&c, false, IN).is_err() && p.press(&b, false, CLOSE).is_err() && p.press(&b, false, 9).is_err());
+        let (p, _) = p.press(&b, false, IN).unwrap();
+        let (p, again) = p.press(&c, false, IN).unwrap();
+        assert!(!again && p.who == [a.clone(), c]);
+        assert!(p.press(&b, true, CLOSE).unwrap().0.closed);
+        let (p, _) = p.press(&a, false, CLOSE).unwrap();
+        assert!(p.press(&b, false, IN).is_err());
+    }
+
     /// Both take turns; the last move is what comes back.
     fn play(mut g: Game, moves: &[u64]) -> Game { for m in moves { let who = g.players[g.turn].clone(); g = press(&g, &who, *m).unwrap(); } g }
 

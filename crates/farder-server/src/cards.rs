@@ -19,6 +19,8 @@ pub enum Body {
     /// Dice, a coin, a pick: nothing to press.
     Luck { title: String, text: String },
     Game(crate::games::Game),
+    /// Somebody looks for people to play with.
+    Players(crate::games::Players),
     /// A message of a program, which is told who presses what.
     /// `edits`: how often it was changed. It is part of the numbers of its buttons, so a press meant for an old button never hits a new one.
     Program { by: PublicKey, text: String, buttons: Vec<ProgramButton>, edits: u64 },
@@ -145,6 +147,7 @@ pub fn info(conn: &Connection, row: &Row) -> Result<CardInfo> {
         Body::Tickets(d) => CardInfo { kind: "tickets".into(), title: d.title.clone(), text: d.text.clone(), buttons: vec![button(1, "Open a ticket", None, &[])], ..blank },
         Body::Luck { title, text } => CardInfo { kind: "luck".into(), title: title.clone(), text: text.clone(), ..blank },
         Body::Game(g) => crate::games::info(conn, g, blank)?,
+        Body::Players(p) => p.info(conn, blank)?,
         Body::Program { text, buttons, edits, .. } => CardInfo {
             kind: "program".into(), text: text.clone(),
             buttons: buttons.iter().enumerate().map(|(n, b)| CardButton { colour: b.colour.clone(), ..button(before_first(*edits) + n as u64 + 1, &b.label, None, &b.ask.as_deref().into_iter().collect::<Vec<_>>()) }).collect(), ..blank
@@ -178,6 +181,7 @@ pub fn mine(conn: &Connection, row: &Row, who: &PublicKey) -> Result<Vec<u64>> {
             vote.map(|v| v as u64).into_iter().chain(*status).collect()
         }
         Body::Game(g) => crate::games::mine(g, who),
+        Body::Players(p) => if p.who.contains(who) { vec![crate::games::IN] } else { vec![] },
         Body::Suggestions(_) | Body::Tickets(_) | Body::Luck { .. } | Body::Program { .. } => vec![],
     })
 }
@@ -186,6 +190,13 @@ pub fn mine(conn: &Connection, row: &Row, who: &PublicKey) -> Result<Vec<u64>> {
 pub fn press(conn: &Connection, row: &Row, who: &PublicKey, staff: bool, button: u64, answers: &[String]) -> Answer<Pressed> {
     match &row.body {
         Body::Luck { .. } => Ok(Err("there is no such button".into())),
+        Body::Players(p) => {
+            let (p, full) = match p.press(who, staff, button) { Ok(p) => p, Err(reason) => return Ok(Err(reason.into())) };
+            let mut events = vec![change(conn, &Row { body: Body::Players(p.clone()), ..*row })?];
+            // A message, so that who waits hears of it.
+            if full { events.push(shown(conn, say(conn, row.channel_id, &p.all_there(conn)?, "Farder")?)?); }
+            Ok(Ok(Pressed { events, ..Default::default() }))
+        }
         Body::Game(g) => {
             let g = match crate::games::press(g, who, button) { Ok(g) => g, Err(reason) => return Ok(Err(reason.into())) };
             Ok(Ok(Pressed { events: vec![change(conn, &Row { body: Body::Game(g), ..*row })?], ..Default::default() }))

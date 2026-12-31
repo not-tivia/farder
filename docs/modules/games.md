@@ -22,6 +22,11 @@ without setting anything up. The server throws the dice and keeps the boards, so
 - **Rock, paper, scissors stays secret until both have chosen:** `info`, which everybody gets, only says who has chosen; `mine`, which goes to that person alone, says what.
 - A game nobody finishes stays as it is. "Give up" ends it.
 
+## Finding people to play with
+
+`/players 4 Minecraft` posts a card with "I'm in": who comes is listed, a second press takes one off, and when all four are there the server says so once, with their names, so
+that everybody hears of it. Without a number at the start any number can come, up to 50. Whoever started it, or can manage the server, closes it (`games::Players`, kind `players`).
+
 ## In a call
 
 In a voice channel the bar of the call has "Play a game": the same games, for who is in there (`handlers::play` and `PressCard` refuse everybody else, who can still look, as at the channel). They are cards in the voice channel itself.
