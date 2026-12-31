@@ -30,7 +30,7 @@ await check("an invitation tapped in another app: Farder asks first, then joins"
   open(await invite()); await P.sees("Tea room", 20000); must((await there()) === before, "it joined without asking");
   await P.tap('//button[normalize-space(.)="Join"]'); await P.tap(P.button("Skip"), 30000); await P.find(channel("general"), 30000);
 });
-await check("messages both ways", async () => { await P.tap(channel("general")); await write("hello from the phone"); await theySee("hello from the phone"); await theyWrite("hello phone"); await shows("hello phone"); });
+await check("messages both ways", async () => { await P.tap(channel("general")); await write("Hello from the phone"); await theySee("Hello from the phone"); await theyWrite("hello phone"); await shows("hello phone"); });
 await check("a tapped link opens in the phone's browser, and Farder is still there afterwards", async () => {
   await wait(1500); await theyWrite("**cake**: https://example.org/cake"); await P.tap("a.message-link");
   const front = () => String(P.adb("shell", "dumpsys activity activities | grep -m1 topResumedActivity"));
@@ -40,6 +40,34 @@ await check("a tapped link opens in the phone's browser, and Farder is still the
 await check("asleep for a minute and back: what was missed is there, and new ones come", async () => {
   await P.press("KEYCODE_HOME"); await theyWrite("while you slept"); await wait(60000); P.adb("shell", "am", "start", "-n", `${APP}/.MainActivity`); const from = Date.now(); await shows("while you slept", 40000); const took = Date.now() - from;
   await theyWrite("and now"); await shows("and now"); return `${(took / 1000).toFixed(1)} s`;
+});
+/** The notifications that are there, without the history that comes after them. */
+const notes = () => String(P.adb("shell", "dumpsys", "notification", "--noredact")).split("Notification attention state")[0], stays = () => /Awake/.test(String(P.adb("shell", "dumpsys", "activity", "services", APP)));
+const setting = async (on) => {
+  for (let i = 0; i < 4 && (await view()) !== "list"; i++) await P.press("KEYCODE_BACK");
+  await P.tap(".server-invite-btn"); await P.tap('//button[contains(@class,"settings-nav-item")][.="Notifications"]'); await P.tap('//label[contains(.,"Stay connected and tell me")]');
+  if (on) await P.phoneTap("Allow", 6000).catch(() => {}); // the phone asks once
+  await wait(1500); must((await P.js(`return document.querySelector(".settings-content input[type=checkbox]").checked`)) === on, "the switch does not say so"); if (on) P.shot("stay-connected");
+  await P.press("KEYCODE_BACK"); await P.press("KEYCODE_BACK"); await P.tap(channel("general"));
+};
+await check("staying connected: in the background for 90 seconds a message is told at once, and an answer written in the notification arrives", async () => {
+  await setting(true); must(stays(), "nothing keeps Farder running"); must(/farder:connected/.test(String(P.adb("shell", "dumpsys", "power")).split("Wake Locks:")[1] ?? ""), "the processor may sleep"); await theyWrite("in front"); await shows("in front"); must(!notes().includes("in front"), "a notification while it is looked at");
+  await P.press("KEYCODE_HOME"); await wait(90000); const from = Date.now(); await theyWrite("tea is ready"); while (!notes().includes("tea is ready")) { must(Date.now() - from < 15000, "no notification"); await wait(300); } const took = Date.now() - from;
+  P.adb("shell", "cmd", "statusbar", "expand-notifications"); await P.phoneFind(/tea is ready/); P.shot("note"); await P.phoneTap(/^Reply$/i); await P.type("On my way"); P.shot("note-reply"); await P.phoneTap(/remote_input_send/); await theySee("On my way"); await theyWrite("with cake"); await wait(7000); must(notes().includes("with cake"), "an answer that comes quickly is taken away with \"Sent\"");
+  for (const end = Date.now() + 20000; notes().includes("tea is ready") || notes().includes("On my way");) { must(Date.now() < end, "the notification stays"); await wait(400); }
+  return `${(took / 1000).toFixed(1)} s`;
+});
+// LONG=1: Android stops the timers of a page in the background only after some minutes.
+await check(`the network goes away and comes back while another app is in front${process.env.LONG ? " for 8 minutes" : ""}: messages are told again`, async () => {
+  const net = (on) => { for (const k of ["wifi", "data"]) P.adb("shell", "svc", k, on ? "enable" : "disable"); };
+  if (process.env.LONG) await wait(480000);
+  try { net(false); await wait(45000); } finally { net(true); }
+  await wait(45000); const from = Date.now(); await theyWrite("back again"); while (!notes().includes("back again")) { must(Date.now() - from < 20000, "no notification"); await wait(300); } return `${((Date.now() - from) / 1000).toFixed(1)} s`;
+});
+await check("a tapped notification opens its chat; switched off, Farder says nothing in the background", async () => {
+  P.adb("shell", "cmd", "statusbar", "collapse"); P.adb("shell", "am", "start", "-n", `${APP}/.MainActivity`); await wait(2500); await P.press("KEYCODE_BACK"); must((await view()) === "list", await view()); await P.press("KEYCODE_HOME"); await wait(3000); await theyWrite("cake too");
+  P.adb("shell", "cmd", "statusbar", "expand-notifications"); await P.phoneTap(/cake too/); await wait(2500); must((await view()) === "chat", `it opens ${await view()}`); await shows("cake too"); must(!notes().includes("cake too"), "the notification stays");
+  await setting(false); must(!stays(), "it goes on running"); await P.press("KEYCODE_HOME"); await wait(3000); await theyWrite("quiet now"); await wait(8000); must(!notes().includes("quiet now"), "a notification although it is off"); P.adb("shell", "am", "start", "-n", `${APP}/.MainActivity`); await shows("quiet now", 40000);
 });
 await check("Back: menu, chat, settings page, settings, and only then out of the app", async () => {
   await P.hold('//*[contains(@class,"message")]//*[text()="hello phone"]'); must(await P.has(".context-menu, .message-menu"), "holding a message opens no menu"); await P.press("KEYCODE_BACK"); must(!(await P.has(".context-menu, .message-menu")) && (await view()) === "chat", "the menu stays, or more than it closed");
@@ -62,7 +90,7 @@ await check("a forum: a post written on the phone, an answer from the other one"
 });
 await check("out of the server and in again within a minute: still with a name, also later", async () => {
   await P.press("KEYCODE_BACK"); await P.tap(".compact-list .server-name"); await P.hold(channel("Tea room")); await P.tap('//*[contains(@class,"context-menu-item")][contains(.,"Leave server")]'); await P.tap('//*[contains(@class,"modal-dialog")]//button[normalize-space(.)="Leave"]'); await wait(3000);
-  open(await invite()); await P.tap('//button[normalize-space(.)="Join"]', 20000); await P.tap(channel("general"), 30000); await shows("hello from the phone");
+  open(await invite()); await P.tap('//button[normalize-space(.)="Join"]', 20000); await P.tap(channel("general"), 30000); await shows("Hello from the phone");
   const names = () => P.js(`return [...new Set([...document.querySelectorAll(".message-author")].map((e) => e.textContent))].join()`), now = await names(); await wait(65000); const later = await names(); must(now === later && !/vk_/.test(later) && later.includes("Pia"), `${now} / ${later}`); return later;
 });
 console.log(`${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0);

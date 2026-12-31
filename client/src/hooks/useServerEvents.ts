@@ -11,6 +11,7 @@ import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollIn
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
 import { amBusy, useMyStatus } from "../lib/myStatus";
+import { PHONE, phoneAway } from "../lib/system";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
 import { dismiss as dismissTranslation, clearAll as clearTranslations } from "../lib/translation/store";
 import type { NotificationPrefs, AuditEvent } from "../lib/tauri-bridge";
@@ -95,10 +96,13 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string, an
     const author = publicKeyToString(message.author);
     if (own && author === own) { console.log("[notify] skipped: message is from this identity"); return; }
     // Also without pop-ups: some only want to hear it.
-    if (!amBusy()) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
+    // In the background of a phone its own notification makes the sound.
+    if (!amBusy() && !phoneAway()) void playNotifySound(isDm ? notifPrefs?.soundPrivate : notifPrefs?.soundChannel, notifPrefs?.soundVolume ?? 0.6).catch((e) => console.warn("[notify] sound failed:", e));
     if (onlySound) return;
     // "Off" means off: do not even build the text.
-    if (notifPrefs?.popupStyle === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
+    // A phone has one style, and "Stay connected" to switch it off.
+    const style = PHONE ? "skinned" : notifPrefs?.popupStyle ?? "skinned";
+    if (style === "off") { console.log("[notify] skipped: pop-ups are set to off"); return; }
 
     // What the pop-up may say is the person's choice (full / sender only / nothing).
     // Decided here, before the text reaches either pop-up style.
@@ -119,7 +123,7 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string, an
     // Replying from the pop-up: only with the themed pop-up, only when it shows
     // who the message is from, and only if the person has not turned it off.
     const canReply =
-      (notifPrefs?.popupStyle ?? "skinned") === "skinned" &&
+      style === "skinned" &&
       normalizePopupContent(notifPrefs?.popupContent) !== "hidden" &&
       notifPrefs?.popupReply !== false;
     // Answering a post is answering in its thread, not writing the next post.
@@ -176,7 +180,8 @@ function notifyHere(serverId: string, message: MessageInfo, text: string): void 
 
 /** True when Farder is minimised, behind another program, or on another desktop. */
 function appIsInBackground(): boolean {
-  const bg = typeof document !== "undefined" && !document.hasFocus();
+  // A phone's page goes on saying it has the focus while another app is in front.
+  const bg = typeof document !== "undefined" && (!document.hasFocus() || phoneAway());
   if (!bg) console.log("[notify] no pop-up: Farder is the window in front, so the unread marker shows it instead");
   return bg;
 }

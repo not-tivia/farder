@@ -1,6 +1,6 @@
 // Farder as an app on a phone (docs/modules/phone.md). What a phone cannot do is not offered: hosting a server, more windows, the tray,
 // other services' chats, calls (not built yet). `data-phone` on <html> is for the styles.
-import { PHONE } from "./system";
+import { PHONE, setPhoneAway } from "./system";
 import { setPhoneView } from "./layout";
 
 export { PHONE };
@@ -56,7 +56,7 @@ function goBack(): boolean {
 }
 
 type Native = { postMessage: (m: string) => void; onmessage?: (e: MessageEvent<string>) => void };
-declare global { interface Window { farderPhone?: Native; __farderBack?: () => boolean; __farderLink?: (url: string) => void } }
+declare global { interface Window { farderPhone?: Native; __farderBack?: () => boolean; __farderAway?: (yes: boolean) => void; __farderLink?: (url: string) => void } }
 
 /** The colour behind the clock and the bar at the bottom is Farder's own, in every skin. */
 function paintBars(): void {
@@ -69,6 +69,7 @@ function paintBars(): void {
 export function initPhone(onLink: (url: string) => void): void {
   if (!PHONE) return;
   window.__farderBack = goBack;
+  window.__farderAway = setPhoneAway;
   window.__farderLink = onLink;
   window.farderPhone?.postMessage(JSON.stringify({ ready: true }));
   paintBars(); setInterval(paintBars, 1500);

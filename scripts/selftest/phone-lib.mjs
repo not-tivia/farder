@@ -39,3 +39,13 @@ export const sees = (t, ms) => find(`//*[text()[contains(., "${t}")]]`, ms);
 export const button = (t) => `//button[contains(normalize-space(.), "${t}")]`;
 /** Puts the keyboard away, if there is one: without it Back would do something else. */
 export const keysAway = async () => { if (/mInputShown=true/.test(String(adb("shell", "dumpsys", "input_method")))) await press("KEYCODE_BACK"); };
+/** Something of the phone itself, not of the page: its questions and its notifications. By the words on it, or a part of its description. */
+export async function phoneFind(words, ms = 15000) {
+  for (const end = Date.now() + ms; ;) {
+    let xml = ""; try { adb("shell", "uiautomator", "dump", "/sdcard/u.xml"); xml = String(adb("shell", "cat", "/sdcard/u.xml")); } catch { /* it moves: again */ }
+    const node = (xml.match(/<node [^>]*>/g) ?? []).find((x) => { const of = (k) => x.match(new RegExp(` ${k}="([^"]*)"`))?.[1] ?? ""; return words instanceof RegExp ? words.test(of("text")) || words.test(of("content-desc")) || words.test(of("resource-id")) : of("text") === words; });
+    const b = node?.match(/bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"/)?.slice(1).map(Number); if (b) return { x: (b[0] + b[2]) >> 1, y: (b[1] + b[3]) >> 1 };
+    if (Date.now() > end) throw new Error(`the phone itself does not show ${words}`); await wait(500);
+  }
+}
+export const phoneTap = async (words, ms) => { const q = await phoneFind(words, ms); adb("shell", "input", "tap", q.x, q.y); await wait(800); };
