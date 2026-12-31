@@ -6,6 +6,7 @@ import { getActorPermissions, hasPermission, PERMISSIONS } from "../lib/permissi
 import { toast } from "../lib/toast";
 import Icon from "./Icon";
 import CardForm from "./CardForm";
+import GameBoard, { onBoard } from "./GameBoard";
 import Formatted from "./Formatted";
 import { openPrivateChat } from "../lib/openPrivateChat";
 
@@ -52,9 +53,10 @@ export default function CardWidget({ serverId, cardId, onUnavailable }: { server
   return (
     <div className="server-card">
       {card.title && <div className="server-card-title">{card.title}</div>}
-      {card.text && <div className="server-card-text"><Formatted text={card.text} /></div>}
+      <GameBoard card={card} busy={busy} press={(id) => void press(id)} />
+      {card.text && card.kind !== "four" && <div className="server-card-text"><Formatted text={card.text} /></div>}
       {card.buttons.length > 0 && <div className="server-card-buttons">
-        {card.buttons.filter((b) => !b.staff || hasPermission(bits, PERMISSIONS.MANAGE_SERVER)).map((b) => (
+        {card.buttons.filter((b) => !onBoard(card, b.id)).filter((b) => !b.staff || hasPermission(bits, PERMISSIONS.MANAGE_SERVER)).map((b) => (
           <button key={b.id} type="button" className={`server-card-button${mine.includes(b.id) ? " on" : ""}`} aria-pressed={mine.includes(b.id)} disabled={busy} onClick={() => { if (b.ask.length) setAsked(asked ? null : { id: b.id, words: b.ask.map(() => "") }); else void press(b.id); }}>
             {b.colour && <span className="server-card-dot" style={{ background: b.colour }} />}
             <span className="server-card-label">{b.label}</span>

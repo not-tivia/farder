@@ -21,6 +21,7 @@ module relevant to what you're touching. New docs use
 - [`statistics.md`](statistics.md) — how busy a server is: what is counted, for whom, and that nothing is stored for it.
 - [`levels.md`](levels.md) — levels for writing: what counts, what is kept, roles for a level, not being counted.
 - [`helpers.md`](helpers.md) — what the server does by itself instead of bots: greeting, roles on joining, menus where people pick roles; cards with buttons.
+- [`games.md`](games.md) — dice, a coin, and small games for two in a channel.
 - [`rules.md`](rules.md) — "when this happens, do that": rules people put together themselves, and what a rule may never do.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.

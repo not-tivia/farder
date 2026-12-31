@@ -296,8 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 26;
+pub const SERVER_PROTOCOL_VERSION: u32 = 27;
 
+/// The first version with dice and games (`HelperChange::Games`).
+pub const MIN_VERSION_FOR_GAMES: u32 = 27;
 /// The first version in which a program can put buttons below its messages (`PostButtons`).
 pub const MIN_VERSION_FOR_BUTTONS: u32 = 26;
 /// The first version with `GetStatistics`.
@@ -1547,6 +1549,9 @@ pub struct Helpers {
     pub counting: Counting,
     #[serde(default)]
     pub levels: LevelSettings,
+    /// Whether members can roll dice and play games. None: the server is too old for them.
+    #[serde(default)]
+    pub games: Option<bool>,
 }
 
 /// Levels for writing (docs/modules/levels.md).
@@ -1693,6 +1698,8 @@ pub enum HelperChange {
     Levels(LevelSettings),
     /// Everybody starts with nothing. MIN_VERSION_FOR_LEVELS.
     LevelsStartOver,
+    /// MIN_VERSION_FOR_GAMES.
+    Games { on: bool },
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.

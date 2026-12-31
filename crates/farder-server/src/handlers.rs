@@ -143,6 +143,18 @@ pub fn resolve_member_perms_pub(
     resolve_member_perms(conn, member, channel_id, is_owner)
 }
 
+/// Dice and games (`games.rs`), after the checks that every command goes through.
+pub fn play(conn: &Connection, state: &Arc<ServerState>, member: &PublicKey, is_owner: bool, channel_id: u64, trigger: &str, words: &str) -> Result<HandleResult> {
+    if !crate::cards::open_to_the_server(conn, channel_id)? { return err("games work in ordinary channels only, not in threads, private messages and encrypted channels"); }
+    if let Some(reason) = crate::word_filter::not_allowed(conn, member, is_owner, channel_id, words)? { return refused(conn, state, member, is_owner, reason); }
+    if let Some(stopped) = stopped_by_rule(conn, state, member, channel_id, words) { return Ok(stopped); }
+    let leave = match crate::pace::may(conn, state, member, is_owner, channel_id, None)? { Ok(l) => l, Err(reason) => return refused(conn, state, member, is_owner, reason) };
+    let body = match crate::games::begin(conn, member, trigger, words)? { Ok(b) => b, Err(reason) => return err(&reason) };
+    let (_, events) = crate::cards::post(conn, channel_id, "Farder", &body)?;
+    state.pace.wrote(leave);
+    ok_with(ServerResponse::Ok, events)
+}
+
 /// Channel-level authorization check for RunCommand dispatch.
 ///
 /// Returns `Ok(None)` if the caller is allowed to post to `channel_id`, or
@@ -2362,7 +2374,7 @@ fn handle_request_inner(
         ServerRequest::SetHelper { change } => {
             if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_SERVER, "MANAGE_SERVER")? { return Ok(denied); }
             let levels = matches!(change, farder_protocol::server::HelperChange::Levels(_));
-            let which = match &change { farder_protocol::server::HelperChange::Levels(_) => "levels", farder_protocol::server::HelperChange::LevelsStartOver => "levels_start_over", farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
+            let which = match &change { farder_protocol::server::HelperChange::Levels(_) => "levels", farder_protocol::server::HelperChange::LevelsStartOver => "levels_start_over", farder_protocol::server::HelperChange::Counting { .. } => "counting", farder_protocol::server::HelperChange::Games { .. } => "games", farder_protocol::server::HelperChange::Misuse { .. } => "misuse", farder_protocol::server::HelperChange::Welcome(_) => "welcome", farder_protocol::server::HelperChange::Questions(_) => "questions", farder_protocol::server::HelperChange::MessageLog { .. } => "message_log", farder_protocol::server::HelperChange::Crowd { .. } => "crowd", farder_protocol::server::HelperChange::Door { closed_minutes } => if *closed_minutes == 0 { "door_open" } else { "door_shut" } };
             let (helpers, mut more) = if let farder_protocol::server::HelperChange::Counting { channel, start_again } = change {
                 match crate::counting::set(conn, channel, start_again)? { Ok(more) => (crate::helpers::get(conn)?, more), Err(reason) => return err(&reason) }
             } else {
@@ -4729,7 +4741,10 @@ fn handle_request_inner(
         // Slash commands
         // ----------------------------------------------------------------
         ServerRequest::ListCommands {} => {
-            ok(ServerResponse::Commands { commands: crate::commands::list_infos(conn)? })
+            let mut commands = crate::commands::list_infos(conn)?;
+            // One of the server's own with the same name goes first.
+            if crate::games::allowed(conn)? { for c in crate::games::commands() { if !commands.iter().any(|x| x.trigger == c.trigger) { commands.push(c); } } }
+            ok(ServerResponse::Commands { commands })
         }
 
         ServerRequest::DeleteCommand { id } => {
@@ -8152,6 +8167,43 @@ mod tests {
         assert!(matches!(handle_request(&conn, &bot, false, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Ok));
         assert!(matches!(handle_request(&conn, &owner, true, ServerRequest::SayProgram, "", &state).unwrap().response, ServerResponse::Error { .. }));
         assert!(marked(&bot) && !marked(&owner));
+    }
+
+    #[test]
+    fn dice_and_games_are_commands_that_can_be_switched_off() {
+        use farder_protocol::server::HelperChange;
+        let (conn, owner) = setup();
+        let bob = add_member(&conn, "Bob");
+        let state = fake_state();
+        let hall = channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap();
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, who == &owner, r, "", &state).unwrap();
+        let listed = || { let ServerResponse::Commands { commands } = ask(&bob, ServerRequest::ListCommands {}).response else { panic!() }; commands };
+        assert!(listed().iter().any(|c| c.trigger == "roll" && c.kind == "game" && c.takes_arg));
+        crate::commands::create(&conn, "Roll", "roll", "our own", "text", Some("no"), None, None, None, None).unwrap();
+        assert_eq!(listed().iter().filter(|c| c.trigger == "roll").map(|c| c.kind.clone()).collect::<Vec<_>>(), ["text"], "the server's own goes first");
+
+        let start = |what: &str, words: &str, at: u64| play(&conn, &state, &bob, false, at, what, words).unwrap();
+        assert!(matches!(start("roll", "lots", hall).response, ServerResponse::Error { .. }));
+        assert!(matches!(start("coin", "", hall + 1).response, ServerResponse::Error { .. }), "no such channel");
+        let r = start("tictactoe", "", hall);
+        let [BroadcastEvent { event: ServerEvent::NewMessage { message }, .. }] = &r.events[..] else { panic!("{:?}", r.events) };
+        assert!(message.author != bob && message.content.starts_with("Tic-tac-toe with Bob"), "{message:?}");
+        let card_id = serde_json::from_str::<serde_json::Value>(message.widget.as_ref().unwrap()).unwrap()["id"].as_i64().unwrap();
+        for (who, button) in [(&owner, 100), (&bob, 5), (&owner, 1)] {
+            let r = ask(who, ServerRequest::PressCard { card_id, button, answers: vec![] });
+            assert!(matches!(&r.events[..], [BroadcastEvent { event: ServerEvent::CardUpdated { .. }, .. }]), "{:?}", r.response);
+        }
+        let ServerResponse::Card { card, .. } = ask(&bob, ServerRequest::GetCard { card_id }).response else { panic!() };
+        assert_eq!((card.buttons[4].label.as_str(), card.buttons[0].label.as_str(), card.buttons[1].label.as_str(), card.status.as_deref()), ("X", "O", "2", Some("Bob (X) is next")));
+
+        // The word filter and slow mode hold here too.
+        ask(&owner, ServerRequest::SetWordFilter { filter: farder_protocol::server::WordFilter { words: vec!["spam".into()], ..Default::default() } });
+        assert!(matches!(start("pick", "spam, soup", hall).response, ServerResponse::Error { .. }));
+        assert!(matches!(start("pick", "salad, soup", hall).response, ServerResponse::Ok));
+
+        assert!(matches!(ask(&bob, ServerRequest::SetHelper { change: HelperChange::Games { on: false } }).response, ServerResponse::Error { .. }));
+        assert!(matches!(ask(&owner, ServerRequest::SetHelper { change: HelperChange::Games { on: false } }).response, ServerResponse::Helpers { helpers } if helpers.games == Some(false)));
+        assert!(listed().iter().all(|c| c.kind != "game") && crate::games::command(&conn, "coin").unwrap().is_none());
     }
 
     #[test]

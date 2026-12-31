@@ -577,6 +577,20 @@ span.message-content, .mini-chat-text { white-space: pre-wrap; overflow-wrap: an
 .server-card-count { opacity: 0.7; font-size: 0.85em; }
 .server-card-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .server-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; font-size: 0.85em; opacity: 0.8; }
+/* Games in a card. The marks are letters too, so the two colours are never all there is to tell them apart. */
+.game-board { display: grid; gap: 4px; width: fit-content; max-width: 100%; margin: 2px 0; }
+.game-board.three { grid-template-columns: repeat(3, 56px); }
+.game-board.seven { grid-template-columns: repeat(7, minmax(24px, 36px)); gap: 0; padding: 4px; border: 1px solid var(--f-line); border-radius: var(--f-radius, 6px); }
+.game-square { height: 56px; border: 1px solid var(--f-line); border-radius: var(--f-radius, 6px); background: transparent; color: inherit; font: inherit; font-size: 26px; font-weight: 700; line-height: 1; cursor: pointer; }
+.game-square:disabled, .game-column:disabled { cursor: default; }
+.game-square:not(:disabled):hover { border-color: var(--xp-blue); box-shadow: inset 0 0 0 1px var(--xp-blue); }
+.game-square.X { color: var(--f-link); }
+.game-square.O { color: var(--f-danger); }
+.game-column { display: flex; flex-direction: column; gap: 4px; padding: 3px; border: 0; border-radius: var(--f-radius, 6px); background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.game-column:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--xp-blue); }
+.game-disc { display: grid; place-items: center; width: 100%; aspect-ratio: 1; box-sizing: border-box; border: 1px solid var(--f-line); border-radius: 50%; font-size: 13px; font-weight: 700; line-height: 1; }
+.game-disc.X { border: 2px solid var(--f-link); color: var(--f-link); }
+.game-disc.O { border: 4px double var(--f-danger); color: var(--f-danger); }
 .role-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
 .attachment-item, .attachment-preview, .thread-link, .embed-open-external, .giveaway-action-link, .event-happening, .connect-pubkey, .mention, .learn-more-toggle { color: var(--f-link); }
 .error-text, .pending-deny-btn { color: var(--f-danger); }

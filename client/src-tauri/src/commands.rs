@@ -2936,6 +2936,7 @@ pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> 
 pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
     if matches!(change, farder_protocol::server::HelperChange::Crowd { .. } | farder_protocol::server::HelperChange::Door { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CROWD)?; }
     if matches!(change, farder_protocol::server::HelperChange::Levels(_) | farder_protocol::server::HelperChange::LevelsStartOver) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_LEVELS)?; }
+    if matches!(change, farder_protocol::server::HelperChange::Games { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_GAMES)?; }
     if matches!(change, farder_protocol::server::HelperChange::Counting { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_COUNTING)?; }
     if matches!(change, farder_protocol::server::HelperChange::Misuse { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_MISUSE)?; }
     if matches!(change, farder_protocol::server::HelperChange::MessageLog { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?; }

@@ -7,6 +7,7 @@ import CardForm from "./CardForm";
 import Crowd from "./Crowd";
 import Misuse from "./Misuse";
 import Counting from "./Counting";
+import GameSwitch from "./GameSwitch";
 import LevelsSettings from "./LevelsSettings";
 import RepeatingPosts from "./RepeatingPosts";
 import Follows from "./Follows";
@@ -26,11 +27,12 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
   const [log, setLog] = useState<{ days: number; said: { ok: boolean; text: string } | null } | null>(null);
   const [crowd, setCrowd] = useState<api.Crowd | null>(null);
   const [misuse, setMisuse] = useState<api.Misuse | null>(null);
+  const [games, setGames] = useState<boolean | null>(null);
   const [counting, setCounting] = useState<api.Counting | null>(null);
   const [levels, setLevels] = useState<api.LevelSettings | null>(null);
   const [askSaid, setAskSaid] = useState<{ ok: boolean; text: string } | null>(null);
 
-  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setCounting(h.counting ?? null); setLevels(h.levels ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
+  useEffect(() => { api.getHelpers(serverId).then((h) => { setWelcome(h.welcome); setAsk(h.questions); setCrowd(h.crowd ?? null); setMisuse(h.misuse ?? null); setGames(h.games ?? null); setCounting(h.counting ?? null); setLevels(h.levels ?? null); setLog({ days: h.message_log?.days ?? 0, said: null }); }).catch((e) => setError(String(e))); }, [serverId]);
   const change = (part: Partial<api.Welcome>) => { setWelcome((w) => w && { ...w, ...part }); setSaved(false); };
 
   async function save() {
@@ -133,6 +135,7 @@ export default function HelpersTab({ serverId }: { serverId: string }) {
 
       {levels && <details className="helper"><summary className="helper-title">Levels for writing</summary><LevelsSettings serverId={serverId} start={levels} /></details>}
 
+      {games !== null && <details className="helper"><summary className="helper-title">Dice and games</summary><GameSwitch serverId={serverId} start={games} /></details>}
       {counting && <details className="helper"><summary className="helper-title">Counting together</summary><Counting serverId={serverId} start={counting} /></details>}
 
       <details className="helper"><summary className="helper-title">Tickets: private help</summary>

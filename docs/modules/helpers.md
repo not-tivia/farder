@@ -146,6 +146,10 @@ a deletion in the signed history (`apply_tombstone`) are carried out, and keeps 
 
 Unit tests in `helpers.rs` and `handlers.rs` (`suggestions_are_voted_on_...`, `get_pending_members_...`); `node scripts/selftest/driver.mjs helpers` with two real apps.
 
+## Dice and games
+
+`HelperChange::Games { on }`, protocol 27, MANAGE_SERVER; on by default. What they are: [games.md](games.md).
+
 ## Counting together (`counting.rs`)
 
 `HelperChange::Counting { channel, start_again }`, protocol 23, MANAGE_SERVER. One channel per server, never an encrypted one. In it people write 1, 2, 3 and so on.

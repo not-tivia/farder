@@ -1249,6 +1249,21 @@ async fn request_loop(
                                     }
                                 }
 
+                                // Dice and games, which every server has (one of its own with the same name goes first).
+                                let game = {
+                                    let conn = state.db.lock().unwrap();
+                                    let trigger = trigger.trim().to_lowercase();
+                                    if matches!(crate::commands::find_by_trigger(&conn, &trigger), Ok(None)) && matches!(crate::games::command(&conn, &trigger), Ok(Some(_))) {
+                                        Some(handlers::play(&conn, &state, &member_key, is_owner, channel_id, &trigger, &args))
+                                    } else { None }
+                                };
+                                if let Some(done) = game {
+                                    let done = done.unwrap_or_else(|e| handlers::HandleResult { response: ServerResponse::Error { reason: format!("internal error: {e}") }, events: vec![], orphaned_file_ids: vec![] });
+                                    send_server_frame(send, &ServerFrame::Response { request_id: id, body: done.response }).await?;
+                                    for e in done.events { broadcast_event(&state, e.target, e.event).await; }
+                                    continue;
+                                }
+
                                 // Look up the command (lock scoped off any await).
                                 let cmd = {
                                     let conn = state.db.lock().unwrap();

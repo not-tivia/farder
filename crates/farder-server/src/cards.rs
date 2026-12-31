@@ -16,6 +16,9 @@ pub enum Body {
     Suggestions(SuggestionBox),
     Idea { by: PublicKey, text: String, status: Option<u64> },
     Tickets(TicketDesk),
+    /// Dice, a coin, a pick: nothing to press.
+    Luck { title: String, text: String },
+    Game(crate::games::Game),
     /// A message of a program, which is told who presses what.
     /// `edits`: how often it was changed. It is part of the numbers of its buttons, so a press meant for an old button never hits a new one.
     Program { by: PublicKey, text: String, buttons: Vec<ProgramButton>, edits: u64 },
@@ -137,6 +140,8 @@ pub fn info(conn: &Connection, row: &Row) -> Result<CardInfo> {
         }
         Body::Suggestions(b) => CardInfo { kind: "suggestions".into(), title: b.title.clone(), text: b.text.clone(), buttons: vec![button(1, "Make a suggestion", None, &["Your suggestion"])], ..blank },
         Body::Tickets(d) => CardInfo { kind: "tickets".into(), title: d.title.clone(), text: d.text.clone(), buttons: vec![button(1, "Open a ticket", None, &[])], ..blank },
+        Body::Luck { title, text } => CardInfo { kind: "luck".into(), title: title.clone(), text: text.clone(), ..blank },
+        Body::Game(g) => crate::games::info(conn, g, blank)?,
         Body::Program { text, buttons, edits, .. } => CardInfo {
             kind: "program".into(), text: text.clone(),
             buttons: buttons.iter().enumerate().map(|(n, b)| CardButton { colour: b.colour.clone(), ..button(before_first(*edits) + n as u64 + 1, &b.label, None, &b.ask.as_deref().into_iter().collect::<Vec<_>>()) }).collect(), ..blank
@@ -169,13 +174,19 @@ pub fn mine(conn: &Connection, row: &Row, who: &PublicKey) -> Result<Vec<u64>> {
             let vote: Option<i64> = conn.query_row("SELECT button FROM card_votes WHERE card_id = ?1 AND member_key = ?2", params![row.id, who.as_bytes().as_slice()], |r| r.get(0)).optional()?;
             vote.map(|v| v as u64).into_iter().chain(*status).collect()
         }
-        Body::Suggestions(_) | Body::Tickets(_) | Body::Program { .. } => vec![],
+        Body::Game(g) => crate::games::mine(g, who),
+        Body::Suggestions(_) | Body::Tickets(_) | Body::Luck { .. } | Body::Program { .. } => vec![],
     })
 }
 
 /// `staff`: whoever presses manages the server.
 pub fn press(conn: &Connection, row: &Row, who: &PublicKey, staff: bool, button: u64, answers: &[String]) -> Answer<Pressed> {
     match &row.body {
+        Body::Luck { .. } => Ok(Err("there is no such button".into())),
+        Body::Game(g) => {
+            let g = match crate::games::press(g, who, button) { Ok(g) => g, Err(reason) => return Ok(Err(reason.into())) };
+            Ok(Ok(Pressed { events: vec![change(conn, &Row { body: Body::Game(g), ..*row })?], ..Default::default() }))
+        }
         Body::Program { by, buttons, edits, .. } => {
             let place = button.checked_sub(before_first(*edits)).unwrap_or(0);
             let Some(b) = place.checked_sub(1).and_then(|n| buttons.get(usize::try_from(n).ok()?)) else { return Ok(Err("this button is no longer there".into())) };
