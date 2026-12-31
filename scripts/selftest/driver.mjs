@@ -5644,6 +5644,85 @@ async function helpers() {
   });
 }
 
+/** "When this happens, do that": A puts rules together, B sets them off. Needs `core`. */
+async function rules() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  const general = (c) => c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click(), box = (c) => c.page.getByPlaceholder(/Type a message/);
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await general(c);
+  }
+  const idAt = async (c) => (await call(c.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, serverId = await idAt(A), atB = await idAt(B);
+  const bob = async () => (await call(A.page, "get_members", { serverId })).find((m) => m.display_name === "Bob");
+  const bobsKey = async () => "vk_" + (await bob()).public_key.bytes.map((b) => b.toString(16).padStart(2, "0")).join("");
+  for (const name of ["Fan", "Club"]) await call(A.page, "create_role", { serverId, name: name + t, permissions: 0, color: "#3366cc" });
+  const roles = (await call(A.page, "get_server_info", { serverId })).roles, role = (name) => roles.find((r) => r.name === name + t).id;
+  const f = A.page.locator(".server-settings details.helper", { hasText: "When this happens, do that" });
+  const open = async () => { await A.page.getByTitle(/server settings/i).first().click(); await A.page.locator(".settings-modal").getByText("Helpers", { exact: true }).first().click(); await f.locator("summary").click(); await f.getByLabel("Make a new rule").waitFor(); };
+  const close = () => A.page.locator(".modal-close:visible").first().click(), row = (name) => f.locator(".plan-row", { hasText: name + t }), save = async () => { await f.getByRole("button", { name: "Save the rule" }).click(); await f.getByLabel("Make a new rule").waitFor(); };
+  const count = (c, text) => c.page.locator(".message", { hasText: text }).count();
+
+  await check("A answers a word that comes up often, starting from an example; B writes it and both see the answer", async () => {
+    await open(); await f.getByLabel("Make a new rule").selectOption({ label: "Answer a question that comes up often" }); await f.getByLabel("Name of the rule").fill("Hours" + t);
+    await f.getByLabel("Words to look for").fill(""); if (!(await f.getByRole("button", { name: "Save the rule" }).isDisabled())) throw new Error("a rule without a word can be saved");
+    await f.getByLabel("Words to look for").fill(`hours${t}, when are you ${t}`); await f.getByLabel("Message", { exact: true }).fill(`Nine to five ${t}, {name} (in {channel})`); await skinShots(A, "A-rule-form"); await save();
+    await row("Hours").getByText(`When somebody writes "hours${t}", "when are you ${t}": answer there.`).waitFor(); await close(); await general(A);
+    await sendText(B, `Which HOURS${t}?`); for (const c of [A, B]) await seesText(c, `Nine to five ${t}, Bob (in #general)`); await shot(B.page, "B-rule-answer");
+  });
+  await check("a rule stops B's message, tells B why, and gives a break; A's own words are left alone", async () => {
+    await open(); await f.getByLabel("Make a new rule").selectOption({ label: "Stop messages with certain words, and give a break" }); await f.getByLabel("Name of the rule").fill("Scam" + t);
+    await f.getByLabel("Words to look for").fill(`scam${t}`); await f.getByLabel("Message", { exact: true }).fill(`Stopped ${t} in {channel}`); await f.getByText("This leaves the owner alone").waitFor(); await shot(A.page, "A-rule-stop"); await save(); await close(); await general(A);
+    await sendText(B, `a scam${t} for you`); await B.page.getByText(`(\"Scam${t}\") does not let this through`).first().waitFor({ timeout: 10000 }).catch(() => B.page.getByText("does not let this through").first().waitFor({ timeout: 5000 })); await shot(B.page, "B-rule-stopped");
+    await nap(1500); for (const c of [A, B]) if (await count(c, `a scam${t} for you`)) throw new Error("it is in the channel all the same");
+    const until = (await bob()).timeout_until ?? 0; if (!(until > Date.now())) throw new Error("no break: " + JSON.stringify(await bob()));
+    await sendText(A, `scam${t} says the owner`); await seesText(A, `scam${t} says the owner`);
+    await call(A.page, "remove_timeout", { serverId, memberKey: await bobsKey() }); await nap(500); await box(B).fill("");
+  });
+  await check("B cannot bring the word in by changing a message", async () => {
+    await sendText(B, `harmless ${t}`); await seesText(A, `harmless ${t}`); await B.page.locator(".message", { hasText: `harmless ${t}` }).last().click({ button: "right" }); await B.page.locator(".context-menu-item", { hasText: "Edit Message" }).click();
+    const edit = B.page.locator(".message-edit-input"); await edit.fill(`scam${t} after all`); await edit.press("Enter"); await B.page.getByText("does not let this through").last().waitFor({ timeout: 8000 }); await shot(B.page, "B-rule-edit"); if (await edit.count()) await edit.press("Escape");
+    if (!(((await bob()).timeout_until ?? 0) > Date.now())) throw new Error("no break");
+    await call(A.page, "remove_timeout", { serverId, memberKey: await bobsKey() }); await nap(1500); if (!(await count(A, `harmless ${t}`))) throw new Error("the message changed");
+  });
+  await check("nor by putting it into a poll", async () => {
+    const general = (await call(B.page, "get_server_info_v2", { serverId: atB })).channels.map((c) => c.base ?? c).find((c) => c.name === "general").id;
+    await call(A.page, "add_command", { serverId, name: "Poll", trigger: "poll" + t, description: "a poll", kind: "poll", bodyText: null, urlTemplate: null, valuePath: null, responseTemplate: null, unit: null });
+    const no = await call(B.page, "run_command", { serverId: atB, trigger: "poll" + t, channelId: general, args: `scam${t}? | yes | no` }).then(() => "allowed", String); if (!/does not let this through/.test(no)) throw new Error(no);
+    if (!(((await bob()).timeout_until ?? 0) > Date.now())) throw new Error("no break");
+    await call(A.page, "remove_timeout", { serverId, memberKey: await bobsKey() }); await nap(500);
+    await call(B.page, "run_command", { serverId: atB, trigger: "poll" + t, channelId: general, args: `tea${t}? | yes | no` }); await A.page.getByText(`tea${t}?`).first().waitFor({ timeout: 10000 });
+  });
+  await check("a role sets off a message and a second role, and the two rules do not go round", async () => {
+    await open(); await f.getByLabel("Make a new rule").selectOption({ label: "Say something nice when somebody gets a role" }); await f.getByLabel("Name of the rule").fill("Thanks" + t); await f.getByLabel("Which role").first().selectOption({ label: "Fan" + t });
+    await f.getByLabel("In", { exact: true }).selectOption({ label: "#general" }); await f.getByLabel("Message", { exact: true }).fill(`Thank you ${t} {name}`);
+    await f.getByRole("button", { name: "Do something more" }).click(); await f.getByLabel("And then").selectOption({ label: "Give them a role" }); await f.locator(".rule-step").nth(1).getByLabel("Which role").selectOption({ label: "Club" + t }); await skinShots(A, "A-rule-role"); await save();
+    await f.getByLabel("Make a new rule").selectOption({ label: "Something else" }); await f.getByLabel("Name of the rule").fill("Back" + t); await f.getByLabel("When", { exact: true }).selectOption({ label: "somebody gets a role" }); await f.getByLabel("Which role").first().selectOption({ label: "Club" + t });
+    await f.getByLabel("Then").selectOption({ label: "Give them a role" }); await f.locator(".rule-step").getByLabel("Which role").selectOption({ label: "Fan" + t }); await save(); await skinShots(A, "A-rules"); await close(); await general(A);
+    await call(A.page, "assign_role", { serverId, memberKey: await bobsKey(), roleId: role("Fan") }); await seesText(B, `Thank you ${t} Bob`); await nap(2000);
+    if (await count(B, `Thank you ${t}`) !== 1) throw new Error("it went round"); const has = (await bob()).role_ids; if (!has.includes(role("Club"))) throw new Error("no second role: " + has);
+  });
+  await check("A changes a rule, turns it off and on, and deletes it; the audit log names what a rule did", async () => {
+    await open(); await row("Hours").getByRole("button", { name: "Change" }).click(); if (await f.getByLabel("Words to look for").inputValue() !== `hours${t}, when are you ${t}`) throw new Error("the words are not there"); await f.getByLabel("Message", { exact: true }).fill(`Ten to six ${t}`); await save();
+    await row("Scam").getByRole("button", { name: "Turn off" }).click(); await row("Scam").getByText("(off)").waitFor(); await close(); await general(A);
+    await sendText(B, `scam${t} again`); await seesText(A, `scam${t} again`); await sendText(B, `hours${t}`); await seesText(A, `Ten to six ${t}`);
+    await open(); await row("Scam").getByRole("button", { name: "Turn on" }).click(); await row("Scam").getByRole("button", { name: "Turn off" }).waitFor(); await row("Back").getByRole("button", { name: "Delete" }).click(); await row("Back").getByRole("button", { name: "Really delete" }).click(); await row("Back").waitFor({ state: "detached" });
+    await call(A.page, "delete_role", { serverId, roleId: role("Club") }); await close(); await open(); await row("Thanks").getByText("Not working:").waitFor(); await shot(A.page, "A-rule-trouble");
+    await A.page.locator(".settings-modal").getByText("Audit Log", { exact: true }).first().click(); await A.page.getByText("The server").first().waitFor(); await A.page.getByText(`because of the rule "Scam${t}"`).first().waitFor(); await A.page.getByText("changed the rules for what the server does").first().waitFor(); await shot(A.page, "A-rule-audit"); await close();
+  });
+  await check("the form fits in the smallest window; B, who does not manage the server, cannot see or make rules", async () => {
+    const small = await A.page.context().newCDPSession(A.page);
+    try {
+      await small.send("Emulation.setDeviceMetricsOverride", { width: 900, height: 560, deviceScaleFactor: 0, mobile: false }); await open(); await row("Scam").getByRole("button", { name: "Change" }).click(); await nap(400); await shot(A.page, "A-rules-small");
+      if (await A.page.locator(".server-settings").evaluate((x) => x.scrollWidth > x.clientWidth + 1)) throw new Error("it is wider than the window");
+      await f.getByRole("button", { name: "Save the rule" }).scrollIntoViewIfNeeded(); await shot(A.page, "A-rules-small-2"); await f.getByRole("button", { name: "Cancel" }).click(); await close();
+    } finally { await small.send("Emulation.clearDeviceMetricsOverride").catch(() => {}); await small.detach().catch(() => {}); }
+    for (const [cmd, args] of [["list_rules", {}], ["remove_rule", { id: 1 }]]) { const no = await call(B.page, cmd, { serverId: atB, ...args }).then(() => "allowed", String); if (!/MANAGE_SERVER/.test(no)) throw new Error(cmd + ": " + no); }
+    for (const r of await call(A.page, "list_rules", { serverId })) await call(A.page, "remove_rule", { serverId, id: r.id });
+  });
+}
+
 /** One picture in every skin; the skin somebody had comes back. */
 async function skinShots(c, name) {
   const wear = (id) => c.page.evaluate(async (id) => { document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id; }, id);
@@ -6480,6 +6559,7 @@ try {
   else if (scenario === "spoiler") await spoiler();
   else if (scenario === "find") await find();
   else if (scenario === "helpers") await helpers();
+  else if (scenario === "rules") await rules();
   else if (scenario === "forum") await forum();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();

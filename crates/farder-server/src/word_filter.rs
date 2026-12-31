@@ -57,6 +57,14 @@ fn has_link(text: &str) -> bool {
     text.contains("http://") || text.contains("https://") || text.split(|c: char| !(c.is_alphanumeric() || c == '.' || c == '-')).any(|w| w.starts_with("www.") && w.len() > 4)
 }
 
+/// Is one of these words in it? The same matching as the filter, for the rules (`rules.rs`).
+pub fn matches(words: &[String], text: &str) -> bool {
+    let (text, spoken) = (plain(text), parts(text));
+    words.iter().any(|w| has_word(&text, &spoken, w))
+}
+
+pub fn can_match(word: &str) -> bool { !parts(word).is_empty() }
+
 /// Why these words may not be written. It never says which word: that would hand out the list.
 fn refuses(filter: &WordFilter, text: &str) -> Option<&'static str> {
     let text = plain(text);

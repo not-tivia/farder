@@ -85,6 +85,8 @@ impl StandIn {
             if let Some((until, _)) = crate::members::is_timed_out(conn, author, crate::handlers::current_unix_ms())? { anyhow::bail!("timed out until {until}"); }
             if let Some(why) = handlers::may_write(conn, author, log.is_owner(author), *channel_id)? { anyhow::bail!(why); }
             if let Some(why) = crate::word_filter::not_allowed(conn, author, log.is_owner(author), *channel_id, content)? { anyhow::bail!(why); }
+            // Said now rather than when the host is back. What else a rule does is the host's to do.
+            if let Some(why) = crate::rules::heard(conn, crate::rules::Here { server: "", owner: Some(log.owner()) }, author, *channel_id, content, None).stops() { anyhow::bail!(why); }
         }
         // The copy may lack this device's newest events, so its first one here may leave a gap. After that there is none.
         let device = (author.clone(), event.core.device.to_string());

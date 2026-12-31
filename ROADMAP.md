@@ -20,11 +20,11 @@ Missing something? Open an issue and say what you want to do with it, that helps
 - Pinned and muted conversations, sounds for messages, spoilers, search by person, day and file.
 - Things people add bots for, done by the server itself: greetings, pick your own roles, questions before joining, suggestions, tickets, messages and events
   that repeat, alerts for new videos and streams, a log of changed and deleted messages.
+- "When this happens, do that": rules you put together without writing a program.
 - Forum channels, and copying the setup of one server to another.
 
 ## Next
 
-- "When this happens, do that": simple rules without writing a program.
 - The app for Linux.
 - The app for phones.
 

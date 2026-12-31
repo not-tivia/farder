@@ -19,6 +19,7 @@ module relevant to what you're touching. New docs use
 - [`forums.md`](forums.md) — channels shown as a list of posts with a title, and the threads under messages.
 - [`server-setup.md`](server-setup.md) — a server's roles and channels as a file, for another server.
 - [`helpers.md`](helpers.md) — what the server does by itself instead of bots: greeting, roles on joining, menus where people pick roles; cards with buttons.
+- [`rules.md`](rules.md) — "when this happens, do that": rules people put together themselves, and what a rule may never do.
 - [`direct-calls.md`](direct-calls.md) — a call between two that goes past the server; off by default.
 - [`group-chats.md`](group-chats.md) — private conversations of up to ten people.
 - [`spoilers.md`](spoilers.md) — covered words and pictures; one picture over the whole window.

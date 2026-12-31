@@ -7,7 +7,7 @@
 Server Settings, General, for the owner only. Protocol version 16 (`MIN_VERSION_FOR_SETUP`).
 
 **In it:** roles, categories, channels (kind, topic, slow mode, forum), who may do what in them, what everybody may do, and the word filter, as
-JSON (`Setup`). **Not in it:** people and who has which role, messages, keys, invites, webhooks, and what the server does by itself (`helpers.md`: its texts and channels belong to one server). Encrypted channels are only counted:
+JSON (`Setup`). **Not in it:** people and who has which role, messages, keys, invites, webhooks, and what the server does by itself (`helpers.md`, `rules.md`: its texts and channels belong to one server). Encrypted channels are only counted:
 their owner's app has to make those, and an ordinary channel with the same name would be a lie. The rooms of sessions are left out.
 
 ## Adding one (`AddSetup`)

@@ -734,6 +734,11 @@ Which channels are forums (`forums.md`; none on a server older than protocol 15)
 The posts of a forum, at most 50 at a time, and ending one or opening it again.
 **invoke names:** `"list_posts"`, `"set_post_closed"` → `listPosts()`, `setPostClosed()`. Used by `ForumView.tsx`, `ThreadPanel.tsx`.
 
+### `list_rules(state, server_id)` / `save_rule(state, server_id, id, rule)` / `switch_rule(state, server_id, id, on)` / `remove_rule(state, server_id, id)` `-> Result<Vec<RuleInfo>, String>`
+The rules of a server, when this happens, do that (`rules.md`). `id: None` makes a new one. All answer with how they are now; an error is the server's reason in words. Refused for a server older than protocol 17.
+
+**invoke names:** `"list_rules"`, `"save_rule"`, `"switch_rule"`, `"remove_rule"` → `listRules()`, `saveRule()`, `switchRule()`, `removeRule()`. Used by `Rules.tsx`.
+
 ### `list_follows(state, server_id)` / `add_follow(state, server_id, follow)` / `remove_follow(state, server_id, id)` / `set_twitch_key(state, server_id, client_id, secret)` `-> Result<Follows, String>`
 
 Alerts for new videos on YouTube and people who go live on Twitch. Each answers with how it is now; the key itself never comes back.

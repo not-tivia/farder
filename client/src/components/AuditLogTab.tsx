@@ -16,7 +16,7 @@ const ACTION_VERBS: Record<string, (target: string | null, meta: Record<string, 
   unban: (t) => `unbanned ${t ?? ""}`,
   timeout: (t, m) => {
     const u = m["until_ms"] as number | undefined;
-    return `timed out ${t ?? ""}${u ? ` until ${new Date(u).toLocaleString()}` : ""}`;
+    return `timed out ${t ?? ""}${u ? ` until ${new Date(u).toLocaleString()}` : ""}${m["rule"] ? `, because of the rule "${m["rule"]}"` : ""}`;
   },
   untimeout: (t) => `removed timeout from ${t ?? ""}`,
   // Speech garbling and delegated powers (acts of authority, kept forever).
@@ -34,6 +34,8 @@ const ACTION_VERBS: Record<string, (target: string | null, meta: Record<string, 
   helper_changed: (_t, m) => `changed what the server does by itself: ${({ welcome: "messages when somebody joins or leaves", questions: "the questions before somebody is let in", message_log: "keeping edited and deleted messages" } as Record<string, string>)[String(m["helper"])] ?? "a helper"}`,
   setup_added: (_t, m) => `added a setup: ${m["roles"] ?? 0} roles, ${m["categories"] ?? 0} categories, ${m["channels"] ?? 0} channels${m["everybody"] ? ", and changed what everybody may do" : ""}`,
   forum_changed: (_t, m) => `${m["on"] ? "made a forum of" : "made an ordinary channel of"} #${m["channel_name"] ?? "?"}`,
+  rules_changed: () => "changed the rules for what the server does",
+  rule_quiet: (_t, m) => `stopped talking for a moment: the rule "${m["rule"] ?? "?"}" was set off too often`,
   alert_added: () => "added an alert for videos or streams",
   alert_removed: () => "removed an alert for videos or streams",
   twitch_key_changed: () => "changed the Twitch key",
@@ -193,7 +195,8 @@ function ModerationLogView({ serverId }: Props) {
   return (
     <div>
       {events.map((evt) => {
-        const actorName = nameFor(publicKeyToString(evt.actor)) ?? "?";
+        // What a rule did, the server did itself: it has no name among the members.
+        const actorName = evt.metadata["rule"] != null ? "The server" : nameFor(publicKeyToString(evt.actor)) ?? "?";
         const targetName = evt.target ? nameFor(publicKeyToString(evt.target)) : null;
         const verb = ACTION_VERBS[evt.action]
           ? ACTION_VERBS[evt.action](targetName, evt.metadata)
