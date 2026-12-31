@@ -6,7 +6,7 @@
 //
 // See docs/superpowers/specs/2026-05-26-voice-client-pipeline-design.md.
 
-use crate::opus_codec::{OpusDecoder, OPUS_FRAME_SAMPLES_MONO, OPUS_SAMPLE_RATE};
+use crate::opus_codec::{has_spare, OpusDecoder, OPUS_FRAME_SAMPLES_MONO, OPUS_SAMPLE_RATE};
 use crate::voice::jitter::JitterBuffer;
 use crate::voice::SessionId;
 use bytes::Bytes;
@@ -21,6 +21,13 @@ use tokio::sync::mpsc;
 /// observation that sound from that person really arrived. Read by `VoiceController::state` (`frames_heard`).
 pub static HEARD: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, u64>>> =
     std::sync::LazyLock::new(|| Mutex::new(std::collections::HashMap::new()));
+
+/// Pieces that got lost on the way and were played from the spare copy in the piece after them (`VoicePeer::frames_repaired`).
+static REPAIRED: std::sync::LazyLock<Mutex<std::collections::HashMap<SessionId, u64>>> = std::sync::LazyLock::new(Default::default);
+
+pub fn frames_repaired(session: &SessionId) -> u64 {
+    REPAIRED.lock().unwrap().get(session).copied().unwrap_or(0)
+}
 
 /// The same for shared sound (of a screen, a program, or an account that a program runs), whoever it is from, but only the frames
 /// that were not silence.
@@ -142,9 +149,17 @@ pub async fn run(cfg: RecvTaskConfig) {
         let mut due = jitter.make_room(seq);
         if !jitter.insert(seq, opus_pkt) { continue; }
         due.push(jitter.pop());
-        for pkt in due {
-            match pkt {
-                Some(pkt) => match decoder.decode(&pkt) {
+        for i in 0..due.len() {
+            // Lost, but the piece after it is here: that one carries a copy.
+            let spare = if due[i].is_some() { None } else { due.get(i + 1).map_or_else(|| jitter.next(), Option::as_ref).filter(|p| has_spare(p)) };
+            if let Some(Ok(mut pcm)) = spare.map(|p| decoder.decode_spare(p)) {
+                tidy(&mut pcm);
+                cfg.pcm_ring.push_frame(&pcm);
+                *REPAIRED.lock().unwrap().entry(cfg.session_id).or_default() += 1;
+                continue;
+            }
+            match &due[i] {
+                Some(pkt) => match decoder.decode(pkt) {
                     Ok(mut pcm) => {
                         tidy(&mut pcm);
                         if crate::voice::apm::rms(&pcm) >= TALKING {
@@ -273,6 +288,35 @@ pub mod tests {
             run(RecvTaskConfig { session_id: sid, stream_key: [1; 32], deafened: Default::default(), datagram_rx: rx, pcm_ring: Arc::new(PeerPcmRing::new(10)), clean: || false, voice: true }).await;
             assert!(frames_heard(&sid) >= 100, "heard {} of 106", frames_heard(&sid));
         }
+    }
+
+    /// One piece missing here and there, two in a row, and one whose successor pushes it out of the buffer: what the piece after a gap
+    /// carries is played, everything keeps its place, and what really arrived is counted apart from it.
+    #[tokio::test]
+    async fn a_lost_piece_is_played_from_the_copy_in_the_next_one() {
+        let (key, sid) = ([1u8; 32], [0x91u8; 16]);
+        let mut enc = OpusEncoder::new(OPUS_SAMPLE_RATE, 1, 24_000).unwrap();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let gone = [20u64, 30, 40, 41, 50, 51, 52, 53];
+        let mut copies = 0;
+        for (seq, f) in crate::voice::apm::tests::speech(2.0, 120.0).chunks_exact(OPUS_FRAME_SAMPLES_MONO).enumerate() {
+            let (seq, pkt) = (seq as u64, enc.encode(f).unwrap());
+            if gone.contains(&seq) { continue; }
+            if gone.contains(&(seq.wrapping_sub(1))) { copies += has_spare(&pkt) as u64; }
+            let wire = seal_audio_packet_to_wire(&key, seq, &sid, &[0xCC; 32], &pkt).unwrap();
+            let kind = farder_protocol::server::TrackKind::Audio;
+            for d in farder_protocol::media_datagram::fragment(kind, &sid, seq as u32, &wire, farder_protocol::media_datagram::DEFAULT_MAX_DGRAM_PAYLOAD) {
+                tx.send(Bytes::from(d)).unwrap();
+            }
+        }
+        drop(tx);
+        let ring = Arc::new(PeerPcmRing::new(200));
+        run(RecvTaskConfig { session_id: sid, stream_key: key, deafened: Default::default(), datagram_rx: rx, pcm_ring: ring.clone(), clean: || false, voice: true }).await;
+        assert!(copies >= 3, "only {copies} of the four pieces after a gap carry a copy: the test proves nothing");
+        // 100 made, 8 lost; the last two still wait in the buffer, as nothing after them pushes them out.
+        assert_eq!((frames_heard(&sid), frames_repaired(&sid)), (90, copies));
+        // And no filler for two of the four lost in a row (`make_room`).
+        assert_eq!(ring.len() / OPUS_FRAME_SAMPLES_MONO, 96);
     }
 
     #[tokio::test]

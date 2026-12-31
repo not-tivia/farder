@@ -48,6 +48,14 @@ The cards of giveaways and events ask once and have the same small gap.
 ## A new slash command does not show up for people who are in the server already (2026-12-29)
 Cause: the app read the list once, when the server was opened, and nothing tells it about a change. Fix: `MessageInput.tsx` reads it again with every "/" that starts a message.
 
+## In a call through an online relay one piece of sound in ten is missing, though ping and speed are fine (2026-12-30)
+Cause: the internet between the house and the relay loses packets for SOME connections only, always the same ones while it lasts: six of twelve
+sent side by side lost 2.5% each, the others none; at worst 146 of 500 in ten seconds. No Farder app was involved, and what reaches the relay leaves it.
+A piece crosses that stretch four times when the server is in the same house. One `ping` cannot see it: count several connections at once.
+Fix: a lost piece is played from the copy in the next packet. Opus had been asked for copies, but without `set_packet_loss_perc` it makes none, and
+nothing ever read them. Test: `a_lost_piece_is_played_from_the_copy_in_the_next_one`.
+Not a loss: gaps of 0.6 s every 7 s in a recording of the selftest are the pause in its test sentence.
+
 ## On Windows a shared window sometimes shows nothing, or one voice piece in six is lost, though the connection is fine (2026-12-29)
 Cause: Windows keeps only 64 KB (about 55 packets) for a program that has not read yet, and drops the rest; a whole picture, sent twice, is more. Measured: 55 of 60, of 100 and of 400 packets came. Fix: `farder_tls::calling` and `listening` ask for 2 MB. Test: `the_system_keeps_a_whole_picture_until_we_read_it`.
 Voices: 116 to 128 of 150 pieces were heard before, 144 to 149 with the same fix, three runs each. Why so little sound filled 64 KB is not proven. The connection alone lost none (`every_piece_of_a_voice_arrives_in_order`), and the server's limit on a voice is not it: it counts bytes, though its name says bits. The selftest now fails below nine of ten.

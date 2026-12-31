@@ -505,7 +505,11 @@ frames-heard check (`node scripts/selftest/driver.mjs voice`, `ubuntu-suite.sh s
 `VoicePeer.frames_heard` (filled by `state()` from `recv::HEARD`) counts each peer's frames that were decrypted and
 decoded: the observation that sound really arrives. `VoiceState.frames_made` and `frames_sent` (`send::frames()`) count the own microphone's pieces and what went out.
 A piece lost on the way costs only itself: before a piece that is further ahead than the 3 slots reach goes in, `JitterBuffer::make_room` hands
-out what it would push away, and that is played (until December 2026 it was thrown away: 10% lost was 20% missing). Verified: A and B hear each other (about 280-295 frames in 6 s,
+out what it would push away, and that is played (until December 2026 it was thrown away: 10% lost was 20% missing).
+Mostly it costs nothing at all: every Opus packet of a voice carries a rougher copy of the 20 ms before it (in-band FEC; the encoder makes copies
+only because `set_packet_loss_perc` tells it to expect loss), and `recv.rs` plays that copy when the piece itself is missing and the next one is
+here (`opus_codec::has_spare`, `decode_spare`). `VoicePeer.frames_repaired` counts those, apart from `frames_heard`. Packets do not get larger, and
+older apps play them as before, without the repair. No copy: pauses, and all but the last of several pieces lost in a row. Verified: A and B hear each other (about 280-295 frames in 6 s,
 both directions), in a normal voice channel and in a temporary session's channel with a temporary member. Unit test:
 `on_peer_stream_joined_reoffers_the_audio_key_to_a_late_joiner` (fails without the re-offer). The selftest pair runs
 with `FARDER_AUDIO_BACKEND=mock` (a tone, no speakers), never the real microphone.

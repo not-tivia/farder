@@ -3072,7 +3072,7 @@ async function voice() {
     }
   });
   await check("soundboard: B, muted, plays a sound that A hears; Stop ends it; one added from a file plays too", async () => {
-    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
+    const heard = async (ms) => { const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const n = await count(); await new Promise((r) => setTimeout(r, ms)); return (await count()) - n; };
     const p = B.page, box = p.getByRole("dialog", { name: "Sounds" }), key = (name) => box.locator(".sound-key", { hasText: name });
     await call(p, "voice_set_mute", { muted: true });
     try {
@@ -3105,11 +3105,13 @@ async function voice() {
     const mic = `${process.env.DATAROOT || process.env.USERPROFILE + "\\farder-selftest-data"}\\b\\mic.wav`, words = fs.readFileSync(mic);
     const ways = []; let lost = false;
     const hears = async () => {
-      const count = async () => (await call(A.page, "voice_get_state", {})).peers.reduce((n, p) => n + (p.frames_heard || 0), 0);
+      // Pieces the internet lost and Farder played from the copy in the next one count too, and are named in the result.
+      let mended = 0;
+      const count = async () => { const ps = (await call(A.page, "voice_get_state", {})).peers, sum = (k) => ps.reduce((n, p) => n + (p[k] || 0), 0); mended = sum("frames_repaired"); return sum("frames_heard") + mended; };
       const own = async () => { const s = await call(B.page, "voice_get_state", {}); return [s.frames_made, s.frames_sent]; };
-      const n = await count(), was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
+      const n = await count(), had = mended, was = await own(), t = Date.now(); await new Promise((r) => setTimeout(r, 3000)); const got = (await count()) - n, is = await own();
       if (got < (is[1] - was[1]) * 0.9) lost = true;
-      ways.push(`${got} heard of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
+      ways.push(`${got} heard (${mended - had} of them repaired) of ${is[1] - was[1]} sent and ${is[0] - was[0]} made in ${Date.now() - t} ms`); return got;
     };
     // The test microphone reads its recording when a call starts.
     const again = async (sound) => {

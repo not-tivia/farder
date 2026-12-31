@@ -31,6 +31,9 @@ pub struct VoicePeer {
     /// their sound actually arrives, which the roster alone does not show.
     #[serde(default)]
     pub frames_heard: u64,
+    /// Pieces that got lost on the way and were played from the spare copy in the piece after them. Not in `frames_heard`.
+    #[serde(default)]
+    pub frames_repaired: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -697,6 +700,7 @@ impl VoiceController {
             for (sid, peer) in call.peers.iter() {
                 if let Some(p) = st.peers.iter_mut().find(|p| p.pubkey == peer.pubkey) {
                     p.frames_heard = crate::voice::recv::frames_heard(sid);
+                    p.frames_repaired = crate::voice::recv::frames_repaired(sid);
                 }
             }
         }
@@ -1438,6 +1442,7 @@ impl VoiceController {
                 muted: m,
                 deafened: d,
                 frames_heard: 0,
+                frames_repaired: 0,
             });
         }
         let snap = inner.state.clone();
