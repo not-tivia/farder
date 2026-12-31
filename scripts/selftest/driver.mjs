@@ -6423,7 +6423,9 @@ async function rules() {
 async function skinShots(c, name) {
   const wear = (id) => c.page.evaluate(async (id) => { document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id; }, id);
   const own = (await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme"))).id;
-  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`); } } finally { await wear(own); }
+  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`);
+    const round = await c.page.evaluate(() => ["#root", ".titlebar"].filter((s) => { const e = document.querySelector(s), l = e && getComputedStyle(e); return l && (l.borderTopLeftRadius !== "0px" || l.borderTopRightRadius !== "0px"); }));
+    if (round.length) throw new Error(`light specks in the window's corners in ${id}: ${round.join(", ")}`); } } finally { await wear(own); }
 }
 
 async function find() {

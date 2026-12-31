@@ -5,6 +5,10 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Small light corners at the top of a window (2026-12-30)
+
+Cause: some skins round the frame (`#root`) and the title bar, but the window is square, so the light page behind it shows in the corners. Fix: `finish.css` keeps both square in every skin.
+
 ## Somebody is busy or away (or plays something), and the list of members does not show it (2026-12-30)
 
 Cause: the list of members was asked for, and the change came while the answer was on its way; the older answer then replaced the newer list, for example after a reconnect. Fix: `getMembers` (`lib/tauri-bridge.ts`) asks again when one of `MEMBER_EVENTS` (`lib/freshInfo.ts`) came in the meantime.
