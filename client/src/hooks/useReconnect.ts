@@ -4,8 +4,8 @@ import * as api from "../lib/tauri-bridge";
 import { connectOnce } from "../lib/connectOnce";
 import { selectServer } from "../lib/selectServer";
 import { getCall, isBusy } from "../lib/calls";
-import { enterVoice, type VoiceWas } from "../lib/enterVoice";
-import { Rejoin } from "../lib/rejoin";
+import { enterVoice } from "../lib/enterVoice";
+import { Rejoin, voiceWas, type VoiceWas } from "../lib/rejoin";
 import { toast } from "../lib/toast";
 
 const ACTIVE_RETRY_MS = 3000;
@@ -58,8 +58,8 @@ export function useReconnect(): void {
       if (!server?.connectionLost) continue;
       // The call is over with its connection: stop the microphone and do not go on showing "in call".
       if (server.currentVoiceChannelId != null) {
-        // Asked BEFORE leaving, which forgets it. Not known: come back muted, never the other way round.
-        const was = api.voiceGetState().then((s) => ({ muted: s.muted || s.channel_id === null, deafened: s.deafened }), () => ({ muted: true, deafened: false }));
+        // Asked BEFORE leaving, which forgets it.
+        const was = api.voiceGetState().then(voiceWas, () => voiceWas(null));
         const at = Date.now(), name = server.channels.find((c) => c.id === server.currentVoiceChannelId)?.name;
         wasIn.current.set(id, { channelId: server.currentVoiceChannelId, at, was });
         void was.then(() => api.voiceLeave()).catch(() => {});

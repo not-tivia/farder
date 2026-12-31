@@ -354,8 +354,9 @@ pub fn invite_from_link(s: &str) -> Result<(Option<Route>, String)> {
     };
     let body = inner.strip_prefix("farder://").unwrap_or(&inner);
     // relayd/ID/CODE = the relay Farder comes with; relay/ADDRESS/ID/FINGERPRINT/CODE = another one.
+    let (own, own_fp) = farder_protocol::default_relay::relays().into_iter().next().map(|(a, f)| (a.to_string(), hex::encode(f))).context("no relay is built in")?;
     let relayed = body.strip_prefix("relayd/").and_then(|r| r.split_once('/'))
-        .map(|(id, code)| (farder_protocol::default_relay::RELAYS[0].0, id, farder_protocol::default_relay::RELAYS[0].1, code))
+        .map(|(id, code)| (own.as_str(), id, own_fp.as_str(), code))
         .or_else(|| {
             let mut p = body.strip_prefix("relay/")?.splitn(4, '/');
             Some((p.next()?, p.next()?, p.next()?, p.next()?))

@@ -2,6 +2,7 @@ import { useCamera, type UseCamera } from "./useCamera";
 import { useEffect, useState, useCallback } from "react";
 import { listen } from "../lib/events";
 import * as api from "../lib/tauri-bridge";
+import { noteOwnVoice } from "../lib/rejoin";
 import { publicKeyToString } from "../lib/types";
 
 export interface VoiceUiPeer {
@@ -163,6 +164,7 @@ export function useVoice(): UseVoice {
   const [shareByProcessor, setShareByProcessor] = useState(false);
 
   const applyState = useCallback((s: api.VoiceState) => {
+    noteOwnVoice(s);
     const n = normalize(s);
     setInCall(n.inCall);
     setMutedState(s.muted);

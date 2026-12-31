@@ -2,9 +2,7 @@ import type { Dispatch } from "react";
 import * as api from "./tauri-bridge";
 import { loadVoiceState } from "./voiceState";
 import type { AppAction } from "../context/ServerContext";
-
-/** Whether the microphone and the sound were off in the call that ended. */
-export interface VoiceWas { muted: boolean; deafened: boolean }
+import type { VoiceWas } from "./rejoin";
 
 /**
  * Into a voice channel: presence first, then the sound; the app shows it only once the sound works, or it would leave a zombie: on
