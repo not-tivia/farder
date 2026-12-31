@@ -354,6 +354,7 @@ All functions are `async` and throw on Tauri/Rust error. Every `serverId` is the
 | `getHelpers(serverId)` / `setHelper(serverId, change)` | `get_helpers` / `set_helper` | What the server does by itself, one helper at a time (`helpers.md`). |
 | `getCard` / `pressCard(serverId, cardId, button, answers?)` | `get_card` / `press_card` | A message of the server with buttons; `mine` are the ones that are on for us. |
 | `getJoinQuestions(serverId)` / `answerJoinQuestions(serverId, answers)` | `get_join_questions` / `answer_join_questions` | For somebody who waits to be let in; `answered` is empty until they have answered. |
+| `getCheck(serverId)` / `passCheck(serverId, answer)` | `get_check` / `pass_check` |
 | `getJoinAnswers(serverId)` | `get_join_answers` | For who decides about them. |
 | `postCard(serverId, channelId, card, cardId?)` | `post_card` | Posts a menu of roles, a suggestion box or a ticket desk; changes a menu. |
 | `makePlan(serverId, channelId, what, every, times)` / `listPlans(serverId)` / `stopPlan(serverId, id)` | `make_plan` / `list_plans` / `stop_plan` | What the server does again and again; `times` from `timesFor` (`lib/repeat.ts`). |

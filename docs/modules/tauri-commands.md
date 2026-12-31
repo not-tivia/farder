@@ -716,6 +716,14 @@ How busy the server was in the last `days` days (`statistics.md`). `ahead`: minu
 The list of levels (`levels.md`): the first hundred, the place of `about` (`"vk_..."`; none: oneself), and whether we asked not to be counted. A server before
 protocol 24 answers as if levels were off. `getLevels`, `hideMyLevel`. Used by `LevelsDialog.tsx` and `UserProfilePopup.tsx`.
 
+### `get_check(state, server_id) -> Result<{ needed, text, question }, String>` / `pass_check(state, server_id, answer)`
+
+**What they do:** what I have to do on this server before I can write, and my answer ([server-safety.md](server-safety.md)). `needed` is false when there is nothing to do, also on a server before protocol 28. A wrong answer is an error.
+**Side effects:** send `GetCheck` / `PassCheck`.
+**invoke names:** `"get_check"` → `getCheck()`, `"pass_check"` → `passCheck()`. Used by `NewcomerCheck.tsx`.
+
+---
+
 ### `get_join_questions(state, server_id) -> Result<{ text, questions, answered }, String>` / `answer_join_questions(state, server_id, answers)`
 
 For somebody whose joining waits for approval: what the server asks, and our answers (one for each question).

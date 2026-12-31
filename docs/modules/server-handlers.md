@@ -191,6 +191,7 @@ record of who called whom is a call-detail record and not the server's business.
 | `GetHelpers` / `SetHelper` | What the server does by itself (`helpers.md`) | `MANAGE_SERVER` | `helpers::get` / `set` | `AuditEventCreated` on a change |
 | `GetCard` / `PressCard` | A card with buttons | who may see its channel | `cards::info`, `mine` / `press` | what the button does, `CardUpdated` |
 | `GetJoinQuestions` / `AnswerJoinQuestions` | Questions for people who wait | waiting to be let in | `helpers::answer` | `MembershipChanged` to who may decide |
+| `GetCheck` / `PassCheck` | The check before somebody new can write | any member | `newcomers::info` / `pass` (five tries in ten minutes) | - |
 | `GetJoinAnswers` | Their answers | `KICK_MEMBERS` | `helpers::answers_of` | — |
 | `PostCard` | A menu of roles, a suggestion box, a ticket desk | `MANAGE_ROLES` for the first, else `MANAGE_SERVER`; and to write there | `cards::post` / `change` | `NewMessage` or `CardUpdated`, `AuditEventCreated` |
 | `PostButtons` | A message of a program with buttons, or a change of it | a program (`SayProgram`); everything `SendMessage` and `EditMessage` ask | `SendMessage` / `EditMessage` themselves, then `cards::put_on` / `change` | `NewMessage` or `MessageEdited` and `CardUpdated` |
@@ -1152,7 +1153,8 @@ The `DeleteMessage` arm additionally parses the deleted message's `widget` JSON:
 
 1. **Content gate** — `handlers::content_block_reason(&state, &member_key)` returns `Some(reason)` if the member is pending approval or not in the member log; returns `Error { reason }` immediately.
 2. **Rate limit** — `state.command_limiter.allow(&caller_bytes)` (5 runs / 10 s per user); returns `Error { reason: "slow down..." }` on excess.
-3. **Command lookup** — `commands::find_by_trigger(&conn, &trigger.trim().to_lowercase())` under a scoped DB lock (released before any `.await`). Returns `Error` if not found.
+3. **Dice and games** — when no command of the server has this trigger and `games::command` knows it, `handlers::play` does the rest (`games.md`). Otherwise the
+   **command lookup** — `commands::find_by_trigger(&conn, &trigger.trim().to_lowercase())` under a scoped DB lock (released before any `.await`). Returns `Error` if not found.
 4. **Content resolution** (no lock held):
    - `"text"` commands: use `cmd.body_text` directly.
    - `"api"` commands: call `commands::build_command_url(url_template, args)`, then `bots::fetch_json(&url)` (SSRF-guarded via `ssrf::resolves_to_global`; rejects private/loopback IPs, 10 s timeout, redirects disabled, 256 KiB cap); on success call `bots::extract_dot_path(&json, value_path)` to get the numeric leaf, then `commands::format_response(response_template, args, value, unit)`.

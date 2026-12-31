@@ -281,12 +281,18 @@ impl Program {
                 let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_millis() as u64;
                 self.told(ServerRequest::TimeoutMember { member_key, until_ms: now.saturating_add(minutes.saturating_mul(60_000)), reason: v["why"].as_str().map(Into::into) }).await
             }
+            "check" => {
+                if self.server_version < MIN_VERSION_FOR_CHECK { return Ok(json!({ "needed": false })); }
+                let ask = match v["answer"].as_str() { Some(a) => ServerRequest::PassCheck { answer: a.into() }, None => ServerRequest::GetCheck };
+                let ServerResponse::Check { check } = self.link.ask(ask).await? else { return Err("the server did not say".into()) };
+                Ok(json!({ "needed": check.needed, "text": check.text, "question": check.question }))
+            }
             "channels" => { self.look_around().await?; Ok(json!({ "channels": self.list() })) }
             "join" => { let c = self.channel(&v["channel"], true)?; self.join(c).await?; Ok(json!({})) }
             "leave" => { self.stop().await; self.leave().await?; Ok(json!({})) }
             "play" => { self.play(v).await?; Ok(json!({})) }
             "stop" => { self.stop().await; Ok(json!({})) }
-            other => Err(format!("\"do\" can be say, buttons, edit, delete, react, unreact, read, people, give_role, take_role, timeout, channels, join, leave, play, stop or quit, not \"{other}\"")),
+            other => Err(format!("\"do\" can be say, check, buttons, edit, delete, react, unreact, read, people, give_role, take_role, timeout, channels, join, leave, play, stop or quit, not \"{other}\"")),
         }
     }
 

@@ -131,6 +131,7 @@ pub fn register_bot_member(conn: &Connection, pk: &PublicKey, display_name: &str
 pub fn remove_member_row(conn: &Connection, pk: &PublicKey) -> Result<()> {
     set_replica(conn, pk, false)?;
     crate::levels::forget(conn, pk)?;
+    crate::newcomers::forget(conn, pk)?;
     conn.execute("DELETE FROM members WHERE public_key = ?1", params![pk.as_bytes().as_slice()])?;
     Ok(())
 }
@@ -299,6 +300,7 @@ pub fn ban_member(conn: &Connection, pk: &PublicKey, reason: Option<&str>) -> Re
     crate::groups::leave_all(conn, pk)?;
     crate::account_backup::forget(conn, pk)?;
     crate::levels::forget(conn, pk)?;
+    crate::newcomers::forget(conn, pk)?;
     conn.execute(
         "UPDATE members SET banned = 1, ban_reason = ?2 WHERE public_key = ?1",
         rusqlite::params![pk.as_bytes().as_slice(), reason],
@@ -389,6 +391,7 @@ pub fn remove_member(conn: &Connection, pk: &PublicKey) -> Result<()> {
     crate::groups::leave_all(conn, pk)?;
     crate::account_backup::forget(conn, pk)?;
     crate::levels::forget(conn, pk)?;
+    crate::newcomers::forget(conn, pk)?;
     set_replica(conn, pk, false)?;
     conn.execute(
         "DELETE FROM member_roles WHERE member_key = ?1",

@@ -31,7 +31,8 @@ const STATUS: [(u64, &str); 3] = [(10, "Planned"), (11, "Done"), (12, "Declined"
 /// Ideas of one person in a day.
 const IDEAS_A_DAY: i64 = 10;
 
-pub struct Row { pub id: i64, pub channel_id: u64, pub message_id: u64, pub body: Body }
+/// `rev`: how often it has changed, see `CardInfo.rev`.
+pub struct Row { pub id: i64, pub channel_id: u64, pub message_id: u64, pub body: Body, pub rev: u64 }
 
 /// What came of pressing a button.
 #[derive(Default, Debug)]
@@ -43,10 +44,10 @@ pub type Answer<T> = Result<std::result::Result<T, String>>;
 pub fn get(conn: &Connection, id: i64) -> Result<Option<Row>> {
     // A card goes with its message.
     let row = conn.query_row(
-        "SELECT c.channel_id, c.message_id, c.body FROM cards c JOIN messages m ON m.id = c.message_id WHERE c.id = ?1 AND m.hidden_by IS NULL",
-        [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?)),
+        "SELECT c.channel_id, c.message_id, c.body, c.rev FROM cards c JOIN messages m ON m.id = c.message_id WHERE c.id = ?1 AND m.hidden_by IS NULL",
+        [id], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)),
     ).optional()?;
-    row.map(|(c, m, body)| Ok(Row { id, channel_id: c as u64, message_id: m as u64, body: serde_json::from_str(&body)? })).transpose()
+    row.map(|(c, m, body, rev)| Ok(Row { rev: rev as u64, id, channel_id: c as u64, message_id: m as u64, body: serde_json::from_str(&body)? })).transpose()
 }
 
 /// Says something as the server itself. `Err` in an encrypted channel (`messages.rs`): ask [`open_to_the_server`] first.
@@ -75,7 +76,7 @@ pub fn post(conn: &Connection, channel_id: u64, name: &str, body: &Body) -> Resu
     tx.execute("INSERT INTO cards (channel_id, message_id, body) VALUES (?1, ?2, ?3)", params![channel_id as i64, message_id as i64, serde_json::to_string(body)?])?;
     let id = tx.last_insert_rowid();
     messages::set_widget(&tx, message_id, &serde_json::json!({ "type": "card", "id": id }).to_string())?;
-    let card = info(&tx, &Row { id, channel_id, message_id, body: body.clone() })?;
+    let card = info(&tx, &Row { id, channel_id, message_id, body: body.clone(), rev: 0 })?;
     messages::edit_message(&tx, message_id, &in_words(&card))?;
     tx.execute("UPDATE messages SET edited_at = NULL WHERE id = ?1", [message_id as i64])?;
     let shown = shown(&tx, message_id)?;
@@ -116,6 +117,8 @@ pub fn change(conn: &Connection, row: &Row) -> Result<BroadcastEvent> {
 }
 
 pub fn updated(conn: &Connection, row: &Row) -> Result<BroadcastEvent> {
+    let rev: i64 = conn.query_row("UPDATE cards SET rev = rev + 1 WHERE id = ?1 RETURNING rev", [row.id], |r| r.get(0))?;
+    let row = &Row { rev: rev as u64, body: row.body.clone(), ..*row };
     Ok(BroadcastEvent { target: EventTarget::Subscribers(row.channel_id), event: ServerEvent::CardUpdated { card: info(conn, row)? } })
 }
 
@@ -126,7 +129,7 @@ fn in_words(card: &CardInfo) -> String {
 }
 
 pub fn info(conn: &Connection, row: &Row) -> Result<CardInfo> {
-    let blank = CardInfo { id: row.id, channel_id: row.channel_id, kind: String::new(), title: String::new(), text: String::new(), status: None, buttons: vec![] };
+    let blank = CardInfo { id: row.id, channel_id: row.channel_id, kind: String::new(), title: String::new(), text: String::new(), status: None, buttons: vec![], rev: row.rev };
     Ok(match &row.body {
         Body::Roles(menu) => {
             let mut buttons = Vec::new();

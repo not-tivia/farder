@@ -158,6 +158,8 @@ export interface CardInfo {
   text: string;
   status: string | null;
   buttons: { id: number; label: string; count: number | null; colour: string | null; ask: string[]; staff: boolean }[];
+  /** Goes up with every change; a lower one is old news. */
+  rev?: number;
 }
 
 export interface PollInfo {

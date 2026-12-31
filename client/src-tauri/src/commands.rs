@@ -2936,11 +2936,29 @@ pub async fn get_helpers(state: State<'_, Arc<AppState>>, server_id: String) -> 
 pub async fn set_helper(state: State<'_, Arc<AppState>>, server_id: String, change: farder_protocol::server::HelperChange) -> Result<farder_protocol::server::Helpers, String> {
     if matches!(change, farder_protocol::server::HelperChange::Crowd { .. } | farder_protocol::server::HelperChange::Door { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CROWD)?; }
     if matches!(change, farder_protocol::server::HelperChange::Levels(_) | farder_protocol::server::HelperChange::LevelsStartOver) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_LEVELS)?; }
+    if matches!(change, farder_protocol::server::HelperChange::Check(_)) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CHECK)?; }
     if matches!(change, farder_protocol::server::HelperChange::Games { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_GAMES)?; }
     if matches!(change, farder_protocol::server::HelperChange::Counting { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_COUNTING)?; }
     if matches!(change, farder_protocol::server::HelperChange::Misuse { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_MISUSE)?; }
     if matches!(change, farder_protocol::server::HelperChange::MessageLog { .. }) { needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_PLANS)?; }
     match helpers_request(&state, &server_id, ServerRequest::SetHelper { change }).await? { ServerResponse::Helpers { helpers } => Ok(helpers), other => Err(format!("unexpected: {other:?}")) }
+}
+
+async fn check_request(state: &Arc<AppState>, server_id: &str, request: ServerRequest) -> Result<farder_protocol::server::CheckInfo, String> {
+    match helpers_request(state, server_id, request).await? { ServerResponse::Check { check } => Ok(check), other => Err(format!("unexpected: {other:?}")) }
+}
+
+/// Whether I have to pass a check on this server before I can write. A server that is too old for it asks nothing.
+#[tauri::command]
+pub async fn get_check(state: State<'_, Arc<AppState>>, server_id: String) -> Result<farder_protocol::server::CheckInfo, String> {
+    if needs_version(&state, &server_id, farder_protocol::server::MIN_VERSION_FOR_CHECK).is_err() { return Ok(Default::default()); }
+    check_request(&state, &server_id, ServerRequest::GetCheck).await
+}
+
+/// My answer to it.
+#[tauri::command]
+pub async fn pass_check(state: State<'_, Arc<AppState>>, server_id: String, answer: String) -> Result<farder_protocol::server::CheckInfo, String> {
+    check_request(&state, &server_id, ServerRequest::PassCheck { answer }).await
 }
 
 /// The list of levels and the place of one person (`"vk_..."`; None: oneself). As if they were off on a server that is too old for them.

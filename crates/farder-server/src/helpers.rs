@@ -12,7 +12,7 @@ const LONGEST: usize = 1000;
 pub fn get(conn: &Connection) -> Result<Helpers> {
     let all: Helpers = db::get_setting(conn, KEY)?.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     // Kept by itself, because it changes with every number.
-    Ok(Helpers { counting: crate::counting::get(conn)?, games: Some(all.games.unwrap_or(true)), ..all })
+    Ok(Helpers { counting: crate::counting::get(conn)?, games: Some(all.games.unwrap_or(true)), check: Some(crate::newcomers::setting(conn)?), ..all })
 }
 
 /// Nobody new for so many minutes from `now` (`crowd.rs`).
@@ -74,6 +74,7 @@ pub(crate) fn set_at(conn: &Connection, by: &PublicKey, is_owner: bool, change: 
             now.misuse = farder_protocol::server::Misuse { most, minutes, timeout_minutes };
         }
         HelperChange::Games { on } => now.games = Some(on),
+        HelperChange::Check(check) => if let Err(reason) = crate::newcomers::set(conn, check, at)? { return Ok(Err(reason)); },
         // `counting::set` in the handler: it also says something.
         HelperChange::Counting { .. } => return Ok(Err("this is not set here".into())),
         HelperChange::Levels(new) => match crate::levels::set(conn, by, is_owner, &now.levels, new)? { Ok(l) => now.levels = l, Err(why) => return Ok(Err(why)) },
@@ -84,7 +85,7 @@ pub(crate) fn set_at(conn: &Connection, by: &PublicKey, is_owner: bool, change: 
         }
     }
     db::set_setting(conn, KEY, &serde_json::to_string(&now)?)?;
-    Ok(Ok(now))
+    Ok(Ok(get(conn)?))
 }
 
 fn filled_in(text: &str, name: &str, server: &str, count: i64) -> String {

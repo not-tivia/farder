@@ -387,6 +387,8 @@ pub fn run() {
             commands::set_helper,
             commands::get_join_questions,
             commands::answer_join_questions,
+            commands::get_check,
+            commands::pass_check,
             commands::get_join_answers,
             commands::get_card,
             commands::press_card,

@@ -14,7 +14,7 @@ without setting anything up. The server throws the dice and keeps the boards, so
 - They are ordinary slash commands: `ListCommands` has them with the kind `game` and the id 0, and `RunCommand` starts them, so apps from before this can use them too.
   A command the server has made itself with the same name goes first. They have no row in `commands`, and the list in Server Settings -> Bots leaves them out.
 - `handlers::play` runs in the connection loop after the checks every command goes through (`check_run_command_channel_auth`, five commands in 10 seconds). It also asks the word filter,
-  the rules and slow mode. Only in ordinary channels: the result is a card of the server ([helpers.md](helpers.md)), and the server cannot write in encrypted ones.
+  the rules and slow mode. Only in ordinary channels: the result is a card of the server ([helpers.md](helpers.md)), and the server cannot write in encrypted ones; not in forums, nor where people count.
 - `Body::Luck` is a card with nothing to press. `Body::Game` keeps the players, the board, whose turn it is and how it ended.
 - `games::press` is a pure function: a game and a press give the next game, or the reason why it does not count. All moves go through `PressCard`.
 - **Joining:** whoever starts plays with the first other person who presses Join; in rock, paper, scissors with the first who chooses. Only those two can press from then on.
