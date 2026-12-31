@@ -7,7 +7,7 @@
   --f-badge-ink: #1b1b1b;
   --xp-blue-light: #ea4598;
   --xp-blue-dark: #99446a;
-  --xp-sidebar: #cf4989;
+  --xp-sidebar: #bf3a79;
   --xp-sidebar-dark: #ba2c76;
   --xp-window-bg: #f4dde6;
   --xp-panel-bg: #fbe3ec;
@@ -15,7 +15,7 @@
   --xp-border: #b09fa5;
   --xp-border-dark: #7d6f74;
   --xp-input-border: #b48798;
-  --xp-text-muted: #8e7f85;
+  --xp-text-muted: #745D68;
   --xp-text-secondary: #5b4d52;
   --xp-text-normal: #3a1226;
   --xp-font: Tahoma, sans-serif;
@@ -147,7 +147,7 @@ body {
 /*@ .titlebar-btn.close */
 
 .titlebar-btn.close {
-  background: linear-gradient(to bottom, #f07070, #d04040);
+  background: linear-gradient(to bottom, #d24a4a, #b52f2f);
   color: #fff;
 }
 /*@ .titlebar-btn.close:hover */

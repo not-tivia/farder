@@ -2,6 +2,8 @@
 /* Hello Kitty Pink Theme */
 
 :root {
+  --f-bar: #2a0f1b; /* words on the pink bars: white cannot be read there */
+  --f-bar-shade: none;
   --xp-blue:           #FF6FAB;
   --xp-blue-light:     #FFA6CB;
   --xp-blue-dark:      #E91E63;
@@ -13,8 +15,8 @@
   --xp-border:         #FFB3CC;
   --xp-border-dark:    #E91E63;
   --xp-input-border:   #FFB3CC;
-  --xp-text-muted:     #A87687;
-  --xp-text-secondary: #C76A8C;
+  --xp-text-muted:     #916474;
+  --xp-text-secondary: #96496a;
   --xp-font:           "Comic Neue", "Comic Sans MS", "M PLUS Rounded 1c", "Apple Chancery", cursive;
   --xp-font-size:      12px;
   --xp-font-size-small: 11px;
@@ -76,10 +78,10 @@
 
 .titlebar-title {
   flex: 1;
-  color: #fff;
+  color: var(--f-bar);
   font-weight: bold;
   font-size: 12px;
-  text-shadow: 1px 1px 2px rgba(0,0,0,0.3), 0 0 8px rgba(255,200,220,0.4);
+  text-shadow: none;
   padding-left: 4px;
   white-space: nowrap;
   overflow: hidden;
@@ -341,10 +343,10 @@
 .connect-dialog-titlebar {
   background: linear-gradient(to bottom, var(--xp-blue-light) 0%, var(--xp-blue) 40%, var(--xp-blue-dark) 100%);
   padding: 6px 10px;
-  color: #fff;
+  color: var(--f-bar);
   font-weight: bold;
   font-size: 12px;
-  text-shadow: 0 1px 2px rgba(0,0,0,0.3);
+  text-shadow: none;
 }
 /*@ .thread-back-btn:hover */
 
@@ -366,7 +368,7 @@
 
 .modal-titlebar {
   background: linear-gradient(180deg, var(--xp-blue-light) 0%, var(--xp-blue) 45%, var(--xp-blue-dark) 100%);
-  color: white;
+  color: var(--f-bar);
   font-weight: bold;
   font-size: 12px;
   padding: 6px 10px;

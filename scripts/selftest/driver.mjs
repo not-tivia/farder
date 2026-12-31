@@ -1247,6 +1247,7 @@ async function buddy() {
     await sendText(B, "live to the mini " + stamp);
     const t0 = Date.now();
     await chat.locator(".mini-chat-text", { hasText: "live to the mini " + stamp }).first().waitFor({ timeout: 90000 });
+    await chat.locator(".only-heard p", { hasText: "Bob: live to the mini " + stamp }).waitFor({ state: "attached", timeout: 5000 }); // for a screen reader
     return `after ${Math.round((Date.now() - t0) / 1000)}s`;
   });
   await A.browser.close().catch(() => {});
@@ -2351,6 +2352,36 @@ async function popup() {
   await B.browser.close().catch(() => {});
 }
 
+// Every text one can see now, with its contrast on what is really behind it (half-transparent colours laid over each other; of a gradient the
+// colour in the middle). Runs in the page. `least`: only those below it, the worst first.
+const faintText = (least) => {
+  const cv = document.createElement("canvas"); cv.width = cv.height = 1; const cx = cv.getContext("2d", { willReadFrequently: true });
+  const rgba = (c) => { cx.clearRect(0, 0, 1, 1); cx.fillStyle = c; cx.fillRect(0, 0, 1, 1); const d = cx.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255]; };
+  const over = (a, b) => [0, 1, 2].map((i) => a[i] * a[3] + b[i] * (1 - a[3])).concat(1);
+  const light = (c) => c.slice(0, 3).map((v) => (v / 255 <= 0.03928 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((n, v, i) => n + v * [0.2126, 0.7152, 0.0722][i], 0);
+  const behind = (el) => {
+    const layers = [];
+    for (let e = el; e; e = e.parentElement) {
+      const s = getComputedStyle(e), stops = s.backgroundImage.match(/(?:rgba?|color|oklch|oklab|hsla?)\([^()]*\)/g);
+      if (stops && !/url\(/.test(s.backgroundImage)) { const all = stops.map(rgba); layers.push([0, 1, 2, 3].map((i) => all.reduce((n, c) => n + c[i], 0) / all.length)); }
+      layers.push(rgba(s.backgroundColor)); if (layers.some((l) => l[3] === 1)) break;
+    }
+    return layers.reverse().reduce((under, l) => over(l, under), [255, 255, 255, 1]);
+  };
+  const found = new Map();
+  for (const el of document.querySelectorAll("body *")) {
+    const words = [...el.childNodes].filter((n) => n.nodeType === 3 && n.data.trim()).map((n) => n.data.trim()).join(" "), r = el.getBoundingClientRect();
+    if (!words || r.width < 4 || r.height < 4 || r.top < 0 || r.left < 0 || r.bottom > innerHeight || el.closest(":disabled, .only-heard, [aria-hidden=true]")) continue;
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (!top || !(el.contains(top) || top.contains(el))) continue;
+    let see = 1; for (let e = el; e; e = e.parentElement) see *= Number(getComputedStyle(e).opacity);
+    if (see < 0.35) continue;
+    const under = behind(el), c = rgba(getComputedStyle(el).color); c[3] *= see;
+    const [x, y] = [light(over(c, under)), light(under)].sort((p, q) => q - p), ratio = (x + 0.05) / (y + 0.05), who = `${el.tagName.toLowerCase()}.${String(el.className?.baseVal ?? el.className).trim().split(/\s+/).join(".")}`;
+    if (ratio < least && !(found.get(who)?.ratio <= ratio)) found.set(who, { ratio, words: words.slice(0, 24) });
+  }
+  return [...found].map(([who, f]) => ({ who, ...f })).sort((a, b) => a.ratio - b.ratio);
+};
+
 // Every theme: switch to it on A, check it really applied, that the message text and
 // the sidebar text are readable against their background, that nothing sticks out
 // sideways, and keep a screenshot to look at. Run after `core` (needs messages on screen).
@@ -2362,6 +2393,8 @@ async function themes() {
   const list = await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_themes"));
   const original = await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme").then((t) => t.id));
   console.log("themes:", list.map((t) => t.id).join(", "));
+  // One of each thing with words of its own colour.
+  await sendText(A, "@Bob look at https://example.org and `this`").catch(() => {});
   for (const t of list) {
     await check(`theme ${t.id}: applies, readable, nothing sticks out`, async () => {
       await A.page.evaluate(async (id) => {
@@ -2388,6 +2421,12 @@ async function themes() {
         };
       }, t.id);
       await shot(A.page, "theme-" + t.id);
+      const faint = (await A.page.evaluate(faintText, 4.5)).map((f) => ({ ...f, where: "main" }));
+      for (const [where, open, tabs] of [["settings", () => A.page.getByRole("button", { name: "Your settings" }).click(), ["Appearance", "Notifications"]], ["server", () => A.page.getByTitle("Server Settings").first().click(), ["General", "Roles", "Helpers", "Recovery"]]]) {
+        await open(); for (const tab of tabs) { await A.page.locator(".modal-dialog .settings-nav-item", { hasText: tab }).first().click(); await new Promise((r) => setTimeout(r, 250)); faint.push(...(await A.page.evaluate(faintText, 4.5)).filter((f) => !faint.some((g) => g.who === f.who)).map((f) => ({ ...f, where: `${where}/${tab}` }))); }
+        await A.page.locator(".modal-close").last().click();
+      }
+      if (faint.length) console.log("  faint in " + t.id + ":\n" + faint.map((f) => `    ${f.ratio.toFixed(1)} ${f.who} "${f.words}" (${f.where})`).join("\n"));
       if (!r.dataset || r.css < 2000) throw new Error("theme did not apply: " + JSON.stringify(r));
       if (r.msg !== null && r.msg < 3) throw new Error("message text hard to read, contrast " + r.msg.toFixed(1));
       if (r.side !== null && r.side < 3) throw new Error("sidebar text hard to read, contrast " + r.side.toFixed(1));
@@ -6025,7 +6064,7 @@ async function wishes() {
     const channelId = (await call(A.page, "get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c).find((c) => c.name === "byb" + t).id;
     await no("delete_channel", { channelId }); await no("update_role", { roleId: (await role()).id, permissions: 1 << 12 });
     await row.click({ button: "right" }); await nap(300); if (await B.page.getByText(/^(Delete|Edit) Channel$/).count()) throw new Error("B's menu offers it"); await B.page.keyboard.press("Escape"); await B.page.mouse.click(500, 300);
-    await call(A.page, "delete_channel", { serverId, channelId });
+    await call(A.page, "delete_channel", { serverId, channelId }).catch((e) => { if (!/destructive changes/.test(e.message)) throw e; }); // only tidying up: after a long run the brake is on
   });
   await check("one reply to three messages: A sees whom it answers, a click goes there, and editing keeps it", async () => {
     const say = ["what to eat " + t, "when " + t, "who drives " + t]; for (const l of say) await sendText(A, l); await seesText(B, say[2]);

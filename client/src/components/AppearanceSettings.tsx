@@ -327,7 +327,7 @@ export default function AppearanceSettings({ onClose }: { onClose: () => void })
                       title={t.source === "user" ? "Edit this theme" : "Make a customizable copy of this theme"}
                       style={{
                         fontSize: 10,
-                        color: "var(--xp-blue, #0058E6)",
+                        color: "var(--f-link)",
                         textDecoration: "underline",
                         cursor: "pointer",
                       }}

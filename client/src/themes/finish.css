@@ -2,20 +2,22 @@
    Plain class selectors on purpose: the customizer's rules come later with the same weight, so whatever somebody chose there wins. */
 :root {
   --f-ink: var(--xp-text-normal, #1b1b1b);
-  --f-danger: color-mix(in srgb, #e02222 58%, var(--xp-text-normal, #1b1b1b));
+  --f-danger: color-mix(in srgb, #e02222 50%, var(--xp-text-normal, #1b1b1b));
   --f-good: color-mix(in srgb, #1f9d45 60%, var(--xp-text-normal, #1b1b1b));
   --f-line: color-mix(in srgb, var(--f-ink) 16%, transparent);
   --f-hover: color-mix(in srgb, var(--f-ink) 9%, transparent);
   --f-box: var(--xp-window-bg);
-  --f-dim: color-mix(in srgb, var(--f-ink) 66%, transparent);
+  --f-dim: color-mix(in srgb, var(--f-ink) 72%, transparent);
   --f-shade: rgba(0, 0, 0, 0.75);
   --f-head: color-mix(in srgb, var(--xp-blue) 30%, var(--f-ink));
+  /* Words in the accent colour. The accent alone is too close to the background in half of the skins. */
+  --f-link: color-mix(in srgb, var(--xp-blue) 48%, var(--f-ink));
   --f-round: 10px;
   /* Text on the accent colour, also on one that somebody picked. */
   --f-on: #f7f7f7;
 }
 @supports (color: oklch(from red calc(l * 1) 0 h)) {
-  :root { --f-on: oklch(from var(--xp-blue) clamp(0.18, (0.66 - l) * 1000, 0.98) 0 h); }
+  :root { --f-on: oklch(from var(--xp-blue) clamp(0.18, (0.66 - l) * 1000, 0.995) 0 h); }
 }
 
 /* boxes to type in that have no look of their own: never the browser's white */
@@ -45,7 +47,7 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 
 /* pictures of people */
 .face { overflow: hidden; }
-.face.letter { background: hsl(var(--hue) 42% 40%); color: #f6f3f8; text-shadow: none; }
+.face.letter { background: hsl(var(--hue) 42% 31%); color: #f6f3f8; text-shadow: none; }
 
 /* messages */
 .message { padding: 2px 14px 2px 56px; border-radius: 0; flex-shrink: 0; }
@@ -109,9 +111,9 @@ html[data-edit-icons="on"] .ico.drop-here { outline: 3px solid var(--xp-blue); t
 
 /* channels and conversations */
 .server-header { min-height: 42px; box-sizing: border-box; padding: 6px 8px 6px 14px; }
-.server-name { font-size: 14px; }
+.server-name { font-size: 14px; color: var(--f-bar, #f7f7f7); text-shadow: var(--f-bar-shade, 0 1px 2px rgba(0,0,0,0.6)); }
 .server-invite-btn { width: 26px; height: 26px; border: none; border-radius: calc(9px * var(--f-soft, 1)); background: transparent; color: inherit; opacity: 0.85; }
-.server-header .server-invite-btn { color: #f7f7f7; }
+.server-header .server-invite-btn { color: var(--f-bar, #f7f7f7); }
 .server-invite-btn:hover { background: color-mix(in srgb, currentColor 16%, transparent); opacity: 1; }
 .server-invite-btn .ico { width: 16px; height: 16px; }
 .channel-list { padding: 8px 0; }
@@ -266,7 +268,8 @@ button.context-menu-item { display: block; width: 100%; background: none; border
 .buddy-face { position: relative; display: inline-grid; flex: none; }
 .buddy-face.away { opacity: 0.55; }
 .buddy-dot { position: absolute; right: -3px; bottom: -3px; box-sizing: content-box; width: 8px; height: 8px; border-radius: 50%; background: #35b85a; border: 2px solid var(--xp-sidebar); }
-.member-item.offline { opacity: 0.55; }
+.member-item.offline .member-avatar-mini { opacity: 0.5; }
+.member-item.offline .member-name { opacity: 0.8; }
 
 /* messenger mode: the list is the whole app */
 .buddy-me { flex: none; display: flex; align-items: center; gap: 11px; padding: 12px 12px 8px; }
@@ -549,6 +552,7 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .server-card-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .server-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; font-size: 0.85em; opacity: 0.8; }
 .role-checks { display: flex; flex-wrap: wrap; gap: 6px 16px; }
+.attachment-item, .attachment-preview, .thread-link, .embed-open-external, .giveaway-action-link, .event-happening, .connect-pubkey, .mention, .learn-more-toggle { color: var(--f-link); }
 .error-text, .pending-deny-btn { color: var(--f-danger); }
 .success-text, .pending-approve-btn { color: var(--f-good); }
 .helper-line { display: flex; gap: 6px; align-items: center; }

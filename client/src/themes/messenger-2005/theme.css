@@ -13,7 +13,7 @@
   --xp-border: #a9aed6;
   --xp-border-dark: #7076ad;
   --xp-input-border: #8f95c4;
-  --xp-text-muted: #6f7391;
+  --xp-text-muted: #5B5F7B;
   --xp-text-secondary: #4c5070;
   --xp-text-normal: #1d2036;
   --f-soft: 0.5;
@@ -119,7 +119,7 @@ body {
   justify-content: center;
   font-size: 10px;
   font-weight: bold;
-  color: #f7f7ff;
+  color: #1c2050;
   text-shadow: none;
   background: linear-gradient(to bottom, #a9b0df, #6771b9);
   transition: none;
@@ -136,7 +136,7 @@ body {
 /*@ .titlebar-btn.close */
 .titlebar-btn.close {
   background: linear-gradient(to bottom, #a9b0df, #6771b9);
-  color: #f7f7ff;
+  color: #1c2050;
 }
 /*@ .titlebar-btn.close:hover */
 .titlebar-btn.close:hover {

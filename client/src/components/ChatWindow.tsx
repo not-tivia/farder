@@ -4,7 +4,8 @@ import { showGroup } from "./GroupHost";
 import TicketBar from "./TicketBar";
 import { showForward } from "./ForwardDialog";
 import { unmark } from "../lib/forward";
-import { useEffect, useRef, useState, type CSSProperties } from "react";
+import { LinesAloud } from "./NewMessagesAloud";
+import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useReplySender } from "../hooks/useReplySender";
@@ -83,6 +84,8 @@ export default function ChatWindow() {
     if (document.hasFocus()) markRead();
   }, [chat]);
 
+  const heard = useMemo(() => chat?.lines.map((l) => ({ id: l.id, mine: l.mine, who: l.author, text: l.wait ? null : withoutFilesMark(unmark(l.text) ?? l.text) })), [chat]);
+
   return (
     <div className={`mini-chat${serverId.startsWith("ext:") ? " outside" : ""}`}>
       <div className="mini-chat-head">
@@ -97,7 +100,8 @@ export default function ChatWindow() {
       </div>
       {chat?.call && <CallBar call={chat.call} />}
       {chat?.group && <TicketBar serverId={chat.server_id} channelId={chat.channel_id} name={chat.title} people={chat.group} />}
-      <div className="mini-chat-log" ref={logRef}>
+      <LinesAloud where={`${serverId}/${channelId}`} lines={heard} />
+      <div className="mini-chat-log" role="log" aria-live="off" aria-label="Messages" tabIndex={0} ref={logRef}>
         {chat === undefined && <div className="mini-chat-note">Loading... (if this stays, make sure the main Farder window is open and unlocked)</div>}
         {chat === null && <div className="mini-chat-note">This conversation is not available any more. Open Farder and check you are still connected.</div>}
         {chat && chat.lines.length === 0 && <div className="mini-chat-note">No messages yet.</div>}

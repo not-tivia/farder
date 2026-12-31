@@ -283,6 +283,8 @@ export interface ChatLine {
   /** Unix seconds, as stored. */
   time: number;
   text: string;
+  /** Not decrypted yet: `text` only says so. */
+  wait?: boolean;
   /** Can be forwarded. */
   go?: boolean;
 }
@@ -314,6 +316,9 @@ function attachmentNote(a: AttachmentInfo[]): string {
   if (a.length === 0) return "";
   return a.map((x) => `[file: ${x.name}]`).join(" ");
 }
+
+/** An encrypted message that is still being decrypted. */
+export const notYet = (m: MessageInfo, sealed: SealedDecryptEntry | undefined) => m.is_e2ee === true && m.sealed != null && m.content === "" && !sealed;
 
 /** What one message says, the way the main window would draw it. */
 export function lineText(m: MessageInfo, isOwn: boolean, sealed: SealedDecryptEntry | undefined): string {
@@ -354,6 +359,7 @@ export function buildChatState(view: ServerView | undefined, serverId: string, c
       mine,
       time: m.timestamp,
       text: lineText(m, mine, view.sealedDecrypts?.[m.id]),
+      ...(notYet(m, view.sealedDecrypts?.[m.id]) ? { wait: true } : {}),
       ...(forwardOf(serverId, m, mine, view.sealedDecrypts?.[m.id], !!dm) ? { go: true } : {}),
     };
   });

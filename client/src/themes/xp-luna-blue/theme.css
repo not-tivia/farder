@@ -15,7 +15,7 @@
   --xp-border: #ACA899;
   --xp-border-dark: #7A7670;
   --xp-input-border: #7F9DB9;
-  --xp-text-muted: #888880;
+  --xp-text-muted: #676762;
   --xp-text-secondary: #555550;
   --xp-font: Tahoma, sans-serif;
   --xp-font-size: 11px;
@@ -146,7 +146,7 @@ body {
 /*@ .titlebar-btn.close */
 
 .titlebar-btn.close {
-  background: linear-gradient(to bottom, #f07070, #d04040);
+  background: linear-gradient(to bottom, #d24a4a, #b52f2f);
   color: #fff;
 }
 /*@ .titlebar-btn.close:hover */
