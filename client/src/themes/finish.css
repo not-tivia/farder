@@ -557,6 +557,19 @@ label.group-person:hover { background: color-mix(in srgb, var(--xp-blue) 12%, tr
 .success-text, .pending-approve-btn { color: var(--f-good); }
 .helper-line { display: flex; gap: 6px; align-items: center; }
 .helper-line .connect-input { flex: 1; min-width: 0; }
+.helper-line .connect-input.level-number { flex: none; width: 70px; }
+.levels-button { margin-left: auto; }
+.levels-list { max-height: 50vh; overflow-y: auto; margin: 0 0 8px; padding: 0; list-style: none; }
+.levels-list li { display: flex; align-items: center; gap: 10px; padding: 5px 8px; border-radius: calc(8px * var(--f-soft, 1)); }
+.levels-list li.me { background: var(--f-hover); }
+.levels-list .member-avatar-mini { flex: none; }
+summary.connect-label { display: list-item; cursor: pointer; }
+.levels-place { flex: none; width: 24px; color: var(--f-dim); text-align: right; }
+.levels-who { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.levels-who > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.levels-bar { height: 4px; border-radius: 2px; background: var(--f-line); overflow: hidden; }
+.levels-bar > span { display: block; height: 100%; background: var(--xp-blue); }
+.levels-level { flex: none; font-weight: 600; }
 .join-questions { display: flex; flex-direction: column; gap: 10px; width: 100%; max-width: 440px; min-height: 0; overflow-y: auto; }
 .join-questions-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--xp-text-normal); }
 .pending-answers { margin: 0 10px 6px; font-size: 12px; }

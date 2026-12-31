@@ -296,7 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 23;
+pub const SERVER_PROTOCOL_VERSION: u32 = 24;
+
+/// The first version with levels (`HelperChange::Levels`, `GetLevels`, `HideMyLevel`).
+pub const MIN_VERSION_FOR_LEVELS: u32 = 24;
 
 /// The first version with a channel where people count together (`HelperChange::Counting`).
 pub const MIN_VERSION_FOR_COUNTING: u32 = 23;
@@ -1175,6 +1178,10 @@ pub enum ServerRequest {
     GetHelpers,
     /// Changes one of them. Needs MANAGE_SERVER. Answer: `Helpers`, as it is stored.
     SetHelper { change: HelperChange },
+    /// The list of levels, and the place of one person (None: the caller). Answer: `Levels`. MIN_VERSION_FOR_LEVELS.
+    GetLevels { about: Option<PublicKey> },
+    /// The caller does not want to be counted: what was counted is erased. MIN_VERSION_FOR_LEVELS.
+    HideMyLevel { hidden: bool },
     /// A card the server posted, and which buttons are on for the caller. Answer: `Card`.
     GetCard { card_id: i64 },
     /// Presses a button, with an answer for each of its questions (`CardButton.ask`). Answer: `Card`; the others get `CardUpdated`.
@@ -1517,6 +1524,52 @@ pub struct Helpers {
     pub misuse: Misuse,
     #[serde(default)]
     pub counting: Counting,
+    #[serde(default)]
+    pub levels: LevelSettings,
+}
+
+/// Levels for writing (docs/modules/levels.md).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LevelSettings {
+    pub on: bool,
+    /// Where the server says that somebody has a new level. None: nowhere.
+    pub channel: Option<u64>,
+    /// `{name}`, `{level}` and `{server}` are filled in.
+    pub text: String,
+    /// From this level on somebody has this role.
+    pub roles: Vec<(u32, u64)>,
+    /// Channels in which writing does not count.
+    pub quiet: Vec<u64>,
+}
+
+impl Default for LevelSettings {
+    fn default() -> Self { LevelSettings { on: false, channel: None, text: "{name} is now level {level}!".into(), roles: vec![], quiet: vec![] } }
+}
+
+/// One person in the list of levels.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct LevelRow {
+    pub who: PublicKey,
+    /// The minutes in which they wrote something.
+    pub points: u64,
+    pub level: u32,
+    /// 1 has the most. Who has the same number has the same place.
+    pub place: u32,
+    /// The points for the next level.
+    pub next: u64,
+}
+
+/// Answer to `GetLevels`. Empty when levels are off.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Levels {
+    pub on: bool,
+    /// The first hundred.
+    pub top: Vec<LevelRow>,
+    /// Whom was asked about; None: nothing yet, or they do not want to be counted.
+    pub about: Option<LevelRow>,
+    /// The caller does not want to be counted.
+    pub hidden: bool,
 }
 
 /// A channel where people count together (docs/modules/helpers.md).
@@ -1594,6 +1647,10 @@ pub enum HelperChange {
     Misuse { most: u32, minutes: u32, timeout_minutes: u32 },
     /// MIN_VERSION_FOR_COUNTING. Another channel starts with 1; None ends the game and forgets the record.
     Counting { channel: Option<u64>, start_again: bool },
+    /// MIN_VERSION_FOR_LEVELS.
+    Levels(LevelSettings),
+    /// Everybody starts with nothing. MIN_VERSION_FOR_LEVELS.
+    LevelsStartOver,
 }
 
 /// For people who join and leave. In the texts `{name}`, `{server}` and `{count}` are filled in; an empty one is not sent.
@@ -1907,6 +1964,8 @@ pub enum ServerResponse {
     HiddenMessages { messages: Vec<HiddenMessage> },
     /// Answer to `GetHelpers` and `SetHelper`.
     Helpers { helpers: Helpers },
+    /// Answer to `GetLevels`.
+    Levels { levels: Levels },
     /// Answer to `GetJoinQuestions`. `answered`: what the caller has sent, empty when nothing yet.
     JoinQuestions { ask: JoinQuestions, answered: Vec<String> },
     /// Answer to `GetJoinAnswers`.

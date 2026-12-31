@@ -160,11 +160,11 @@ fn counts_for(conn: &Connection, owner: Option<&PublicKey>, row: &Row, who: &Pub
 }
 
 /// Somebody who counts as a person here: no bot, no program, not the server itself.
-fn is_person(conn: &Connection, who: &PublicKey) -> Result<bool> {
+pub(crate) fn is_person(conn: &Connection, who: &PublicKey) -> Result<bool> {
     Ok(members::get_member(conn, who)?.is_some_and(|m| !m.is_bot) && !members::is_program(conn, who) && !bots::is_system_identity(conn, who)?)
 }
 
-fn passing(conn: &Connection, who: &PublicKey) -> bool { members::guest_expiry(conn, who).is_some() || crate::sessions::has_mark(conn, who) }
+pub(crate) fn passing(conn: &Connection, who: &PublicKey) -> bool { members::guest_expiry(conn, who).is_some() || crate::sessions::has_mark(conn, who) }
 
 /// Something happened to somebody. Asked for a person who leaves BEFORE their row goes, because it has the name.
 pub fn happened(conn: &Connection, here: Here, who: &PublicKey, what: Happened) -> Vec<BroadcastEvent> {
