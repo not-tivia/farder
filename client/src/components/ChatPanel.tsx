@@ -22,6 +22,8 @@ import MessageInput from "./MessageInput";
 import ThreadPanel from "./ThreadPanel";
 import ForumView from "./ForumView";
 import ActiveWidgetsBar from "./ActiveWidgetsBar";
+import NewMessagesAloud from "./NewMessagesAloud";
+import { messageList } from "../lib/aloud";
 import { openMessageSearch } from "./AppShell";
 import { E2eeLeafNotice } from "./E2eeLeafNotice";
 import { setPhoneView } from "../lib/layout";
@@ -285,7 +287,8 @@ export default function ChatPanel() {
         </div>
       )}
       <ActiveWidgetsBar serverId={serverId} channelId={currentChannelId} />
-      <div className="message-list" ref={listRef} onScroll={handleScroll}>
+      <NewMessagesAloud where={`${serverId}/${currentChannelId}`} messages={currentChannelId !== null ? messages[currentChannelId] : undefined} names={memberNames} ownPk={ownPk} sealed={activeServer?.sealedDecrypts} />
+      <div className="message-list" {...messageList} ref={listRef} onScroll={handleScroll}>
         {loadingMore && <div className="load-more-indicator">Loading...</div>}
         {showNoHistoryBanner && (
           <div className="e2ee-no-history-banner">

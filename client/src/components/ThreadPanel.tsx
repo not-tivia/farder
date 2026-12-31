@@ -11,6 +11,8 @@ import { publicKeyToString } from "../lib/types";
 import ChatNotices from "./ChatNotices";
 import Icon from "./Icon";
 import Message from "./Message";
+import { messageList } from "../lib/aloud";
+import NewMessagesAloud from "./NewMessagesAloud";
 import MessageInput from "./MessageInput";
 import { PostBar } from "./PostLabels";
 import ServerText from "./ServerText";
@@ -88,7 +90,8 @@ export default function ThreadPanel() {
       </div>
       {forum && start && <PostBar serverId={serverId} forumId={forum.id} threadId={threadChannelId} tick={activeServer?.postTicks[forum.id] ?? 0} moderates={moderates} mine={publicKeyToString(start.author) === ownPk} />}
       <ChatNotices />
-      <div className="message-list" onScroll={(e) => void loadOlder(e)}>
+      <NewMessagesAloud where={`${serverId}/${threadChannelId}`} messages={activeServer?.messages[threadChannelId]} names={memberNames} ownPk={ownPk} />
+      <div className="message-list" {...messageList} onScroll={(e) => void loadOlder(e)}>
         {older === "loading" && <div className="load-more-indicator">Loading...</div>}
         {start && <div className="thread-start"><Message message={{ ...start, thread_id: null }} memberNames={memberNames} serverId={serverId} highlighted={start.id === activeServer?.highlightMessageId} /></div>}
         {threadMessages.map((msg) => (

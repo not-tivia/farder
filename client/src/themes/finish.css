@@ -26,6 +26,9 @@
 .connect-input::placeholder { color: var(--f-dim); opacity: 1; }
 .buddy-unread { background: var(--f-badge, var(--xp-blue)); color: var(--f-badge-ink, var(--f-on)); }
 :where(input, textarea, select, button, [role="button"], [role^="menuitem"]):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: 1px; }
+:where(.message, [role="log"]):focus-visible { outline: 2px solid var(--xp-blue); outline-offset: -2px; }
+.message:focus:not(:focus-visible) { outline: none; }
+.only-heard { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 
 /* icons */
 .ico { display: inline-grid; place-items: center; width: 18px; height: 18px; flex: none; line-height: 0; border-radius: calc(4px * var(--f-soft, 1)); }

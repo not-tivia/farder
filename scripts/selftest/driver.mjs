@@ -5799,8 +5799,9 @@ async function keyboard() {
   const focused = () => p.evaluate(() => `${document.activeElement?.className ?? ""} ${document.activeElement?.textContent ?? ""}`);
   await check("Tab reaches the servers, the channels and the people, and Enter opens a channel", async () => {
     await icon.click(); await general.waitFor(); await p.evaluate(() => document.activeElement?.blur()); const met = [];
-    for (let i = 0; i < 60; i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
-    for (const what of [/^server-icon/, /^channel-item.*general/, /^member-item/]) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
+    const wanted = [/^server-icon/, /^channel-item.*general/, /^message-list/, /^member-item/]; // however many rooms and links there are by now
+    for (let i = 0; i < 400 && !wanted.every((what) => met.some((m) => what.test(m))); i++) { await p.keyboard.press("Tab"); met.push(await focused()); }
+    for (const what of wanted) if (!met.some((m) => what.test(m))) throw new Error(`${what} is not among ${JSON.stringify(met.map((m) => m.slice(0, 40)))}`);
     await general.focus(); await p.keyboard.press("Enter"); await p.locator('.channel-item[aria-current="true"]', { hasText: "general" }).waitFor({ timeout: 5000 });
   });
   await check("after a click with the mouse, Enter and Space do nothing to the row: Space may be the key to talk", async () => {
@@ -5813,6 +5814,16 @@ async function keyboard() {
     const first = await focused(), n = await items.count(); await shot(p, "A-keyboard-menu"); if (n > 1) { await p.keyboard.press("ArrowDown"); if (await focused() === first) throw new Error("the arrow does nothing"); }
     for (let i = 1; i < n; i++) await p.keyboard.press("ArrowDown"); if (n > 1 && await focused() !== first) throw new Error("it does not go round");
     await p.keyboard.press("Escape"); await items.first().waitFor({ state: "detached", timeout: 3000 }); await nap(200); if (!/^channel-item/.test(await focused())) throw new Error("afterwards the focus is on " + await focused());
+  });
+  await check("the messages by keyboard: the arrows go from one to the next, Enter opens the menu, Escape goes back; what B writes is there to be read out, what was there before is not", async () => {
+    const t = Date.now().toString(36); for (const n of ["one", "two"]) { await sendText(A, `keys ${n} ${t}`); await seesText(A, `keys ${n} ${t}`); }
+    const list = p.locator(".message-list"); await p.keyboard.press("Tab"); await list.focus(); await p.keyboard.press("ArrowUp"); if (!(await focused()).includes(`keys two ${t}`)) throw new Error("the focus is on " + await focused());
+    await p.keyboard.press("ArrowUp"); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("the focus is on " + await focused()); await shot(p, "A-keyboard-message");
+    await p.keyboard.press("Enter"); await p.locator('.context-menu[role="menu"] .context-menu-item', { hasText: "Reply" }).first().waitFor({ timeout: 5000 }); if (!/^context-menu-item/.test(await focused())) throw new Error("the menu has not got the focus: " + await focused());
+    await p.keyboard.press("Escape"); await nap(300); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("afterwards the focus is on " + await focused());
+    const B = await attach(PORT_B, "B"); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click(); await sendText(B, `heard ${t} ||but not this||`);
+    const heard = p.locator('.only-heard[aria-live="polite"]').first(); await heard.getByText(`Bob: heard ${t} (spoiler)`).waitFor({ state: "attached", timeout: 10000 }); if ((await heard.textContent()).includes("keys one")) throw new Error("it reads out one's own"); await B.browser.close().catch(() => {});
   });
   await check("Enter on a person opens the card beside them, not in the corner", async () => {
     const row = p.locator(".member-item").first(), at = await row.boundingBox(); await row.focus(); await p.keyboard.press("Enter"); const card = p.locator(".profile-card").first(); await card.waitFor({ timeout: 5000 });
@@ -5938,7 +5949,7 @@ async function wishes() {
   for (const c of [A, B]) { if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c); await general(c); }
   const id = async (c) => (await call(c.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, serverId = await id(A), atB = await id(B);
   const card = async (c, name) => { await c.page.locator(".member-item", { hasText: name }).first().click(); const x = c.page.locator(".profile-card"); await x.waitFor(); return x; };
-  const shut = async (c) => { await c.page.mouse.click(400, 600); await c.page.locator(".profile-card").waitFor({ state: "detached" }); };
+  const shut = async (c) => { await c.page.mouse.click(400, 66); await c.page.locator(".profile-card").waitFor({ state: "detached" }); };
   const text = `I like tea ${t}\nand long walks. ` + "Really long ones. ".repeat(40);
   await check("B writes about themselves, picks a colour and an effect; A sees all three", async () => {
     let x = await card(B, "Bob"); await x.getByText("Click to add a bio...").click(); await x.getByLabel("About me").fill(text); await x.getByText(/^Everybody on your servers can read this/).waitFor(); await shot(B.page, "B-about-writing");

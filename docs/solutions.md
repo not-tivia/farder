@@ -5,6 +5,9 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A deleted message is back after the server was started again (2026-12-30)
+Cause: a signed message stays in the log, and the start puts every logged message without a row back. The app deletes with a signed deletion, which is remembered; the plain request (older apps, scripts) only took the row away. Fix: `deleted_unsigned` in the database, read by `event_ingest.rs` `reconcile_messages`. Test: `a_signed_message_deleted_with_the_plain_request_...`.
+
 ## A giveaway says "Enter" though I entered, an event forgot my answer, after a restart (2026-12-30)
 Cause: the list of what is going on in the channel often came before the card and carries no answer of one's own; the card then thought it knew everything and did not ask. Fix: `GiveawayWidget.tsx` and `EventWidget.tsx` always ask once. A count that arrives while asking stays (`merged`), as for polls. Test: selftest `giveaways`.
 

@@ -12,6 +12,9 @@ if (typeof document !== "undefined") {
   document.addEventListener("focusin", () => { reachedByKeyboard = byKeyboard; }, true);
 }
 
+/** The focus was put where it is with the keyboard. */
+export const byKeys = () => reachedByKeyboard;
+
 function press(e: KeyboardEvent<HTMLElement>): boolean {
   if (e.target !== e.currentTarget || (e.key !== "Enter" && e.key !== " ")) return false; // a button or a box inside the row
   if (!reachedByKeyboard || e.repeat) return false;

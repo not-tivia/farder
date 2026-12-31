@@ -1,6 +1,6 @@
 # Keyboard and screen readers
 
-> **File(s):** `client/src/lib/pressable.ts`, `client/src/hooks/useEscape.ts`
+> **File(s):** `client/src/lib/pressable.ts`, `client/src/hooks/useEscape.ts`, `client/src/lib/aloud.ts`
 
 A row or a menu item that is not a `<button>` gets one of these, or only a mouse can use it:
 
@@ -13,5 +13,12 @@ A row or a menu item that is not a `<button>` gets one of these, or only a mouse
 Which row has the focus shows in every skin (`:focus-visible` in `finish.css`). A button with only an icon needs `title` or `aria-label`, a field
 without a `<label>` around it needs `aria-label`.
 
-**Not there yet:** the menu of a single message cannot be opened with the keyboard, new messages are not announced, and channels are put in another
-order only with a mouse.
+The messages of a conversation are one stop for Tab (`{...messageList}` on the element around them): Up and Down go from message to message,
+Home and End to the first and last one shown, and Enter, the menu key or Shift+F10 opens the menu of that message. After a click with the mouse the keys scroll, as before.
+
+`NewMessagesAloud` is an invisible list that a screen reader reads out: what others write in the conversation on screen, with their name, spoilers left out.
+Not what was there when it was opened, and more than three at once are only counted.
+
+Channels and categories are put in another order with Move Up and Move Down in their menu.
+
+**Not there yet:** nobody has tried it with a real screen reader. New messages in a small chat window are not read out.

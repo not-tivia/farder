@@ -683,6 +683,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
     <div
       id={`msg-${message.id}`}
       className={`message${grouped ? " grouped" : ""}${highlighted ? " search-highlight" : ""}`}
+      tabIndex={-1}
       onContextMenu={(e) => {
         e.preventDefault();
         if (!deleted) setContextMenu({ x: e.clientX, y: e.clientY });
