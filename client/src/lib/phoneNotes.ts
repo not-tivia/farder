@@ -25,8 +25,8 @@ export function chatOf(key: string): ReplyTarget | null {
 
 const tell = (m: object) => window.farderPhone?.postMessage(JSON.stringify(m));
 
-export function noteOnPhone(title: string, text: string, chat: ReplyTarget | null, quiet = false): void {
-  if (staysConnected()) tell({ note: { title, text, chat: chat ? chatKey(chat) : "", reply: !!chat, quiet } });
+export function noteOnPhone(title: string, text: string, chat: ReplyTarget | null, quiet = false, ms?: number): void {
+  if (staysConnected()) tell({ note: { title, text, chat: chat ? chatKey(chat) : "", reply: !!chat, quiet, ms } });
 }
 
 /** The same way as from the pop-up on a computer: the page that owns the chats checks it, locks it if need be, and sends it. */
@@ -38,7 +38,7 @@ async function answer(key: string, text: string): Promise<void> {
   const done = (error: string | null) => {
     if (over) return;
     over = true; window.clearTimeout(timer); stop();
-    if (error === null) tell({ done: key }); else noteOnPhone(`Not sent: ${error}`, text, chat, true);
+    if (error === null) noteOnPhone("Sent", text, chat, true, 4000); else noteOnPhone(`Not sent: ${error}`, text, chat, true);
   };
   let stop = () => {};
   const timer = window.setTimeout(() => done("Farder did not answer. Open it and try again."), 15_000);

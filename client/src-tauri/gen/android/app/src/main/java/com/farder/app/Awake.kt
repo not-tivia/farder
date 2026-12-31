@@ -55,6 +55,8 @@ object Notes {
     val b = NotificationCompat.Builder(c, LOUD).setSmallIcon(R.drawable.ic_note).setContentTitle(title).setContentText(text).setStyle(NotificationCompat.BigTextStyle().bigText(text))
       .setCategory(NotificationCompat.CATEGORY_MESSAGE).setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setPriority(NotificationCompat.PRIORITY_HIGH).setAutoCancel(true)
       .setContentIntent(open(c, chat)).setSilent(n.optBoolean("quiet"))
+    // One that was answered is kept by the phone, whatever is taken away right then: so it says "Sent", and goes by itself.
+    if (n.has("ms")) b.setTimeoutAfter(n.optLong("ms"))
     if (chat != null && n.optBoolean("reply")) {
       // It has to be changeable: that is how the phone puts the words in. It goes to a part of Farder that no other app can reach.
       val to = PendingIntent.getBroadcast(c, chat.hashCode(), Intent(c, Reply::class.java).putExtra(CHAT, chat), PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0))
@@ -64,7 +66,6 @@ object Notes {
     try { NotificationManagerCompat.from(c).notify(chat ?: "farder", 2, b.build()) } catch (_: SecurityException) { } // not allowed any more: then none
   }
 
-  fun gone(c: Context, chat: String) = NotificationManagerCompat.from(c).cancel(chat, 2)
   /** All about messages; the one that says Farder stays connected cannot be taken away like that. */
   fun allGone(c: Context) = NotificationManagerCompat.from(c).cancelAll()
 

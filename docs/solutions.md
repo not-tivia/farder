@@ -6,7 +6,10 @@ back, update its entry and say why the first fix did not hold. This file is publ
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
 ## On the phone nothing is told while another app is in front (2026-12-30)
-Cause: Android's web view goes on saying `document.hasFocus()` when the app is in the background, so Farder thought it was being looked at. Fix: `appIsInBackground` (`useServerEvents.ts`) also asks `document.hidden` on a phone.
+Cause: Android's web view goes on saying `document.hasFocus()` when the app is in the background, so Farder thought it was being looked at. Fix: `appIsInBackground` (`useServerEvents.ts`) asks `phoneAway()` (`lib/system.ts`), which `MainActivity` keeps right.
+
+## On the phone Farder stays connected, but not after the network was gone for a moment (2026-12-30)
+Cause: Android stops the timers of a web page nobody sees after a while. What the server sends still came, but nothing tried to connect again. Fix: `MainActivity.onStop` tells the page it is still seen, only with "Stay connected" on.
 
 ## A vote or a move in a card is gone again a moment later (2026-12-30)
 Cause: the answer to one's own press and the event about somebody else's next press came in the other way round, and the older one was shown last. Fix: `CardInfo.rev` goes up with every change (`cards::updated`), and `ServerContext` leaves out a lower one.

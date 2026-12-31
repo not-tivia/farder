@@ -34,6 +34,8 @@ class MainActivity : TauriActivity() {
   private var link: String? = null
   private var chat: String? = null
   private var looking = false
+  /** "Stay connected" is on. */
+  private var staying = false
   /** What waits for the phone's own question whether Farder may show notifications. */
   private var asked: (() -> Unit)? = null
   private val mayI = registerForActivityResult(ActivityResultContracts.RequestPermission()) { asked?.invoke(); asked = null }
@@ -63,8 +65,14 @@ class MainActivity : TauriActivity() {
   }
 
   // Whoever looks at Farder needs no notifications about it.
-  override fun onStart() { super.onStart(); looking = true; Notes.allGone(this) }
-  override fun onStop() { looking = false; super.onStop() }
+  override fun onStart() { super.onStart(); looking = true; Notes.allGone(this); away(false) }
+  override fun onStop() {
+    looking = false; away(true); super.onStop()
+    // Android stops the clocks of a page nobody sees, and with them the way back after a lost connection. Told that it is seen, it goes on;
+    // twice, because the window says it is gone a moment after this.
+    if (staying) for (ms in longArrayOf(300, 2000)) page?.postDelayed({ if (!looking && staying) page?.let { it.onResume(); it.dispatchWindowVisibilityChanged(View.VISIBLE) } }, ms)
+  }
+  private fun away(yes: Boolean) { if (ready) page?.evaluateJavascript("window.__farderAway($yes)", null) }
 
   override fun onNewIntent(intent: Intent) {
     super.onNewIntent(intent)
@@ -88,7 +96,6 @@ class MainActivity : TauriActivity() {
           m.optJSONObject("open")?.let { o -> reply.postMessage(browse(o.optString("url")).put("id", o.optInt("id")).toString()) }
           m.optJSONObject("stay")?.let { s -> stay(s.optBoolean("on")) { reply.postMessage(it.put("id", s.optInt("id")).toString()) } }
           m.optJSONObject("note")?.let { n -> if (!looking) Notes.show(this, n) }
-          m.optString("done").ifEmpty { null }?.let { Notes.gone(this, it) }
           m.optJSONObject("save")?.let { s -> Thread { val said = save(s).put("id", s.optInt("id")).toString(); runOnUiThread { reply.postMessage(said) } }.start() }
         } catch (_: Exception) { }
       }
@@ -135,10 +142,11 @@ class MainActivity : TauriActivity() {
   /** Stay connected in the background, or not. The phone asks whether notifications are fine; without them there would be no point. */
   private fun stay(on: Boolean, say: (JSONObject) -> Unit) {
     val service = Intent(this, Awake::class.java)
+    staying = false
     if (!on) { stopService(service); return say(JSONObject().put("where", "off")) }
     val go = {
       say(if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) JSONObject().put("error", "this phone does not let Farder show notifications: allow them in the phone's settings first")
-      else try { ContextCompat.startForegroundService(this, service); JSONObject().put("where", "on") } catch (e: Exception) { JSONObject().put("error", "the phone did not allow it") })
+      else try { ContextCompat.startForegroundService(this, service); staying = true; JSONObject().put("where", "on") } catch (e: Exception) { JSONObject().put("error", "the phone did not allow it") })
     }
     if (Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(this).areNotificationsEnabled()) { asked = go; mayI.launch(Manifest.permission.POST_NOTIFICATIONS) } else go()
   }

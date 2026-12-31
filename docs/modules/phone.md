@@ -40,13 +40,15 @@ full size: one list, one chat, one step back. It does not host servers and does 
   Farder can read; the rest of Farder works with that path. Only the last one is kept, and it goes at the next start.
 - **Saving a file:** `downloads.rs` puts it into a temporary folder, `toDownloads()` has `MainActivity` move it to the phone's Downloads.
 - **Staying connected:** `{ stay: { id, on } }` starts `Awake`, a foreground service that does nothing but keep Farder running; the page stays
-  connected as it is. The phone first asks whether notifications are allowed, and shows a quiet one of its own as long as it runs. It is
-  chosen on this phone only (`localStorage`) and starts again once the PIN is right.
+  connected as it is. The phone first asks whether notifications are allowed, and shows a quiet one of its own as long as it runs. Android
+  would still stop the timers of a page nobody sees, and then nothing connects again after a lost network, so `MainActivity.onStop` tells the
+  page that it is seen. `document.hidden` is therefore no answer: ask `phoneAway()`. The choice is kept on this phone only (`localStorage`)
+  and starts again once the PIN is right.
 - **Notifications:** the page decides, by the same settings as on a computer (`notifyIfWanted`: muted, only mentions, "do not disturb", how much a
   notification may say), and `api.showNotification` sends `{ note: { title, text, chat, reply, quiet } }` instead of opening a pop-up. There is one
   for each chat, the newest; opening Farder takes them away. An answer goes to `window.__farderReply`, which uses the way of the
-  pop-up on a computer (`quickReply.ts`), so a private message is locked before it is sent; `{ done: chat }` takes the notification away, and one
-  that could not be sent says why. On a locked phone the answer needs the phone's own unlocking (Android 12 and newer).
+  pop-up on a computer (`quickReply.ts`), so a private message is locked before it is sent. The notification then
+  says "Sent" and goes by itself (`ms`), or says why not. On a locked phone the answer needs the phone's own unlocking (Android 12 and newer).
 - **Asleep, without that:** Android freezes Farder in the background, also while the file chooser is open. When it is looked at again it reconnects at once
   (`useReconnect`), and an upload waits for that.
 - **Keys and messages** are in the app's own folder. Copies of it to Google or to a new phone are switched off (`allowBackup`,
