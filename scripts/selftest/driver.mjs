@@ -1611,7 +1611,7 @@ async function webChat() {
     });
     // The other services, on their own stand-in pages next to Discord (stand-ins.mjs).
     const { standIn, PORTS, IDS, NAMES, PATHS } = await import("./stand-ins.mjs");
-    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"]]) {
+    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"], ["google_messages", "Google Messages"]]) {
       const state = {}, stop = await standIn(key, state), at = `:${PORTS[key]}/`, part = A.page.locator(".connect-section", { hasText: `Opens ${name}'s own website` });
       const who = (i) => row(`${NAMES[i]} (${name})`), sites = () => A.ctx.pages().filter((p) => p.url().includes(at));
       const tick = async (label) => { const b = part.getByLabel(label); if (await b.isChecked()) throw new Error("on by default: " + label); await b.click(); await until(() => b.isChecked(), label + " is on"); };
@@ -1632,6 +1632,12 @@ async function webChat() {
         await check(`A: ${name}: who writes gets a pop-up and new, without the page's own notification`, async () => {
           await new Promise((r) => setTimeout(r, 3500)); await sites()[0].evaluate(() => window.wrote(1));
           await who(1).locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 }); await cards(`${NAMES[1]} (${name})`).waitFor({ timeout: 10000 });
+        });
+        if (key === "google_messages") await check(`A: ${name}: works in one place at a time: a person opens in its one window, not in a second, and being pushed out by another browser is said`, async () => {
+          for (const i of [0, 1]) { await who(i).click(); await until(() => sites().length === 1 && new URL(sites()[0].url()).pathname === PATHS[key](IDS[key][i]), "at " + NAMES[i], 20000); }
+          await sites()[0].evaluate(() => window.pushed());
+          await cards("open somewhere else").waitFor({ timeout: 25000 });
+          await sites()[0].goto(`http://127.0.0.1${at.slice(0, -1)}${PATHS[key]()}`); await who(0).waitFor({ timeout: 15000 });
         });
         await check(`A: ${name}: people open in one small chat window, in the skin's colours; closed, it rests at its start page`, async () => {
           await tick("Open people in a small chat window");

@@ -1,12 +1,21 @@
 # Chat services' websites in Farder windows
 
-**Discord, Messenger, Telegram, Twitter and Snapchat**, each with its own switch, section, cookies and rows; all off by default. Signal has no website: `signal.md`.
+**Discord, Messenger, Telegram, Twitter, Snapchat and Google Messages** (the text messages of an Android phone), each with its own switch, section, cookies and rows; all off by default. Signal has no website: `signal.md`.
 This page describes Discord, the first one. The others work the same, except:
 
 - They never scroll the list, so only the people the site has drawn are known (`sweep_js` is empty).
 - Telegram, Twitter and Snapchat give no names in their titles: people come from looking at the page (`read`), or from who writes.
 - The small chat of Messenger, Twitter and Snapchat loads the page for each person (Telegram's changes in place), and gives up after about 20 s instead of 10.
 - Their scripts are the shared `read.js` and `small.js` with a few lines per service, **never tried on the real signed-in sites** (2026-12-26).
+
+**Google Messages** (`messages.google.com/web`) differs in three things:
+
+- **It works in one place at a time** (Google's rule; `Service.one_page`). Everybody opens in its one window, never in a second. If another browser takes over, the page
+  says so; the look at the page then answers `"elsewhere"` and a pop-up tells how to get it back. Without that look (`read`) nobody notices.
+- **Signing in is the square code only.** Google refuses its account sign-in inside other apps, so `accounts.google.com` is not among the hosts and opens in the normal
+  browser, where it does not help. Google announced in March 2026 that the code goes away "soon"; then this service stops working here.
+- **A conversation's number can belong to somebody else after pairing another phone** (`ids_move`). A changed name replaces one the user gave, and the small chat opens only
+  if the page shows this number with this name; otherwise the whole site is shown.
 
 What each service's rules say, and how to add another one: `adding-a-chat-service.md`.
 

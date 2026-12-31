@@ -24,6 +24,8 @@ pub static SERVICE: Service = Service {
     small_js: Some(include_str!("discord/small.js")),
     address_tells: true,
     reloads: false,
+    one_page: false,
+    ids_move: false,
     live: Live::new(),
 };
 

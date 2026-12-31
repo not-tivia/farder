@@ -13,6 +13,7 @@
 //! nobody to notice a message.
 
 mod discord;
+mod google_messages;
 mod messenger;
 mod snapchat;
 mod telegram;
@@ -24,7 +25,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Url};
 
 /// All services, in the order shown.
-static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE, &telegram::SERVICE, &twitter::SERVICE, &snapchat::SERVICE];
+static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE, &telegram::SERVICE, &twitter::SERVICE, &snapchat::SERVICE, &google_messages::SERVICE];
 
 /// What one service has to tell. The functions get only addresses of the service itself (`allowed`).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
@@ -64,6 +65,10 @@ struct Service {
     address_tells: bool,
     /// The site loads anew to get to a conversation, which takes longer than a change within its page.
     reloads: bool,
+    /// The site works in one place at a time: a second window would switch the first one off. Everybody opens in the service's own window.
+    one_page: bool,
+    /// After signing in anew an id may be somebody else's. A name given by the user does not outlive a change of the person behind it.
+    ids_move: bool,
     live: Live,
 }
 type S = &'static Service;
@@ -252,7 +257,7 @@ fn take_out(c: &mut WebChats, id: &str) {
 fn met(c: &mut WebChats, id: &str, name: &str) -> bool {
     if let Some(p) = c.people.iter_mut().find(|p| p.id == id) {
         if p.their_name == name { return false; }
-        if p.name == p.their_name { p.name = name.to_string(); }
+        if p.name == p.their_name || service(&c.service).is_ok_and(|s| s.ids_move) { p.name = name.to_string(); }
         p.their_name = name.to_string();
         return true;
     }
@@ -616,10 +621,16 @@ mod window {
         if !wanted() || s.live.window.looking.swap(true, Ordering::AcqRel) { return; }
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let mut swept = false;
+            let (mut swept, mut elsewhere) = (false, 0);
             while wanted() {
                 if let Some(w) = app.get_webview_window(s.label) {
-                    if let Some(all) = look(s, &w).await {
+                    let answer = look(s, &w).await;
+                    if answer.as_deref() == Some("\"elsewhere\"") {
+                        elsewhere += 1;
+                        if elsewhere == 3 { pushed_out(s, &app); }
+                    }
+                    if let Some(all) = answer.and_then(|a| read_answer(s, &a)) {
+                        elsewhere = 0;
                         let listed = all.iter().any(|l| l.place > 0);
                         tauri::async_runtime::spawn({ let app = app.clone(); async move { looked(s, &app, all).await } });
                         if listed && !swept && !s.sweep_js.is_empty() && !w.is_visible().unwrap_or(true) { swept = true; sweep(s, &w).await; }
@@ -639,8 +650,14 @@ mod window {
         tokio::time::timeout(std::time::Duration::from_secs(5), rx.recv()).await.ok()?
     }
 
-    async fn look(s: S, w: &WebviewWindow) -> Option<Vec<Line>> {
-        read_answer(s, &ask(s, w, s.read_js?.to_string()).await?)
+    async fn look(s: S, w: &WebviewWindow) -> Option<String> { ask(s, w, s.read_js?.to_string()).await }
+
+    /// The site was opened in another browser and stopped here: nobody would notice a message any more. Said once each time.
+    fn pushed_out(s: S, app: &AppHandle) {
+        if crate::popup_place::in_a_game(app) { return; }
+        let web = crate::notify_popup::WebTarget { service: s.key.into(), person: None };
+        let _ = crate::commands::deliver_notification(app, format!("{} is open somewhere else", s.name),
+            "New messages do not show up in Farder now. To bring it back: click here, then the page's button Use here.".into(), None, None, Some(web));
     }
 
     /// Once: down the whole message list and back up, to know the people further down too. Stops when the window is opened.
@@ -650,7 +667,7 @@ mod window {
         for _ in 0..200 {
             if w.is_visible().unwrap_or(true) || step(true).await.as_deref() != Some("\"more\"") { break; }
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-            for l in look(s, w).await.unwrap_or_default() { if l.place > 0 { found.insert(l.place, l); } }
+            for l in look(s, w).await.and_then(|a| read_answer(s, &a)).unwrap_or_default() { if l.place > 0 { found.insert(l.place, l); } }
         }
         step(false).await;
         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
@@ -734,7 +751,7 @@ mod window {
         let look = look_of(&crate::themes::get_active_theme().map(|t| t.css).unwrap_or_default());
         let bar = if on { look["paper"].as_str().and_then(is_dark) } else { None };
         let _ = w.set_theme(bar.map(|dark| if dark { tauri::Theme::Dark } else { tauri::Theme::Light }));
-        let args = serde_json::json!({ "on": on, "to": to, "go": go, "id": if on { chat(s).map(|p| p.id) } else { None }, "look": look }).to_string();
+        let args = serde_json::json!({ "on": on, "to": to, "go": go, "id": if on { chat(s).map(|p| p.id) } else { None }, "name": if on { chat(s).map(|p| p.their_name) } else { None }, "look": look }).to_string();
         ask(s, w, s.small_js?.replace("(ARGS)", &format!("({args})"))).await
     }
 
@@ -1161,7 +1178,13 @@ mod window {
     pub fn open(s: S, app: &AppHandle, person: Option<WebPerson>) -> Result<(), String> {
         let _one = held(&s.live.window.making);
         let id = person.as_ref().map(|p| p.id.clone());
-        let w = make(s, app, person, true)?;
+        let w = make(s, app, if s.one_page { None } else { person }, true)?;
+        if let Some(id) = id.as_deref().filter(|_| s.one_page) {
+            let home = home(s);
+            if w.url().ok().and_then(|u| conversation(s, &u, &home)).as_deref() != Some(id) {
+                w.navigate(home.join(&(s.address)(id)).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+            }
+        }
         thrifty(&w, false);
         let _ = w.unminimize();
         w.show().map_err(|e| e.to_string())?;
@@ -1276,6 +1299,9 @@ mod window {
                 tauri::async_runtime::spawn(async move {
                     // Not left at the person's chat: the service could take what they write next for read.
                     if chat(s).is_some() { whole(s, w.app_handle()).await; shape(s, &w, false, Some(&format!("/{}", s.start)), true).await; }
+                    else if s.one_page && w.url().is_ok_and(|u| conversation(s, &u, &super::home(s)).is_some()) {
+                        if let Ok(u) = super::home(s).join(s.start) { let _ = w.navigate(u); }
+                    }
                     if !w.is_visible().unwrap_or(true) { thrifty(&w, true); }
                 });
               }
@@ -1373,6 +1399,17 @@ mod tests {
         assert_eq!((c.people.len(), c.removed.clone()), (1, vec!["1".to_string()]));
         for i in 100..100 + MAX_PEOPLE { met(&mut c, &i.to_string(), "x"); }
         assert_eq!(c.people.len(), MAX_PEOPLE);
+    }
+
+    #[test]
+    fn a_number_that_now_belongs_to_somebody_else_does_not_keep_the_old_name() {
+        for (key, kept) in [("discord", true), ("google_messages", false)] {
+            let mut c = WebChats { service: key.into(), ..Default::default() };
+            met(&mut c, "7", "Ann");
+            c.people[0].name = "Sis".into();
+            assert!(met(&mut c, "7", "Plumber"));
+            assert_eq!((c.people[0].name.as_str(), c.people[0].their_name.as_str()), (if kept { "Sis" } else { "Plumber" }, "Plumber"), "{key}");
+        }
     }
 
     #[test]

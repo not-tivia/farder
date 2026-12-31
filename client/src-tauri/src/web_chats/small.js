@@ -1,9 +1,9 @@
 // The shared half of every service's small chat but Discord's; the service's own small.js follows and says where things are.
 // It keeps the smallest part of the page that holds both the messages and the box to write in, fills the window with it and paints it
 // in the colours of Farder's skin. Everything else is put out of sight, not removed. Nothing is clicked, written or sent.
-// F = {log, box: selectors; here() the id of the open conversation, "" if unknown; go(url) only if the site can change conversation
+// F = {log, box: selectors; here(A) the id of the open conversation, "" if unknown; go(url) only if the site can change conversation
 //      without loading again; row, bubble: selectors; own(row) true/false, or undefined: by its side; css(look) more style}
-// A = {on, to: address or null, id: of `to`, go: true once for each wish, look}. Answer: "ok", "wait", "away" (somebody else's chat) or "off".
+// A = {on, to: address or null, id: of `to`, name: what the service calls them, go: true once for each wish, look}. Answer: "ok", "wait", "away" (somebody else's chat) or "off".
 ((F) => (A) => {
   const K = "farderSmall", mem = (window[K] = window[K] || {});
   const deep = (sel) => {
@@ -28,14 +28,14 @@
   }
   if (A.to && A.go) {
     const u = new URL(A.to, location.href);
-    if (u.pathname + u.hash !== location.pathname + location.hash && !(A.id && F.here() === A.id)) {
+    if (u.pathname + u.hash !== location.pathname + location.hash && !(A.id && F.here(A) === A.id)) {
       lock(!!A.on);
       if (F.go) F.go(u); else location.assign(u.href);
       return "wait";
     }
   }
   if (!A.on) return "off";
-  const here = F.here();
+  const here = F.here(A);
   if (A.id && here !== A.id) return here && !A.to ? "away" : "wait";
 
   const dress = () => {
