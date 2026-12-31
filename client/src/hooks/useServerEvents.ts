@@ -2,7 +2,7 @@ import { setPhoneView } from "../lib/layout";
 import { wordsOf } from "../lib/replies";
 import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
-import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
+import { MEMBER_EVENTS, PICTURE_EVENTS, membersKey, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "../lib/events";
@@ -663,6 +663,9 @@ export function useServerEvents(): void {
       const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name ?? "the server";
       toast.info(data.allowed ? `The owner allows you to keep a copy of ${server}. It is being saved now.` : `The owner does not want you to keep a copy of ${server}.`);
     }).then(safePush);
+
+    // Before the handlers below, which ask for the list themselves.
+    for (const name of MEMBER_EVENTS) listen<{ server_id: string }>(name, (e) => noteChange(membersKey(e.payload.server_id))).then(safePush);
 
     listen("server:member_joined", (e) => {
       const data = e.payload as any;

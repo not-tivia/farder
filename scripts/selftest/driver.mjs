@@ -471,6 +471,18 @@ async function dropped() {
     if (!(await A.page.locator(".member-item .online-dot.is-busy").count())) throw new Error("it went away again");
   });
   await sayOnline(B);
+  await check("B becomes busy while A's list of members is on its way: A sees it", async () => {
+    await general(A, second); await A.page.evaluate(() => { // the server's first answer waits
+      const real = window.fetch; window.__held = 0; const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+      window.fetch = async (url, ...rest) => { const v = await real(url, ...rest); if (String(url && url.url || url).endsWith("/get_members")) { window.__held++; await gate; } return v; };
+    });
+    try {
+      await A.page.locator(first).click(); await A.page.waitForFunction(() => window.__held > 0, null, { timeout: 15000 });
+      await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" })); await wait(4000);
+    } finally { await A.page.evaluate(() => window.__release()); }
+    await wait(2000); const seen = await A.page.locator(".member-item .online-dot.is-busy").count();
+    await sayOnline(B); if (!seen) throw new Error("A does not see it");
+  });
   await check("live messages work again both ways, and nothing is shown twice", async () => {
     await sendText(A, "awake now " + run);
     await seesText(B, "awake now " + run);

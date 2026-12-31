@@ -110,7 +110,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 
 | Action type | What it mutates |
 |---|---|
-| `SET_MEMBERS` | Replaces `members` array wholesale |
+| `SET_MEMBERS` | Replaces `members` array wholesale. Fill it from `api.getMembers`, which asks again when a member changed while the answer was on its way |
 | `MEMBER_JOINED` | Appends a `MemberInfo` to `members` (note: `useServerEvents` refetches the full list instead, so this action is not currently dispatched by the event hook) |
 | `MEMBER_LEFT` | Removes the member matching `publicKey` from `members` |
 | `MEMBER_TIMEOUT_CHANGED` | Patches `timeout_until` and `timeout_reason` on the matching member in-place |
