@@ -110,7 +110,7 @@ All per-server actions carry a `serverId: string` field and are routed by `appRe
 
 | Action type | What it mutates |
 |---|---|
-| `SET_MEMBERS` | Replaces `members` array wholesale |
+| `SET_MEMBERS` | Replaces `members` array wholesale. Fill it from `api.getMembers`, which asks again when a member changed while the answer was on its way |
 | `MEMBER_JOINED` | Appends a `MemberInfo` to `members` (note: `useServerEvents` refetches the full list instead, so this action is not currently dispatched by the event hook) |
 | `MEMBER_LEFT` | Removes the member matching `publicKey` from `members` |
 | `MEMBER_TIMEOUT_CHANGED` | Patches `timeout_until` and `timeout_reason` on the matching member in-place |
@@ -203,7 +203,7 @@ These actions update `voiceStates` (who the server says is in each voice channel
 |---|---|
 | `VOICE_JOINED` | Appends `{ publicKey, displayName }` to `voiceStates[channelId]`; deduplicates by `publicKey` |
 | `VOICE_LEFT` | Removes the matching entry from `voiceStates[channelId]` by `publicKey` |
-| `SET_VOICE_STATE` | Replaces `voiceStates[channelId]` with a full participant list (used for an authoritative snapshot) |
+| `SET_VOICE_STATE` | Replaces `voiceStates[channelId]` with a full participant list (used for an authoritative snapshot). Only through `loadVoiceState` (`lib/voiceState.ts`), which asks again when somebody came or left meanwhile |
 | `JOIN_VOICE_CHANNEL` | Sets `currentVoiceChannelId = channelId` (local UI intent; does not start audio) |
 | `LEAVE_VOICE_CHANNEL` | Clears `currentVoiceChannelId` (local UI intent; does not stop audio) |
 
@@ -219,7 +219,7 @@ Two module-level caches are populated at import time (not inside the effect): `n
 
 | Tauri event | Filter | Reducer action dispatched | Notes |
 |---|---|---|---|
-| `server:new_message` | none (DM decrypt path runs for all servers; unread increment runs for non-active) | `NEW_MESSAGE` (active server) or `INCREMENT_UNREAD` (background) | DM messages are decrypted via `api.dmDecrypt` before dispatch; on decryption failure the ciphertext is dispatched as-is. Triggers `api.showNotification` for background servers if `notifPrefs` allow it. |
+| `server:new_message` | none (DM decrypt path runs for all servers; unread increment runs for non-active) | `NEW_MESSAGE` (every server), and `INCREMENT_UNREAD` (background) | DM messages are decrypted via `api.dmDecrypt` before dispatch; on decryption failure the ciphertext is dispatched as-is. Triggers `api.showNotification` for background servers if `notifPrefs` allow it. |
 | `server:message_edited` | active only | `MESSAGE_EDITED` | |
 | `server:message_deleted` | active only | `MESSAGE_DELETED` | |
 | `server:message_restored` | all | `MESSAGE_RESTORED` | only when that part of the conversation is loaded |

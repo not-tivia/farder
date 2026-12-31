@@ -26,6 +26,7 @@ saved from it are rows with a `web` mark: a click opens its website (`web-chats.
 | `buddy:ready` | list -> main | `{}` (list loaded, send state) |
 | `buddy:state` | main -> `buddy` only | `{entries: [{server_id, channel_id, label, kind, server_name, unread, encrypted}]}` |
 | `chat:ready` | chat -> main | `{label, server_id, channel_id}` |
+| `chat:who` | main -> all | none: the main window's page has begun (again), so every open chat window sends `chat:ready` once more |
 | `chat:state` | main -> that chat window only | `ChatState` or `null` (conversation gone) |
 | `chat:read` | chat -> main | `{label, server_id, channel_id, last_id}` |
 | `notify:reply` / `notify:reply-result` | chat <-> main | the same send path as the pop-up |

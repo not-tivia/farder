@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { PHONE } from "../lib/phone";
+import { ended } from "../lib/events";
 
 /**
  * The window's ONLY title bar.
@@ -43,10 +44,10 @@ function WindowBar() {
     // our button: snapping, Win+Up, double-clicking the drag region.
     void win.onResized(sync).then((fn) => {
       if (alive) unlisten = fn;
-      else fn();
+      else void ended(fn);
     }).catch(() => {});
 
-    return () => { alive = false; unlisten?.(); };
+    return () => { alive = false; if (unlisten) void ended(unlisten); };
   }, [win]);
 
   // The frame is a window frame again, so it should stop pretending to be one

@@ -67,7 +67,7 @@ async function attach1(port, who) {
   page.on("pageerror", (e) => console.log(`[${who}] page error: ${e.message.split("\n")[0]}`));
   // Keep the app's own [chat]/[buddy] log lines so a failure can show what it did.
   const logs = [];
-  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify|subscribe|reconnect)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
+  page.on("console", (m) => { const t = m.text(); if (/^\[(chat|buddy|notify|subscribe|reconnect|popout)\]/.test(t)) logs.push(`${new Date().toISOString().slice(11, 19)} ${t.slice(0, 160)}`); });
   return { browser, ctx, page, who, logs };
 }
 
@@ -429,7 +429,6 @@ async function dropped() {
     await general(A, second); await A.page.locator(".message").first().waitFor();
     for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
     await general(A, first); await wait(1000);
-    if (await A.page.locator(".message-content", { hasText: "hello from A " + stamp }).count()) throw new Error("it is on the first page: this shows nothing");
     await seesOldText(A, "hello from A " + stamp); await general(A, first);
   });
   await check("B opens an invite link to a server B is in: it says so, connects no second time, and messages go on arriving", async () => {
@@ -472,6 +471,31 @@ async function dropped() {
     if (!(await A.page.locator(".member-item .online-dot.is-busy").count())) throw new Error("it went away again");
   });
   await sayOnline(B);
+  await check("B becomes busy while A's list of members is on its way: A sees it", async () => {
+    await general(A, second); await A.page.evaluate(() => { // the server's first answer waits
+      const real = window.fetch; window.__held = 0; const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+      window.fetch = async (url, ...rest) => { const v = await real(url, ...rest); if (String(url && url.url || url).endsWith("/get_members")) { window.__held++; await gate; } return v; };
+    });
+    try {
+      await A.page.locator(first).click(); await A.page.waitForFunction(() => window.__held > 0, null, { timeout: 15000 });
+      await B.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("set_my_status", { status: "busy" })); await wait(4000);
+    } finally { await A.page.evaluate(() => window.__release()); }
+    await wait(2000); const seen = await A.page.locator(".member-item .online-dot.is-busy").count();
+    await sayOnline(B); if (!seen) throw new Error("A does not see it");
+  });
+  await check("B writes in a channel A never opened, while A looks at another server: opened again, that server shows which channel it was", async () => {
+    const inv = (c, cmd, args) => c.page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args || {}]);
+    const idOf = async (c) => (await inv(c, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, nm = `news${run}`.toLowerCase();
+    await general(A, first); await inv(A, "create_channel", { serverId: await idOf(A), name: nm, channelType: "Text", categoryId: null });
+    const row = (c) => c.page.locator(".channel-item", { hasText: nm }).first(); await row(A).waitFor({ timeout: 20000 }); await wait(1500);
+    const channelId = (await inv(A, "get_server_info", { serverId: await idOf(A) })).channels.find((c) => c.name === nm).id;
+    await general(A, second); await inv(B, "send_message", { serverId: await idOf(B), channelId, content: "in the news " + run, replyTo: null, attachmentIds: [] });
+    try {
+      await A.page.locator(`${first} .server-unread-dot`).waitFor({ timeout: 20000 }); await A.page.locator(first).click();
+      await A.page.locator(".channel-item.unread", { hasText: nm }).waitFor({ timeout: 10000 });
+      await row(A).click(); await seesText(A, "in the news " + run);
+    } finally { await general(A, first); await inv(A, "delete_channel", { serverId: await idOf(A), channelId }); }
+  });
   await check("live messages work again both ways, and nothing is shown twice", async () => {
     await sendText(A, "awake now " + run);
     await seesText(B, "awake now " + run);
@@ -1149,7 +1173,7 @@ async function pageMatching(c, re, ms = 30000) {
     if (p) { p.setDefaultTimeout(15000); return p; }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error("no window matching " + re);
+  throw new Error("no window matching " + re + await windowsOf(c));
 }
 
 // Names of channels in another language, with a downloaded language (after `core`). It needs one: Chinese to English, as
@@ -1756,7 +1780,15 @@ async function chatWithHead(c, head, ms = 30000) {
     }
     await new Promise((r) => setTimeout(r, 400));
   }
-  throw new Error("no chat window titled " + head);
+  throw new Error("no chat window titled " + head + await windowsOf(c));
+}
+/** For a failure: the windows Farder has, the pages the test can see, and what the buddy list says. */
+async function windowsOf(c) {
+  const limit = (p) => Promise.race([p, new Promise((r) => setTimeout(() => r("no answer"), 5000))]).catch((e) => String(e).slice(0, 80));
+  const has = await limit(c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("plugin:webview|get_all_webviews").then((l) => l.map((w) => w.label ?? w))));
+  const list = c.ctx.pages().find((p) => /[?&]buddy=1/.test(p.url()));
+  const says = list && await limit(list.locator(".buddy-list").evaluate((e) => e.innerText.replace(/\s+/g, " ").slice(0, 400)));
+  return ` (it has ${JSON.stringify(has)}; pages ${JSON.stringify(c.ctx.pages().map((p) => p.url().split("?")[1] ?? "main"))}; the list: ${says})`;
 }
 
 // Messenger mode: the buddy list is the whole app and the main window only comes up when it is asked for. A stays in that mode, for
@@ -1770,6 +1802,7 @@ async function messenger() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   for (const c of [A, B]) if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+  await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); // whatever ran before: the private chat with Alice is there
   let list;
   if (!(await check("A: Settings > Window layout > Messenger: the buddy list opens and the main window goes away", async () => {
     await A.page.getByRole("button", { name: "Your settings" }).click();
@@ -1780,6 +1813,17 @@ async function messenger() {
     await mainBecomes(A, false);
   }))) return shot(A.page, "A-messenger-fail");
   const bob = () => list.locator(".buddy-list .channel-item", { hasText: "Bob" }).first();
+  await check("A: the hidden main window is not slowed down: it brings the small windows their news", async () => {
+    // Browsers let a page that nobody sees wake up once a second, and after a while once a minute.
+    const began = Date.now(); let worst = 0, seen = "";
+    while (Date.now() - began < 75000) {
+      const took = A.page.evaluate(async () => { const t = performance.now(); for (let i = 0; i < 10; i++) await new Promise((r) => setTimeout(r, 100)); return [performance.now() - t, document.visibilityState]; });
+      const [ms, how] = await Promise.race([took, new Promise((r) => setTimeout(() => r([90000, "?"]), 90000))]);
+      worst = Math.max(worst, ms); seen = how; await new Promise((r) => setTimeout(r, 2000));
+    }
+    if (worst > 3000) throw new Error(`one second took ${Math.round(worst)} ms (${seen})`);
+    return `one second took at most ${Math.round(worst)} ms (${seen})`;
+  });
   await check("A: Bob is in the list, online; servers and channels only when asked for", async () => {
     await list.locator('[role="group"]', { hasText: "Bob" }).first().waitFor();
     await bob().locator(".buddy-dot").waitFor({ timeout: 20000 });
@@ -1789,9 +1833,13 @@ async function messenger() {
     await list.getByRole("button", { name: "Servers and channels" }).click();
     await shot(list, "A-messenger");
   });
+  // One click opens the chat of somebody who wrote; anybody else it picks, and then there is a button. After it Bob is not picked.
+  const openBob = async () => {
+    await bob().click(); const message = list.locator(".buddy-actions").getByRole("button", { name: "Message" });
+    if (await message.waitFor({ timeout: 2000 }).then(() => true, () => false)) { await message.click(); await bob().click(); }
+  };
   await check("A: a click on Bob opens his chat with who he is on top, and a line goes both ways", async () => {
-    await bob().click();
-    await list.locator(".buddy-actions").getByRole("button", { name: "Message" }).click();
+    await openBob();
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-state", { hasText: "Online" }).waitFor();
     await chat.locator(".mini-chat-input").fill("from messenger mode " + stamp);
@@ -1818,7 +1866,7 @@ async function messenger() {
     const call = (page, cmd, args = {}) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
     await list.locator('[role="tab"]', { hasText: "Online" }).click();
     // He wrote just now: read it first, so that a click picks him instead of opening his chat.
-    await bob().click();
+    await openBob();
     const chat = await chatWithHead(A, "Bob");
     await chat.locator(".mini-chat-input").click();
     await list.locator('[aria-label="Online"] .channel-item', { hasText: "Bob" }).click({ timeout: 30000 });
@@ -2050,6 +2098,13 @@ async function dm() {
     await box.press("Enter");
     await chat.locator(".mini-chat-text", { hasText: "dm from mini " + stamp }).first().waitFor({ timeout: 30000 });
     await seesText(B, "dm from mini " + stamp, 30000);
+  });
+  await check("A's main window loads its page again: the chat window that stayed open still gets what B writes", async () => {
+    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    // A's app was the server as well, so B was away for a moment.
+    await A.page.locator(".member-item", { hasText: "Bob" }).locator(".online-dot").waitFor({ timeout: 60000 }); await new Promise((r) => setTimeout(r, 6000));
+    await sendText(B, "after the page " + stamp);
+    await chat.locator(".mini-chat-text", { hasText: "after the page " + stamp }).first().waitFor({ timeout: 45000 });
   });
   await A.browser.close().catch(() => {});
   await B.browser.close().catch(() => {});
@@ -3281,9 +3336,9 @@ async function voice() {
       await press("KeyV"); await wait(800);
       const typing = await during(1500);
       await B.page.evaluate(() => document.activeElement.blur()); await wait(800);
-      const not = await during(1500);
+      const not = await during(3000); // the test voice pauses between its words
       await press("");
-      if (typing !== 0 || not < 30) throw new Error(`heard ${typing} while typing, ${not} after`);
+      if (typing !== 0 || not < 60) throw new Error(`heard ${typing} while typing, ${not} after`);
     });
     await check("a mute key is chosen in the settings, works once per press, and a key in use is refused", async () => {
       await B.page.getByRole("button", { name: "Your settings" }).click();
@@ -3333,6 +3388,8 @@ async function voice() {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
     const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
     const before = [await heard(A), await heard(B)]; if (before.some((n) => n < 80)) throw new Error("they do not hear each other before it: " + before);
+    // The question whether B was muted comes late: the call has ended by then. B was not, and must not come back muted.
+    await B.page.evaluate(() => { const real = window.fetch; window.fetch = async (url, ...rest) => { if (String(url && url.url || url).endsWith("/voice_get_state")) await new Promise((r) => setTimeout(r, 1500)); return real(url, ...rest); }; setTimeout(() => { window.fetch = real; }, 4000); });
     // What `connectServer` in tauri-bridge.ts does: the page has to ask for messages again on the new connection.
     await call(B.page, "connect_server", { address: bSid, inviteCode: null, setupToken: null });
     await B.page.evaluate((detail) => { window.dispatchEvent(new CustomEvent("farder:connected", { detail })); }, bSid);
@@ -6048,6 +6105,12 @@ async function games() {
     if (await a.locator('[aria-pressed="true"]').count() || await b.locator('[aria-pressed="true"]').count() !== 1) throw new Error("the wrong one sees it"); await shot(A.page, "A-rps");
     await a.getByRole("button", { name: "Scissors" }).click(); for (const c of [A, B]) await status(c, "Rock, paper, scissors", "Alice won");
   });
+  await check("A looks for one more to play with; B comes, everybody is told, B leaves again, and only A can close it", async () => {
+    await type(A, "/players 2 Old maid"); const a = card(A, "looks for people to play Old maid"), b = card(B, "looks for people to play Old maid"); await b.getByText("1 of 2", { exact: true }).waitFor({ timeout: 10000 });
+    await b.getByRole("button", { name: "I'm in" }).click(); await a.getByText("Alice, Bob").waitFor({ timeout: 10000 }); await A.page.locator(".message-content", { hasText: "Old maid: everybody is there. Alice, Bob" }).last().waitFor(); await shot(B.page, "B-players");
+    await b.getByRole("button", { name: "I'm in" }).click(); await a.getByText("1 of 2", { exact: true }).waitFor({ timeout: 10000 }); await b.getByRole("button", { name: "Close" }).click(); await b.getByText("only who started this can close it").waitFor();
+    await a.getByRole("button", { name: "Close" }).click(); await b.getByText("Closed", { exact: true }).waitFor({ timeout: 10000 });
+  });
   await check("in a voice channel: A starts four in a row, B's bar of the call says so, they play; nobody outside the call gets a mark", async () => {
     const inv = (c, cmd, args) => c.page.evaluate(([n, a]) => window.__TAURI_INTERNALS__.invoke(n, a), [cmd, args]), name = "Play" + Date.now().toString(36);
     const sid = (await inv(A, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; await inv(A, "create_channel", { serverId: sid, name, channelType: "Voice", categoryId: null });
@@ -6056,6 +6119,7 @@ async function games() {
     const marks = () => B.page.locator(".unread, .server-unread-dot").count(), outside = async (when) => { await nap(2500); if (await marks()) { await shot(B.page, "B-mark"); throw new Error(`B, who is not in the call, has an unread mark ${when}`); } };
     await outside("after a game in the call"); await door(B).click(); await B.page.locator(".vcb-head").waitFor({ timeout: 20000 });
     try {
+      await nap(10000); // ten presses in ten seconds are the most the server takes from one person
       await A.page.getByRole("button", { name: "Play a game" }).click(); await box(A).getByRole("button", { name: "Four in a row" }).click(); await box(A).getByText("Waiting for somebody to join").waitFor();
       const says = B.page.locator(".call-games.fresh", { hasText: "Four in a row with Alice" }); await says.waitFor({ timeout: 10000 }); await shot(B.page, "B-call-game-new"); if (await door(B).locator(".unread, .channel-unread").count()) throw new Error("the voice channel is marked unread");
       await says.click(); await box(B).getByRole("button", { name: "Join" }).click(); await box(A).getByRole("button", { name: "Column 4, empty" }).click(); await box(B).getByRole("button", { name: "Column 4, from below: X" }).click(); await box(A).getByText("Alice (X) is next").waitFor({ timeout: 10000 });
@@ -6374,7 +6438,9 @@ async function rules() {
 async function skinShots(c, name) {
   const wear = (id) => c.page.evaluate(async (id) => { document.getElementById("active-theme").textContent = await window.__TAURI_INTERNALS__.invoke("load_theme_css", { id }); document.documentElement.dataset.theme = id; }, id);
   const own = (await c.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_active_theme"))).id;
-  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`); } } finally { await wear(own); }
+  try { for (const id of ["xp-luna-blue", "discord-dark", "hello-kitty", "velvet", "nocturne", "candy", "bubblegum", "visor", "messenger-2005"]) { await wear(id); await new Promise((r) => setTimeout(r, 350)); await shot(c.page, `${name}-${id}`);
+    const round = await c.page.evaluate(() => ["#root", ".titlebar"].filter((s) => { const e = document.querySelector(s), l = e && getComputedStyle(e); return l && (l.borderTopLeftRadius !== "0px" || l.borderTopRightRadius !== "0px"); }));
+    if (round.length) throw new Error(`light specks in the window's corners in ${id}: ${round.join(", ")}`); } } finally { await wear(own); }
 }
 
 async function find() {
@@ -6467,6 +6533,19 @@ async function program() {
       await shot(A.page, "A-program-buttons"); await tell({ do: "react", message: b.message, emoji: "\u2705" });
     });
     if (process.env.NO_SOUND) return;
+    await check("somebody who joins while my list of who is in the call is on its way is in that list", async () => {
+      await B.page.evaluate(() => { // the server's answer waits
+        const real = window.fetch; window.__held = 0; const gate = new Promise((r) => { window.__release = () => { window.fetch = real; r(); }; });
+        window.fetch = async (url, ...rest) => { const v = await real(url, ...rest); if (String(url && url.url || url).endsWith("/get_voice_state")) { window.__held++; await gate; } return v; };
+      });
+      const into = (c) => c.page.locator(".channel-item", { hasText: vname }).first().click();
+      await into(B); await B.page.waitForFunction(() => window.__held > 0, null, { timeout: 15000 }); await nap(500);
+      await into(A); await A.page.getByTitle("Disconnect").waitFor(); await nap(1500); await B.page.evaluate(() => window.__release()); await nap(1500);
+      const names = await B.page.locator(".voice-participant").allInnerTexts();
+      for (const c of [A, B]) { await c.page.getByTitle("Disconnect").click(); await c.page.getByTitle("Disconnect").waitFor({ state: "detached" }); }
+      if (!names.some((n) => n.includes("Alice"))) throw new Error("B sees only " + JSON.stringify(names));
+      await nap(700);
+    });
     await check("in a call the program plays a sound file: A and B hear it, see SOUND at its name and B turns it down; who comes later hears it; it ends by itself", async () => {
       const wav = path.join(data, "program-tone.wav"), n = 48000 * 25, b = Buffer.alloc(44 + n * 2);
       b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);

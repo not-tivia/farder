@@ -2,7 +2,7 @@ import { setPhoneView } from "../lib/layout";
 import { wordsOf } from "../lib/replies";
 import { finishDeletes } from "../lib/deleteMessage";
 import { chatName, peerOf, readMessage, readPage, readText, sendLocked } from "../lib/privateChat";
-import { PICTURE_EVENTS, noteChange } from "../lib/freshInfo";
+import { MEMBER_EVENTS, PICTURE_EVENTS, membersKey, noteChange } from "../lib/freshInfo";
 import { useEffect, useRef } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "../lib/events";
@@ -10,6 +10,7 @@ import { useApp, type PerServerState } from "../context/ServerContext";
 import type { MessageInfo, ChannelInfo, CategoryInfo, RoleInfo, Presence, PollInfo, PollMore, CardInfo, GiveawayInfo, EventInfo, MessageInfoV2, ChannelInfoV2 } from "../lib/types";
 import { memberDisplayName, publicKeyToString, flattenMessageInfoV2, flattenChannelInfoV2, isE2eeChannel } from "../lib/types";
 import * as api from "../lib/tauri-bridge";
+import { noteVoice } from "../lib/voiceState";
 import { amBusy, useMyStatus } from "../lib/myStatus";
 import { PHONE, phoneAway } from "../lib/system";
 import { refreshServerClasses } from "../lib/refreshServerClasses";
@@ -243,14 +244,9 @@ export function useServerEvents(): void {
       else unlisten.push(u);
     };
 
-    // A message for a server that is not the one on screen is normally only counted.
-    // If that conversation's history is already loaded (a buddy-list chat window
-    // opened it), keep it current too, or that window would never see new lines.
-    const keepLoaded = (serverId: string, message: MessageInfo) => {
-      if (stateRef.current.servers[serverId]?.messages[message.channel_id]) {
-        dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
-      }
-    };
+    // Of a server that is not the one on screen as well: chat windows show it, and what is unread (in the buddy list, and in the
+    // channel list once that server is opened) is counted from the messages that are here.
+    const keep = (serverId: string, message: MessageInfo) => dispatch({ type: "NEW_MESSAGE", serverId, payload: message });
 
     listen("server:new_message", (e) => {
       const data = e.payload as any;
@@ -299,7 +295,7 @@ export function useServerEvents(): void {
               notifyHere(serverId, decryptedMsg, plaintext);
             } else {
               if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
-              keepLoaded(serverId, decryptedMsg);
+              keep(serverId, decryptedMsg);
               notifyIfWanted(serverId, decryptedMsg, plaintext);
             }
           })
@@ -312,7 +308,7 @@ export function useServerEvents(): void {
         notifyHere(serverId, message, message.content);
       } else {
         if (!isMuted(notifPrefs, serverId, message.channel_id)) dispatch({ type: "INCREMENT_UNREAD", serverId });
-        keepLoaded(serverId, message);
+        keep(serverId, message);
         notifyIfWanted(serverId, message, message.content);
       }
     }).then(safePush);
@@ -662,6 +658,9 @@ export function useServerEvents(): void {
       const server = stateRef.current.serverList.find((s) => s.id === data.server_id)?.name ?? "the server";
       toast.info(data.allowed ? `The owner allows you to keep a copy of ${server}. It is being saved now.` : `The owner does not want you to keep a copy of ${server}.`);
     }).then(safePush);
+
+    // Before the handlers below, which ask for the list themselves.
+    for (const name of MEMBER_EVENTS) listen<{ server_id: string }>(name, (e) => noteChange(membersKey(e.payload.server_id))).then(safePush);
 
     listen("server:member_joined", (e) => {
       const data = e.payload as any;
@@ -1068,6 +1067,7 @@ export function useServerEvents(): void {
     listen("server:voice_joined", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;
+      noteVoice(serverId, data.channel_id);
       dispatch({ type: "VOICE_JOINED", serverId, payload: {
         channelId: data.channel_id as number,
         publicKey: data.public_key as string,
@@ -1091,6 +1091,7 @@ export function useServerEvents(): void {
     listen("server:voice_left", (e) => {
       const data = e.payload as any;
       const serverId = data.server_id as string;
+      noteVoice(serverId, data.channel_id);
       dispatch({ type: "VOICE_LEFT", serverId, payload: {
         channelId: data.channel_id as number,
         publicKey: data.public_key as string,

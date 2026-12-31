@@ -233,7 +233,7 @@ export default function MessageInput({ channelId, serverId, replyTo, replyAlso =
 
     void getCurrentWindow()
       .onDragDropEvent((event) => {
-        if (editingIcons()) return; // IconEditor.tsx
+        if (!alive || editingIcons()) return; // `alive`: ending it right after it began does not always work (lib/events.ts); IconEditor.tsx
         const p = event.payload;
         if (p.type === "enter" || p.type === "over") {
           setDropActive(true);

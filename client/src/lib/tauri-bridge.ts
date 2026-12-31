@@ -1,4 +1,4 @@
-import { loadFresh } from "./freshInfo";
+import { loadFresh, membersKey } from "./freshInfo";
 import { pickOnPhone, toDownloads } from "./phoneFiles";
 import { PHONE } from "./system";
 import { noteOnPhone } from "./phoneNotes";
@@ -410,8 +410,9 @@ export async function getServerInfoV2(serverId: string): Promise<ServerInfoV2> {
   return loadFresh(serverId, () => invoke<ServerInfoV2>("get_server_info_v2", { serverId }));
 }
 
+/** The answer replaces the list, so it is asked for again when somebody came, went or became busy while it was on its way. */
 export async function getMembers(serverId: string): Promise<MemberInfo[]> {
-  return invoke<MemberInfo[]>("get_members", { serverId });
+  return loadFresh(membersKey(serverId), () => invoke<MemberInfo[]>("get_members", { serverId }));
 }
 
 export async function addReaction(serverId: string, messageId: number, emoji: string, fileId?: number): Promise<void> {

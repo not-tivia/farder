@@ -21,3 +21,15 @@ export class Rejoin {
     return now - lostAt <= REJOIN_MS && lostAt - this.since >= BEFORE_MS;
   }
 }
+
+/** Whether the microphone and the sound were off in the call that ended. */
+export interface VoiceWas { muted: boolean; deafened: boolean }
+
+let last: VoiceWas | null = null;
+/** Called with every news of my own voice (useVoice): once the call has ended with its connection, nobody can be asked any more. */
+export function noteOwnVoice(s: VoiceWas & { channel_id: unknown }): void { if (s.channel_id !== null) last = { muted: s.muted, deafened: s.deafened }; }
+/** How it was in the call, asked while or after it ended. Not known: muted, never the other way round. */
+export function voiceWas(s: (VoiceWas & { channel_id: unknown }) | null): VoiceWas {
+  if (s && s.channel_id !== null) return { muted: s.muted, deafened: s.deafened };
+  return last ?? { muted: true, deafened: false };
+}

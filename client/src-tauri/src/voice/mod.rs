@@ -1929,6 +1929,7 @@ impl VoiceController {
 
         // Start capture. On Wayland it waits until the person has chosen in a window of the desktop, which takes as long as it takes:
         // the call goes on meanwhile, and people come and go.
+        let shown = source_id.clone();
         let format = crate::display::DisplayFormat { fps, max_width, max_height, gpu: crate::screenshare::choice() == crate::video_encoder::Choice::Gpu };
         let (backend, rx) = tokio::task::spawn_blocking(move || { let rx = backend.start_capture(&source_id, format); (backend, rx) }).await.map_err(|e| e.to_string())?;
         let rx = rx?;
@@ -2019,6 +2020,7 @@ impl VoiceController {
         // (unconditional from its view): on a bail path the Option still owns the
         // share so we can tear it down after releasing the lock (we can't drop the
         // lock while `call` borrows it). `bail` carries the error for that path.
+        end_with_window(crate::display::make_display_backend(), shown, stop.clone(), self.emitter.clone(), std::time::Duration::from_secs(1));
         let mut share = Some(VideoShareState {
             picture: Some(SharedPicture { stop, force_keyframe, backend, video_key, thread }),
             heard,
@@ -2196,6 +2198,19 @@ impl VoiceController {
             }
         }
     }
+}
+
+/// Windows tells when a filmed window was closed, but not every time, and then a black picture was shared until somebody noticed.
+/// So look as well. Twice, so that the usual way comes first.
+fn end_with_window(backend: Box<dyn crate::display::DisplayBackend>, window: String, stop: Arc<AtomicBool>, emitter: Arc<dyn VoiceEventEmitter>, every: std::time::Duration) {
+    std::thread::spawn(move || {
+        let mut gone = 0;
+        while !stop.load(Ordering::Relaxed) {
+            gone = if backend.is_gone(&window) { gone + 1 } else { 0 };
+            if gone == 2 { eprintln!("[voice] the shared window is gone and Windows did not say so"); emitter.emit("voice://share-ended", serde_json::json!({})); return; }
+            std::thread::sleep(every);
+        }
+    });
 }
 
 /// Tear down a screen share: stop the capture+encode thread by setting `stop`
@@ -2673,6 +2688,30 @@ mod controller_tests {
         for _ in 0..40 { if ended() { break; } tokio::time::sleep(std::time::Duration::from_millis(50)).await; }
         assert!(ended());
         ctrl.leave().await.unwrap();
+    }
+
+    #[test]
+    fn a_shared_window_that_is_gone_ends_the_sharing_also_when_nothing_tells_so() {
+        struct Shown(Arc<AtomicBool>);
+        impl crate::display::DisplayBackend for Shown {
+            fn enumerate_sources(&self) -> Result<Vec<crate::display::DisplaySource>, String> { Ok(vec![]) }
+            fn start_capture(&self, _: &str, _: crate::display::DisplayFormat) -> Result<std::sync::mpsc::Receiver<crate::display::VideoFrame>, String> { Err("not here".into()) }
+            fn is_gone(&self, id: &str) -> bool { id == "window:7" && self.0.load(Ordering::Relaxed) }
+            fn stop_capture(&self) -> Result<(), String> { Ok(()) }
+            fn backend_name(&self) -> &'static str { "shown" }
+        }
+        let ms = std::time::Duration::from_millis;
+        let run = |stopped: bool| {
+            let (gone, stop, (_ctrl, emitter)) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)), make_controller());
+            end_with_window(Box::new(Shown(gone.clone())), "window:7".into(), stop.clone(), emitter.clone(), ms(20));
+            std::thread::sleep(ms(150));
+            assert!(emitter.events().is_empty(), "it is still there");
+            stop.store(stopped, Ordering::Relaxed); if stopped { std::thread::sleep(ms(60)); }
+            gone.store(true, Ordering::Relaxed);
+            std::thread::sleep(ms(400));
+            emitter.events().iter().filter(|(e, _)| e == "voice://share-ended").count()
+        };
+        assert_eq!((run(false), run(true)), (1, 0), "said once, and not after the person stopped");
     }
 
     #[tokio::test]

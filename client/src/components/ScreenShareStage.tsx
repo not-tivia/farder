@@ -75,7 +75,12 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
     window.addEventListener(WATCH_APART, on);
     return () => window.removeEventListener(WATCH_APART, on);
   }, []);
-  useEffect(() => { if (apart > 0 && showPeer) { apartRef.current = watchedPubkey; void openPopout(); } }, [apart]); // eslint-disable-line react-hooks/exhaustive-deps
+  const apartDone = useRef(0);
+  // Once per wish, as soon as there is a picture to look at: the wish may be here before it.
+  useEffect(() => {
+    if (apart === apartDone.current || !showPeer) return;
+    apartDone.current = apart; apartRef.current = watchedPubkey; void openPopout();
+  }, [apart, showPeer]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // When the popout (or a re-shown in-app panel) signals it's listening, force a
   // keyframe so it paints immediately instead of waiting for the periodic one.
@@ -88,6 +93,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   const openPopout = async () => {
     try {
       const existing = await WebviewWindow.getByLabel("screenshare-popout");
+      console.info(existing ? "[popout] there is one already" : "[popout] opening");
       if (existing) { await existing.setFocus(); setPoppedOut(true); return; }
       // On the screen this window is on.
       const main = getCurrentWindow(), at = (await main.outerPosition()).toLogical(await main.scaleFactor());
@@ -98,7 +104,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
         width: 640, height: 400, minWidth: 320, minHeight: 200,
         decorations: true, alwaysOnTop: true, resizable: true,
       });
-      w.once("tauri://created", () => setPoppedOut(true));
+      w.once("tauri://created", () => { console.info("[popout] open"); setPoppedOut(true); });
       w.once("tauri://error", (e) => { console.error("[popout] create failed:", e); });
     } catch (e) {
       console.error("[popout] open failed:", e);

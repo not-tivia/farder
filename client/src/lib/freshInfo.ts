@@ -5,6 +5,10 @@
 /** The messages that change what the picture shows. */
 export const PICTURE_EVENTS = ["channel_created", "channel_created_v2", "channel_deleted", "channel_updated", "category_created", "category_deleted", "category_updated", "role_created", "role_deleted", "role_updated"].map((n) => `server:${n}`);
 
+/** The messages that change what the list of members shows: who is here, what they do, whether they are away or busy. */
+export const MEMBER_EVENTS = ["member_joined", "member_left", "member_presence_updated", "member_profile_updated", "member_timeout_changed"].map((n) => `server:${n}`);
+export const membersKey = (serverId: string): string => `${serverId} members`;
+
 const changes = new Map<string, number>();
 export function noteChange(serverId: string): void { changes.set(serverId, (changes.get(serverId) ?? 0) + 1); }
 

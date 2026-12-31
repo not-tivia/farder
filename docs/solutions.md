@@ -5,6 +5,34 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## A message on a server that is not the open one shows nowhere as unread: not in the buddy list, not in the channel list (2026-12-31)
+
+Cause: `useServerEvents.ts` kept such a message only when its conversation was loaded already, and unread is counted from the messages that are here. Fix: it is always kept, as on the open server.
+
+## Small light corners at the top of a window (2026-12-30)
+
+Cause: some skins round the frame (`#root`) and the title bar, but the window is square, so the light page behind it shows in the corners. Fix: `finish.css` keeps both square in every skin.
+
+## Somebody is busy or away (or plays something), and the list of members does not show it (2026-12-30)
+
+Cause: the list of members was asked for, and the change came while the answer was on its way; the older answer then replaced the newer list, for example after a reconnect. Fix: `getMembers` (`lib/tauri-bridge.ts`) asks again when one of `MEMBER_EVENTS` (`lib/freshInfo.ts`) came in the meantime.
+
+## The shared window was closed, and a black picture goes on being shared (2026-12-30)
+
+Cause: Windows tells a program that films a window when that window was closed, but not every time, and Farder only listened. Fix: `end_with_window` (`voice/mod.rs`) also looks once a second whether the window still exists (`DisplayBackend::is_gone`) and ends the sharing.
+
+## An open chat window gets nothing new any more after the main window's page began again (2026-12-30)
+
+Cause: the main window feeds the chat windows and only knows those that asked it; a window asks once, when it opens. Fix: the main window's page says that it is there (`chat:who`, `useSmallWindows.ts`) and every open chat window asks again. The server is usually not there yet at that moment, so `publish` loads the conversation once it is.
+
+## Back in the call after a lost connection, but muted (2026-12-30)
+
+Cause: the app asked how the microphone was after the call had already ended with its connection, got "not known", and stays muted then, to be safe. Fix: `lib/rejoin.ts` remembers it from every news of the call (`noteOwnVoice`, `voiceWas`).
+
+## Somebody is in the call but missing in my list of who is there (2026-12-30)
+
+Cause: the list is asked for when joining, and the answer replaced it; who came in while the answer was on its way was wiped out again. Fix: `lib/voiceState.ts` `loadVoiceState` asks again then, like the channel list does (`lib/freshInfo.ts`).
+
 ## On the phone nothing is told while another app is in front (2026-12-30)
 Cause: Android's web view goes on saying `document.hasFocus()` when the app is in the background, so Farder thought it was being looked at. Fix: `appIsInBackground` (`useServerEvents.ts`) asks `phoneAway()` (`lib/system.ts`), which `MainActivity` keeps right.
 

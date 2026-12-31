@@ -7,6 +7,7 @@ import { unmark } from "../lib/forward";
 import { LinesAloud } from "./NewMessagesAloud";
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { emit } from "@tauri-apps/api/event";
+import { listen } from "../lib/events";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { useReplySender } from "../hooks/useReplySender";
 import { MAX_REPLY_CHARS } from "../lib/quickReply";
@@ -17,7 +18,7 @@ import { useMemberProfile } from "../hooks/useMemberProfile";
 import CallBar from "./CallBar";
 import { availabilityName } from "../lib/myStatus";
 import { CALL_DO_EVENT } from "../lib/calls";
-import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, type ChatState } from "../lib/buddy";
+import { CHAT_READ_EVENT, CHAT_READY_EVENT, CHAT_STATE_EVENT, CHAT_WHO_EVENT, type ChatState } from "../lib/buddy";
 
 // The view rendered inside one chat window (see src-tauri/src/buddy.rs): the recent
 // messages of one conversation and a box to reply, in the ACTIVE THEME's look. The
@@ -70,10 +71,12 @@ export default function ChatWindow() {
     // Ask for the conversation, and keep asking until it arrives.
     const ask = () => void emit(CHAT_READY_EVENT, { label: win.label, server_id: serverId, channel_id: channelId });
     ask();
+    let noWho: (() => void) | null = null;
+    listen(CHAT_WHO_EVENT, ask).then((u) => { if (cancelled) u(); else noWho = u; });
     const retry = window.setInterval(() => { if (chatRef.current === undefined) ask(); else window.clearInterval(retry); }, 2000);
     const onFocus = () => markRead();
     window.addEventListener("focus", onFocus);
-    return () => { cancelled = true; unlisten?.(); window.clearInterval(retry); window.removeEventListener("focus", onFocus); };
+    return () => { cancelled = true; unlisten?.(); noWho?.(); window.clearInterval(retry); window.removeEventListener("focus", onFocus); };
   }, []);
 
   // Keep the newest message in view, and count what is on screen as read while

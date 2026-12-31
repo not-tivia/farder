@@ -148,6 +148,7 @@ pub fn play(conn: &Connection, state: &Arc<ServerState>, member: &PublicKey, is_
     // In a voice channel it is between those who are in it: its messages go only to who follows it, which the app does while in the call.
     let in_call = channels::get_channel(conn, channel_id)?.is_some_and(|c| c.channel_type == ChannelType::Voice);
     if outside_the_call(conn, member, channel_id)? { return err(NOT_IN_CALL); }
+    if in_call && trigger == "players" { return err("look for people in an ordinary channel: here everybody is there already"); }
     if !in_call && !crate::cards::open_to_the_server(conn, channel_id)? { return err("games work in ordinary channels only, not in threads, private messages and encrypted channels"); }
     if crate::forums::is_forum(conn, channel_id)? { return err("games do not work in a forum"); }
     if !matches!(crate::counting::look(conn, channel_id, member, words, true)?, crate::counting::Said::NotHere) { return err("people count together in this channel: play in another one"); }
@@ -8231,6 +8232,7 @@ mod tests {
         let talk = channels::create_channel(&conn, "talk", ChannelType::Voice, None, 0).unwrap();
         assert!(matches!(start("coin", "", talk).response, ServerResponse::Error { reason } if reason.contains("join the voice channel")));
         channels::join_voice(&conn, talk, &bob).unwrap();
+        assert!(matches!(start("players", "4 Chess", talk).response, ServerResponse::Error { .. }));
         for n in 0..5 {
             let r = start("four", "", talk);
             assert!(r.events.iter().all(|e| matches!(&e.target, EventTarget::Subscribers(at) if *at == talk)), "{:?}", r.response);
@@ -8244,6 +8246,15 @@ mod tests {
         let ServerResponse::History { messages } = ask(&bob, ServerRequest::FetchHistory { channel_id: talk, before_id: None, limit: 50 }).response else { panic!() };
         assert_eq!(messages.len(), 3);
         assert_eq!(conn.query_row("SELECT COUNT(*) FROM cards WHERE channel_id = ?1", [talk as i64], |r| r.get::<_, i64>(0)).unwrap(), 3);
+
+        // Looking for people: the server says once that everybody is there.
+        let r = start("players", "2 Old maid", hall);
+        let ServerEvent::NewMessage { message } = &r.events[0].event else { panic!() };
+        let card_id = serde_json::from_str::<serde_json::Value>(message.widget.as_ref().unwrap()).unwrap()["id"].as_i64().unwrap();
+        for all_there in [true, false, false] {
+            let r = ask(&owner, ServerRequest::PressCard { card_id, button: 1, answers: vec![] });
+            assert_eq!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::NewMessage { message } if message.content.starts_with("Old maid: everybody is there."))), all_there, "{:?}", r.response);
+        }
 
         // Not where a channel has a use of its own, and nothing typed can look like a result.
         let forum = channels::create_channel(&conn, "help", ChannelType::Text, None, 0).unwrap();
