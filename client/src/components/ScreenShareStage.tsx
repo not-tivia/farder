@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { roomBeside } from "../lib/bigPicture";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { listen } from "../lib/events";
 import { WebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -41,6 +42,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   const [minimized, setMinimized] = useState(false);
   const [poppedOut, setPoppedOut] = useState(false);
   const [big, setBig] = useState(false);
+  const [room, setRoom] = useState<React.CSSProperties>();
   const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
 
   // One sharer per channel: show your self-preview when sharing, else the peer you joined.
@@ -56,7 +58,23 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   useStreamPlayer(canvasRef, "voice://peer-video-frame", (p) => p.pubkey === watchedPubkey, showPeer && !minimized && !poppedOut);
 
   // Reset transient panel state when the stream goes away entirely.
-  useEffect(() => { if (!visible) setMinimized(false); }, [visible]);
+  useEffect(() => { if (!visible) { setMinimized(false); setBig(false); } }, [visible]);
+
+  // As big as the window allows beside the buttons of the call.
+  const shown = big && visible && !minimized && !poppedOut;
+  useLayoutEffect(() => {
+    if (!shown) return;
+    const place = () => {
+      const el = panelRef.current; if (!el) return;
+      const scale = el.getBoundingClientRect().width / (el.offsetWidth || 1) || 1; // the page may be enlarged
+      const bar = document.querySelector(".voice-control-bar, .call-bar")?.getBoundingClientRect();
+      const under = document.querySelector(".titlebar")?.getBoundingClientRect().bottom ?? 0;
+      const b = roomBeside({ width: innerWidth, height: innerHeight }, bar?.width ? bar : null, under);
+      setRoom({ left: b.left / scale, top: b.top / scale, width: (b.right - b.left) / scale, height: (b.bottom - b.top) / scale });
+    };
+    place(); window.addEventListener("resize", place);
+    return () => window.removeEventListener("resize", place);
+  }, [shown]);
 
   // The detached popout window tells us when it closes → restore the in-app panel.
   useEffect(() => {
@@ -169,7 +187,7 @@ export default function ScreenShareStage({ voice }: { voice: UseVoice }) {
   }
 
   return (
-    <div className={`screen-stage${big ? " big" : ""}`} ref={panelRef} style={big ? undefined : posStyle}>
+    <div className={`screen-stage${big ? " big" : ""}`} ref={panelRef} style={big ? room : posStyle}>
       <div className="screen-stage-head" onMouseDown={big ? undefined : startDrag}>
         <span className="screen-stage-title">{title}</span>
         {showPeer && watchedPubkey && (

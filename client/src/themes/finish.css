@@ -771,6 +771,6 @@ button.profile-pronouns { cursor: text; }
 .call-games-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0; }
 .call-games-box .server-card { margin-top: 8px; }
 
-/* A shared screen as big as the window allows. */
-.screen-stage.big { top: 38px; right: 8px; bottom: 8px; left: 8px; width: auto; max-width: none; transform: none; }
+/* A shared screen as big as the window allows (`lib/bigPicture.ts` says where). */
+.screen-stage.big { box-sizing: border-box; max-width: none; transform: none; }
 .screen-stage.big .screen-stage-canvas { flex: 1; min-height: 0; max-height: none; }

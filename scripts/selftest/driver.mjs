@@ -429,6 +429,7 @@ async function dropped() {
     await general(A, second); await A.page.locator(".message").first().waitFor();
     for (let i = 0; i < 3; i++) { await A.page.locator(".message-list").evaluate((e) => { e.scrollTop = 0; e.dispatchEvent(new Event("scroll")); }); await wait(700); }
     await general(A, first); await wait(1000);
+    for (let i = 0; i < 20 && await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count(); i++) await wait(500); // what came live goes when the page has answered
     if (await A.page.locator(".message-content", { hasText: "the oldest of " + run }).count()) throw new Error("it is on the first page: this shows nothing");
     await seesOldText(A, "the oldest of " + run); await general(A, first);
   });
@@ -3118,7 +3119,8 @@ async function voice() {
       // The picture fills the window and goes back, with the button and with a double click; nothing of it sticks out.
       const stage = A.page.locator(".screen-stage"), box = () => stage.boundingBox(), first = await box();
       await A.page.getByRole("button", { name: "Make the picture bigger" }).click(); const [iw, ih] = await A.page.evaluate(() => [innerWidth, innerHeight]), large = await box(), seen = await stage.locator("canvas").boundingBox();
-      if (large.width < iw - 20 || large.height < ih - 50 || large.x < 0 || large.y < 30 || large.x + large.width > iw || large.y + large.height > ih || seen.y + seen.height > ih) throw new Error("the big picture: " + JSON.stringify([large, seen, iw, ih]));
+      const calls = await bar.boundingBox(), over = large.x < calls.x + calls.width && large.x + large.width > calls.x && large.y < calls.y + calls.height && large.y + large.height > calls.y;
+      if (over || large.width < first.width * 1.2 || large.x < 0 || large.y < 30 || large.x + large.width > iw || large.y + large.height > ih || seen.y + seen.height > ih) throw new Error("the big picture: " + JSON.stringify([first, large, seen, calls, iw, ih]));
       await skins(A.page, "A-share-big"); await stage.locator("canvas").dblclick(); const back1 = await box();
       if (Math.abs(back1.width - first.width) > 2) throw new Error("it does not get small again: " + JSON.stringify([first, back1]));
       for (let i = 1; i <= 4; i++) { await back(); await join.waitFor({ timeout: 5000 }).catch(() => missed.push(i)); }
