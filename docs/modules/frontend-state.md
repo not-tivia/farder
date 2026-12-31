@@ -173,6 +173,9 @@ Broadcast events (`POLL_UPDATED` / `GIVEAWAY_UPDATED` / `EVENT_UPDATED`) carry s
 | Action type | What it mutates |
 |---|---|
 | `POLL_UPDATED` | Upserts `polls[poll.id].poll` from a `server:poll_updated` broadcast; preserves existing `myVote`. Also maintains `activeWidgets` when set and the poll is in its channel: open-and-missing → append id (20 combined cap), closed → remove id |
+| `SET_FORUMS` / `FORUM_CHANGED` | Which channels are forums (`forums`, `forums.md`). |
+| `POST_CHANGED` | Counts `postTicks[channel]` up, so the list of posts is asked again; remembers in `closedPosts` whether that post is closed. |
+| `POST_ANSWERED` | Marks the forum in `forumNews` unless it is on screen; `SELECT_CHANNEL` takes the mark away. |
 | `CARD` | Puts what a card says now in `cards[card.id]` (`helpers.md`). |
 | `POLL_STATE` | Sets `polls[poll.id]` to `{ poll, myVote }` (full self-inclusive state from `getPoll`) |
 | `POLL_MY_VOTE` | Patches only `myVote` on an already-hydrated poll (optimistic local update after vote/retract) |

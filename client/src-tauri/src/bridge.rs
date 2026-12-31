@@ -294,6 +294,12 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             app.emit("server:report_created", serde_json::json!({ "server_id": sid, "channel_id": report.channel_id })),
         ServerEvent::PollUpdated { poll } =>
             app.emit("server:poll_updated", serde_json::json!({ "server_id": sid, "poll": poll })),
+        ServerEvent::ForumChanged { channel_id, on } =>
+            app.emit("server:forum_changed", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "on": on })),
+        ServerEvent::PostChanged { channel_id, thread_id, closed } =>
+            app.emit("server:post_changed", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "thread_id": thread_id, "closed": closed })),
+        ServerEvent::PostAnswered { channel_id, message } =>
+            app.emit("server:post_answered", serde_json::json!({ "server_id": sid, "channel_id": channel_id, "message": message })),
         ServerEvent::CardUpdated { card } =>
             app.emit("server:card_updated", serde_json::json!({ "server_id": sid, "card": card })),
         ServerEvent::GiveawayUpdated { giveaway } =>

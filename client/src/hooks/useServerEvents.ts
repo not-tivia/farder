@@ -82,7 +82,7 @@ export function getOwnPk(): Promise<string | null> {
  * our own messages (another device of ours can echo one back). Prefs not loaded
  * yet fall back to notifying, as before.
  */
-function notifyIfWanted(serverId: string, message: MessageInfo, text: string): void {
+function notifyIfWanted(serverId: string, message: MessageInfo, text: string, answerIn: number | null = null): void {
   if (!text) { console.log("[notify] skipped: empty text"); return; }
   const said = text;
   text = hideSpoilers(text) || "(spoiler)"; // a pop-up cannot be clicked open
@@ -118,7 +118,9 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
       (notifPrefs?.popupStyle ?? "skinned") === "skinned" &&
       normalizePopupContent(notifPrefs?.popupContent) !== "hidden" &&
       notifPrefs?.popupReply !== false;
-    const reply = canReply ? { server_id: serverId, channel_id: message.channel_id } : null;
+    // Answering a post is answering in its thread, not writing the next post.
+    const replyIn = answerIn ?? (server?.forums.includes(message.channel_id) ? message.thread_id ?? message.channel_id : message.channel_id);
+    const reply = canReply ? { server_id: serverId, channel_id: replyIn } : null;
     if (stripEnabled) {
       const mode = normalizePopupContent(notifPrefs?.popupContent);
       strip.note({
@@ -133,7 +135,7 @@ function notifyIfWanted(serverId: string, message: MessageInfo, text: string): v
         // Replying from the strip follows the same rules as from the pop-up,
         // except that it does not need the pop-up style to be the themed one.
         reply: mode !== "hidden" && notifPrefs?.popupReply !== false
-          ? { server_id: serverId, channel_id: message.channel_id }
+          ? { server_id: serverId, channel_id: replyIn }
           : null,
       });
       if (amBusy()) strip.hidePreview(); // counted on the strip, but nothing slides out
@@ -982,6 +984,28 @@ export function useServerEvents(): void {
       const serverId = data.server_id;
       if (serverId !== activeRef.current) return;
       dispatch({ type: "POLL_UPDATED", serverId, payload: data.poll });
+    }).then(safePush);
+
+    listen("server:forum_changed", (e) => {
+      const { server_id: serverId, channel_id: channelId, on } = e.payload as { server_id: string; channel_id: number; on: boolean };
+      dispatch({ type: "FORUM_CHANGED", serverId, payload: { channelId, on } });
+    }).then(safePush);
+
+    listen("server:post_changed", (e) => {
+      const { server_id: serverId, channel_id: channelId, thread_id: threadId, closed } = e.payload as { server_id: string; channel_id: number; thread_id: number; closed: boolean };
+      dispatch({ type: "POST_CHANGED", serverId, payload: { channelId, threadId, closed } });
+    }).then(safePush);
+
+    // An answer in a post we wrote in. It belongs to the forum: that is what gets the mark, and what the pop-up opens.
+    listen("server:post_answered", (e) => {
+      const { server_id: serverId, channel_id: channelId, message } = e.payload as { server_id: string; channel_id: number; message: MessageInfo };
+      const here = stateRef.current.servers[serverId];
+      if (here?.threadChannelId === message.channel_id && serverId === activeRef.current && !appIsInBackground()) return;
+      dispatch({ type: "POST_ANSWERED", serverId, payload: { channelId } });
+      if (serverId !== activeRef.current && !isMuted(notifPrefs, serverId, channelId)) dispatch({ type: "INCREMENT_UNREAD", serverId });
+      // A thread that is open on some screen brings the message itself, and that one has been told about.
+      if (here?.threadChannelId === message.channel_id) return;
+      if (serverId !== activeRef.current || appIsInBackground()) notifyIfWanted(serverId, { ...message, channel_id: channelId }, message.content, message.channel_id);
     }).then(safePush);
 
     listen("server:card_updated", (e) => {

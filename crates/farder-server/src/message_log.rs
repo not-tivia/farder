@@ -7,8 +7,15 @@ use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::db;
 
-/// Asked BEFORE the message is changed or goes.
+/// Asked BEFORE the message is changed or goes. The thread under it goes with it; those lines are listed in the channel, which is still there.
 pub fn note(conn: &Connection, message_id: u64, by: &PublicKey, deleted: bool) -> Result<()> {
+    if deleted {
+        if let (Some(thread), Some(under)) = (crate::channels::get_thread_for_message(conn, message_id)?, crate::messages::channel_of(conn, message_id)?) {
+            let lines: Vec<i64> = conn.prepare("SELECT id FROM messages WHERE channel_id = ?1 ORDER BY id")?.query_map([thread.id as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for line in lines { note(conn, line as u64, by, true)?; }
+            conn.execute("UPDATE message_log SET channel_id = ?2 WHERE channel_id = ?1", params![thread.id as i64, under as i64])?;
+        }
+    }
     let on = crate::helpers::get(conn)?.message_log;
     if on.days == 0 { return Ok(()); }
     // A poll, an event or a card is not something a person wrote.

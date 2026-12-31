@@ -260,6 +260,8 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `GetJoinAnswers` | — | What the people who wait have answered. `KICK_MEMBERS`. Answered with `JoinAnswers { people }`. Protocol 12. |
 | `PostCard` | `channel_id: u64`, `card: NewCard`, `card_id: Option<i64>` | Posts a card with buttons: a menu of roles (`MANAGE_ROLES`; can be changed with `card_id`), a suggestion box or a ticket desk (`MANAGE_SERVER`). Answered with `Card`. Protocol 12. |
 | `MakePlan` / `ListPlans` / `StopPlan` | `channel_id: u64`, `what: PlanWhat`, `every: Every`, `times: Vec<u64>` / — / `id: i64` | Something the server does at each of those moments. Answered with `Plans { plans }`. Protocol 13. See helpers.md. |
+| `ListForums` / `CreateForum` / `SetForum` | — / `name: String`, `category_id: Option<u64>` / `channel_id: u64`, `on: bool` | Forum channels (`forums.md`). The first is answered with `Forums { channels }`, the others need `MANAGE_CHANNEL`. Protocol 15. |
+| `ListPosts` / `SetPostClosed` | `channel_id: u64`, `newest: bool`, `skip: u32`, `limit: u32` / `thread_id: u64`, `closed: bool` | The posts of one, answered with `Posts { posts: Vec<PostInfo> }`, and ending one. Protocol 15. |
 | `ListFollows` / `AddFollow` / `RemoveFollow` / `SetTwitchKey` | — / `follow: NewFollow` / `id: i64` / `client_id: String`, `secret: Secret` | Alerts for new videos and live streams. `MANAGE_SERVER`. Answered with `Follows { follows, twitch_ready }`. Protocol 14. See helpers.md. |
 | `GetMessageLog` / `GetKept` | `before: Option<i64>` / — | Edited and deleted messages, for `MANAGE_MESSAGES`, answered with `MessageLog { days, entries }`; whether they are kept, for every member, answered with `Kept { message_log_days }`. Protocol 13. |
 | `ListTickets` / `SetTicket` | — / `channel_id: u64`, `open: bool` | The tickets the caller is in, answered with `Tickets { tickets }`; closing one or opening it again. Protocol 12. |
@@ -512,6 +514,9 @@ Broadcast to the widget's channel subscribers on every state change (vote, retra
 | Variant | Fields | When the server broadcasts it |
 |---|---|---|
 | `PollUpdated` | `poll: PollInfo` | A poll's counts or closed state changed. Maps to `server:poll_updated`. |
+| `ForumChanged` | `channel_id: u64`, `on: bool` | A channel became a forum, or an ordinary channel again (`forums.md`). Maps to `server:forum_changed`. Protocol 15. |
+| `PostChanged` | `channel_id: u64`, `thread_id: u64`, `closed: bool` | Something in this post, or (0) in the list, is different. Maps to `server:post_changed`. Protocol 15. |
+| `PostAnswered` | `channel_id: u64`, `message: MessageInfo` | A new answer, to the others who wrote in that post. Maps to `server:post_answered`. Protocol 15. |
 | `CardUpdated` | `card: CardInfo` | A card says something else now (`helpers.md`). Maps to `server:card_updated`. Protocol 12. |
 | `EventUpdated` | `event: EventInfo` | An event's RSVP roster, fields or status changed (RSVP set/cleared, edited, cancelled, started). Terminal states fold into `status` — there is no separate `EventStarted`/`EventCancelled`. Targets `Subscribers(channel_id)` only, so the roster reaches exactly the audience that can read the channel. A sweeper-driven start is followed by an announcement `NewMessage`. |
 | `GiveawayUpdated` | `giveaway: GiveawayInfo` | A giveaway's entry count, status, or winner changed. Maps to `server:giveaway_updated` (bridge maps `winner` to its `"vk_<hex>"` string form). A draw/reroll is followed by a winner-announcement `NewMessage`. |

@@ -16,6 +16,12 @@ export interface PerServerState {
   currentChannelId: number | null;
   messages: Record<number, MessageInfo[]>;
   threadChannelId: number | null;
+  /** Which channels are forums, which of them have an answer for us that we did not see, and which posts are known to be closed. */
+  forums: number[];
+  forumNews: number[];
+  closedPosts: Record<number, boolean>;
+  /** Counts up per forum when its list of posts has changed. */
+  postTicks: Record<number, number>;
   readState: Record<number, number>;
   dms: DmEntry[];
   dmPanelChannelId: number | null;
@@ -102,6 +108,10 @@ const initialPerServerState: PerServerState = {
   currentChannelId: null,
   messages: {},
   threadChannelId: null,
+  forums: [],
+  forumNews: [],
+  closedPosts: {},
+  postTicks: {},
   readState: {},
   dms: [],
   dmPanelChannelId: null,
@@ -178,7 +188,13 @@ export type AppAction =
   | { type: "CATEGORY_DELETED"; serverId: string; payload: { categoryId: number } }
   | { type: "CATEGORY_UPDATED"; serverId: string; payload: CategoryInfo }
   | { type: "CHANNEL_UPDATED"; serverId: string; payload: ChannelInfo }
-  | { type: "VIEW_THREAD"; serverId: string; payload: number | null }
+  /** `post`: the message it hangs under, when it may not be loaded. */
+  | { type: "VIEW_THREAD"; serverId: string; payload: number | null; post?: MessageInfo; closed?: boolean }
+  | { type: "SET_FORUMS"; serverId: string; payload: number[] }
+  | { type: "FORUM_CHANGED"; serverId: string; payload: { channelId: number; on: boolean } }
+  /** `threadId` 0: the list itself. */
+  | { type: "POST_CHANGED"; serverId: string; payload: { channelId: number; threadId: number; closed: boolean } }
+  | { type: "POST_ANSWERED"; serverId: string; payload: { channelId: number } }
   | { type: "MARK_READ"; serverId: string; payload: { channelId: number; lastMessageId: number } }
   | { type: "SET_DMS"; serverId: string; payload: DmEntry[] }
   | { type: "DM_CREATED"; serverId: string; payload: { channel: ChannelInfo; participant: MemberInfo } }
@@ -273,7 +289,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       // the one being opened count as read up to their newest loaded message.
       const left = markChannelSeen(state.readState, state.messages, state.currentChannelId);
       const newReadState = markChannelSeen(left, state.messages, action.payload);
-      return { ...state, currentChannelId: action.payload, threadChannelId: null, readState: newReadState };
+      return { ...state, currentChannelId: action.payload, threadChannelId: null, readState: newReadState, forumNews: state.forumNews.filter((c) => c !== action.payload) };
     }
     case "HIGHLIGHT_MESSAGE":
       return { ...state, highlightMessageId: action.payload.messageId };
@@ -351,8 +367,11 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       const { channelId, messageId } = action.payload;
       if (!state.messages[channelId]) return state;
       const msgs = state.messages[channelId];
+      const thread = msgs.find((m) => m.id === messageId)?.thread_id;
       return {
         ...state,
+        // The thread under it goes too.
+        threadChannelId: thread != null && thread === state.threadChannelId ? null : state.threadChannelId,
         messages: { ...state.messages, [channelId]: msgs.filter((m) => m.id !== messageId) },
       };
     }
@@ -534,6 +553,7 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return {
         ...state,
         channels: state.channels.filter((c) => c.id !== channelId),
+        threadChannelId: state.threadChannelId === channelId ? null : state.threadChannelId,
         voiceStates,
         currentVoiceChannelId:
           state.currentVoiceChannelId === channelId ? null : state.currentVoiceChannelId,
@@ -547,8 +567,33 @@ function perServerReducer(state: PerServerState, action: AppAction): PerServerSt
       return { ...state, categories: state.categories.map((c) => c.id === action.payload.id ? action.payload : c) };
     case "CHANNEL_UPDATED":
       return { ...state, channels: state.channels.map((c) => c.id === action.payload.id ? { ...action.payload, class: c.class ?? "Plaintext" } : c) };
-    case "VIEW_THREAD":
-      return { ...state, threadChannelId: action.payload };
+    case "VIEW_THREAD": {
+      const { payload: threadChannelId, post, closed } = action;
+      const closedPosts = threadChannelId !== null && closed !== undefined ? { ...state.closedPosts, [threadChannelId]: closed } : state.closedPosts;
+      if (!post) return { ...state, threadChannelId, closedPosts };
+      // In its place among the others, so that edits and reactions reach it like any message.
+      const there = (state.messages[post.channel_id] ?? []).filter((m) => m.id !== post.id);
+      return { ...state, threadChannelId, closedPosts, messages: { ...state.messages, [post.channel_id]: [...there, post].sort((a, b) => a.id - b.id) } };
+    }
+    case "SET_FORUMS":
+      return { ...state, forums: action.payload };
+    case "FORUM_CHANGED": {
+      const { channelId, on } = action.payload, others = state.forums.filter((c) => c !== channelId);
+      return { ...state, forums: on ? [...others, channelId] : others };
+    }
+    case "POST_CHANGED": {
+      const { channelId, threadId, closed } = action.payload;
+      return {
+        ...state,
+        postTicks: { ...state.postTicks, [channelId]: (state.postTicks[channelId] ?? 0) + 1 },
+        closedPosts: threadId ? { ...state.closedPosts, [threadId]: closed } : state.closedPosts,
+      };
+    }
+    case "POST_ANSWERED": {
+      const { channelId } = action.payload;
+      if (channelId === state.currentChannelId || state.forumNews.includes(channelId)) return state;
+      return { ...state, forumNews: [...state.forumNews, channelId] };
+    }
     case "MARK_READ": {
       const { channelId, lastMessageId } = action.payload;
       return { ...state, readState: { ...state.readState, [channelId]: lastMessageId } };

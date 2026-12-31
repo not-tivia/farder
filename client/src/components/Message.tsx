@@ -397,7 +397,7 @@ export default function Message({ message, memberNames, grouped: groupedProp = f
   const logServerId = activeServer?.logServerId ?? null;
 
   // The server refuses a thread in a direct message, in an encrypted channel and inside another thread.
-  const canHaveThread = !message.is_e2ee && message.channel_id !== activeServer?.threadChannelId
+  const canHaveThread = !message.is_e2ee && activeServer?.threadChannelId == null
     && !activeServer?.dms.some((d) => d.channel.id === message.channel_id);
 
   const forward = forwardOf(serverId, message, isOwnMessage, sealedDecrypt, !!activeServer?.dms.some((d) => d.channel.id === message.channel_id));

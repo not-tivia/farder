@@ -175,6 +175,15 @@ export default function ChannelSettingsDialog({ channel, onClose }: Props) {
                   <p className="settings-help">How long each person waits before they can write here again, threads included. You and moderators can always write.</p>
                 </div>
               )}
+              {channel.channel_type === "Text" && !isE2ee && (
+                <div className="connect-section">
+                  <label className="connect-label"><input type="checkbox" checked={!!activeServer?.forums.includes(channel.id)} onChange={(e) => {
+                    setError(null);
+                    if (serverId) void api.setForum(serverId, channel.id, e.target.checked).catch((err) => setError(String(err)));
+                  }} /> Show as a forum</label>
+                  <p className="settings-help">Every message becomes a post with a title, and the answers stay together under it. Counts at once; you can switch back and nothing is lost.</p>
+                </div>
+              )}
               {error && <div className="error-text">{error}</div>}
               {success && <div className="success-text">Saved!</div>}
               <div className="connect-actions">

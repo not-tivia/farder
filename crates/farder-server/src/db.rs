@@ -410,6 +410,9 @@ pub fn init_schema(conn: &Connection) -> Result<()> {
          CREATE TABLE IF NOT EXISTS plans (id INTEGER PRIMARY KEY AUTOINCREMENT, owner BLOB NOT NULL, private INTEGER NOT NULL, channel_id INTEGER NOT NULL, what TEXT NOT NULL, every TEXT NOT NULL, times TEXT NOT NULL, next INTEGER NOT NULL, event_id INTEGER);
          CREATE INDEX IF NOT EXISTS plans_next ON plans (next);
          CREATE TABLE IF NOT EXISTS follows (id INTEGER PRIMARY KEY AUTOINCREMENT, service TEXT NOT NULL, account TEXT NOT NULL, name TEXT NOT NULL, channel_id INTEGER NOT NULL, text TEXT NOT NULL, shorts INTEGER NOT NULL, since INTEGER NOT NULL, seen TEXT NOT NULL DEFAULT '[]', said_at INTEGER NOT NULL DEFAULT 0, looked_at INTEGER, trouble TEXT);
+         CREATE TABLE IF NOT EXISTS forums (channel_id INTEGER PRIMARY KEY);
+         CREATE TABLE IF NOT EXISTS closed_posts (thread_id INTEGER PRIMARY KEY, by_whom BLOB NOT NULL, at INTEGER NOT NULL);
+         CREATE INDEX IF NOT EXISTS idx_channels_thread ON channels(thread_parent_message_id);
          CREATE TABLE IF NOT EXISTS twitch_key (client_id TEXT NOT NULL, secret TEXT NOT NULL);
          CREATE TABLE IF NOT EXISTS message_log (id INTEGER PRIMARY KEY AUTOINCREMENT, message_id INTEGER NOT NULL, channel_id INTEGER NOT NULL, author BLOB NOT NULL, by_whom BLOB NOT NULL, deleted INTEGER NOT NULL, text TEXT NOT NULL, files INTEGER NOT NULL, written INTEGER NOT NULL, at INTEGER NOT NULL);
          CREATE INDEX IF NOT EXISTS idx_cards_message ON cards(message_id);

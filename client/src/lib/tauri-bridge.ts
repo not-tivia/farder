@@ -1,6 +1,6 @@
 import { loadFresh } from "./freshInfo";
 import { invoke } from "@tauri-apps/api/core";
-import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo } from "./types";
+import type { ConnectResult, SendMessageResult, MessageInfo, MessageInfoV2, ServerInfoV2, MemberInfo, ChannelInfo, CategoryInfo, RoleInfo, DmEntry, BannedMember, BotAlertInfo, WebhookInfo, WebhookTokenResult, CommandInfo, PollInfo, CardInfo, GiveawayInfo, EventInfo, EventState, ReminderInfo, PostInfo } from "./types";
 import type { EmbedOutcome } from "./linkEmbed";
 
 export interface UploadOutcome {
@@ -725,6 +725,12 @@ export type FollowService = "YouTube" | "Twitch";
 export interface FollowInfo { id: number; service: FollowService; account: string; name: string; channel_id: number; text: string; shorts: boolean; looked_at: number | null; trouble: string | null }
 export interface Follows { follows: FollowInfo[]; twitch_ready: boolean }
 /** Alerts for new videos and live streams. Each of these answers with how it is now. */
+export const listForums = (serverId: string) => invoke<number[]>("list_forums", { serverId });
+export const createForum = (serverId: string, name: string, categoryId?: number) => invoke<void>("create_forum", { serverId, name, categoryId: categoryId ?? null });
+export const setForum = (serverId: string, channelId: number, on: boolean) => invoke<void>("set_forum", { serverId, channelId, on });
+export const listPosts = (serverId: string, channelId: number, newest: boolean, skip: number, limit: number) => invoke<PostInfo[]>("list_posts", { serverId, channelId, newest, skip, limit });
+export const setPostClosed = (serverId: string, threadId: number, closed: boolean) => invoke<void>("set_post_closed", { serverId, threadId, closed });
+
 export const listFollows = (serverId: string) => invoke<Follows>("list_follows", { serverId });
 export const addFollow = (serverId: string, follow: { service: FollowService; account: string; channel_id: number; text: string; shorts: boolean }) => invoke<Follows>("add_follow", { serverId, follow });
 export const removeFollow = (serverId: string, id: number) => invoke<Follows>("remove_follow", { serverId, id });

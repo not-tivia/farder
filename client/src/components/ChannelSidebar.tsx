@@ -528,7 +528,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     const lastRead = readState?.[ch.id] ?? 0;
     const channelMsgs = messages[ch.id] ?? [];
     const muted = isMuted(prefs, serverId!, ch.id);
-    const hasUnread = !muted && channelMsgs.some((m) => m.id > lastRead) && ch.id !== currentChannelId;
+    const forum = !!activeServer?.forums.includes(ch.id);
+    const hasUnread = !muted && (channelMsgs.some((m) => m.id > lastRead) || !!activeServer?.forumNews.includes(ch.id)) && ch.id !== currentChannelId;
     return (
       <div
         key={ch.id}
@@ -542,7 +543,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           setContextMenu({ x: e.clientX, y: e.clientY, channelId: ch.id, type: "channel" });
         }}
       >
-        <span className="channel-prefix"><Icon name={ch.channel_type === "Announcement" ? "news" : "channel"} /></span>
+        <span className="channel-prefix">{forum ? <Icon name="message" slot="forum" /> : <Icon name={ch.channel_type === "Announcement" ? "news" : "channel"} />}</span>
         <ServerText serverId={serverId} text={ch.name} />
         {isE2eeChannel(ch) && (
           <span className="channel-e2ee-lock" title="Encrypted channel"><Icon name="lock" /></span>

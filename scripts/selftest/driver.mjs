@@ -5390,6 +5390,75 @@ async function spoiler() {
 
 // Searching by person, date and files, and copying a role.
 // What the server does by itself: greeting, roles on joining, menus where people pick roles; and leaving a server. Run after `core`.
+// Forum channels (docs/modules/forums.md). After `core`.
+async function forum() {
+  const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
+  const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), t = Date.now().toString(36);
+  const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
+  const chan = (c, name) => c.page.locator(".channel-list .channel-item", { hasText: name }).first();
+  for (const c of [A, B]) {
+    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await chan(c, "general").click();
+  }
+  const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, name = `help-${t}`;
+  const post = (c, title) => c.page.locator(".post-row", { hasText: title }), titles = (c) => c.page.locator(".post-row .post-name").allInnerTexts();
+  const order = async (c, want) => { let got; for (let i = 0; i < 40; i++) { got = await titles(c); if (got.join("|") === want.join("|")) return; await new Promise((r) => setTimeout(r, 250)); } throw new Error(`${c.who} lists ${got.join("|")}`); };
+  const back = (c) => c.page.locator(".thread-back-btn").click();
+  const write = async (c, title, text) => {
+    await c.page.getByRole("button", { name: "New post" }).click(); await c.page.getByLabel("Title").fill(title);
+    await c.page.locator(".forum-new textarea").fill(text); await c.page.locator(".forum-new textarea").press("Enter"); await c.page.locator(".forum-new").waitFor({ state: "detached" });
+  };
+  const [one, two] = [`Where is the key ${t}`, `Second question ${t}`];
+  await check("A makes a forum in the server settings; both see it, empty", async () => {
+    await A.page.getByTitle(/server settings/i).first().click(); await A.page.locator(".settings-modal").getByText("Channels", { exact: true }).first().click();
+    await A.page.getByPlaceholder("Channel name", { exact: true }).fill(name); await A.page.locator(".organizer-create select").first().selectOption("Forum");
+    await A.page.locator(".organizer-create").getByRole("button", { name: "Add", exact: true }).first().click(); await A.page.locator(".modal-close:visible").first().click();
+    for (const c of [A, B]) { await chan(c, name).click(); await c.page.getByText("Write the first post").waitFor(); await c.page.locator('.channel-item [data-icon="forum"]').first().waitFor(); }
+  });
+  await check("a post needs a title; B's post shows at A by itself, with its text and nobody's answer", async () => {
+    await B.page.getByRole("button", { name: "New post" }).click(); await B.page.locator(".forum-new textarea").fill("no title"); await B.page.locator(".forum-new textarea").press("Enter");
+    await B.page.getByText("Give your post a title first").waitFor(); await B.page.getByRole("button", { name: "Cancel", exact: true }).first().click();
+    await write(B, one, "I looked under ||the mat||"); await post(A, one).getByText("no answers yet").waitFor(); await post(A, one).getByText("I looked under (spoiler)").waitFor();
+    await write(A, two, "And another"); await order(B, [two, one]);
+  });
+  await check("A answers in B's post: it moves to the top for both and counts 1; the other channel stays free of it", async () => {
+    await post(A, one).click(); await A.page.locator(".thread-start", { hasText: one }).waitFor(); await sendText(A, `Under the stone ${t}`); await seesText(A, `Under the stone ${t}`); await skinShots(A, "A-forum-post");
+    await order(B, [one, two]); await post(B, one).getByText("1 answer").waitFor(); if (!(await post(B, one).getAttribute("class")).includes("fresh")) throw new Error("not marked as new for B");
+    await skinShots(B, "B-forum"); await post(B, one).click(); await seesText(B, `Under the stone ${t}`); await back(B);
+    if ((await post(B, one).getAttribute("class")).includes("fresh")) throw new Error("still new after reading it");
+    await back(A);
+  });
+  await check("an answer in B's post marks the forum for B, who is somewhere else, and not for a post B has nothing to do with", async () => {
+    await chan(B, "general").click(); await post(A, two).click(); await sendText(A, `to myself ${t}`); await seesText(A, `to myself ${t}`); await new Promise((r) => setTimeout(r, 1500));
+    if ((await chan(B, name).getAttribute("class")).includes("unread")) throw new Error("marked for somebody else's post");
+    await back(A); await post(A, one).click(); await sendText(A, `one more ${t}`); await B.page.locator(".channel-item.unread", { hasText: name }).waitFor(); await back(A);
+    await chan(B, name).click(); await B.page.locator(".channel-item.unread", { hasText: name }).waitFor({ state: "detached" });
+  });
+  await check("B closes the post: B cannot answer any more, A as a moderator can; A closes it and B cannot open it", async () => {
+    await post(B, one).click(); await B.page.getByRole("button", { name: "Close post" }).click(); await B.page.getByText("This post is closed.").waitFor(); if (await B.page.locator(".chat-panel textarea").count()) throw new Error("B can still write"); await shot(B.page, "B-forum-closed");
+    await post(A, one).locator('[data-icon="closed-post"]').waitFor(); await post(A, one).click(); await sendText(A, `last word ${t}`); await seesText(B, `last word ${t}`);
+    await B.page.getByRole("button", { name: "Open again" }).click(); await A.page.getByRole("button", { name: "Close post" }).click(); await B.page.getByRole("button", { name: "Open again" }).click();
+    await B.page.getByText("a moderator closed this post").waitFor(); await back(B); await back(A);
+  });
+  await check("searching for an answer opens its post", async () => {
+    await chan(A, "general").click(); await A.page.keyboard.press("Control+k"); await A.page.getByPlaceholder(/Type to search messages/).fill(`stone ${t}`);
+    await A.page.getByText(`Under the stone ${t}`).first().waitFor(); await A.page.keyboard.press("Enter"); await A.page.locator(".chat-panel .message", { hasText: `Under the stone ${t}` }).waitFor(); await back(A); await chan(A, name).click();
+  });
+  await check("A deletes B's post: it is gone for both with its answers, also for B who is reading it", async () => {
+    await post(B, one).click(); await post(A, one).click(); await A.page.locator(".thread-start .message").click({ button: "right" }); await A.page.getByText("Delete Message", { exact: true }).click();
+    for (const c of [A, B]) { await c.page.locator(".thread-start").waitFor({ state: "detached" }); await order(c, [two]); }
+    await new Promise((r) => setTimeout(r, 10000)); const left = await call(A.page, "search_messages", { serverId, query: t, channelId: null, limit: 50, filter: null });
+    if (left.some((m) => m.content.includes("stone"))) throw new Error("the answers are still on the server");
+  });
+  await check("switched back it is an ordinary channel with the message in it, and a forum again it lists it again", async () => {
+    const id = (await call(A.page, "list_forums", { serverId })).at(-1);
+    await call(A.page, "set_forum", { serverId, channelId: id, on: false }); for (const c of [A, B]) await c.page.locator(".chat-panel .message", { hasText: two }).waitFor();
+    await call(A.page, "set_forum", { serverId, channelId: id, on: true }); for (const c of [A, B]) await order(c, [two]);
+    await call(B.page, "set_forum", { serverId, channelId: id, on: false }).then(() => { throw new Error("B may change it"); }, () => {});
+    for (const c of [A, B]) await chan(c, "general").click();
+  });
+}
+
 async function helpers() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
@@ -6400,6 +6469,7 @@ try {
   else if (scenario === "spoiler") await spoiler();
   else if (scenario === "find") await find();
   else if (scenario === "helpers") await helpers();
+  else if (scenario === "forum") await forum();
   else if (scenario === "safety") await safety();
   else if (scenario === "moderation") await moderation();
   else if (scenario === "session") await session();

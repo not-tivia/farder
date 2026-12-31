@@ -198,6 +198,9 @@ pub(crate) fn may_write(conn: &Connection, member: &PublicKey, is_owner: bool, c
         if !permissions::has(perms, permissions::SEND_MESSAGES) {
             return Ok(Some("missing SEND_MESSAGES permission".to_string()));
         }
+        if !permissions::has(perms, permissions::MANAGE_MESSAGES) && crate::forums::closed_by(conn, channel_id)?.is_some() {
+            return Ok(Some(crate::forums::CLOSED.to_string()));
+        }
     }
 
     Ok(None)
@@ -915,7 +918,7 @@ fn payload_channel(payload: &EventPayload) -> Option<u64> {
 }
 
 /// A thread's name is in everybody's list, so what the message covers (`||like this||`, `lib/spoiler.ts`) stays out of it.
-fn without_spoilers(text: &str) -> String {
+pub(crate) fn without_spoilers(text: &str) -> String {
     let parts: Vec<&str> = text.split("||").collect();
     // Without a partner the last bars are just bars.
     let pairs = (parts.len() - 1) / 2 * 2;
@@ -2394,6 +2397,56 @@ fn handle_request_inner(
             if what.is_some() { state.follows_changed.notify_one(); }
             let events = what.and_then(|w| audit_emit(conn, member, None, w, json!({})));
             ok_with(ServerResponse::Follows { follows: follows::list(conn)?, twitch_ready: follows::twitch_key(conn)?.is_some() }, events.into_iter().collect())
+        }
+
+        ServerRequest::ListForums => {
+            let mut seen = Vec::new();
+            for c in crate::forums::list(conn)? { if permissions::has(resolve_member_perms(conn, member, c, is_owner)?, permissions::VIEW_CHANNEL) { seen.push(c); } }
+            ok(ServerResponse::Forums { channels: seen })
+        }
+
+        ServerRequest::CreateForum { name, category_id } => {
+            if let Some(denied) = require_base_perm(conn, member, is_owner, permissions::MANAGE_CHANNEL, "MANAGE_CHANNEL")? { return Ok(denied); }
+            let id = channels::create_channel(conn, &name, ChannelType::Text, category_id, 0)?;
+            crate::forums::set(conn, id, true)?;
+            let channel = channels::get_channel(conn, id)?.unwrap();
+            let mut events = vec![
+                BroadcastEvent { target: EventTarget::All, event: ServerEvent::ChannelCreated { channel } },
+                BroadcastEvent { target: EventTarget::All, event: ServerEvent::ForumChanged { channel_id: id, on: true } },
+            ];
+            events.extend(audit_emit(conn, member, None, "channel_created", json!({ "channel_id": id, "channel_name": name, "channel_type": "Forum" })));
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::SetForum { channel_id, on } => {
+            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, permissions::MANAGE_CHANNEL) { return err("missing MANAGE_CHANNEL permission"); }
+            let Some(channel) = channels::get_channel(conn, channel_id)? else { return err("channel not found") };
+            if channel.channel_type != ChannelType::Text { return err("only a text channel can be a forum"); }
+            // The threads of a forum are readable for the server; an encrypted channel has none.
+            if let Some(denied) = require_plaintext_channel(conn, state, member, channel_id) { return denied; }
+            crate::forums::set(conn, channel_id, on)?;
+            let mut events = vec![BroadcastEvent { target: EventTarget::All, event: ServerEvent::ForumChanged { channel_id, on } }];
+            events.extend(audit_emit(conn, member, None, "forum_changed", json!({ "channel_id": channel_id, "channel_name": channel.name, "on": on })));
+            ok_with(ServerResponse::Ok, events)
+        }
+
+        ServerRequest::ListPosts { channel_id, newest, skip, limit } => {
+            let needs = permissions::VIEW_CHANNEL | permissions::READ_MESSAGES;
+            if !permissions::has(resolve_member_perms(conn, member, channel_id, is_owner)?, needs) { return err("missing READ_MESSAGES permission"); }
+            if !crate::forums::is_forum(conn, channel_id)? { return err("this channel is not a forum"); }
+            ok(ServerResponse::Posts { posts: crate::forums::posts(conn, channel_id, newest, skip, limit, member)? })
+        }
+
+        ServerRequest::SetPostClosed { thread_id, closed } => {
+            let Some((forum, start)) = crate::forums::of_thread(conn, thread_id)? else { return err("this post is gone") };
+            let perms = resolve_member_perms(conn, member, forum, is_owner)?;
+            if !permissions::has(perms, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES) { return err("this post is gone"); }
+            if !permissions::has(perms, permissions::MANAGE_MESSAGES) {
+                if messages::get_message(conn, start, member)?.map(|m| m.author) != Some(member.clone()) { return err("missing MANAGE_MESSAGES permission"); }
+                if crate::forums::closed_by(conn, thread_id)?.is_some_and(|by| by != member.as_bytes().as_slice()) { return err("a moderator closed this post"); }
+            }
+            crate::forums::set_closed(conn, thread_id, closed.then_some(member))?;
+            ok_with(ServerResponse::Ok, vec![BroadcastEvent { target: EventTarget::Subscribers(forum), event: ServerEvent::PostChanged { channel_id: forum, thread_id, closed } }])
         }
 
         ServerRequest::GetKept => ok(ServerResponse::Kept { message_log_days: crate::helpers::get(conn)?.message_log.days }),
@@ -5625,6 +5678,51 @@ mod tests {
         }, "", &fake_state()).unwrap();
         match result.response { ServerResponse::Ok => {} other => panic!("expected Ok, got {:?}", other) }
         assert!(!result.events.is_empty());
+    }
+
+    #[test]
+    fn a_forum_is_made_listed_closed_and_kept_from_who_may_not_read_it() {
+        let (conn, owner) = setup();
+        let (ann, bob) = (add_member(&conn, "Ann"), add_member(&conn, "Bob"));
+        let state = fake_state();
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, *who == owner, r, "", &state).unwrap();
+        let no = |who: &PublicKey, r: ServerRequest| match ask(who, r).response { ServerResponse::Error { reason } => reason, other => panic!("{other:?}") };
+        let new = || ServerRequest::CreateForum { name: "help".into(), category_id: None };
+        assert!(no(&bob, new()).contains("MANAGE_CHANNEL"));
+        let made = ask(&owner, new());
+        let ServerEvent::ForumChanged { channel_id: forum, on: true } = made.events[1].event else { panic!("{:?}", made.events) };
+        let forums = |who: &PublicKey| match ask(who, ServerRequest::ListForums).response { ServerResponse::Forums { channels } => channels, other => panic!("{other:?}") };
+        assert_eq!(forums(&bob), [forum]);
+        let say = |channel_id: u64, content: &str| ServerRequest::SendMessage { channel_id, content: content.into(), reply_to: None, attachment_ids: vec![] };
+        ask(&ann, say(forum, "Question\nmore"));
+        let list = |who: &PublicKey| match ask(who, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).response { ServerResponse::Posts { posts } => posts, other => panic!("{other:?}") };
+        let thread = list(&bob)[0].message.thread_id.unwrap();
+        assert!(matches!(ask(&bob, say(thread, "answer")).response, ServerResponse::MessageSent { .. }));
+
+        // Who wrote the post closes it, and nobody but a moderator answers then.
+        let close = |closed: bool| ServerRequest::SetPostClosed { thread_id: thread, closed };
+        assert!(no(&bob, close(true)).contains("MANAGE_MESSAGES"));
+        assert!(matches!(ask(&ann, close(true)).response, ServerResponse::Ok));
+        assert!(list(&bob)[0].closed);
+        for who in [&ann, &bob] { assert_eq!(no(who, say(thread, "more")), crate::forums::CLOSED); }
+        assert!(matches!(ask(&owner, say(thread, "a last word")).response, ServerResponse::MessageSent { .. }));
+        ask(&ann, close(false));
+        assert!(matches!(ask(&bob, say(thread, "thanks")).response, ServerResponse::MessageSent { .. }));
+        ask(&owner, close(true));
+        assert_eq!(no(&ann, close(false)), "a moderator closed this post");
+
+        // Voice channels are no forums, and an ordinary channel has no posts.
+        let voice = channels::create_channel(&conn, "talk", ChannelType::Voice, None, 0).unwrap();
+        assert!(no(&owner, ServerRequest::SetForum { channel_id: voice, on: true }).contains("text channel"));
+        assert!(no(&bob, ServerRequest::SetForum { channel_id: forum, on: false }).contains("MANAGE_CHANNEL"));
+
+        let everyone: u64 = conn.query_row("SELECT id FROM roles WHERE name = '@everyone' AND builtin = 1", [], |r| r.get::<_, i64>(0)).unwrap() as u64;
+        channels::set_channel_override(&conn, forum, everyone, 0, permissions::VIEW_CHANNEL | permissions::READ_MESSAGES | permissions::SEND_MESSAGES).unwrap();
+        assert!(forums(&bob).is_empty());
+        assert!(no(&bob, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).contains("READ_MESSAGES"));
+        assert_eq!(no(&ann, close(true)), "this post is gone");
+        ask(&owner, ServerRequest::SetForum { channel_id: forum, on: false });
+        assert!(no(&owner, ServerRequest::ListPosts { channel_id: forum, newest: false, skip: 0, limit: 50 }).contains("not a forum"));
     }
 
     /// A thread under a private channel is as private as that channel: its name (the start of the message), its
@@ -12527,6 +12625,11 @@ mod tests {
                 | ServerRequest::AddFollow { .. }
                 | ServerRequest::RemoveFollow { .. }
                 | ServerRequest::SetTwitchKey { .. }
+                | ServerRequest::ListForums
+                | ServerRequest::CreateForum { .. }
+                | ServerRequest::SetForum { .. }
+                | ServerRequest::ListPosts { .. }
+                | ServerRequest::SetPostClosed { .. }
                 | ServerRequest::SendMessage { .. }
                 | ServerRequest::SetActivityLogging { .. }
                 | ServerRequest::SetBotPollInterval { .. }
@@ -13992,6 +14095,29 @@ mod tests {
             rows.map(|r| r.unwrap()).collect()
         };
         assert_eq!(remaining, vec![keep.hash()], "only the survivor is left");
+    }
+
+    #[test]
+    fn a_signed_post_gets_its_thread_and_a_restart_does_not_bring_deleted_answers_back() {
+        let mut f = LogFixture::new();
+        let state = f.state.clone();
+        let conn = state.db.lock().unwrap();
+        let forum = channels::create_channel(&conn, "help", ChannelType::Text, None, 0).unwrap();
+        crate::forums::set(&conn, forum, true).unwrap();
+        let say = |f: &LogFixture, channel_id: u64, text: &str| f.sign(now_ts(), EP::MessagePosted { channel_id, content: text.into(), reply_to: None, attachments: vec![] });
+        let post = say(&f, forum, "How do I\nstart?");
+        let r = f.accept(&conn, &post);
+        let ServerEvent::NewMessage { message } = &r.events[0].event else { panic!("{:?}", r.events) };
+        let thread = message.thread_id.expect("the event itself says where the answers are");
+        let answer = say(&f, thread, "press the button");
+        f.accept(&conn, &answer);
+        let del = f.sign(now_ts(), EP::MessageDeleted { channel_id: forum, target: post.hash(), reason: farder_crypto::event_log::DeleteReason::Author });
+        f.accept(&conn, &del);
+        let left = || conn.query_row("SELECT COUNT(*) FROM messages", [], |r| r.get::<_, i64>(0)).unwrap();
+        assert_eq!(left(), 0);
+        let ls = state.log_state.lock().unwrap();
+        assert_eq!(crate::event_ingest::reconcile_messages(&conn, ls.as_ref()).unwrap(), 0);
+        assert_eq!(left(), 0);
     }
 
     #[test]

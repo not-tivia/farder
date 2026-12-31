@@ -136,6 +136,7 @@ fn insert_row(
             "INSERT INTO messages_fts(rowid, content) VALUES (?1, ?2)",
             params![id as i64, content],
         )?;
+        crate::forums::stored(conn, channel_id, id, content)?;
     }
 
     Ok(id)
@@ -510,9 +511,22 @@ pub fn edit_message(conn: &Connection, id: u64, new_content: &str) -> Result<()>
     Ok(())
 }
 
+/// The thread under a message that goes: nobody could reach what is in it any more, so it goes too. Its row in `channels` stays, marked
+/// deleted, so that its number is never used again and a restart does not bring signed lines back (`reconcile_messages`).
+fn delete_thread_of(conn: &Connection, id: u64) -> Result<Vec<u64>> {
+    let Some(thread) = crate::channels::get_thread_for_message(conn, id)? else { return Ok(Vec::new()) };
+    let lines: Vec<i64> = conn.prepare("SELECT id FROM messages WHERE channel_id = ?1")?.query_map([thread.id as i64], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+    let mut orphans = Vec::new();
+    for line in lines { orphans.extend(delete_message(conn, line as u64)?); }
+    crate::forums::set_closed(conn, thread.id, None)?;
+    crate::channels::soft_delete_channel(conn, thread.id)?;
+    Ok(orphans)
+}
+
 pub fn delete_message(conn: &Connection, id: u64) -> Result<Vec<u64>> {
     // Delete attachments and get orphaned file_ids
-    let orphans = crate::attachments::delete_attachments_for_message(conn, id)?;
+    let mut orphans = crate::attachments::delete_attachments_for_message(conn, id)?;
+    orphans.extend(delete_thread_of(conn, id)?);
 
     crate::reactions::delete_reactions_for_message(conn, id)?;
 
@@ -758,6 +772,7 @@ pub fn delete_messages_before(
     for (rid, _, _) in &rows {
         let _ = crate::attachments::delete_attachments_for_message(conn, *rid as u64)?;
         crate::reactions::delete_reactions_for_message(conn, *rid as u64)?;
+        let _ = delete_thread_of(conn, *rid as u64)?;
     }
 
     // Sealed rows were never indexed, so there is nothing to un-index for them
