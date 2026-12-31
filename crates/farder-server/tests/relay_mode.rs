@@ -624,7 +624,7 @@ async fn the_member_list_says_who_is_online() {
         if let Some((_ep, c, _s)) = guest_conn {
             c.close(0u32.into(), b"bye");
             for _ in 0..100 {
-                if state.online.read().unwrap().len() == 1 { break; }
+                if state.lines.read().unwrap().people() == 1 { break; }
                 tokio::time::sleep(std::time::Duration::from_millis(50)).await;
             }
         }
@@ -714,7 +714,7 @@ async fn handle_zero_stream_cannot_hold_an_authenticated_session() {
 
     // No ghost: the would-be member must NOT appear in the online clients map.
     assert!(
-        !state.clients.read().await.contains_key(kp.public_key().as_bytes()),
+        !state.lines.read().unwrap().is_online(kp.public_key().as_bytes()),
         "handle-0 auth must not leave a registered online client"
     );
 

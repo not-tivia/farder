@@ -5,7 +5,7 @@
 //! **Subscribe is a permission boundary: the subscription set never contains a
 //! member who cannot see the channel.**
 //!
-//! `state.subscriptions` maps `channel_id -> {member public key bytes}`, and
+//! `state.subscriptions` maps `channel_id -> {line}` (one connection of a member, `lines.rs`), and
 //! [`crate::connection::broadcast_event`] fans `EventTarget::Subscribers(id)`
 //! out to that raw set with no further checks. Everything that rides that
 //! target — `NewMessage` (plaintext for normal channels, ciphertext plus full
@@ -54,6 +54,7 @@ use farder_crypto::identity::PublicKey;
 use farder_protocol::server::ServerEvent;
 use rusqlite::Connection;
 
+use crate::lines::LineId;
 use crate::state::ServerState;
 
 /// Is `member` allowed to hold a subscription to `channel_id`?
@@ -88,8 +89,8 @@ pub fn visible(
     crate::handlers::channel_visible(conn, member, channel_id, is_owner).unwrap_or(false)
 }
 
-/// Apply a client `Subscribe`: drop every previous subscription for `member`,
-/// then subscribe them to exactly the requested ids they are allowed to see.
+/// Apply a client `Subscribe`: drop every previous subscription of this line of `member`
+/// (their other devices keep theirs), then subscribe it to exactly the requested ids `member` is allowed to see.
 ///
 /// This is the whole of the `ServerRequest::Subscribe` state change — the
 /// request arm in `connection::main_loop` does nothing else — so the admission
@@ -100,6 +101,7 @@ pub fn visible(
 /// `.await`.
 pub async fn apply_subscribe(
     state: &ServerState,
+    line: &LineId,
     member: &PublicKey,
     is_owner: bool,
     channel_ids: Vec<u64>,
@@ -112,15 +114,14 @@ pub async fn apply_subscribe(
             .collect()
     };
 
-    let pk_bytes = *member.as_bytes();
     let mut subs = state.subscriptions.write().await;
     for subscribers in subs.values_mut() {
-        subscribers.remove(&pk_bytes);
+        subscribers.remove(line);
     }
     for channel_id in allowed {
         subs.entry(channel_id)
             .or_insert_with(HashSet::new)
-            .insert(pk_bytes);
+            .insert(*line);
     }
 }
 
@@ -166,14 +167,17 @@ pub fn event_changes_access(event: &ServerEvent) -> bool {
 pub async fn revalidate(state: &ServerState) {
     let owner = state.owner.read().await.clone();
 
+    let clients = state.clients.read().await;
     let mut subs = state.subscriptions.write().await;
     if subs.is_empty() {
         return;
     }
     let conn = state.db.lock().unwrap();
     for (channel_id, subscribers) in subs.iter_mut() {
-        subscribers.retain(|pk_bytes| {
-            let pk = PublicKey::from_bytes(*pk_bytes);
+        subscribers.retain(|line| {
+            // A line that is gone watches nothing.
+            let Some(client) = clients.get(line) else { return false };
+            let pk = PublicKey::from_bytes(client.member);
             let is_owner = owner.as_ref().map(|o| o == &pk).unwrap_or(false);
             visible(state, &conn, &pk, is_owner, *channel_id)
         });
@@ -184,6 +188,11 @@ pub async fn revalidate(state: &ServerState) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// With one device, whose line is the key itself.
+    async fn apply_subscribe(state: &ServerState, member: &PublicKey, is_owner: bool, channel_ids: Vec<u64>) {
+        super::apply_subscribe(state, member.as_bytes(), member, is_owner, channel_ids).await
+    }
     use crate::connection::broadcast_event;
     use crate::events::EventTarget;
     use crate::{channels, members, messages, permissions};
@@ -402,7 +411,7 @@ mod tests {
     /// observe what the member's connection *actually* receives.
     async fn connect(state: &ServerState, pk: &PublicKey) -> mpsc::Receiver<ServerEvent> {
         let (tx, rx) = mpsc::channel::<ServerEvent>(64);
-        state.clients.write().await.insert(*pk.as_bytes(), tx);
+        state.clients.write().await.insert(*pk.as_bytes(), crate::state::Client { member: *pk.as_bytes(), sender: tx });
         rx
     }
 

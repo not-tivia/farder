@@ -92,10 +92,10 @@ On `UpdatePresence` from an authenticated session:
 1. The server stamps the sender's own authenticated public key (a client cannot forge another member's presence).
 2. Field lengths are validated (max 128 chars each); excess is rejected with `ServerResponse::Error`.
 3. The rate limiter is checked: `presence_limiter` is `RateLimiter::new(2, 1)` — at most **2 updates per second per member**. Excess is **silently dropped** (returns `ServerResponse::Ok`, no broadcast) so a chatty client never sees errors.
-4. The map entry is set (Some) or removed (None).
+4. What this device says is kept with its connection, and what the person is doing is made of all their devices (`server-connection.md`, several devices). The map entry holds the result.
 5. `MemberPresenceUpdated` is broadcast to all members.
 
-On disconnect/session cleanup: the member's map entry is removed and `MemberPresenceUpdated { presence: None }` is broadcast. Somebody who returns before the old connection was noticed as dead starts from nothing too, and that is broadcast if the old one had said something.
+When their last connection ends, the member's map entry is removed and `MemberPresenceUpdated { presence: None }` is broadcast. When one of several opens or ends, the result is worked out again and broadcast if it changed.
 
 ### Why unsigned?
 

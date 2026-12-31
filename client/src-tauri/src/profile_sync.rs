@@ -130,7 +130,14 @@ fn suppress_push(server_id: &str) {
     }
 }
 
-fn transport_failure(server_id: &str, e: &str) -> String {
+/// Did we end this connection ourselves (left the server, or connected to it again)?
+fn we_ended(line: &Option<Arc<crate::state::ServerConnection>>) -> bool {
+    line.as_ref().is_none_or(|c| matches!(c.connection.close_reason(), Some(quinn::ConnectionError::LocallyClosed)))
+}
+
+/// `ours`: `we_ended` it, which says nothing about how old that server is.
+fn transport_failure(ours: bool, server_id: &str, e: &str) -> String {
+    if ours { return format!("not sent to {server_id}: that connection was ended"); }
     suppress_push(server_id);
     format!(
         "profile push to {} dropped the connection ({}); the server may be running an older \
@@ -149,6 +156,7 @@ pub(crate) async fn push_profile(state: &AppState, server_id: &str) -> Result<()
             server_id
         ));
     }
+    let line = state.get_server(server_id).ok();
     let keypair = {
         let lock = state.signing_key_bytes.lock().map_err(|e| e.to_string())?;
         match lock.as_ref() {
@@ -168,7 +176,7 @@ pub(crate) async fn push_profile(state: &AppState, server_id: &str) -> Result<()
         }
         Ok(ServerResponse::Error { reason }) => Err(reason),
         Ok(other) => Err(format!("unexpected response: {:?}", other)),
-        Err(e) => Err(transport_failure(server_id, &e.to_string())),
+        Err(e) => Err(transport_failure(we_ended(&line), server_id, &e.to_string())),
     }
 }
 
@@ -191,6 +199,7 @@ pub(crate) async fn push_profile_on_connect(state: &AppState, server_id: &str) -
     if is_push_suppressed(server_id) {
         return Ok(()); // earlier push dropped the connection; stay quiet on reconnects
     }
+    let line = state.get_server(server_id).ok();
     let keypair = {
         let lock = state.signing_key_bytes.lock().map_err(|e| e.to_string())?;
         match lock.as_ref() {
@@ -215,7 +224,7 @@ pub(crate) async fn push_profile_on_connect(state: &AppState, server_id: &str) -
                 return match crate::bridge::send_request(state, server_id, ServerRequest::UpdateProfile { profile: bytes }).await {
                     Ok(ServerResponse::Error { reason }) => Err(reason),
                     Ok(_) => Ok(()),
-                    Err(e) => Err(transport_failure(server_id, &e.to_string())),
+                    Err(e) => Err(transport_failure(we_ended(&line), server_id, &e.to_string())),
                 };
             }
             _ => None, // roster unavailable -> fall back to pushed-map behaviour
@@ -235,7 +244,7 @@ pub(crate) async fn push_profile_on_connect(state: &AppState, server_id: &str) -
                 }
                 Ok(ServerResponse::Error { reason }) => Err(reason),
                 Ok(other) => Err(format!("unexpected response: {:?}", other)),
-                Err(e) => Err(transport_failure(server_id, &e.to_string())),
+                Err(e) => Err(transport_failure(we_ended(&line), server_id, &e.to_string())),
             }
         }
         None => push_profile(state, server_id).await,
@@ -252,7 +261,10 @@ mod tests {
         assert!(!is_push_suppressed("srv-old"));
 
         // A transport-level failure marks the server and returns the message.
-        let msg = transport_failure("srv-old", "connection lost");
+        // One we ended ourselves says nothing about the server.
+        assert!(!transport_failure(true, "srv-old", "connection lost").contains("older"));
+        assert!(!is_push_suppressed("srv-old"));
+        let msg = transport_failure(false, "srv-old", "connection lost");
         assert!(msg.contains("older"));
         assert!(is_push_suppressed("srv-old"));
 

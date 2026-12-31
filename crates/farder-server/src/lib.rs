@@ -30,6 +30,7 @@ pub mod giveaways;
 pub mod groups;
 pub mod handlers;
 pub mod invites;
+pub mod lines;
 pub mod media_stream;
 pub mod members;
 pub mod message_log;
