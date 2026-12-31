@@ -393,14 +393,20 @@ async function livegap() {
 // B's computer "sleeps" (its app is frozen until the servers drop it), A writes meanwhile, B wakes up (run after
 // `core` and `direct`). B must reconnect by itself, show what it missed in the channel on screen without a click, and
 // get live messages again -- also from the server B was NOT looking at.
+/** Stops B's whole app for a while and lets it go on: what a sleeping computer or a lost internet connection looks like to everybody. */
+async function freezer() {
+  const { execFileSync } = await import("node:child_process"), pathMod = await import("node:path");
+  const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[1];
+  return (on) => execFileSync("powershell.exe", ["-NoProfile", "-Command",
+    `Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'; $r = [S.N]::${on ? "NtSuspendProcess" : "NtResumeProcess"}((Get-Process -Id ${pid}).Handle); if ($r -ne 0) { throw "failed: $r" }`]);
+}
+
 async function dropped() {
   const { execFileSync } = await import("node:child_process");
   const pathMod = await import("node:path");
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const run = Date.now().toString(36);          // its own words each time: a rerun must not find an older run's message
-  const pid = fs.readFileSync(pathMod.join(pathMod.dirname(process.env.STATE || "selftest-state.json"), "pids.txt"), "utf8").trim().split(/\s+/)[1];
-  const freeze = (on) => execFileSync("powershell.exe", ["-NoProfile", "-Command",
-    `Add-Type -Name N -Namespace S -MemberDefinition '[DllImport("ntdll.dll")] public static extern int NtSuspendProcess(System.IntPtr h); [DllImport("ntdll.dll")] public static extern int NtResumeProcess(System.IntPtr h);'; $r = [S.N]::${on ? "NtSuspendProcess" : "NtResumeProcess"}((Get-Process -Id ${pid}).Handle); if ($r -ne 0) { throw "failed: $r" }`]);
+  const freeze = await freezer();
   const first = `.server-icon[title="SelfTest ${stamp}"]`, second = `.server-icon[title="Direct ${stamp}"]`;
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
@@ -3266,6 +3272,24 @@ async function voice() {
     for (const which of ["mute", "talk"]) await call(B.page, "set_voice_key", { which, key: null }).catch(() => {});
     await B.page.locator(".modal-dialog:visible .modal-close").first().click({ timeout: 2000 }).catch(() => {});
   }
+  await check("B, muted in the call, is cut off for 40 s: B is back in the call without a click, still muted, and is heard once unmuted", async () => {
+    const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {}), freeze = await freezer();
+    const roster = async () => (await call(A.page, "get_voice_state", { serverId: aSid, channelId: chA })).length;
+    const aHears = async (ms = 3000) => { const n = async () => (await state(A)).peers.reduce((s, p) => s + (p.frames_heard || 0) + (p.frames_repaired || 0), 0); const was = await n(); await nap(ms); return (await n()) - was; };
+    await call(B.page, "voice_set_mute", { muted: true }); await nap(500);
+    freeze(true); try { await nap(40000); } finally { freeze(false); }
+    const woke = Date.now(); let gone = false, sent = 0;
+    for (;; await nap(100)) {
+      const s = await state(B); if (s.channel_id === null) gone = true; else if (gone) { sent = s.frames_sent; break; }
+      if (Date.now() - woke > 60000) throw new Error(`after a minute: the call was ${gone ? "" : "never "}lost, B is ${s.channel_id === null ? "not " : ""}in it`);
+    }
+    const took = Math.round((Date.now() - woke) / 1000), quiet = await aHears(), after = await state(B), inIt = await roster();
+    if (!after.muted || quiet || after.frames_sent !== sent || inIt !== 2) throw new Error(`muted ${after.muted}, A hears ${quiet}, B sent ${after.frames_sent - sent}, in the call ${inIt}`);
+    await B.page.getByTitle("Disconnect").waitFor({ timeout: 5000 });
+    await call(B.page, "voice_set_mute", { muted: false }); await nap(500);
+    const loud = await aHears(); if (loud < 75) throw new Error("unmuted, A hears " + loud);
+    return `back ${took} s after waking; muted A hears ${quiet}, unmuted ${loud}`;
+  });
   await check("B's app connects to the server again during the call (as after a reload): the call goes on, or it is over for both and no microphone runs", async () => {
     const nap = (ms) => new Promise((r) => setTimeout(r, ms)), state = (c) => call(c.page, "voice_get_state", {});
     const heard = async (c) => { const n = async () => (await state(c)).peers.reduce((s, p) => s + (p.frames_heard || 0), 0); const was = await n(); await nap(3000); return (await n()) - was; };
