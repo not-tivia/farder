@@ -2417,6 +2417,9 @@ fn handle_request_inner(
             if let (crate::cards::Body::Suggestions(b), Some(text)) = (&row.body, answers.first()) {
                 if let Some(stopped) = stopped_by_rule(conn, state, member, b.to.unwrap_or(row.channel_id), text) { return Ok(stopped); }
             }
+            if let crate::cards::Body::Program { by, .. } = &row.body {
+                if !state.lines.read().unwrap().is_online(by.as_bytes()) { return err("the program that answers this is not running right now"); }
+            }
             let before = members::get_member_role_ids(conn, member)?;
             let mut done = match crate::cards::press(conn, &row, member, staff, button, &answers)? { Ok(d) => d, Err(reason) => return err(&reason) };
             if let Some(chat) = done.go_to { done.events.extend(crate::groups::announce(conn, state, chat)?); }
@@ -2424,6 +2427,36 @@ fn handle_request_inner(
             // Read again: pressing may have changed it.
             let row = crate::cards::get(conn, card_id)?.unwrap_or(row);
             ok_with(card_answer(conn, &row, member, done.said, done.go_to)?, done.events)
+        }
+
+        ServerRequest::PostButtons { channel_id, text, buttons, card_id } => {
+            use crate::cards::Body;
+            if !members::is_program(conn, member) { return err("only an account that a program runs can write buttons"); }
+            if let Err(reason) = crate::cards::check_buttons(&buttons) { return err(reason); }
+            let text = text.trim().to_string();
+            if text.is_empty() { return err("buttons need a text above them"); }
+            if !crate::cards::open_to_the_server(conn, channel_id)? { return err("buttons work in ordinary channels only, not in threads and not in encrypted ones"); }
+            let words = crate::cards::program_words(&text, &buttons);
+            let body = Body::Program { by: member.clone(), text, buttons, edits: 0 };
+            // Written and changed the way every message is, so whatever may stop a message stops this one.
+            let Some(id) = card_id else {
+                let mut r = handle_request_inner(line, conn, member, is_owner, ServerRequest::SendMessage { channel_id, content: words, reply_to: None, attachment_ids: vec![] }, storage_dir, state)?;
+                let ServerResponse::MessageSent { id: message_id, .. } = r.response else { return Ok(r) };
+                let card_id = crate::cards::put_on(conn, channel_id, message_id, &body)?;
+                for e in &mut r.events {
+                    if let ServerEvent::NewMessage { message } = &mut e.event { if message.id == message_id { message.widget = messages::get_message(conn, message_id, member)?.and_then(|m| m.widget); } }
+                }
+                r.response = ServerResponse::ButtonsPosted { card_id, message_id };
+                return Ok(r);
+            };
+            let Some(mut row) = visible_card(conn, member, is_owner, id)?.filter(|r| r.channel_id == channel_id && matches!(&r.body, Body::Program { by, .. } if by == member)) else { return err(CARD_NOT_FOUND) };
+            let mut r = handle_request_inner(line, conn, member, is_owner, ServerRequest::EditMessage { message_id: row.message_id, new_content: words }, storage_dir, state)?;
+            if !matches!(r.response, ServerResponse::Ok) { return Ok(r); }
+            let edits = if let Body::Program { edits, .. } = &row.body { edits + 1 } else { 0 };
+            row.body = match body { Body::Program { by, text, buttons, .. } => Body::Program { by, text, buttons, edits }, other => other };
+            r.events.push(crate::cards::change(conn, &row)?);
+            r.response = ServerResponse::ButtonsPosted { card_id: id, message_id: row.message_id };
+            Ok(r)
         }
 
         ServerRequest::PostCard { channel_id, card, card_id } => {
@@ -8122,6 +8155,56 @@ mod tests {
     }
 
     #[test]
+    fn a_program_writes_buttons_and_alone_hears_who_presses_them() {
+        use farder_protocol::server::ProgramButton;
+        let (conn, owner) = setup();
+        let (bot, other, bob) = (add_member(&conn, "Radio"), add_member(&conn, "Robot"), add_member(&conn, "Bob"));
+        let state = fake_state();
+        let hall = channels::create_channel(&conn, "hall", ChannelType::Text, None, 0).unwrap();
+        let ask = |who: &PublicKey, r: ServerRequest| handle_request(&conn, who, who == &owner, r, "", &state).unwrap();
+        let no = |r: HandleResult| match r.response { ServerResponse::Error { reason } => reason, o => panic!("{o:?}") };
+        let button = |label: &str, question: Option<&str>| ProgramButton { label: label.into(), colour: None, ask: question.map(Into::into) };
+        let write = |text: &str, buttons: Vec<ProgramButton>, card_id| ServerRequest::PostButtons { channel_id: hall, text: text.into(), buttons, card_id };
+        assert!(no(ask(&bot, write("Tea?", vec![button("Yes", None)], None))).contains("only an account that a program runs"));
+        for p in [&bot, &other] { ask(p, ServerRequest::SayProgram); }
+
+        for (what, text, buttons) in [("no text", " ", vec![button("Yes", None)]), ("no label", "x", vec![button(" ", None)]), ("too many", "x", vec![button("a", None); 11]), ("long", "x", vec![button(&"a".repeat(61), None)]),
+            ("colour", "x", vec![ProgramButton { colour: Some("red".into()), ..button("a", None) }]), ("two lines", "x", vec![button("a\nb", None)])] { assert!(matches!(ask(&bot, write(text, buttons, None)).response, ServerResponse::Error { .. }), "{what}"); }
+        let made = ask(&bot, write("Tea?", vec![button("Yes", None), button("No", Some("Why not?"))], None));
+        let ServerResponse::ButtonsPosted { card_id, message_id } = made.response else { panic!("{:?}", made.response) };
+        let shown = made.events.iter().find_map(|e| match &e.event { ServerEvent::NewMessage { message } => Some(message.clone()), _ => None }).unwrap();
+        assert_eq!((shown.id, &shown.author, shown.content.as_str(), shown.widget.is_some()), (message_id, &bot, "Tea?\nYes, No", true));
+
+        // Nobody is there to hear it.
+        let press = |who: &PublicKey, button: u64, answers: &[&str]| ask(who, ServerRequest::PressCard { card_id, button, answers: answers.iter().map(|a| a.to_string()).collect() });
+        assert!(no(press(&bob, 1, &[])).contains("not running"));
+        state.lines.write().unwrap().open(*bot.as_bytes(), [1; 32]);
+        for (b, answers) in [(0, &[][..]), (3, &[]), (2, &[]), (2, &["  "])] { assert!(matches!(press(&bob, b, answers).response, ServerResponse::Error { .. }), "{b} {answers:?}"); }
+        let r = press(&bob, 2, &["I like coffee"]);
+        let [BroadcastEvent { target: EventTarget::Members(to), event: ServerEvent::ButtonPressed { button: 2, who, answer, label, .. } }] = &r.events[..] else { panic!("{:?}", r.events) };
+        assert_eq!((&to[..], who, answer.as_deref(), label.as_str()), (&[bot.clone()][..], &bob, Some("I like coffee"), "No"));
+
+        // Changed at the very moment somebody presses: the old "Yes" is not the new "Undo".
+        let ServerResponse::ButtonsPosted { .. } = ask(&bot, write("Done.", vec![button("Undo", None)], Some(card_id))).response else { panic!() };
+        assert!(no(press(&bob, 1, &[])).contains("no longer there"));
+        let ServerResponse::Card { card, .. } = ask(&bob, ServerRequest::GetCard { card_id }).response else { panic!() };
+        let r = press(&bob, card.buttons[0].id, &[]);
+        assert!(matches!(&r.events[..], [BroadcastEvent { event: ServerEvent::ButtonPressed { button: 1, label, .. }, .. }] if label == "Undo"), "{:?}", r.events);
+
+        // Only its own can be changed; with no buttons left there is nothing to press. What stops a message stops these words.
+        assert!(matches!(ask(&other, write("Mine now", vec![], Some(card_id))).response, ServerResponse::Error { .. }));
+        let r = ask(&bot, write("Coffee.", vec![], Some(card_id)));
+        assert!(matches!(r.response, ServerResponse::ButtonsPosted { .. }));
+        assert!(r.events.iter().any(|e| matches!(&e.event, ServerEvent::CardUpdated { card } if card.text == "Coffee." && card.buttons.is_empty())));
+        assert!(matches!(press(&bob, 1, &[]).response, ServerResponse::Error { .. }));
+        conn.execute("UPDATE members SET timeout_until = ?1 WHERE public_key = ?2", rusqlite::params![i64::MAX, bot.as_bytes().as_slice()]).unwrap();
+        assert!(matches!(ask(&bot, write("Quiet?", vec![], None)).response, ServerResponse::Error { .. }), "it is in a time-out");
+        // Taken away with its message.
+        ask(&owner, ServerRequest::DeleteMessage { message_id });
+        assert!(matches!(ask(&bob, ServerRequest::GetCard { card_id }).response, ServerResponse::Error { .. }));
+    }
+
+    #[test]
     fn what_people_say_about_themselves_is_theirs_and_the_newest_wins() {
         use farder_crypto::about::SignedAbout;
         let (conn, _owner) = setup();
@@ -13178,6 +13261,7 @@ mod tests {
                 | ServerRequest::GetCard { .. }
                 | ServerRequest::PressCard { .. }
                 | ServerRequest::PostCard { .. }
+                | ServerRequest::PostButtons { .. }
                 | ServerRequest::ListTickets
                 | ServerRequest::SetTicket { .. }
                 | ServerRequest::MakePlan { .. }

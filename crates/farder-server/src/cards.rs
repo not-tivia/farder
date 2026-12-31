@@ -3,7 +3,7 @@
 //! its text is what an older app shows. What a card says is worked out anew each time, from its row and from what is true now.
 use anyhow::{Context, Result};
 use farder_crypto::identity::PublicKey;
-use farder_protocol::server::{CardButton, CardInfo, MessageInfo, RoleInfo, RoleMenu, ServerEvent, SuggestionBox, TicketDesk};
+use farder_protocol::server::{CardButton, CardInfo, MessageInfo, ProgramButton, RoleInfo, RoleMenu, ServerEvent, SuggestionBox, TicketDesk};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 
@@ -16,6 +16,9 @@ pub enum Body {
     Suggestions(SuggestionBox),
     Idea { by: PublicKey, text: String, status: Option<u64> },
     Tickets(TicketDesk),
+    /// A message of a program, which is told who presses what.
+    /// `edits`: how often it was changed. It is part of the numbers of its buttons, so a press meant for an old button never hits a new one.
+    Program { by: PublicKey, text: String, buttons: Vec<ProgramButton>, edits: u64 },
 }
 
 const FOR: u64 = 1;
@@ -77,6 +80,32 @@ pub fn post(conn: &Connection, channel_id: u64, name: &str, body: &Body) -> Resu
     Ok((id, vec![shown]))
 }
 
+/// The number of a program's first button is one more than this.
+fn before_first(edits: u64) -> u64 { edits * 100 }
+
+/// What can be wrong with the buttons of a program.
+pub fn check_buttons(buttons: &[ProgramButton]) -> std::result::Result<(), &'static str> {
+    let short = |s: &str, most: usize| !s.trim().is_empty() && s.chars().count() <= most && !s.chars().any(char::is_control);
+    if buttons.len() > 10 { return Err("a message can have at most 10 buttons"); }
+    if !buttons.iter().all(|b| short(&b.label, 60)) { return Err("every button needs a label of at most 60 characters"); }
+    if !buttons.iter().all(|b| b.ask.as_deref().is_none_or(|a| short(a, 200))) { return Err("a question can have at most 200 characters"); }
+    if !buttons.iter().all(|b| b.colour.as_deref().is_none_or(|c| !c.is_empty() && farder_crypto::about::is_colour(c))) { return Err("a colour is written like #336699"); }
+    Ok(())
+}
+
+/// For apps that know no cards, for the search, for notifications, and for the filters.
+pub fn program_words(text: &str, buttons: &[ProgramButton]) -> String {
+    [text.to_string(), buttons.iter().map(|b| b.label.as_str()).collect::<Vec<_>>().join(", ")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n")
+}
+
+/// Buttons below a message that is there already.
+pub fn put_on(conn: &Connection, channel_id: u64, message_id: u64, body: &Body) -> Result<i64> {
+    conn.execute("INSERT INTO cards (channel_id, message_id, body) VALUES (?1, ?2, ?3)", params![channel_id as i64, message_id as i64, serde_json::to_string(body)?])?;
+    let id = conn.last_insert_rowid();
+    messages::set_widget(conn, message_id, &serde_json::json!({ "type": "card", "id": id }).to_string())?;
+    Ok(id)
+}
+
 /// The card has another content from now on.
 pub fn change(conn: &Connection, row: &Row) -> Result<BroadcastEvent> {
     conn.execute("UPDATE cards SET body = ?2 WHERE id = ?1", params![row.id, serde_json::to_string(&row.body)?])?;
@@ -108,6 +137,10 @@ pub fn info(conn: &Connection, row: &Row) -> Result<CardInfo> {
         }
         Body::Suggestions(b) => CardInfo { kind: "suggestions".into(), title: b.title.clone(), text: b.text.clone(), buttons: vec![button(1, "Make a suggestion", None, &["Your suggestion"])], ..blank },
         Body::Tickets(d) => CardInfo { kind: "tickets".into(), title: d.title.clone(), text: d.text.clone(), buttons: vec![button(1, "Open a ticket", None, &[])], ..blank },
+        Body::Program { text, buttons, edits, .. } => CardInfo {
+            kind: "program".into(), text: text.clone(),
+            buttons: buttons.iter().enumerate().map(|(n, b)| CardButton { colour: b.colour.clone(), ..button(before_first(*edits) + n as u64 + 1, &b.label, None, &b.ask.as_deref().into_iter().collect::<Vec<_>>()) }).collect(), ..blank
+        },
         Body::Idea { by, text, status } => {
             let votes = |b: u64| -> Result<Option<u32>> {
                 let n: i64 = conn.query_row(
@@ -136,13 +169,23 @@ pub fn mine(conn: &Connection, row: &Row, who: &PublicKey) -> Result<Vec<u64>> {
             let vote: Option<i64> = conn.query_row("SELECT button FROM card_votes WHERE card_id = ?1 AND member_key = ?2", params![row.id, who.as_bytes().as_slice()], |r| r.get(0)).optional()?;
             vote.map(|v| v as u64).into_iter().chain(*status).collect()
         }
-        Body::Suggestions(_) | Body::Tickets(_) => vec![],
+        Body::Suggestions(_) | Body::Tickets(_) | Body::Program { .. } => vec![],
     })
 }
 
 /// `staff`: whoever presses manages the server.
 pub fn press(conn: &Connection, row: &Row, who: &PublicKey, staff: bool, button: u64, answers: &[String]) -> Answer<Pressed> {
     match &row.body {
+        Body::Program { by, buttons, edits, .. } => {
+            let place = button.checked_sub(before_first(*edits)).unwrap_or(0);
+            let Some(b) = place.checked_sub(1).and_then(|n| buttons.get(usize::try_from(n).ok()?)) else { return Ok(Err("this button is no longer there".into())) };
+            let answer = b.ask.as_ref().map(|_| answers.first().map(|a| a.trim().to_string()).unwrap_or_default());
+            if answer.as_ref().is_some_and(|a| a.is_empty() || a.chars().count() > 1000) { return Ok(Err("write an answer first (at most 1000 characters)".into())); }
+            if !members::is_program(conn, by) { return Ok(Err("the program that wrote this is no longer here".into())); }
+            let name = members::get_member(conn, by)?.map(|m| m.display_name).unwrap_or_default();
+            let event = ServerEvent::ButtonPressed { card_id: row.id, channel_id: row.channel_id, message_id: row.message_id, button: place, label: b.label.clone(), who: who.clone(), answer };
+            Ok(Ok(Pressed { events: vec![BroadcastEvent { target: EventTarget::Members(vec![by.clone()]), event }], said: Some(format!("{name} has your answer.")), ..Default::default() }))
+        }
         Body::Suggestions(b) => {
             let text = answers.first().map(|a| a.trim()).unwrap_or_default();
             if button != 1 || text.is_empty() { return Ok(Err("write your suggestion first".into())); }

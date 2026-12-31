@@ -96,6 +96,7 @@ pub struct Program {
     gone: Vec<Value>,
     roles: Vec<RoleInfo>,
     streams: Streams,
+    server_version: u32,
     call: Option<Call>,
     sounds: u64,
     ended: mpsc::UnboundedSender<u64>,
@@ -124,7 +125,7 @@ pub async fn run(session: Session, key: Keypair, (name, status): (&str, &str), c
     link.ask(ServerRequest::UpdateProfile { profile }).await.map_err(fail)?;
     let (ended, mut over) = mpsc::unbounded_channel();
     let (waited, mut without_name) = mpsc::unbounded_channel();
-    let mut p = Program { link: link.clone(), key, channels: vec![], members: HashMap::new(), nameless: HashSet::new(), waited, gone: vec![], roles: vec![], streams, call: None, sounds: 0, ended };
+    let mut p = Program { link: link.clone(), key, channels: vec![], members: HashMap::new(), nameless: HashSet::new(), waited, gone: vec![], roles: vec![], streams, server_version, call: None, sounds: 0, ended };
     let server = p.look_around().await.map_err(fail)?;
     say(json!({ "event": "ready", "me": p.key.public_key().to_string(), "name": name, "server": server, "channels": p.list() }));
     let end = loop {
@@ -240,6 +241,17 @@ impl Program {
                 let ask = ServerRequest::SendMessage { channel_id: channel, content: text.into(), reply_to: v["reply_to"].as_u64(), attachment_ids };
                 match self.link.ask(ask).await? { ServerResponse::MessageSent { id, .. } => Ok(json!({ "message": id })), _ => Ok(json!({})) }
             }
+            "buttons" => {
+                if self.server_version < MIN_VERSION_FOR_BUTTONS { return Err("this server is too old for buttons. It needs an update.".into()); }
+                let text = v["text"].as_str().ok_or("say the text above the buttons")?.to_string();
+                let buttons = v["buttons"].as_array().ok_or("say which \"buttons\", as a list")?.iter().map(|b| {
+                    let word = |k: &str| b[k].as_str().map(str::to_string);
+                    b.as_str().map(str::to_string).or(word("label")).map(|label| ProgramButton { label, colour: word("colour"), ask: word("ask") }).ok_or("a button is its label, or {\"label\":..}")
+                }).collect::<std::result::Result<Vec<_>, _>>()?;
+                let (channel_id, card_id) = (self.channel(&v["channel"], false)?, v["card"].as_i64());
+                let ServerResponse::ButtonsPosted { card_id, message_id } = self.link.ask(ServerRequest::PostButtons { channel_id, text, buttons, card_id }).await? else { return Err("the server did not take them".into()) };
+                Ok(json!({ "card": card_id, "message": message_id }))
+            }
             "edit" => { self.told(ServerRequest::EditMessage { message_id: which(v)?, new_content: v["text"].as_str().ok_or("say the new text")?.into() }).await }
             "delete" => { self.told(ServerRequest::DeleteMessage { message_id: which(v)? }).await }
             how @ ("react" | "unreact") => {
@@ -274,7 +286,7 @@ impl Program {
             "leave" => { self.stop().await; self.leave().await?; Ok(json!({})) }
             "play" => { self.play(v).await?; Ok(json!({})) }
             "stop" => { self.stop().await; Ok(json!({})) }
-            other => Err(format!("\"do\" can be say, edit, delete, react, unreact, read, people, give_role, take_role, timeout, channels, join, leave, play, stop or quit, not \"{other}\"")),
+            other => Err(format!("\"do\" can be say, buttons, edit, delete, react, unreact, read, people, give_role, take_role, timeout, channels, join, leave, play, stop or quit, not \"{other}\"")),
         }
     }
 
@@ -380,6 +392,11 @@ impl Program {
             }
             // Its own edits come as well: the server does not say whose it was. So they are told only as a fact about a message.
             ServerEvent::MessageEdited { message_id, channel_id, new_content, .. } if self.reads(channel_id) => vec![json!({ "event": "edited", "channel": channel_id, "message": message_id, "text": new_content })],
+            ServerEvent::ButtonPressed { card_id, channel_id, message_id, button, label, who, answer } => {
+                let mut v = json!({ "event": "pressed", "channel": channel_id, "card": card_id, "message": message_id, "button": button, "label": label, "who": self.person(&who) });
+                if let Some(a) = answer { v["answer"] = a.into(); }
+                vec![v]
+            }
             ServerEvent::MessageDeleted { message_id, channel_id } if self.reads(channel_id) => vec![json!({ "event": "deleted", "channel": channel_id, "message": message_id })],
             ServerEvent::ReactionAdded { message_id, channel_id, emoji, public_key, .. } if public_key != me && self.reads(channel_id) => vec![json!({ "event": "reacted", "channel": channel_id, "message": message_id, "emoji": emoji, "who": self.person(&public_key) })],
             ServerEvent::ReactionRemoved { message_id, channel_id, emoji, public_key, .. } if public_key != me && self.reads(channel_id) => vec![json!({ "event": "unreacted", "channel": channel_id, "message": message_id, "emoji": emoji, "who": self.person(&public_key) })],

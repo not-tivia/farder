@@ -296,8 +296,10 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 25;
+pub const SERVER_PROTOCOL_VERSION: u32 = 26;
 
+/// The first version in which a program can put buttons below its messages (`PostButtons`).
+pub const MIN_VERSION_FOR_BUTTONS: u32 = 26;
 /// The first version with `GetStatistics`.
 pub const MIN_VERSION_FOR_STATISTICS: u32 = 25;
 
@@ -1195,6 +1197,9 @@ pub enum ServerRequest {
     /// Posts a menu where people pick roles, or (`card_id`) changes one. Needs MANAGE_ROLES, and each role has to be below the
     /// caller's own and without power over others. Answer: `Card`.
     PostCard { channel_id: u64, card: NewCard, card_id: Option<i64> },
+    /// A message with buttons, by an account that a program runs; with `card_id`, a new text and new buttons for one it wrote. No buttons:
+    /// nothing is left to press. Checked like any message. Answer: `ButtonsPosted`. MIN_VERSION_FOR_BUTTONS.
+    PostButtons { channel_id: u64, text: String, buttons: Vec<ProgramButton>, card_id: Option<i64> },
     /// From somebody who waits to be let in: what the server wants to know. Answer: `JoinQuestions`.
     GetJoinQuestions,
     /// Their answers, one for each question; they can be sent again until somebody decides. Answer: `Ok`.
@@ -1452,6 +1457,16 @@ pub struct MessageLogSetting {
     /// Since when it is on. What was written before that is never kept.
     #[serde(default)]
     pub since: u64,
+}
+
+/// A button below a message of a program. The program hears its place, from 1; `CardButton.id` is another number after every change.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ProgramButton {
+    pub label: String,
+    /// `#rrggbb`
+    pub colour: Option<String>,
+    /// A question that is answered before it is pressed.
+    pub ask: Option<String>,
 }
 
 /// A card that somebody who runs the server posts with `PostCard`.
@@ -2023,6 +2038,8 @@ pub enum ServerResponse {
     Setup { setup: String },
     /// Answer to `AddSetup`.
     SetupAdded { added: AddedSetup },
+    /// Answer to `PostButtons`.
+    ButtonsPosted { card_id: i64, message_id: u64 },
     /// Answer to `GetCard`, `PressCard` and `PostCard`. `mine`: the buttons that are on for the caller. `said`: what to tell them.
     /// `go_to`: a channel to open.
     Card {
@@ -2239,6 +2256,8 @@ pub enum ServerEvent {
     MessageRestored { message: MessageInfo },
     /// A card has changed. MIN_VERSION_FOR_HELPERS.
     CardUpdated { card: CardInfo },
+    /// Somebody pressed a button of a program; only that program is told. MIN_VERSION_FOR_BUTTONS.
+    ButtonPressed { card_id: i64, channel_id: u64, message_id: u64, button: u64, label: String, who: PublicKey, answer: Option<String> },
     /// A channel became a forum, or an ordinary channel again. This and the next two: MIN_VERSION_FOR_FORUMS.
     ForumChanged { channel_id: u64, on: bool },
     /// Something changed in this post, or (`thread_id` 0) in the list of posts: ask again.
@@ -2270,6 +2289,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
         ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         ServerEvent::CardUpdated { .. } => MIN_VERSION_FOR_HELPERS,
+        ServerEvent::ButtonPressed { .. } => MIN_VERSION_FOR_BUTTONS,
         ServerEvent::ForumChanged { .. } | ServerEvent::PostChanged { .. } | ServerEvent::PostAnswered { .. } => MIN_VERSION_FOR_FORUMS,
         ServerEvent::PollMoreUpdated { .. } => MIN_VERSION_FOR_POLL_MORE,
         e if event_requires_v2(e) => MIN_CLIENT_VERSION_FOR_E2EE,
@@ -2290,6 +2310,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::ReportCreated { .. }
         | ServerEvent::MessageRestored { .. }
         | ServerEvent::CardUpdated { .. }
+        | ServerEvent::ButtonPressed { .. }
         | ServerEvent::ForumChanged { .. }
         | ServerEvent::PostChanged { .. }
         | ServerEvent::PostAnswered { .. }
