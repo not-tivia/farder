@@ -63,7 +63,8 @@ no signed release yet. Nothing is put online.
 ## Testing
 
 `scripts/selftest/phone-app.mjs` walks through the app on an emulator with real taps, against a Linux app on an invisible screen
-(`phone-other.mjs`). It **wipes Farder** on the device it is pointed at: never a phone somebody uses.
+(`phone-other.mjs`). `LONG=1` waits 8 minutes in the background before the network goes away.
+It wants a fresh room each time (start `phone-other.mjs` again). It **wipes Farder** on the device it is pointed at: never a phone somebody uses.
 
 ## Gotchas
 
