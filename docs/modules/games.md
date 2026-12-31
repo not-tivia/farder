@@ -24,7 +24,7 @@ without setting anything up. The server throws the dice and keeps the boards, so
 
 ## In a call
 
-In a voice channel the bar of the call has "Play a game": the same games, for who is in there (`handlers::play` refuses everybody else). They are cards in the voice channel itself.
+In a voice channel the bar of the call has "Play a game": the same games, for who is in there (`handlers::play` and `PressCard` refuse everybody else, who can still look, as at the channel). They are cards in the voice channel itself.
 Its messages go only to who follows that channel, which the app does while it is in the call (`useSubscriptions`), so nobody else gets a mark or a pop-up. The three newest stay
 (`games::keep_newest`), and whoever comes in later sees them. Not in private calls: the server cannot write in private messages.
 

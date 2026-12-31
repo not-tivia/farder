@@ -68,14 +68,15 @@ const HIGH: usize = 6;
 /// How many games a voice channel remembers: nobody can scroll there.
 const IN_A_CALL: i64 = 3;
 
-pub fn keep_newest(conn: &Connection, channel_id: u64) -> Result<()> {
+/// Takes the older ones away, and says which messages those were.
+pub fn keep_newest(conn: &Connection, channel_id: u64) -> Result<Vec<u64>> {
     let mut old = conn.prepare("SELECT id, message_id FROM cards WHERE channel_id = ?1 ORDER BY id DESC LIMIT -1 OFFSET ?2")?;
     let old = old.query_map([channel_id as i64, IN_A_CALL], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)))?.collect::<rusqlite::Result<Vec<_>>>()?;
-    for (card, message) in old {
+    for (card, message) in &old {
         conn.execute("DELETE FROM cards WHERE id = ?1", [card])?;
-        crate::messages::delete_message(conn, message as u64)?;
+        crate::messages::delete_message(conn, *message as u64)?;
     }
-    Ok(())
+    Ok(old.into_iter().map(|(_, m)| m as u64).collect())
 }
 
 /// What a command shows. `words`: what was typed after it.
