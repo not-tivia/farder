@@ -94,6 +94,71 @@ async fn a_program_joins_reads_writes_and_plays_sound_that_a_member_hears() {
     let got = tokio::time::timeout(Duration::from_secs(10), async { loop { if let Some(ServerEvent::NewMessage { message }) = events.recv().await { if message.author == bot_key { break message; } } } }).await.unwrap();
     assert_eq!((got.content.as_str(), got.reply_to), ("here it comes", m["message"].as_u64()));
 
+    // What was said can be changed, marked, taken back and read again, and a file goes along.
+    let its = got.id;
+    assert_eq!(bot.ask(json!({ "do": "edit", "message": its, "text": "here it is" }))["ok"], true);
+    assert_eq!(bot.until("edited")["text"], "here it is");
+    link.ask(ServerRequest::AddReaction { message_id: its, emoji: "\u{1F44D}".into(), file_id: None }).await.unwrap();
+    let r = bot.until("reacted");
+    assert_eq!((r["message"].as_u64(), r["emoji"].as_str(), r["who"]["key"].as_str()), (Some(its), Some("\u{1F44D}"), Some(owner.public_key().to_string().as_str())), "{r}");
+    assert_eq!(bot.ask(json!({ "do": "react", "message": m["message"], "emoji": "\u{2705}" }))["ok"], true);
+    let note = dir.path().join("note.txt");
+    std::fs::write(&note, "milk and sugar\n").unwrap();
+    let a = bot.ask(json!({ "do": "say", "channel": general, "file": note, "text": "the list" }));
+    assert_eq!(a["ok"], true, "{a}");
+    let ServerResponse::History { messages } = link.ask(ServerRequest::FetchHistory { channel_id: general, before_id: None, limit: 50 }).await.unwrap() else { panic!() };
+    let find = |id: &Value| messages.iter().find(|x| Some(x.id) == id.as_u64()).unwrap();
+    assert_eq!((find(&a["message"]).attachments[0].name.as_str(), find(&a["message"]).attachments[0].size), ("note.txt", 15));
+    assert_eq!(find(&m["message"]).reactions[0].emoji, "\u{2705}");
+    assert_eq!(find(&json!(its)).content, "here it is");
+    let old = bot.ask(json!({ "do": "read", "channel": "general", "count": 2 }));
+    let old: Vec<_> = old["messages"].as_array().unwrap().iter().map(|x| (x["text"].as_str().unwrap(), x["files"][0].as_str())).collect();
+    assert!(old.len() == 2 && old.contains(&("the list", Some("note.txt"))) && old.contains(&("here it is", None)), "{old:?}");
+    assert_eq!(bot.ask(json!({ "do": "delete", "message": a["message"] }))["ok"], true);
+    assert_eq!(bot.until("deleted")["message"], a["message"]);
+
+    // Somebody comes. It has no powers of its own; with a role that has them it gives a role and a time-out, by key and not by name.
+    let ServerResponse::InviteCreated { code: second } = link.ask(ServerRequest::CreateInvite { max_uses: Some(1), expires_in_secs: None, target_channel: None }).await.unwrap() else { panic!() };
+    let inv = Event::next(&dev, owner.public_key(), sid.clone(), Some(&inv), inv.core.lamport, now(), EventPayload::InviteCreated { code_hash: invite_code_hash(&second), max_uses: 1, expires_at: now() + 3600, requires_approval: false });
+    assert!(!matches!(link.ask(ServerRequest::SubmitEvent { event: inv.clone() }).await.unwrap(), ServerResponse::Error { .. }));
+    let guest = Keypair::generate();
+    let mut g = Session::connect(addr.parse().unwrap(), None, &guest, Some(second.clone()), None).await.unwrap();
+    g.join_history(&guest, &second).await.unwrap();
+    let who = guest.public_key().to_string();
+    // The name comes later, and it is waited for. Going and coming back is not joining.
+    g.set_name(&guest, "Mia").await.unwrap();
+    let j = bot.until("joined");
+    assert_eq!((j["who"]["key"].as_str(), j["who"]["name"].as_str()), (Some(who.as_str()), Some("Mia")), "{j}");
+    drop(g);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    let mut g = Session::connect(addr.parse().unwrap(), None, &guest, None, None).await.unwrap();
+    bot.tell(json!({ "do": "people", "id": "x1" }));
+    let mut between = vec![];
+    loop { let v = bot.lines.recv_timeout(Duration::from_secs(20)).unwrap(); if v["event"] == "answer" { break; } between.push(v); }
+    assert!(!between.iter().any(|v| v["event"] == "joined" || v["event"] == "left"), "{between:?}");
+    for (name, permissions) in [("Doorman", 1u64 << 8 | 1 << 14), ("Friend", 0)] { link.ask(ServerRequest::CreateRole { name: name.into(), permissions, color: None, position: Some(if permissions > 0 { 9 } else { 1 }), hoist: None }).await.unwrap(); }
+    let ServerResponse::ServerInfo { roles, .. } = link.ask(ServerRequest::GetServerInfo).await.unwrap() else { panic!() };
+    let doorman = roles.iter().find(|r| r.name == "Doorman").unwrap().id;
+    bot.ask(json!({ "do": "people" }));
+    let no = bot.ask(json!({ "do": "give_role", "who": who, "role": "friend" }));
+    assert!(no["ok"] == false && no["why"].as_str().unwrap().contains("MANAGE_ROLES"), "{no}");
+    assert_eq!(bot.ask(json!({ "do": "delete", "message": m["message"] }))["ok"], false, "somebody else's message");
+    link.ask(ServerRequest::AssignRole { member_key: bot_key.clone(), role_id: doorman }).await.unwrap();
+    let yes = bot.ask(json!({ "do": "give_role", "who": who, "role": "friend" }));
+    assert_eq!(yes["ok"], true, "{yes}");
+    let all = bot.ask(json!({ "do": "people" }));
+    let them = all["people"].as_array().unwrap().iter().find(|p| p["key"] == who).unwrap();
+    assert!(them["roles"].as_array().unwrap().contains(&json!("Friend")) && them["online"] == true, "{them}");
+    assert!(all["roles"].as_array().unwrap().iter().any(|r| r["name"] == "Friend" && r["id"].is_u64()), "{all}");
+    assert_eq!(bot.ask(json!({ "do": "timeout", "who": who, "minutes": 5, "why": "a rest" }))["ok"], true);
+    assert!(matches!(g.ask(ServerRequest::SendMessage { channel_id: general, content: "x".into(), reply_to: None, attachment_ids: vec![] }).await.unwrap(), ServerResponse::Error { .. }));
+    assert_eq!(bot.ask(json!({ "do": "timeout", "who": who, "minutes": 0 }))["ok"], true);
+    assert!(matches!(g.ask(ServerRequest::SendMessage { channel_id: general, content: "hello".into(), reply_to: None, attachment_ids: vec![] }).await.unwrap(), ServerResponse::MessageSent { .. }));
+    assert!(bot.ask(json!({ "do": "timeout", "who": "Radio", "minutes": 5 }))["why"].as_str().unwrap().contains("nobody here has that key"));
+    link.ask(ServerRequest::RemoveRole { member_key: bot_key.clone(), role_id: doorman }).await.unwrap();
+    link.ask(ServerRequest::KickMember { member_key: guest.public_key() }).await.unwrap();
+    assert_eq!(bot.until("left")["who"]["name"], "Mia");
+
     // An encrypted channel: it is not told of it, nothing written there comes, and it cannot write there.
     let vault = E2EE_CHANNEL_ID_FLOOR + 7;
     let mut last = inv;

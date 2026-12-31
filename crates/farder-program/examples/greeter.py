@@ -1,4 +1,4 @@
-"""Says hello back, and plays a sound of yours in a voice channel.
+"""Welcomes who is new, says hello back, and plays a sound of yours in a voice channel.
 
     python3 greeter.py path/to/farder-program "https://farder.xyz/join/..." doorbell.wav
 
@@ -22,6 +22,8 @@ for line in farder.stdout:
         elif it["text"].startswith("!ring "):
             do("join", channel=it["text"][6:])
             do("play", file=sound)
+    elif it["event"] == "joined":
+        do("say", channel="general", text=f"Welcome, {it['who']['name']}!")
     elif it["event"] == "played":
         do("leave")
     elif it["event"] == "answer" and not it["ok"]:

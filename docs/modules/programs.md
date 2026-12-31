@@ -2,7 +2,7 @@
 
 > **File(s):** `crates/farder-program/src/{lib,main,sound}.rs`, `ServerRequest::SayProgram` in `farder-server`
 > **Layer:** a program of its own
-> **Last reviewed:** 2026-12-29
+> **Last reviewed:** 2026-12-30
 
 ## Purpose
 
@@ -25,7 +25,10 @@ is too old (protocol version 10 is needed).
 | Line | When |
 |---|---|
 | `{"event":"ready","me":KEY,"name":..,"server":NAME,"channels":[{"id":1,"name":"general","kind":"text"}]}` | Logged in, also after coming back. `kind`: `text`, `voice` or `thread` |
-| `{"event":"message","channel":1,"message":7,"from":{"key":..,"name":..,"program":false},"text":..,"reply_to":null}` | Somebody else wrote. Its own messages are not told back |
+| `{"event":"message","channel":1,"message":7,"from":{"key":..,"name":..,"program":false},"text":..,"reply_to":null}` | Somebody else wrote. Its own messages are not told back. `"files":["cat.png"]` when files came along (their names only) |
+| `{"event":"edited","channel":1,"message":7,"text":..}`, `{"event":"deleted","channel":1,"message":7}` | A message was changed or taken away, also one of its own |
+| `{"event":"reacted","channel":1,"message":7,"emoji":..,"who":{..}}`, `unreacted` | Somebody else's reaction |
+| `{"event":"joined","who":{..}}`, `left` | Somebody is new on the server, or no longer on it. Not: they started or closed their app. It waits up to 10 seconds for a new person's name. Not told: who came while it was off |
 | `{"event":"joined_call","channel":5,"who":{..}}`, `left_call` | Somebody joined or left a voice channel |
 | `{"event":"played"}` | The sound came to its end by itself |
 | `{"event":"stopped","why":..}` | Sharing sound was forbidden meanwhile |
@@ -39,19 +42,28 @@ is too old (protocol version 10 is needed).
 | Line | |
 |---|---|
 | `{"do":"say","channel":1,"text":"..","reply_to":7}` | The answer has the number of the new `message`. `reply_to` may be left out |
+| `{"do":"say","channel":1,"text":"..","file":"cat.png"}` | With a file; then `text` may be left out |
+| `{"do":"edit","message":7,"text":".."}` | One of its own |
+| `{"do":"delete","message":7}` | One of its own; others need the permission to manage messages |
+| `{"do":"react","message":7,"emoji":".."}`, `unreact` | |
+| `{"do":"read","channel":1,"count":50,"before":7}` | The answer has `messages`, as in the event. Up to 200; `before` may be left out |
+| `{"do":"people"}` | The answer has `people` (with `roles` and `online`) and the server's `roles` (`id`, `name`) |
+| `{"do":"give_role","who":KEY,"role":"Friend"}`, `take_role` | Needs the permission to manage roles, and a role above that one |
+| `{"do":"timeout","who":KEY,"minutes":10,"why":".."}` | Up to 28 days; 0 ends it. Needs the permission for time-outs |
 | `{"do":"join","channel":"Lounge"}`, `{"do":"leave"}` | A voice channel |
 | `{"do":"play","file":"bell.wav"}` | WAV: 16 bit, 24 bit or float, any rate. Another `play` takes its place |
 | `{"do":"play","raw":"/path"}` | 48 kHz, one channel, 16 bit little-endian, from a file or a named pipe, so another program can feed it |
 | `{"do":"stop"}`, `{"do":"channels"}`, `{"do":"quit"}` | Closing its input is `quit` too |
 
 A channel is given by its number or its name; any line may have an `id`, which comes back in the answer.
+A person is given by their `key`, never by their name: anybody can take any name. Throwing somebody out is not offered: that has to be signed by a person.
 Example: `crates/farder-program/examples/greeter.py`.
 
 ## Rules
 
 - **Always marked.** It says `SayProgram` at every login, before it takes its name. The server keeps that (`members.program`), it cannot be
   taken back, and the app shows BOT next to the name in the member list, in a call and at every message (the page in a browser does not show it yet). The owner of a server cannot be a program.
-- **No powers of its own.** It is a member like any other: roles, slow mode, the limit on fast writing, the word filter, kick and ban all apply.
+- **No powers of its own.** It is a member like any other. It can do what its roles allow, and the audit log says that it did it: roles, slow mode, the limit on fast writing, the word filter, kick and ban all apply.
   Playing sound needs the same permission as sharing a screen.
 - **It is not told what the server cannot read.** Encrypted channels are not in its list, nothing of them is passed on, and it cannot write there. Private messages are not passed on either.
 - **It does not listen in calls.** It opens none of the sound of the others.
