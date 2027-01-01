@@ -70,6 +70,7 @@ await check("a tapped notification opens its chat; switched off, Farder says not
   await setting(false); must(!stays(), "it goes on running"); await P.press("KEYCODE_HOME"); await wait(3000); await theyWrite("quiet now"); await wait(8000); must(!notes().includes("quiet now"), "a notification although it is off"); P.adb("shell", "am", "start", "-n", `${APP}/.MainActivity`); await shows("quiet now", 40000);
 });
 await check("Back: menu, chat, settings page, settings, and only then out of the app", async () => {
+  await wait(2000); // the phone is still sliding Farder in, and takes a finger away that is down meanwhile
   await P.hold('//*[contains(@class,"message")]//*[text()="hello phone"]'); must(await P.has(".context-menu, .message-menu"), "holding a message opens no menu"); await P.press("KEYCODE_BACK"); must(!(await P.has(".context-menu, .message-menu")) && (await view()) === "chat", "the menu stays, or more than it closed");
   await P.press("KEYCODE_BACK"); must((await view()) === "list", `after the chat: ${await view()}`);
   await P.tap(".server-invite-btn"); await P.tap('//button[contains(@class,"settings-nav-item")][.="Appearance"]'); await P.press("KEYCODE_BACK"); must(await P.has(".settings-nav-item"), "the list of settings is gone"); await P.press("KEYCODE_BACK"); must(!(await P.has(".modal-overlay")), "settings stay open");
