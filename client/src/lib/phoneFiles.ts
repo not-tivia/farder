@@ -30,7 +30,7 @@ let asked = 0;
 const waiting = new Map<number, (m: { where?: string; error?: string }) => void>();
 
 /** Asks `MainActivity` for something and waits for its answer. */
-export function askPhone(what: "save" | "open" | "stay" | "call" | "hear" | "hearing" | "apps", about: object): Promise<{ where?: string; error?: string }> {
+export function askPhone(what: "save" | "open" | "stay" | "call" | "hear" | "hearing" | "apps" | "answer", about: object): Promise<{ where?: string; error?: string }> {
   const phone = window.farderPhone;
   if (!phone) return Promise.resolve({ error: "this phone's web view is too old for that" });
   phone.onmessage = (e) => { const m = JSON.parse(e.data); waiting.get(m.id)?.(m); waiting.delete(m.id); };

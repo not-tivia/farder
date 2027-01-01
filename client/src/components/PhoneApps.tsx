@@ -49,6 +49,8 @@ export default function PhoneApps() {
           <button className="xp-button" onClick={() => void askForNotes().catch((e) => setError(String(e)))}>Open the phone&rsquo;s settings</button>
         </>}
         {may === "on" && !staysConnected() && <div className="settings-help"><strong>Switch on &ldquo;Stay connected&rdquo; above as well.</strong> Otherwise this works only while you look at Farder.</div>}
+        <label className="tick-row"><input type="checkbox" checked={now.answers} onChange={(e) => void change({ ...now, answers: e.target.checked })} /><span>Let me answer from my computer</span></label>
+        <div className="settings-help">Where the app&rsquo;s own notification has a Reply, the pop-up on your computer gets one too. Your phone sends the answer in that app, as you. Whoever sits at your unlocked computer can do that as well.</div>
         <div style={{ marginTop: 10, fontWeight: "bold" }}>Which apps</div>
         <input className="connect-input" placeholder="Find an app" aria-label="Find an app" value={find} onChange={(e) => setFind(e.target.value)} />
         <div className="phone-apps">

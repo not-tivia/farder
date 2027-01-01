@@ -76,7 +76,7 @@ class MainActivity : TauriActivity() {
 
   override fun onDestroy() {
     try { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks) } catch (_: RuntimeException) { }
-    if (running === this) { running = null; Hearing.chosen = emptySet(); stopService(Intent(this, Awake::class.java)); stopService(Intent(this, InCall::class.java)); Notes.allGone(this) }
+    if (running === this) { running = null; Hearing.chosen = emptySet(); Hearing.answers = false; stopService(Intent(this, Awake::class.java)); stopService(Intent(this, InCall::class.java)); Notes.allGone(this) }
     super.onDestroy()
   }
 
@@ -113,6 +113,7 @@ class MainActivity : TauriActivity() {
           m.optJSONObject("stay")?.let { s -> stay(s.optBoolean("on")) { reply.postMessage(it.put("id", s.optInt("id")).toString()) } }
           m.optJSONObject("call")?.let { c -> call(c.optBoolean("on")) { reply.postMessage(it.put("id", c.optInt("id")).toString()) } }
           m.optJSONObject("hear")?.let { h -> reply.postMessage(hear(h).put("id", h.optInt("id")).toString()) }
+          m.optJSONObject("answer")?.let { a -> reply.postMessage((Hearing.answer(this, a.optString("to"), a.optString("text")) ?: JSONObject().put("where", "another")).put("id", a.optInt("id")).toString()) }
           m.optJSONObject("hearing")?.let { h -> reply.postMessage(hearing().put("id", h.optInt("id")).toString()) }
           m.optJSONObject("apps")?.let { a -> Thread { val said = JSONObject().put("where", Hearing.apps(this).toString()).put("id", a.optInt("id")).toString(); runOnUiThread { reply.postMessage(said) } }.start() }
           m.optJSONObject("note")?.let { n -> if (!looking) Notes.show(this, n) }
@@ -175,6 +176,7 @@ class MainActivity : TauriActivity() {
   private fun hear(h: JSONObject): JSONObject {
     val a = h.optJSONArray("apps"); val may = Hearing.allowed(this)
     Hearing.chosen = if (h.optBoolean("on") && a != null) (0 until a.length()).map { a.getString(it) }.toSet() else emptySet()
+    Hearing.answers = h.optBoolean("on") && h.optBoolean("answers")
     return JSONObject().put("where", if (!h.optBoolean("on")) "off" else if (may) "on" else "ask")
   }
 

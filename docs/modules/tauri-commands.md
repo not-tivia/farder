@@ -4077,11 +4077,23 @@ switched off here or the server is too old. Emits `voice://direct`.
 
 **invoke name:** `"start_direct_call"` -> `startDirectCall()`. Used by `useCalls`.
 
-### `send_phone_note(app_name, title, text) -> Result<u32, String>`
+### `send_phone_note(app_name, title, text, answer) -> Result<u32, String>`
 
-On a phone: seals a notification of another app and hands it to this account's other devices (`phone-notes.md`). Returns how many got it.
+On a phone: seals a notification of another app and hands it to this account's other devices (`phone-notes.md`). Returns how many got it. `answer`: what an answer to it has to name, or null.
 
 **invoke name:** `"send_phone_note"`. Used by `lib/phoneApps.ts`.
+
+### `answer_phone_note(to, text) -> Result<(), String>`
+
+On a computer: sends an answer to a notification of one's phone, and waits up to 8 seconds for what became of it. An error says why, in words to show.
+
+**invoke name:** `"answer_phone_note"`. Used by `lib/phoneApps.ts`.
+
+### `phone_note_answered(id, why) -> Result<(), String>`
+
+On a phone: tells the computer what became of its answer (`why` null: the app took it). The answer itself came as the event `own:answer` (`{ id, to, text }`).
+
+**invoke name:** `"phone_note_answered"`. Used by `lib/phoneApps.ts`.
 
 ### `run_server_here(state, procs, server_id) -> Result<(), String>`
 

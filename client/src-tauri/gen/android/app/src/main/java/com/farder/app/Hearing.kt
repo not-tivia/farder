@@ -38,20 +38,70 @@ class Hearing : NotificationListenerService() {
     // Without a name it is one's own, as after an answer.
     if (newest != null && newest.person == null) return null
     val group = chat?.conversationTitle?.toString().orEmpty(); val who = newest?.person?.name?.toString().orEmpty()
+    // As some apps write one's own.
+    if (newest != null && newest.person?.name == chat?.user?.name && newest.person?.key == chat?.user?.key) return null
     val title = if (group.isNotEmpty() && who.isNotEmpty()) "$who in $group" else who.ifEmpty { x.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() }
     val text = (newest?.text ?: x.getCharSequence(Notification.EXTRA_BIG_TEXT) ?: x.getCharSequence(Notification.EXTRA_TEXT))?.toString().orEmpty()
     if (title.isBlank() && text.isBlank()) return null
     // An app that only changes something about the same one (a clock, a tick) says nothing new.
     val said = "$title\n$text"
     if (told.put(s.key, said) == said) return null
-    return JSONObject().put("app", name(this, s.packageName)).put("title", title.take(200)).put("text", text.take(2000))
+    val note = JSONObject().put("app", name(this, s.packageName)).put("title", title.take(200)).put("text", text.take(2000))
+    if (answers && replyOf(n) != null) synchronized(open) {
+      // The same conversation keeps its name; one that the app now uses for somebody else gets a new one.
+      val place = placeOf(n); val before = open[s.key]
+      open[s.key] = (if (before?.place == place) before else Open(mine + java.util.UUID.randomUUID().toString().take(13), place)).also { note.put("answer", it.name) }
+    }
+    return note
   }
 
-  override fun onNotificationRemoved(s: StatusBarNotification) { told.remove(s.key) }
+  override fun onNotificationRemoved(s: StatusBarNotification) { told.remove(s.key); synchronized(open) { open.remove(s.key) } }
+
+  override fun onListenerConnected() { here = this }
+  override fun onListenerDisconnected() { if (here === this) here = null }
+  override fun onDestroy() { if (here === this) here = null; super.onDestroy() }
+
+  /** One that can be answered. `name`: how the computer calls it. `place`: whom it was about then. */
+  private class Open(val name: String, val place: String)
 
   companion object {
     /** Set by the page, so empty until the PIN was right. */
     @Volatile var chosen: Set<String> = emptySet()
+    /** Answers from the computer are allowed. Set by the page. */
+    @Volatile var answers = false
+    /** In front of every name given out since Farder started: how an answer meant for another phone is told apart. */
+    private val mine = java.util.UUID.randomUUID().toString().take(8) + "-"
+    private val open = HashMap<String, Open>()
+    @Volatile private var here: Hearing? = null
+
+    private fun replyOf(n: Notification) = n.actions?.firstOrNull { a -> a.actionIntent != null && a.remoteInputs?.any { it.allowFreeFormInput } == true }
+
+    /** Whom it is about, whoever wrote last. */
+    private fun placeOf(n: Notification): String {
+      val chat = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n); val group = chat?.conversationTitle?.toString().orEmpty()
+      val who = chat?.messages?.lastOrNull { it.person != null && !(it.person?.name == chat.user.name && it.person?.key == chat.user.key) }?.person
+      return JSONArray().put(n.shortcutId ?: "").put(group.ifEmpty { who?.let { "${it.key} ${it.name}" } ?: n.extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty() }).toString()
+    }
+
+    /** Writes an answer the way the phone does when one types it into the notification. Null: that one is another phone's. */
+    fun answer(c: Context, to: String, words: String): JSONObject? {
+      if (!to.startsWith(mine)) return null
+      if (!answers) return JSONObject().put("error", "Answers are switched off on your phone.")
+      val gone = JSONObject().put("error", "That notification is gone from your phone.")
+      val (key, o) = synchronized(open) { open.entries.firstOrNull { it.value.name == to }?.toPair() } ?: return gone
+      // As it is NOW: the app may have changed it since, without a word worth telling. An answer must never reach somebody else.
+      val n = try { here?.getActiveNotifications(arrayOf(key))?.firstOrNull()?.notification } catch (_: RuntimeException) { null } ?: return gone
+      if (placeOf(n) != o.place) return JSONObject().put("error", "That notification is about somebody else by now.")
+      val reply = replyOf(n) ?: return JSONObject().put("error", "That one takes no answers any more.")
+      if (Build.VERSION.SDK_INT >= 31 && reply.isAuthenticationRequired && c.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) return JSONObject().put("error", "Your phone has to be unlocked for that.")
+      return try {
+        val all = reply.remoteInputs; val with = Intent(); val said = android.os.Bundle()
+        for (r in all) if (r.allowFreeFormInput) said.putCharSequence(r.resultKey, words)
+        android.app.RemoteInput.addResultsToIntent(all, with, said)
+        reply.actionIntent.send(c, 0, with)
+        JSONObject().put("where", "sent")
+      } catch (_: android.app.PendingIntent.CanceledException) { JSONObject().put("error", "The app on your phone did not take it.") }
+    }
     private val told = object : LinkedHashMap<String, String>() { override fun removeEldestEntry(e: MutableMap.MutableEntry<String, String>?) = size > 200 }
 
     fun allowed(c: Context) = c.packageName in NotificationManagerCompat.getEnabledListenerPackages(c)

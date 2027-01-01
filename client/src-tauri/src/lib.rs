@@ -612,6 +612,8 @@ pub fn run() {
             direct_call::set_direct_calls,
             direct_call::start_direct_call,
             own_letters::send_phone_note,
+            own_letters::answer_phone_note,
+            own_letters::phone_note_answered,
             commands::set_sound_cleaning,
             commands::list_input_devices,
             commands::list_output_devices,

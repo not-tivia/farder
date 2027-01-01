@@ -1,5 +1,6 @@
 // Other apps' notifications on a phone, shown on the computer of the same account (docs/modules/phone-notes.md). Started like phone-calls.mjs,
-// with a fresh phone-other.mjs of this version; it WIPES Farder on the emulator. The phone's own test program ("com.android.shell") is the other app.
+// with a fresh phone-other.mjs of this version; it WIPES Farder on the emulator. The phone's own test program ("com.android.shell") is the other app, and for answers the
+// practice messenger: `practice-messenger/build.sh <out.apk>`, installed on the emulator first.
 import { execSync } from "node:child_process"; import * as P from "./phone-lib.mjs";
 const APP = "com.farder.app", PIN = 'input[aria-label="PIN entry"]', SHELL = "com.android.shell", { wait } = P; let failed = 0, passed = 0;
 const other = async (s) => { const r = await fetch(process.env.OTHER, { method: "POST", body: s }), v = await r.text(); if (!r.ok) throw new Error(`the other one: ${v}`); return JSON.parse(v); };
@@ -53,5 +54,34 @@ await check("in the background with the screen off, with \"Stay connected\"", as
   await P.js(`localStorage.setItem("farder.phoneStayConnected", "1"); window.farderPhone.postMessage(JSON.stringify({ stay: { id: 9998, on: true } }));`); await wait(1500); await P.press("KEYCODE_HOME"); P.adb("shell", "input", "keyevent", "KEYCODE_SLEEP"); await wait(60000);
   post("t7", "Late", "still-here"); await comes("Late (Shell, phone)", "still-here"); P.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP"); P.adb("shell", "wm", "dismiss-keyguard");
 });
+// ---- answering: the practice messenger (practice-messenger/, installed before) writes down whom an answer went to
+const PRACTICE = "practice.messenger", says = (who, text, slot = 1, more = "") => P.adb("shell", `am broadcast -n ${PRACTICE}/.Said --es who ${who} --es text ${text} --ei slot ${slot} ${more}`);
+const went = () => String(P.adb("logcat", "-d", "-s", "practice:I")).split("\n").filter((l) => l.includes("practice: ")).map((l) => l.split("practice: ")[1].trim());
+const may = (answers) => P.js(`const v = { on: true, apps: a[0], answers: a[1] }; localStorage.setItem("farder.phoneApps", JSON.stringify(v)); window.farderPhone.postMessage(JSON.stringify({ hear: { id: 9997, ...v } }));`, [PRACTICE], answers);
+const card = (body) => until(async () => (await cards()).find((n) => n.body === body), `no pop-up with ${body}`, 15000);
+/** As the pop-up asks for it, and what it is told. */
+const answer = async (to, words) => {
+  const id = "t" + Date.now(); await other(`await c.js("window.__said = []; const i = window.__TAURI_INTERNALS__; if (!window.__hears) { window.__hears = 1; i.invoke('plugin:event|listen', { event: 'notify:reply-result', target: { kind: 'Any' }, handler: i.transformCallback((e) => window.__said.push(e.payload)) }); }"); await new Promise((r) => setTimeout(r, 500));
+    await c.call("plugin:event|emit", { event: "notify:reply", payload: ${JSON.stringify({ id, serverId: to.server_id, channelId: to.channel_id, text: words })} }); return 1`);
+  return until(async () => JSON.parse(await other(`return await c.js("return JSON.stringify(window.__said)")`)).find((r) => r.id === id), "no word about the answer", 15000);
+};
+const refused = async (to, words, why) => { const r = await answer(to, words); must(!r.ok && why.test(r.error), r); await wait(1000); must(!went().some((l) => l.includes(words)), `sent all the same: ${went()}`); return r.error; };
+P.adb("shell", "pm", "grant", PRACTICE, "android.permission.POST_NOTIFICATIONS"); P.adb("shell", "am", "start", "-n", `${PRACTICE}/.Main`); await wait(1500); P.adb("logcat", "-c");
+P.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP"); P.adb("shell", "wm", "dismiss-keyguard"); front(); await wait(2500); await pc(true); await cards();
+await check("answers not allowed on the phone: it comes without a way to answer", async () => { await may(false); await wait(500); says("Ann", "no-answers-yet"); const n = await card("no-answers-yet"); must(n.title === "Ann (Practice, phone)" && n.reply === null, n); });
+let ann;
+await check("allowed: two people write, and an answer to the first goes to the first, in the app there, as typed", async () => {
+  await may(true); await wait(500); says("Ann", "first-here"); ann = (await card("first-here")).reply; must(ann, "no way to answer"); says("Bob", "second-here", 2); const bob = (await card("second-here")).reply; must(bob && bob.server_id !== ann.server_id, "both have one name");
+  const words = "see you at six, ok? \u00e9 \"$HOME\" & 'co'"; const r = await answer(ann, words); must(r.ok, r); await until(() => went().length, "the app got nothing"); must(went().join("|") === `to Ann: ${words}`, went());
+});
+await check("one's own answer, which the app then shows, does not come back as a pop-up", async () => { await none("one's own"); });
+await check("in the background with the screen off: answered too", async () => { await P.press("KEYCODE_HOME"); await P.press("KEYCODE_SLEEP"); await wait(8000); says("Bob", "are-you-there", 2); const r = await answer((await card("are-you-there")).reply, "I am"); must(r.ok, r); await until(() => went().includes("to Bob: I am"), `went: ${went()}`); P.adb("shell", "input", "keyevent", "KEYCODE_WAKEUP"); P.adb("shell", "wm", "dismiss-keyguard"); front(); await wait(2000); });
+await check("the app used the same notification for somebody else, without a sound: the answer goes to nobody", async () => { says("Ann", "once-more"); ann = (await card("once-more")).reply; says("Cleo", "quietly", 1, "--ez quiet true"); await none("a quiet one", 2500); return refused(ann, "only for Ann", /somebody else/); });
+await check("one that is gone from the phone: refused", async () => { says("Ann", "going"); ann = (await card("going")).reply; says("Ann", "x", 1, "--ez gone true"); await wait(1500); return refused(ann, "too late", /gone/); });
+await check("a name that no phone gave out: nothing is sent, and it says so", () => refused({ server_id: "phone:12345678-nobody", channel_id: 0 }, "to nobody", /did not say/));
+await check("switched off on the phone meanwhile: refused", async () => { says("Bob", "one-more", 2); const to = (await card("one-more")).reply; await may(false); await wait(500); const r = await refused(to, "not allowed", /switched off/); await may(true); return r; });
+await check("the computer's pop-ups take no answers, or do not say who it is: none offered", async () => { await pc(true, { popupReply: false }); says("Ann", "without-reply"); must((await card("without-reply")).reply === null, "offered"); await pc(true, { popupReply: true, popupContent: "hidden" }); says("Ann", "hidden-one"); must((await card("New notification")).reply === null, "offered"); await pc(true); });
+await choose([SHELL]); await wait(500);
+
 await check("Farder closed on the phone: nothing, and nothing later either", async () => { P.adb("shell", "am", "force-stop", APP); post("t8", "Closed", "nobody-home"); await none("closed"); });
 console.log(`${passed} passed, ${failed} failed`); process.exit(failed ? 1 : 0);
