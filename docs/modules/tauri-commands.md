@@ -4077,6 +4077,12 @@ switched off here or the server is too old. Emits `voice://direct`.
 
 **invoke name:** `"start_direct_call"` -> `startDirectCall()`. Used by `useCalls`.
 
+### `send_phone_note(app_name, title, text) -> Result<u32, String>`
+
+On a phone: seals a notification of another app and hands it to this account's other devices (`phone-notes.md`). Returns how many got it.
+
+**invoke name:** `"send_phone_note"`. Used by `lib/phoneApps.ts`.
+
 ### `run_server_here(state, procs, server_id) -> Result<(), String>`
 
 **What it does:** owner only, for a server on a relay, while the host is off and this computer's own copy is open: copies it into a new

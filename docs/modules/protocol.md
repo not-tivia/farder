@@ -280,6 +280,7 @@ replies with a matching `ServerFrame::Response { request_id: id, body: ServerRes
 | `SayProgram` | — | A program runs the caller's account (`programs.md`); not for the owner, and never taken back. Shown as `MemberInfo.program`. The others get `MemberProfileUpdated`. Protocol version 10. |
 | `SetAbout` | `about: Vec<u8>` | What the caller says about themselves, a `farder_crypto::about::SignedAbout`. Refused if it is older than the one there. Protocol 20 (`MIN_VERSION_FOR_ABOUT`). |
 | `GetAbout` | `member_key: PublicKey` | The same of a member, as it was signed, and the time of the first private message between them and the caller: `About { about, writing_since }`. Protocol 20. |
+| `OwnLetter` | `sealed: Vec<u8>` | Passed on to the other devices of the same account, as the event `OwnLetter { sealed }` (`phone-notes.md`). At most 8192 bytes. Protocol 29. |
 | `CallLetter` | `channel_id: u64, sealed: Vec<u8>` | Passed on to the other person in a call between two, as the event `CallLetter { channel_id, from, sealed }` (`direct-calls.md`). At most 4096 bytes. |
 
 ### File transfer

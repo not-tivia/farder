@@ -25,6 +25,13 @@ export default function PhoneApps() {
     return () => document.removeEventListener("visibilitychange", back);
   }, [now.on]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // The page is not always told that it is being looked at again, so while the phone has not allowed it, ask now and then.
+  useEffect(() => {
+    if (!now.on || may !== "ask") return;
+    const t = window.setInterval(() => void setPhoneApps(phoneApps()).then(setMay, () => {}), 2000);
+    return () => window.clearInterval(t);
+  }, [now.on, may]);
+
   const shown = apps.filter((a) => a.name.toLowerCase().includes(find.trim().toLowerCase()))
     .sort((a, b) => Number(now.apps.includes(b.id)) - Number(now.apps.includes(a.id)) || a.name.localeCompare(b.name));
 

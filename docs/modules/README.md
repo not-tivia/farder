@@ -41,6 +41,7 @@ module relevant to what you're touching. New docs use
 
 ## Shared crates
 - [`phone.md`](phone.md) — the app on an Android phone: what works, what is left out, going back, files, building, the test.
+- [`phone-notes.md`](phone-notes.md) — other apps' notifications on the phone, shown on the computer: what is passed on, how it is sealed.
 - [`linux.md`](linux.md) — the app on Linux: what works under X11 and Wayland, the files behind it, building the packages, the tests.
 - [`protocol.md`](protocol.md) — the wire contract: `ServerRequest` / `ServerResponse` / `ServerEvent` catalogs + shared structs.
 - [`crypto.md`](crypto.md) — identity (Ed25519), DM E2EE (X25519 + AES-GCM), voice media key wrapping.
