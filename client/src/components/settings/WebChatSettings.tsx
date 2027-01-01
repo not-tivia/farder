@@ -42,6 +42,12 @@ const WORDS: Record<string, { official: string; signIn?: string; silent: string;
         silent: "open Google Messages, then its menu, Settings, and switch notifications on.",
         rules: "Google does not promise that it is allowed. If Google takes it for a breach of its rules, it could suspend your access.",
     },
+    tiktok: {
+        official: "These are the direct messages of TikTok. Only chats with one person get a row here; group chats are in TikTok's own window. TikTok does not officially support showing its site inside another app.",
+        signIn: "The easiest way in is the square code: choose it on TikTok's sign-in page and scan it with TikTok on your phone. The Google, Apple and Facebook buttons do not work here.",
+        silent: "open TikTok and look in its settings for notifications.",
+        rules: "TikTok's rules forbid programs that read its pages. Your TikTok account could be suspended or banned for it, without a warning first.",
+    },
 };
 
 /** Chat services in the buddy list: each one's own website in a Farder window, and the people from it. */

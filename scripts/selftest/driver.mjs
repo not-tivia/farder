@@ -1611,7 +1611,7 @@ async function webChat() {
     });
     // The other services, on their own stand-in pages next to Discord (stand-ins.mjs).
     const { standIn, PORTS, IDS, NAMES, PATHS } = await import("./stand-ins.mjs");
-    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"], ["google_messages", "Google Messages"]]) {
+    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"], ["google_messages", "Google Messages"], ["tiktok", "TikTok"]]) {
       const state = {}, stop = await standIn(key, state), at = `:${PORTS[key]}/`, part = A.page.locator(".connect-section", { hasText: `Opens ${name}'s own website` });
       const who = (i) => row(`${NAMES[i]} (${name})`), sites = () => A.ctx.pages().filter((p) => p.url().includes(at));
       const tick = async (label) => { const b = part.getByLabel(label); if (await b.isChecked()) throw new Error("on by default: " + label); await b.click(); await until(() => b.isChecked(), label + " is on"); };

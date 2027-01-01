@@ -83,6 +83,7 @@ foreach ($who in @(@("a", $PortA), @("b", $PortB))) {
     $env:FARDER_TEST_WEB_TWITTER = "http://127.0.0.1:18394/"
     $env:FARDER_TEST_WEB_SNAPCHAT = "http://127.0.0.1:18395/"
     $env:FARDER_TEST_WEB_GOOGLE_MESSAGES = "http://127.0.0.1:18396/"
+    $env:FARDER_TEST_WEB_TIKTOK = "http://127.0.0.1:18397/"
     $env:FARDER_TEST_SIGNAL = Join-Path $PSScriptRoot "signal-stand-in.mjs"
     $env:WEBVIEW2_USER_DATA_FOLDER = Join-Path $dir "webview"
     $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = "--remote-debugging-port=$port --use-fake-device-for-media-stream"

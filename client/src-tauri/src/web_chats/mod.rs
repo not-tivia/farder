@@ -17,6 +17,7 @@ mod google_messages;
 mod messenger;
 mod snapchat;
 mod telegram;
+mod tiktok;
 mod twitter;
 
 use serde::{Deserialize, Serialize};
@@ -25,7 +26,7 @@ use std::sync::{Mutex, MutexGuard};
 use tauri::{AppHandle, Url};
 
 /// All services, in the order shown.
-static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE, &telegram::SERVICE, &twitter::SERVICE, &snapchat::SERVICE, &google_messages::SERVICE];
+static SERVICES: &[&Service] = &[&discord::SERVICE, &messenger::SERVICE, &telegram::SERVICE, &twitter::SERVICE, &snapchat::SERVICE, &google_messages::SERVICE, &tiktok::SERVICE];
 
 /// What one service has to tell. The functions get only addresses of the service itself (`allowed`).
 #[cfg_attr(any(target_os = "android", target_os = "ios"), allow(dead_code))]
