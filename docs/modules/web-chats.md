@@ -1,12 +1,16 @@
 # Chat services' websites in Farder windows
 
-**Discord, Messenger, Telegram, Twitter, Snapchat and Google Messages** (the text messages of an Android phone), each with its own switch, section, cookies and rows; all off by default. Signal has no website: `signal.md`.
+**Discord, Messenger, Telegram, Twitter, Snapchat, Google Messages** (the text messages of an Android phone) **and TikTok**, each with its own switch, section, cookies and rows; all off by default. Signal has no website: `signal.md`.
 This page describes Discord, the first one. The others work the same, except:
 
 - They never scroll the list, so only the people the site has drawn are known (`sweep_js` is empty).
 - Telegram, Twitter and Snapchat give no names in their titles: people come from looking at the page (`read`), or from who writes.
 - The small chat of Messenger, Twitter and Snapchat loads the page for each person (Telegram's changes in place), and gives up after about 20 s instead of 10.
 - Their scripts are the shared `read.js` and `small.js` with a few lines per service, **never tried on the real signed-in sites** (2026-12-26).
+
+**TikTok** (`www.tiktok.com/messages`): its address stays the same whatever chat is open, so it is never asked who that is. A row's id holds both accounts; the other
+one is the person, and `messages?u=<account>` opens their chat (the address of the button "Message" on a profile, **not tried on the December 2026 inbox**). Groups have no
+such address and get no row. The small chat opens only if the chosen row **and** the name above the chat are that person's, because the row changes first.
 
 **Google Messages** (`messages.google.com/web`) differs in three things:
 

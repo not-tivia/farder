@@ -3,13 +3,14 @@
 // Each page: three people, `window.wrote(n)` makes person n unread, `window.changed = 1` before a load is a page nobody knows (?changed).
 import http from "node:http";
 
+const T = (n) => `700000000000000000${n}`, ME = "7111111111111111111";
 const U = (n) => `1b4e28ba-2fa1-11d2-883f-0016d3cca42${n}`;
-export const PORTS = { discord: 18391, messenger: 18392, telegram: 18393, twitter: 18394, snapchat: 18395, google_messages: 18396 };
-export const IDS = { messenger: ["701", "e702", "703"], telegram: ["501", "502", "-1009"], twitter: ["11-21", "11-22", "g1833"], snapchat: [U(1), U(2), U(3)], google_messages: ["617", "CgjICeSvgS_qfxICMTQ", "17"] };
+export const PORTS = { discord: 18391, messenger: 18392, telegram: 18393, twitter: 18394, snapchat: 18395, google_messages: 18396, tiktok: 18397 };
+export const IDS = { messenger: ["701", "e702", "703"], telegram: ["501", "502", "-1009"], twitter: ["11-21", "11-22", "g1833"], snapchat: [U(1), U(2), U(3)], google_messages: ["617", "CgjICeSvgS_qfxICMTQ", "17"], tiktok: [T(1), T(2), T(3)] };
 export const NAMES = ["ann smith", "ben & co", "carl group"];
 export const PATHS = {
   messenger: (id) => (id ? (id[0] === "e" ? `/messages/e2ee/t/${id.slice(1)}/` : `/messages/t/${id}/`) : "/messages/new/"),
-  telegram: (id) => (id ? `/k/#${id}` : "/k/"), twitter: (id) => (id ? `/i/chat/${id}` : "/i/chat"), snapchat: (id) => (id ? `/web/${id}` : "/web/"), google_messages: (id) => (id ? `/web/conversations/${id}` : "/web/conversations"),
+  telegram: (id) => (id ? `/k/#${id}` : "/k/"), twitter: (id) => (id ? `/i/chat/${id}` : "/i/chat"), snapchat: (id) => (id ? `/web/${id}` : "/web/"), google_messages: (id) => (id ? `/web/conversations/${id}` : "/web/conversations"), tiktok: (id) => (id ? `/messages?u=${id}` : "/messages"),
 };
 const esc = (s) => s.replace(/&/g, "&amp;");
 const talk = [["them", "hello there"], ["them", "a longer line that has to wrap somewhere in a window as narrow as this one is"], ["me", "hi"], ["me", "again"]];
@@ -51,12 +52,20 @@ const HTML = {
     ${id ? `<mws-conversation-container><mws-conversation-header><h2>${esc(names[IDS.google_messages.indexOf(id)] ?? "")}</h2><button>call</button></mws-conversation-header><mws-messages-list>${talk.map(([w, t]) => `<mws-message-wrapper is-outgoing="${w === "me"}"><div class="msg-row"><mws-text-message-part><div class="text-msg-content"><div class="text-msg msg-content">${t}</div></div></mws-text-message-part></div></mws-message-wrapper>`).join("")}</mws-messages-list><mws-message-compose><div role="textbox" contenteditable="true">write</div></mws-message-compose></mws-conversation-container>` : "<div>Select a conversation</div>"}</mws-app>
     <script>window.wrote = (i) => { const a = document.querySelectorAll("a.list-item")[i]; a.dataset.e2eIsUnread = "true"; a.firstElementChild.classList.add("unread"); };
       window.pushed = () => { document.querySelector("mws-app").innerHTML = "<div role=dialog>Messages for web is open in more than one tab or browser <button>Use here</button></div>"; };</script>`; },
+
+  // Its rows hold both accounts, its address stays when another chat is opened, and `window.late(n)` marks a row before its chat is there. `?nobody`: without who is signed in.
+  tiktok: (id, _moved, url) => `<title>Messages | TikTok</title><style>body{margin:0;font:14px Arial;background:#000;color:#fff}.side{position:fixed;inset:0 auto 0 0;width:72px;background:#111}.wrap{position:fixed;inset:0 0 0 72px;display:flex;transform:translateX(0)}.lst{width:320px;overflow-y:auto}.it{display:flex;gap:8px;height:72px}.it[aria-selected=true]{background:#333}p{margin:0}.box{flex:1;display:flex;flex-direction:column;min-width:0}.rol{flex:1;overflow-y:auto}.ci{padding:4px 12px}.hz{display:flex}.t{background:#333;border-radius:14px;padding:8px 12px;max-width:60%}.ed{margin:8px;padding:6px;border:1px solid #555}</style>
+    <script id="__UNIVERSAL_DATA_FOR_REHYDRATION__" type="application/json">${JSON.stringify({ __DEFAULT_SCOPE__: { "webapp.app-context": url.includes("nobody") ? {} : { user: { uid: ME } } } })}</script>
+    <div class="side">For you</div><div class="wrap"><div class="lst"><div data-e2e="dm-new-conversation-list">${IDS.tiktok.map((p, i) => `<div data-e2e="dm-new-conversation-item" class="it" id="more-action-icon-0:1:${i === 1 ? p + ":" + ME : ME + ":" + p}" aria-selected="${p === id}"><p data-e2e="dm-new-conversation-nickname" class="css-f--PInfoNickname2"><span>${esc(NAMES[i])}</span></p><p>secret words ${i}</p></div>`).join("")}<div data-e2e="dm-new-conversation-item" class="it" id="more-action-icon-7300000000000000001" aria-selected="false"><p data-e2e="dm-new-conversation-nickname"><span>a group</span></p></div></div></div>
+    <div data-e2e="dm-new-chatbox" class="box">${id ? `<div data-e2e="dm-new-conversation-header"><p data-e2e="dm-new-chat-nickname">${esc(NAMES[IDS.tiktok.indexOf(id)] ?? "")}</p></div><div class="rol"><div data-e2e="dm-new-message-list">${talk.map(([w, t]) => `<div data-e2e="dm-new-chat-item" class="ci"><div class="hz css-1--DivMessageHorizontalContainer" style="flex-direction:${w === "me" ? "row-reverse" : "row"}"><div class="t"><p>${t}</p></div></div></div>`).join("")}</div></div><div data-e2e="dm-new-chat-bottom"><div data-e2e="dm-new-input-editor" class="ed"><div role="textbox" contenteditable="true">write</div></div></div>` : ""}</div></div>
+    <script>window.wrote = (i) => document.querySelectorAll(".it")[i].insertAdjacentHTML("beforeend", '<span class="css-9--SpanUnreadCount">2</span>');
+      window.late = (i) => document.querySelectorAll(".it").forEach((e, n) => e.setAttribute("aria-selected", String(n === i)));</script>`,
 };
-const WHO = { google_messages: /^\/web\/conversations\/([\w-]+)/, messenger: /\/t\/(\d+)/, twitter: /^\/i\/chat\/(g?[\d:-]+)/, snapchat: /^\/web\/([0-9a-f-]{36})/ };
+const WHO = { tiktok: /[?&]u=(\d+)/, google_messages: /^\/web\/conversations\/([\w-]+)/, messenger: /\/t\/(\d+)/, twitter: /^\/i\/chat\/(g?[\d:-]+)/, snapchat: /^\/web\/([0-9a-f-]{36})/ };
 
 export function html(service, url) {
   if (url.includes("changed")) return "<title>new</title><h1>something new</h1>";
-  return HTML[service]((WHO[service]?.exec(url) || [])[1], url.includes("moved"));
+  return HTML[service]((WHO[service]?.exec(url) || [])[1], url.includes("moved"), url);
 }
 /** Starts one; answers a function that stops it. `state.changed` makes it a page nobody knows. */
 export async function standIn(service, state = {}) {

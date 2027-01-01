@@ -28,7 +28,7 @@
   }
   if (A.to && A.go) {
     const u = new URL(A.to, location.href);
-    if (u.pathname + u.hash !== location.pathname + location.hash && !(A.id && F.here(A) === A.id)) {
+    if (!(F.same ? F.same(u, A) : u.pathname + u.hash === location.pathname + location.hash) && !(A.id && F.here(A) === A.id)) {
       lock(!!A.on);
       if (F.go) F.go(u); else location.assign(u.href);
       return "wait";
