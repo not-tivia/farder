@@ -5503,6 +5503,7 @@ async function everyday() {
   const chName = `ev-${stamp}`.toLowerCase().slice(0, 20);
   await check("A (owner) makes a channel in Server Settings; it appears on B's channel list", async () => {
     await A.page.locator("button[title='Server Settings']").click();
+    await A.page.locator(".settings-tab", { hasText: "Bots" }).click(); await A.page.getByText("Music, and bots of your own").waitFor({ timeout: 5000 }); await shot(A.page, "A-bots");
     await A.page.locator(".settings-tab", { hasText: "Channels" }).click();
     await A.page.locator('input[placeholder="Channel name"]').fill(chName);
     await A.page.locator(".organizer-create button.xp-button", { hasText: "Add" }).first().click();

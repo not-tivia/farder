@@ -217,6 +217,18 @@ export default function BotsTab({ serverId }: Props) {
 
       {error && <div className="error-text" style={{ marginBottom: 8 }}>{error}</div>}
 
+      <div className="connect-section">
+        <div className="connect-section-title">Music, and bots of your own</div>
+        <p className="settings-help">
+          <strong>Play music or a video for everybody:</strong> Farder has no music bot, because YouTube and Spotify do not allow one. Share the sound instead: join a voice channel,
+          press the button for sharing your screen, switch on <strong>Only the sound, no picture</strong>, and choose your browser or music player. To watch together, leave that off and choose the window.
+        </p>
+        <p className="settings-help">
+          <strong>A bot of your own:</strong> somebody who can write programs can connect one. It joins with an ordinary invite link, always says BOT next to its name, and can write, react and play sound
+          in a call. How it works is in Farder&apos;s source code, in docs/modules/programs.md.
+        </p>
+      </div>
+
       <div style={{ display: "flex", gap: 6, alignItems: "flex-end", marginBottom: 10 }}>
         <div>
           <label className="connect-label">Update interval (seconds, min 30)</label>
