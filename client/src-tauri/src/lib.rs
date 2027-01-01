@@ -36,6 +36,7 @@ mod e2ee_transport;
 mod device;
 mod default_relay;
 mod direct_call;
+mod own_letters;
 mod display;
 mod downloads;
 #[cfg(windows)]
@@ -610,6 +611,7 @@ pub fn run() {
             direct_call::get_direct_calls,
             direct_call::set_direct_calls,
             direct_call::start_direct_call,
+            own_letters::send_phone_note,
             commands::set_sound_cleaning,
             commands::list_input_devices,
             commands::list_output_devices,

@@ -296,7 +296,7 @@ pub struct HiddenMessage {
 
 /// The protocol version this server speaks. A client learns it with
 /// `NegotiateProtocol` and, in the same round trip, tells the server its own.
-pub const SERVER_PROTOCOL_VERSION: u32 = 28;
+pub const SERVER_PROTOCOL_VERSION: u32 = 29;
 
 /// The first version with a check before somebody new can write (`HelperChange::Check`, `GetCheck`, `PassCheck`).
 pub const MIN_VERSION_FOR_CHECK: u32 = 28;
@@ -332,6 +332,9 @@ pub const MIN_VERSION_FOR_POST_LABELS: u32 = 20;
 
 /// The first version with polls where one can pick several answers, or where everybody sees who voted for what (`GetPollMore`).
 pub const MIN_VERSION_FOR_POLL_MORE: u32 = 19;
+
+/// The first version that passes sealed letters on between the devices of one account (`OwnLetter`).
+pub const MIN_VERSION_FOR_OWN_LETTERS: u32 = 29;
 
 /// The first version where one account can be connected with several devices at once. Before it only the newest connection got events,
 /// so the computer went silent when the phone came on.
@@ -1151,6 +1154,9 @@ pub enum ServerRequest {
     /// For the other person in the call of this direct message, while both are in it: sealed for them, so nothing in between can
     /// read it (it holds an internet address). At most [`MAX_CALL_LETTER`] bytes. Answer: `Ok`.
     CallLetter { channel_id: u64, sealed: Vec<u8> },
+    /// For the other devices of the caller that are connected right now: sealed with a key only the account itself has. Never kept.
+    /// At most [`MAX_OWN_LETTER`] bytes. Answer: `OwnLetterPassed`. MIN_VERSION_FOR_OWN_LETTERS.
+    OwnLetter { sealed: Vec<u8> },
     /// From somebody who may keep a copy: while the host is off, the others may read it at this relay id (the key their reader
     /// has). `None`: not any more. Answer: `CopyStatus`. MIN_VERSION_FOR_DOORS.
     OfferCopy { door: Option<[u8; 32]> },
@@ -1811,6 +1817,8 @@ pub struct SearchFilter {
 
 /// The largest [`ServerRequest::CallLetter`].
 pub const MAX_CALL_LETTER: usize = 4096;
+/// The largest [`ServerRequest::OwnLetter`].
+pub const MAX_OWN_LETTER: usize = 8192;
 
 impl ServerRequest {
     /// Requests that change nothing: the only ones a read-only copy answers, and the only ones an app
@@ -2033,6 +2041,8 @@ pub enum ServerResponse {
     /// `holders` = everybody the owner allows: members may know who holds their messages.
     CopyStatus { allowed: bool, asked: bool, #[serde(default)] holders: Vec<PublicKey>, #[serde(default)] doors: Vec<CopyDoor> },
     ChannelOverrides { overrides: Vec<OverrideInfo> },
+    /// To how many other devices of the caller the letter went. 0: none is connected here.
+    OwnLetterPassed { devices: u32 },
     /// Answer to `FetchHeld`: some of them, in the order they were taken. None: that was all for now.
     HeldEvents { events: Vec<farder_crypto::event_log::Event>, next: u64 },
     /// Answer to `GetWordFilter` and `SetWordFilter`.
@@ -2287,6 +2297,8 @@ pub enum ServerEvent {
     CopyAnswered { allowed: bool },
     /// From the other person in a call between two (`ServerRequest::CallLetter`).
     CallLetter { channel_id: u64, from: PublicKey, sealed: Vec<u8> },
+    /// From another device of the same account (`ServerRequest::OwnLetter`).
+    OwnLetter { sealed: Vec<u8> },
     /// The copies the members can read while the host is off: the whole list, after a change.
     CopyDoors { doors: Vec<CopyDoor> },
     /// A hidden message is back, in its old place. MIN_VERSION_FOR_SAFETY.
@@ -2323,6 +2335,7 @@ pub fn event_min_version(event: &ServerEvent) -> u32 {
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } => MIN_VERSION_FOR_GROUPS,
         ServerEvent::CopyAsked { .. } | ServerEvent::CopyAnswered { .. } => MIN_VERSION_FOR_COPIES,
         ServerEvent::CallLetter { .. } => MIN_VERSION_FOR_DIRECT_CALLS,
+        ServerEvent::OwnLetter { .. } => MIN_VERSION_FOR_OWN_LETTERS,
         ServerEvent::CopyDoors { .. } => MIN_VERSION_FOR_DOORS,
         ServerEvent::MessageRestored { .. } => MIN_VERSION_FOR_SAFETY,
         ServerEvent::CardUpdated { .. } => MIN_VERSION_FOR_HELPERS,
@@ -2361,6 +2374,7 @@ pub fn event_requires_v2(event: &ServerEvent) -> bool {
         | ServerEvent::CopyAsked { .. }
         | ServerEvent::CopyAnswered { .. }
         | ServerEvent::CallLetter { .. }
+        | ServerEvent::OwnLetter { .. }
         | ServerEvent::CopyDoors { .. } => true,
 
         // Every shipped (v1) variant, listed rather than wildcarded. v1 clients

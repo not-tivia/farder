@@ -1377,6 +1377,8 @@ export interface NotificationPrefs {
   /** Allow replying by typing into the pop-up (default on). Only offered when the
    *  pop-up shows who it is from. */
   popupReply?: boolean;
+  /** Show here what the chosen apps on one's own phone tell (default off). */
+  phoneNotes?: boolean;
   /** Most pop-ups at once, 1 to 4 (default 2). */
   popupMost?: number;
   /** While a game or video fills the screen: "small" (default: one line that clicks go through), "nothing", or "normal". */

@@ -784,3 +784,6 @@ button.profile-pronouns { cursor: text; }
 .room-name { width: 100%; box-sizing: border-box; }
 .room-sealed { display: flex; align-items: center; gap: 7px; margin: 10px 0 6px; }
 .room-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+
+/* The apps of a phone to choose from. */
+.phone-apps { max-height: 260px; overflow-y: auto; margin: 6px 0; }

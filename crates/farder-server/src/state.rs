@@ -113,6 +113,7 @@ pub struct ServerState {
     /// "away" or "busy", for as long as they are connected. In memory only, like `presences`. Both are what `lines.rs` makes of all their devices.
     pub availabilities: StdRwLock<HashMap<[u8; 32], String>>,
     pub presence_limiter: RateLimiter,  // 2/sec per user
+    pub letter_limiter: RateLimiter,    // 30/10s per user (`OwnLetter`)
     pub command_limiter: RateLimiter,   // 5/10s per user
     /// Answers to the check for newcomers (`newcomers.rs`): few, so nobody finds the right one by trying.
     pub check_limiter: RateLimiter,
@@ -214,6 +215,7 @@ impl ServerState {
             presences: StdRwLock::new(HashMap::new()),
             availabilities: StdRwLock::new(HashMap::new()),
             presence_limiter: RateLimiter::new(2, 1),
+            letter_limiter: RateLimiter::new(30, 10),
             command_limiter: RateLimiter::new(5, 10),
             check_limiter: RateLimiter::new(5, 600),
             widget_limiter: RateLimiter::new(10, 10),

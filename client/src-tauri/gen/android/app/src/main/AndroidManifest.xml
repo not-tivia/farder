@@ -12,6 +12,14 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- To list the apps one can open, for choosing whose notifications the computer shows too. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
     <!-- No copy of the folder with the keys and messages, neither to Google nor to a new phone: moving is what the recovery words are for. -->
     <application
         android:allowBackup="false"
@@ -45,6 +53,12 @@
         </service>
         <!-- Only while a call is on. -->
         <service android:name=".InCall" android:exported="false" android:foregroundServiceType="microphone" />
+        <!-- Only once its person allows it in the phone's settings (Hearing.kt). -->
+        <service android:name=".Hearing" android:exported="true" android:label="@string/app_name" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <receiver android:name=".Reply" android:exported="false" />
 
         <provider

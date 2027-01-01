@@ -229,6 +229,11 @@ fn dispatch_event(app: &AppHandle, server_id: &str, event: ServerEvent) {
             crate::direct_call::on_letter(&app.state::<Arc<crate::state::AppState>>(), sid, channel_id, from, sealed);
             Ok(())
         }
+        ServerEvent::OwnLetter { sealed } => {
+            use tauri::Manager;
+            crate::own_letters::on_letter(app, &app.state::<Arc<crate::state::AppState>>(), sealed);
+            Ok(())
+        }
         // The app asks for the list again: it then also knows what this event does not carry.
         ServerEvent::GroupChanged { .. } | ServerEvent::GroupGone { .. } =>
             app.emit("server:groups_changed", serde_json::json!({ "server_id": sid })),

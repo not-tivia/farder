@@ -20,6 +20,7 @@ import { getLayout, setLayout } from "./lib/layout";
 import { useLayout } from "./hooks/useLayout";
 import { PHONE, initPhone } from "./lib/phone";
 import { initPhoneNotes } from "./lib/phoneNotes";
+import { initPhoneApps } from "./lib/phoneApps";
 import { openChatAt } from "./lib/openChatAt";
 import ConnectDialog from "./components/ConnectDialog";
 import AppShell from "./components/AppShell";
@@ -87,6 +88,7 @@ function AppInner() {
   useEffect(() => { initPhone(setPendingInvite); }, []);
   const servers = useRef(state.servers);
   servers.current = state.servers;
+  useEffect(() => { if (unlocked) initPhoneApps(); }, [unlocked]);
   useEffect(() => { if (unlocked) initPhoneNotes((c) => void openChatAt(dispatch, servers.current[c.server_id], c.server_id, c.channel_id)); }, [unlocked]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

@@ -9,6 +9,7 @@ import { publicKeyToString } from "../lib/types";
 import Icon from "./Icon";
 import { HOLD, PHONE } from "../lib/system";
 import StayConnected from "./StayConnected";
+import PhoneApps from "./PhoneApps";
 
 /**
  * Notification preferences, as a PANEL inside your own settings.
@@ -62,7 +63,7 @@ export default function NotificationSettings() {
             <div>
 
                     {/* How a notification looks, and how much it may say */}
-                    {PHONE ? <StayConnected prefs={prefs} save={save} /> : <div className="connect-section">
+                    {PHONE ? <><StayConnected prefs={prefs} save={save} /><PhoneApps /></> : <div className="connect-section">
                         <div className="connect-section-title">Pop-ups</div>
                         <select className="connect-input" value={prefs.popupStyle ?? "skinned"}
                             onChange={e => save({ ...prefs, popupStyle: e.target.value as NonNullable<NotificationPrefs["popupStyle"]> })}>
@@ -113,6 +114,14 @@ export default function NotificationSettings() {
                         </select>
                         <div className="settings-help">
                             Pop-ups also show in screen shares and recordings. Previews of videos and images come only with the full message.
+                        </div>
+                    </div>}
+
+                    {!PHONE && <div className="connect-section">
+                        <div className="connect-section-title">My phone</div>
+                        <label className="tick-row"><input type="checkbox" checked={prefs.phoneNotes === true} onChange={e => void save({ ...prefs, phoneNotes: e.target.checked })} /><span>Show notifications of my phone here</span></label>
+                        <div className="settings-help">
+                            Needs Farder on your Android phone with the same account. Choose there which apps: Settings, Notifications. They come as Farder pop-ups, follow the choices above, and are never stored.
                         </div>
                     </div>}
 
