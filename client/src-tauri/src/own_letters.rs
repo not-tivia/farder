@@ -66,6 +66,7 @@ fn words(mode: &str, app: &str, title: &str, text: &str) -> (String, String) {
 
 /// How a pop-up names a notification of the phone as the place its answer goes to (`ReplyTarget::server_id`; `lib/phoneApps.ts`).
 const ON_PHONE: &str = "phone:";
+const NO_WORD: &str = "Your phone did not say whether it was sent. Look there before you try again.";
 /// Answers on their way, until the phone says what became of them.
 static WAITING: Mutex<Vec<([u8; 16], tokio::sync::oneshot::Sender<Option<String>>)>> = Mutex::new(Vec::new());
 
@@ -85,16 +86,12 @@ pub async fn answer_phone_note(state: tauri::State<'_, Arc<AppState>>, to: Strin
     let id: [u8; 16] = rand::random();
     let (tx, rx) = tokio::sync::oneshot::channel();
     WAITING.lock().unwrap().push((id, tx));
-    let sent = send(&state, &Letter::Answer { id, at: now(), to, text }).await;
-    let said = match sent {
-        Ok(0) => Err("Your phone is not connected.".to_string()),
-        Ok(_) => match tokio::time::timeout(std::time::Duration::from_secs(8), rx).await {
-            Ok(Ok(None)) => Ok(()),
-            Ok(Ok(Some(why))) => Err(short(&why, 200)),
-            _ => Err("Your phone did not say whether it was sent. Look there before you try again.".into()),
-        },
-        Err(e) => Err(e),
+    let way = async {
+        if send(&state, &Letter::Answer { id, at: now(), to, text }).await? == 0 { return Err("Your phone is not connected.".to_string()); }
+        match rx.await { Ok(None) => Ok(()), Ok(Some(why)) => Err(short(&why, 200)), Err(_) => Err(NO_WORD.into()) }
     };
+    // All of it, sending too: the pop-up itself gives up after 10 seconds (`useReplySender`), and a person who is told wrongly that it failed sends it twice.
+    let said = tokio::time::timeout(std::time::Duration::from_secs(8), way).await.unwrap_or_else(|_| Err(NO_WORD.into()));
     WAITING.lock().unwrap().retain(|(w, _)| *w != id);
     said
 }

@@ -90,7 +90,7 @@ class Hearing : NotificationListenerService() {
       val gone = JSONObject().put("error", "That notification is gone from your phone.")
       val (key, o) = synchronized(open) { open.entries.firstOrNull { it.value.name == to }?.toPair() } ?: return gone
       // As it is NOW: the app may have changed it since, without a word worth telling. An answer must never reach somebody else.
-      val n = try { here?.getActiveNotifications(arrayOf(key))?.firstOrNull()?.notification } catch (_: RuntimeException) { null } ?: return gone
+      val n = try { here?.getActiveNotifications(arrayOf(key))?.firstOrNull() } catch (_: RuntimeException) { null }?.also { if (it.packageName !in chosen) return JSONObject().put("error", "That app is switched off on your phone.") }?.notification ?: return gone
       if (placeOf(n) != o.place) return JSONObject().put("error", "That notification is about somebody else by now.")
       val reply = replyOf(n) ?: return JSONObject().put("error", "That one takes no answers any more.")
       if (Build.VERSION.SDK_INT >= 31 && reply.isAuthenticationRequired && c.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked) return JSONObject().put("error", "Your phone has to be unlocked for that.")

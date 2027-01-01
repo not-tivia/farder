@@ -25,9 +25,9 @@ at first.** Answering from the computer is a third switch on the phone, off as w
 1. Allowed on the phone, and the app's notification has a Reply: the letter also carries a name for that notification (random, new each time Farder
    starts). The computer's pop-up then has Farder's own Reply, unless its pop-ups take no answers or do not say who it is.
 2. The answer goes back as a sealed `Answer` (`answer_phone_note`, at most 1000 characters), never to a Farder server as a message.
-3. `Hearing.answer` looks at the notification **as it is at that moment**: gone, answers switched off, about somebody else by now (`placeOf`), or needing an
+3. `Hearing.answer` looks at the notification **as it is at that moment**: gone, answers or that app switched off, about somebody else by now (`placeOf`), or needing an
    unlocked phone, and it is refused. Otherwise it fills in the app's own Reply, as the phone does. Farder never opens or reads the app.
-4. `Answered` says what became of it. "Sent" in the pop-up means that the app there took it, not that it arrived. No word within 8 seconds is said so, and nothing is tried twice.
+4. `Answered` says what became of it. "Sent" in the pop-up means that the app there took it, not that it arrived. No word within 8 seconds, sending included (the pop-up gives up after 10), is said so, and nothing is tried twice.
 
 Whoever sits at the unlocked computer can answer as the phone's owner, in the chosen apps, to what has just come in; they cannot start a conversation.
 
