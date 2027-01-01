@@ -88,7 +88,7 @@ export default function NewRoom({ serverId, at, onClose }: { serverId: string; a
             ))}
           </div>
         )}
-        <input className="connect-input" autoFocus aria-label={at.what === "category" ? "Name of the category" : "Name of the channel"} placeholder={at.what === "category" ? "For example: Games" : "For example: movie-night"} value={name} onChange={(e) => setName(e.target.value)} />
+        <input className="connect-input room-name" autoFocus aria-label={at.what === "category" ? "Name of the category" : "Name of the channel"} placeholder={at.what === "category" ? "For example: Games" : "For example: movie-night"} value={name} onChange={(e) => setName(e.target.value)} />
         {at.what === "category" && <p className="settings-help">A category is a heading that keeps channels together.</p>}
         {at.what === "channel" && kind === "Text" && log && (
           <>
