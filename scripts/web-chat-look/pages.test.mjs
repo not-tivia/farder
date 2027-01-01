@@ -8,7 +8,7 @@ const look = { paper: "#2e1a45", ink: "#f0e6ff", name: "#d6a8ff", frame: "#3b245
 const browser = await chromium.launch({ executablePath: process.env.CHROME || "/usr/bin/google-chrome" });
 test.after(() => browser.close());
 
-for (const s of ["messenger", "telegram", "twitter", "snapchat"]) test(s, async () => {
+for (const s of ["messenger", "telegram", "twitter", "snapchat", "google_messages", "tiktok"]) test(s, async () => {
   const stop = await standIn(s), page = await browser.newPage({ viewport: { width: 1100, height: 760 } }), base = `http://127.0.0.1:${PORTS[s]}`;
   const read = () => page.evaluate(f("read.js") + f(`${s}/read.js`));
   const code = (a) => (f("small.js") + f(`${s}/small.js`)).replace("(ARGS)", `(${JSON.stringify({ on: true, to: null, id: null, go: false, look, ...a })})`);
@@ -50,5 +50,19 @@ for (const s of ["messenger", "telegram", "twitter", "snapchat"]) test(s, async 
     await small({ on: false, to: PATHS[s](), go: true }); await page.waitForTimeout(600);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).hash, PATHS[s](), "back at its start page");
     await page.goto(base + "/changed"); assert.equal(await read(), null); assert.equal(await small({ id: IDS[s][0] }), "wait", "an unknown page is never called a small chat");
+    if (s === "google_messages") {
+      const [a] = IDS[s];
+      await page.goto(base + PATHS[s](a)); assert.equal(await small({ id: a, name: NAMES[0] }), "ok", "the right person");
+      await page.goto(base + PATHS[s](a) + "?moved"); assert.equal(await small({ to: PATHS[s](a), id: a, name: NAMES[0] }), "wait", "the same number, somebody else: never this person's small chat");
+      assert.equal(await small({ id: a, name: NAMES[0] }), "away");
+      await page.goto(base + PATHS[s]()); await page.evaluate(() => window.pushed()); assert.equal(await read(), "elsewhere", "in use in another browser");
+    }
+    if (s === "tiktok") {
+      const [a, b] = IDS[s];
+      await page.goto(base + PATHS[s](a)); assert.equal(await small({ id: a, name: NAMES[0] }), "ok", "the right person");
+      await page.evaluate(() => window.late(1)); assert.equal(await small({ id: b, name: NAMES[1] }), "away", "the next person's row is marked, the chat is still the one before");
+      assert.equal(await small({ id: a, name: NAMES[0] }), "away", "and no longer the one before either");
+      await page.goto(base + "/messages?nobody"); assert.deepEqual((await read()).map((l) => l[0]), IDS[s], "who oneself is: the one in every chat");
+    }
   } finally { stop(); await page.close(); }
 });

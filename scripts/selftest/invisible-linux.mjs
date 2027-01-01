@@ -88,7 +88,7 @@ await check("no server yet: the settings open, each service switches on, Signal 
   await type('input[aria-label="PIN entry"]', 0, "1234"); await type('input[aria-label="PIN entry"]', 1, "1234"); await press("saved it");
   await type('input[placeholder="Display name"]', 0, "Al"); await press("Continue"); await until(() => ex(`return document.body.innerText.includes("Create a Server")`), "welcome", 30000); await picture("welcome");
   await press("Your settings and chat services"); await press("Buddy list"); await wait(800);
-  for (const n of ["Messenger", "Telegram", "Twitter", "Snapchat"]) { await tick(n); await until(() => ex(`return [...document.querySelectorAll("button")].some((b) => b.innerText === "Open ${n}")`), n + " on", 15000); }
+  for (const n of ["Messenger", "Telegram", "Twitter", "Snapchat", "Google Messages", "TikTok"]) { await tick(n); await until(() => ex(`return [...document.querySelectorAll("button")].some((b) => b.innerText === "Open ${n}")`), n + " on", 15000); }
   await picture("settings"); await tick("Signal"); await press("Link your phone");
   await until(() => ex(`const c = document.querySelector('[aria-label^="Square code for Signal"]'); if (c) c.scrollIntoView(); return !!c;`), "the code", 15000); await picture("signal-code");
   await until(() => ex(`return document.body.innerText.includes("Linked (+15550009)")`), "linked", 30000);

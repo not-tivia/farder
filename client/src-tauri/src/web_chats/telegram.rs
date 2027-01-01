@@ -25,6 +25,8 @@ pub static SERVICE: Service = Service {
     // Whoever has a user name has that in the address, not the number the list knows them by.
     address_tells: false,
     reloads: false,
+    one_page: false,
+    ids_move: false,
     live: Live::new(),
 };
 

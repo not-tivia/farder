@@ -37,6 +37,7 @@ import type { UseVoice } from "../hooks/useVoice";
 import { useSessions } from "../hooks/useSessions";
 import { menuItem, pressable } from "../lib/pressable";
 import { useEscape } from "../hooks/useEscape";
+import NewRoom, { type NewRoomAt } from "./NewRoom";
 
 function UserFooter({ members, roles }: { members: MemberInfo[]; roles: import("../lib/types").RoleInfo[] }) {
   const serverId = useActiveServerId();
@@ -149,7 +150,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   const serverId = useActiveServerId();
   const [showInvite, setShowInvite] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; channelId: number; type: "channel" | "category"; categoryId?: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; channelId: number; type: "channel" | "category" | "list"; categoryId?: number } | null>(null);
+  const [newRoom, setNewRoom] = useState<NewRoomAt | null>(null);
   useEscape(!!contextMenu, () => setContextMenu(null));
   /** A destructive action waiting on the user. Deleting a channel takes every
    *  message in it and cannot be undone, so it goes through a dialog that says
@@ -193,6 +195,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
   // What a menu offers. The server has the last word.
   const bits = activeServer && ownPk ? getActorPermissions(activeServer.members, activeServer.roles, ownPk, activeServer.ownerPublicKey).bits : 0n;
   const may = (power: bigint) => hasPermission(bits, power), mayEdit = may(PERMISSIONS.EDIT_CHANNELS);
+  const mayMake = may(PERMISSIONS.CREATE_CHANNELS), maySort = may(PERMISSIONS.MANAGE_SERVER);
   useEffect(() => { void api.getPublicKey().then(setOwnPk).catch(() => {}); }, []);
 
   // Outside Windows the talk key is only heard here, in Farder's own window (voice/keys.rs has the rest).
@@ -559,6 +562,12 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
     );
   }
 
+  /** Make something new right here: a channel lands in the category that was clicked. */
+  const makeItems = (categoryId: number | null) => <>
+    {mayMake && <div className="context-menu-item" {...menuItem} onClick={() => { setContextMenu(null); setNewRoom({ what: "channel", categoryId }); }}>New channel...</div>}
+    {maySort && <div className="context-menu-item" {...menuItem} onClick={() => { setContextMenu(null); setNewRoom({ what: "category", categoryId: null }); }}>New category...</div>}
+  </>;
+
   function renderCategory(cat: CategoryInfo) {
     const catChannels = listed
       .filter((c) => c.category_id === cat.id)
@@ -572,7 +581,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           onMouseDown={(e) => startDrag(e, "category", cat.id)}
           onContextMenu={(e) => {
             e.preventDefault();
-            if (may(PERMISSIONS.MANAGE_SERVER)) setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "category", categoryId: cat.id });
+            if (maySort || mayMake) setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "category", categoryId: cat.id });
           }}
         ><ServerText serverId={serverId} text={cat.name} /></div>
         {catChannels.map(renderChannel)}
@@ -590,7 +599,12 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
             <button className="server-invite-btn" onClick={() => setShowInvite(true)} title="Create Invite"><Icon name="plus" slot="invite" /></button>
           </div>
         </div>
-        <div className="channel-list">
+        <div className="channel-list" onContextMenu={(e) => {
+          // Anywhere beside the rows, which have menus of their own.
+          if (e.defaultPrevented) return;
+          e.preventDefault();
+          setContextMenu({ x: e.clientX, y: e.clientY, channelId: 0, type: "list" });
+        }}>
           {top.length > 0 && <div className="channel-category">Pinned</div>}
           {top.map((c) => { const dm = dms.find((d) => d.channel.id === c.id); return dm ? renderDm(dm) : renderChannel(c); })}
           {top.length > 0 && uncategorized.length > 0 && <div className="channel-category">Channels</div>}
@@ -655,6 +669,7 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
           </div>
         </div>
       )}
+      {newRoom && serverId && <NewRoom serverId={serverId} at={newRoom} onClose={() => setNewRoom(null)} />}
       {dmMenu && <ChannelMenu at={dmMenu} onClose={() => setDmMenu(null)} />}
       {contextMenu && (
         <>
@@ -728,6 +743,8 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     setPendingDelete({ kind: "channel", id: contextMenu.channelId, name: ch?.name ?? "this channel" });
                     setContextMenu(null);
                   }}>Delete Channel</div></>}
+                  {(mayMake || maySort) && <div className="context-menu-separator" />}
+                  {makeItems(ch?.category_id ?? null)}
                 </>
               );
             })()}
@@ -735,6 +752,9 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
               const catIndex = sortedCategories.findIndex(c => c.id === contextMenu.categoryId);
               return (
                 <>
+                  {makeItems(contextMenu.categoryId ?? null)}
+                  {maySort && <>
+                  <div className="context-menu-separator" />
                   <div className="context-menu-item" {...menuItem} onClick={() => {
                     const cat = categories.find(c => c.id === contextMenu.categoryId);
                     if (cat) setEditCategory(cat);
@@ -776,9 +796,16 @@ export default function ChannelSidebar({ voice }: { voice: UseVoice }) {
                     setPendingDelete({ kind: "category", id: contextMenu.categoryId!, name: cat?.name ?? "this category" });
                     setContextMenu(null);
                   }}>Delete Category</div>
+                  </>}
                 </>
               );
             })()}
+            {contextMenu.type === "list" && <>
+              {makeItems(null)}
+              {(mayMake || maySort) && <div className="context-menu-separator" />}
+              <div className="context-menu-item" {...menuItem} onClick={() => { setContextMenu(null); setShowInvite(true); }}>Invite people...</div>
+              <div className="context-menu-item" {...menuItem} onClick={() => { setContextMenu(null); setShowSettings(true); }}>Server settings...</div>
+            </>}
           </div>
         </>
       )}

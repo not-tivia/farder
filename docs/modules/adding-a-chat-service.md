@@ -21,10 +21,12 @@ How it works: `web-chats.md`. Shared: `client/src-tauri/src/web_chats/mod.rs`. *
 | Telegram | `web.telegram.org/k` | its published source (tweb), 2026-12 | only the sign-in page |
 | Twitter/X | `x.com/i/chat`, inside an open shadow root | notes of other people's tools, 2026-12; the unread mark is a guess | only the sign-in page |
 | Snapchat | `www.snapchat.com/web` | notes of other people's tools, 2026-12 | only the sign-in page |
+| Google Messages | `messages.google.com/web`, square code only | notes from a signed-in page of 2026-12-27 and other tools; the words "Use here" are a guess | nothing yet, never paired |
+| TikTok | `www.tiktok.com/messages` | notes from signed-in pages, 2026-11-11 to 12-25; the unread mark is a guess | nothing yet |
 | Signal | **no website**: a linked device, `signal.md` | signal-cli's documented interface | the helper starts and gives a real code; nobody linked yet |
 
 What their rules say (2026-12): Facebook 3.2.3 forbids reading its pages with software also when signed in, and may disable the account for good (4.2). Snapchat (section 8)
-forbids scripts, changing its services and other apps without written consent. Telegram forbids scraping. X's terms could not be opened by us. Signal's do not
+forbids scripts, changing its services and other apps without written consent. Telegram forbids scraping. X's terms could not be opened by us. TikTok's U.S. terms (15 July 2026) forbid extracting any content with automated software, and it may suspend or ban at any time. Google's general terms (read 2026-12-31) forbid automated access against a page's robots.txt, and this host has none; they may suspend an account for breaking its rules. Signal's do not
 mention other programs, but it may refuse them at any time. The settings say it per service (`rules` in `WORDS`).
 
 **No scrolling on Messenger** (the user's decision for their main account), so `sweep_js` is empty; the newer services follow that.

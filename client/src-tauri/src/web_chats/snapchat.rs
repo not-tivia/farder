@@ -23,6 +23,8 @@ pub static SERVICE: Service = Service {
     small_js: Some(concat!(include_str!("small.js"), include_str!("snapchat/small.js"))),
     address_tells: true,
     reloads: true,
+    one_page: false,
+    ids_move: false,
     live: Live::new(),
 };
 

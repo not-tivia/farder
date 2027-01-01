@@ -1611,7 +1611,7 @@ async function webChat() {
     });
     // The other services, on their own stand-in pages next to Discord (stand-ins.mjs).
     const { standIn, PORTS, IDS, NAMES, PATHS } = await import("./stand-ins.mjs");
-    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"]]) {
+    for (const [key, name] of [["messenger", "Messenger"], ["telegram", "Telegram"], ["twitter", "Twitter"], ["snapchat", "Snapchat"], ["google_messages", "Google Messages"], ["tiktok", "TikTok"]]) {
       const state = {}, stop = await standIn(key, state), at = `:${PORTS[key]}/`, part = A.page.locator(".connect-section", { hasText: `Opens ${name}'s own website` });
       const who = (i) => row(`${NAMES[i]} (${name})`), sites = () => A.ctx.pages().filter((p) => p.url().includes(at));
       const tick = async (label) => { const b = part.getByLabel(label); if (await b.isChecked()) throw new Error("on by default: " + label); await b.click(); await until(() => b.isChecked(), label + " is on"); };
@@ -1632,6 +1632,12 @@ async function webChat() {
         await check(`A: ${name}: who writes gets a pop-up and new, without the page's own notification`, async () => {
           await new Promise((r) => setTimeout(r, 3500)); await sites()[0].evaluate(() => window.wrote(1));
           await who(1).locator(".buddy-unread", { hasText: "new" }).waitFor({ timeout: 15000 }); await cards(`${NAMES[1]} (${name})`).waitFor({ timeout: 10000 });
+        });
+        if (key === "google_messages") await check(`A: ${name}: works in one place at a time: a person opens in its one window, not in a second, and being pushed out by another browser is said`, async () => {
+          for (const i of [0, 1]) { await who(i).click(); await until(() => sites().length === 1 && new URL(sites()[0].url()).pathname === PATHS[key](IDS[key][i]), "at " + NAMES[i], 20000); }
+          await sites()[0].evaluate(() => window.pushed());
+          await cards("open somewhere else").waitFor({ timeout: 25000 });
+          await sites()[0].goto(`http://127.0.0.1${at.slice(0, -1)}${PATHS[key]()}`); await who(0).waitFor({ timeout: 15000 });
         });
         await check(`A: ${name}: people open in one small chat window, in the skin's colours; closed, it rests at its start page`, async () => {
           await tick("Open people in a small chat window");
@@ -5497,11 +5503,30 @@ async function everyday() {
   const chName = `ev-${stamp}`.toLowerCase().slice(0, 20);
   await check("A (owner) makes a channel in Server Settings; it appears on B's channel list", async () => {
     await A.page.locator("button[title='Server Settings']").click();
+    await A.page.locator(".settings-tab", { hasText: "Bots" }).click(); await A.page.getByText("Music, and bots of your own").waitFor({ timeout: 5000 }); await shot(A.page, "A-bots");
     await A.page.locator(".settings-tab", { hasText: "Channels" }).click();
     await A.page.locator('input[placeholder="Channel name"]').fill(chName);
     await A.page.locator(".organizer-create button.xp-button", { hasText: "Add" }).first().click();
     await closeDialogs(A);
     await B.page.locator(".channel-item", { hasText: chName }).first().waitFor({ timeout: 20000 });
+  });
+  await check("A right-clicks an empty spot in the channel list: a new category; right-clicks that: a new voice channel lands in it; B, a plain member, is offered neither", async () => {
+    const cat = `cat-${stamp}`.toLowerCase().slice(0, 20), room = `vo-${stamp}`.toLowerCase().slice(0, 20), menu = (c) => c.page.locator(".context-menu");
+    const spot = async (c) => { const b = await c.page.locator(".channel-list").boundingBox(); await c.page.locator(".channel-list").click({ button: "right", position: { x: b.width - 30, y: b.height - 4 } }); await menu(c).waitFor({ timeout: 5000 }); };
+    const pick = (what) => A.page.getByRole("menuitem", { name: what, exact: true }).click();
+    await spot(A); await shot(A.page, "A-channel-list-menu"); await pick("New category...");
+    await A.page.getByLabel("Name of the category").fill(cat); await A.page.getByRole("button", { name: "Create", exact: true }).click();
+    const head = (c) => c.page.locator(".channel-category", { hasText: cat }); await head(A).waitFor({ timeout: 15000 });
+    await head(A).click({ button: "right" }); await pick("New channel...");
+    await A.page.locator(".modal-titlebar", { hasText: `New channel in ${cat}` }).waitFor({ timeout: 5000 });
+    await shot(A.page, "A-new-channel"); await A.page.locator(".room-kind", { hasText: "Voice" }).click();
+    await A.page.getByLabel("Name of the channel").fill(room); await A.page.keyboard.press("Enter");
+    await A.page.locator(".modal-dialog").waitFor({ state: "detached", timeout: 15000 });
+    for (const c of [A, B]) await head(c).locator("xpath=..").locator(".channel-item", { hasText: room }).waitFor({ timeout: 20000 });
+    await spot(B); const said = await menu(B).innerText(); if (/New c/.test(said) || !/Invite people/.test(said)) throw new Error("B's menu: " + said);
+    await B.page.locator(".channel-list").click({ position: { x: 5, y: 1 }, force: true }).catch(() => {}); await menu(B).waitFor({ state: "detached", timeout: 5000 });
+    await head(A).locator("xpath=..").locator(".channel-item", { hasText: room }).click({ button: "right" }); await pick("Delete Channel"); await A.page.getByRole("button", { name: "Delete channel" }).click();
+    await head(A).click({ button: "right" }); await pick("Delete Category"); await A.page.getByRole("button", { name: "Delete category" }).click(); await head(B).waitFor({ state: "detached", timeout: 20000 });
   });
   await check("in the NEW channel, B posts a line and A sees it; A deletes a line of its own there and B sees it go", async () => {
     await B.page.locator(".channel-item", { hasText: chName }).first().click();

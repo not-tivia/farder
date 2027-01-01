@@ -1,7 +1,8 @@
 // The shared half of every service's "look at the page" but Discord's; the service's own read.js follows and says where things are.
 // It only looks: nothing is clicked, scrolled, sent, changed or left behind, and no message is read.
 // Answer: the conversations on the page, [[id, name, unread, place in the list or 0, picture or ""], ...], or null while there is none.
-// F = {face: selector of the picture (any img otherwise), rows(find), id(row), name(row), unread(row, name) -> number or true, muted(row), list(row) the box that scrolls}
+// F = {face: selector of the picture (any img otherwise), rows(find), id(row), name(row), unread(row, name) -> number or true, muted(row), list(row) the box that scrolls,
+//      elsewhere() true: the site says that it is in use in another browser, and the answer is "elsewhere"}
 ((F) => {
   // Also inside a part of the page that is walled off (an open shadow root).
   const find = (sel, from) => {
@@ -27,6 +28,7 @@
     try { const c = document.createElement("canvas"); c.width = c.height = 64; c.getContext("2d").drawImage(e, 0, 0, 64, 64); return c.toDataURL("image/webp", 0.8); } catch { return ""; }
   };
   const bold = (e) => !!e && (parseInt(getComputedStyle(e).fontWeight, 10) || 400) >= 600;
+  if (F.elsewhere && F.elsewhere()) return "elsewhere";
   const seen = new Set(), all = [];
   for (const row of F.rows(find)) {
     const id = F.id(row), name = id && F.name(row, say);

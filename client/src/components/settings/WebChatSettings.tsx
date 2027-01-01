@@ -36,6 +36,18 @@ const WORDS: Record<string, { official: string; signIn?: string; silent: string;
         silent: "open Snapchat, click your picture and look for notifications.",
         rules: "Snapchat's rules forbid this in so many words. Your account could be locked or closed for it: only do this with one you can afford to lose.",
     },
+    google_messages: {
+        official: "These are the text messages of an Android phone that uses the app Google Messages. Google does not officially support showing its site inside another app.",
+        signIn: "Choose the square code, not the Google sign-in, which does not work here. Switch on Remember this computer. Then on your phone: Google Messages, your picture, Device pairing, QR code scanner. The page works in one place at a time: while it is open here, it stops in your other browser.",
+        silent: "open Google Messages, then its menu, Settings, and switch notifications on.",
+        rules: "Google does not promise that it is allowed. If Google takes it for a breach of its rules, it could suspend your access.",
+    },
+    tiktok: {
+        official: "These are the direct messages of TikTok. Only chats with one person get a row here; group chats are in TikTok's own window. TikTok does not officially support showing its site inside another app.",
+        signIn: "The easiest way in is the square code: choose it on TikTok's sign-in page and scan it with TikTok on your phone. The Google, Apple and Facebook buttons do not work here.",
+        silent: "open TikTok and look in its settings for notifications.",
+        rules: "TikTok's rules forbid programs that read its pages. Your TikTok account could be suspended or banned for it, without a warning first.",
+    },
 };
 
 /** Chat services in the buddy list: each one's own website in a Farder window, and the people from it. */

@@ -774,3 +774,13 @@ button.profile-pronouns { cursor: text; }
 /* A shared screen as big as the window allows (`lib/bigPicture.ts` says where). */
 .screen-stage.big { box-sizing: border-box; max-width: none; transform: none; }
 .screen-stage.big .screen-stage-canvas { flex: 1; min-height: 0; max-height: none; }
+
+/* A new channel or category from the channel list */
+.room-kinds { display: grid; gap: 4px; margin-bottom: 10px; }
+.room-kind { display: flex; align-items: center; gap: 9px; padding: 6px 9px; border: 1px solid var(--f-line); border-radius: calc(7px * var(--f-soft, 1)); cursor: pointer; }
+.room-kind.on { border-color: currentColor; }
+.room-kind .ico { width: 18px; height: 18px; flex: none; }
+.room-what { display: block; font-size: 12px; opacity: 0.8; }
+.room-name { width: 100%; box-sizing: border-box; }
+.room-sealed { display: flex; align-items: center; gap: 7px; margin: 10px 0 6px; }
+.room-buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
