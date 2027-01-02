@@ -36,7 +36,7 @@ export function ConfirmDialog({
     <Dialog title={title} onClose={busy ? undefined : onCancel} width={420}>
         <div style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 14 }}>{consequence}</div>
         {error && (
-          <div style={{ fontSize: 12, marginBottom: 10, color: "var(--f-danger)" }}>
+          <div role="alert" style={{ fontSize: 12, marginBottom: 10, color: "var(--f-danger)" }}>
             {error}
           </div>
         )}

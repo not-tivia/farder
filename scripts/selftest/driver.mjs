@@ -177,6 +177,12 @@ async function core() {
   await B.browser.close().catch(() => {});
 }
 
+/** After a fresh page: the PIN when it asks for one. Waits for whichever comes first, as on a busy PC the PIN can take longer than any fixed few seconds. */
+async function unlockIfAsked(c) {
+  const pin = c.page.locator('input[aria-label="PIN entry"]').first();
+  await pin.or(c.page.locator(".server-icon:visible").first()).first().waitFor({ timeout: 60000 }).catch(() => {});
+  if (await pin.isVisible()) await unlock(c);
+}
 async function unlock(c) {
   const p = c.page;
   await p.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 60000 });
@@ -312,7 +318,7 @@ async function livegap() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   const home = async (c) => {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
     await seesOldText(c, "hello from A " + stamp);
@@ -416,7 +422,7 @@ async function dropped() {
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   };
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await general(c, first);
     await seesOldText(c, "hello from A " + stamp);
   }
@@ -583,7 +589,7 @@ async function accountSetup() {
   const state = JSON.parse(fs.readFileSync(stateFile, "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), p = B.page;
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${state.stamp}"]`).click();
   }
   const link = await makeInvite(A);
@@ -649,7 +655,7 @@ async function accountSetup() {
 async function accountRestore() {
   const { stamp, recovery: r } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), p = B.page;
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
   await check("B on a new computer gets its locked copy with the link, the name and a code", async () => {
     await p.getByRole("button", { name: "Restore with my authenticator app" }).click({ timeout: 30000 });
@@ -709,7 +715,7 @@ async function accounts() {
   let A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
@@ -860,7 +866,7 @@ async function threads() {
   const B = await attach(PORT_B, "B");
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
@@ -895,7 +901,7 @@ async function threads() {
   });
   await check("after a restart of B's screen, a line sent before the server knows B is in the thread still shows", async () => {
     await B.page.reload();                             // a thread from before: B's app no longer has it in its channel list
-    if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 4000 }).then(() => true, () => false)) await unlock(B);
+    await unlockIfAsked(B);
     await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await B.page.locator(".channel-item", { hasText: "general" }).first().click();
     await seesText(B, root);
@@ -927,7 +933,7 @@ async function groups() {
   const run = Date.now().toString(36), name = `Film ${run}`, later = `Cinema ${run}`;
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
@@ -1028,7 +1034,7 @@ async function forward() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const general = async (c, server) => { await c.page.locator(server).click(); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); };
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await general(c, first);
   }
   const dialog = (c) => c.page.locator(".modal-dialog:visible", { has: c.page.locator(".forward-what") });
@@ -1084,7 +1090,7 @@ async function forward() {
     await A.page.locator(".message-edit-input").fill(`changed ${run}`); await A.page.locator(".message-edit-input").press("Enter");
     await seesText(B, `changed ${run}`, 15000);
     // Read again from the server.
-    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.reload(); await unlockIfAsked(B);
     await B.page.locator(first).click(); await B.page.locator(".dm-item:visible", { hasText: "Alice" }).first().click();
     await seesText(B, `changed ${run}`, 30000); await pictureLoads(B, `changed ${run}`);
     await general(B, first);
@@ -1120,7 +1126,7 @@ async function report() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
@@ -1185,7 +1191,7 @@ async function names() {
   const from = `${process.env.MODELS || `${process.env.USERPROFILE}/.farder/translation-models`}/zh-en`;
   if (!fs.existsSync(from)) { console.log("SKIPPED names: no zh-en language in", from); return; }
   const A = await attach(PORT_A, "A");
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click();
   const serverId = (await invoke(A, "get_saved_servers")).find((s) => s.name === "SelfTest " + stamp).id;
   const name = "\u516c\u544a", row = (t) => A.page.locator(".channel-item", { hasText: t }).first();
@@ -1223,7 +1229,7 @@ async function buddy() {
   const B = await attach(PORT_B, "B");
   // After a relaunch the PIN screen may be showing.
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   // A stays on whatever it was showing (after the DM scenario that is the DM, which
   // is the interesting case for live updates); B looks at #general to read it.
@@ -1286,7 +1292,7 @@ async function connectors() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   const box = () => A.page.locator("label", { hasText: "Show the test chat" }).locator("input");
   const settings = async () => {
@@ -1365,7 +1371,7 @@ async function webChat() {
   const until = async (fn, what, ms = 20000) => { const end = Date.now() + ms; let v; while (Date.now() < end) { v = await fn(); if (v) { await settle(); return v; } await new Promise((r) => setTimeout(r, 300)); } throw new Error("timed out: " + what); };
   const A = await attach(PORT_A, "A");
   try {
-    if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+    await unlockIfAsked(A);
     const section = () => A.page.locator(".connect-section", { hasText: "Opens Discord's own website" });
     let list, web;
     const row = (t) => list.locator(".channel-item", { hasText: t });
@@ -1706,7 +1712,7 @@ async function chatOther() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
   }
   // A looks at the first server; B writes in the other one.
@@ -1809,7 +1815,7 @@ async function mainBecomes(c, want) {
 async function messenger() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
-  for (const c of [A, B]) if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+  for (const c of [A, B]) await unlockIfAsked(c);
   await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); // whatever ran before: the private chat with Alice is there
   let list;
   if (!(await check("A: Settings > Window layout > Messenger: the buddy list opens and the main window goes away", async () => {
@@ -2041,7 +2047,7 @@ async function dm() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await check("A: B's display name (Bob) replaces \"Anonymous\" in A's member list", async () => {
     const t0 = Date.now();
@@ -2108,7 +2114,7 @@ async function dm() {
     await seesText(B, "dm from mini " + stamp, 30000);
   });
   await check("A's main window loads its page again: the chat window that stayed open still gets what B writes", async () => {
-    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    await A.page.reload(); await unlockIfAsked(A);
     // A's app was the server as well, so B was away for a moment.
     await A.page.locator(".member-item", { hasText: "Bob" }).locator(".online-dot").waitFor({ timeout: 60000 }); await new Promise((r) => setTimeout(r, 6000));
     await sendText(B, "after the page " + stamp);
@@ -2125,7 +2131,7 @@ async function edit() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
   const orig = "edit me " + stamp, edited = "edited " + stamp;
@@ -2166,7 +2172,7 @@ async function direct() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   let link = null;
   if (!(await check("A: create a second, direct (non-relayed) server", async () => {
@@ -2209,7 +2215,7 @@ async function direct() {
   await shot(B.page, "B-direct");
   await check("the page of the host loads again: the server keeps its address, and B gets back in by itself", async () => {
     const at = async () => (await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("get_saved_servers"))).find((x) => x.name === name).id, before = await at();
-    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    await A.page.reload(); await unlockIfAsked(A);
     await A.page.locator(`.server-icon[title="${name}"]`).click({ timeout: 60000 }); await A.page.locator(".channel-item", { hasText: "general" }).first().click();
     await sendText(A, "page again " + stamp); if (await at() !== before) throw new Error(`${before}, then ${await at()}`);
     await seesText(B, "page again " + stamp, 90000); return before;
@@ -2226,7 +2232,7 @@ async function directRelaunch() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 20000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await check("A: the direct server is still in the list after a restart", () => A.page.locator(`.server-icon[title="${name}"]`).waitFor({ timeout: 60000 }));
   await check("B: the direct server is still in the list after a restart (no re-invite)", () => B.page.locator(`.server-icon[title="${name}"]`).waitFor({ timeout: 60000 }));
@@ -2253,7 +2259,7 @@ async function unread() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await check("B looks at the direct server; A posts in the first one; B's first server shows an unread dot", async () => {
     await B.page.locator(second).click();
@@ -2296,7 +2302,7 @@ async function popup() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await A.page.locator(first).click().catch(() => {});
   await A.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -2450,7 +2456,7 @@ const faintText = (least) => {
 // sideways, and keep a screenshot to look at. Run after `core` (needs messages on screen).
 async function themes() {
   const A = await attach(PORT_A, "A");
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(".server-icon:not(.add-server)").first().click().catch(() => {});
   await A.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   const list = await A.page.evaluate(() => window.__TAURI_INTERNALS__.invoke("list_themes"));
@@ -2554,7 +2560,7 @@ async function attach_file() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -2596,7 +2602,7 @@ async function garble() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -2637,7 +2643,7 @@ async function strip() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   // A call that never comes back is a finding, not a reason to hang the whole run.
   const setStrip = (enabled) => Promise.race([
@@ -2713,7 +2719,7 @@ async function adminGarble() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -2786,7 +2792,7 @@ async function tray() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   for (const c of [A, B]) {   // both look at the first server's #general
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
@@ -2819,7 +2825,7 @@ async function powers() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -2885,7 +2891,7 @@ async function voice() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -3483,7 +3489,7 @@ async function voice() {
 async function phone() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A");
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
   const cdp = await A.ctx.newCDPSession(A.page);
   const set = (w, h) => cdp.send("Emulation.setDeviceMetricsOverride", { width: w, height: h, deviceScaleFactor: 2, mobile: true });
@@ -3544,7 +3550,7 @@ async function popupSize() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await A.page.locator(first).click();
   await A.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -3622,7 +3628,7 @@ async function ubuntu() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     // A dialog left open by an earlier scenario would block every click.
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
   }
@@ -3673,7 +3679,7 @@ async function ubuntuRestored() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }
   await check("A: the history from before the wipe is back after the restore", async () => {
@@ -3720,7 +3726,7 @@ async function serverDown() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
   }
   await check("the downed server shows a banner and its history is still readable", async () => {
     await A.page.locator(`.server-icon[title="${down}"]`).click();
@@ -3756,7 +3762,7 @@ async function recovery() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -3922,7 +3928,7 @@ async function hostReset() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }
@@ -3987,7 +3993,7 @@ async function guestLink() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -4034,7 +4040,7 @@ async function sessionWeb() {
   const run = Date.now().toString(36);
   const A = await attach(PORT_A, "A");
   A.page.on("dialog", (d) => { void d.accept(); });
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(`.server-icon[title="${name}"]`).click();
   let link = "";
   if (!(await check("A starts a session and gets a browser link next to the app link", async () => {
@@ -4089,7 +4095,7 @@ async function brake() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -4142,7 +4148,7 @@ async function takeover() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }
@@ -4298,7 +4304,7 @@ async function keepcopy() {
   const alone = phase === "sharedgone" || phase === "sharedback"; // B's app is closed
   const A = await attach(PORT_A, "A"), B = alone ? A : await attach(PORT_B, "B");
   for (const c of alone ? [A] : [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }
@@ -4558,7 +4564,7 @@ async function failover() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }
@@ -4748,7 +4754,7 @@ async function density() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -4935,7 +4941,7 @@ async function density() {
   await check("the chosen mode is still set after the app reloads", async () => {
     await choose("Compact");
     await A.page.reload();
-    if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    await unlockIfAsked(A);
     await A.page.waitForFunction(() => document.documentElement.dataset.density === "compact", null, { timeout: 15000 });
     await openDensity();
     const sel = await A.page.locator(".settings-option.selected").innerText();
@@ -4957,7 +4963,7 @@ async function smallwin() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -5135,7 +5141,7 @@ async function smallwin() {
   await check("a reload while in the small layout starts small again", async () => {
     await A.page.evaluate(() => localStorage.setItem("farder.layout", "small"));
     await A.page.reload();
-    if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 8000 }).then(() => true, () => false)) await unlock(A);
+    await unlockIfAsked(A);
     await A.page.waitForFunction(() => document.documentElement.dataset.layout === "small", null, { timeout: 15000 });
     await settle();
     const w = await win();
@@ -5161,7 +5167,7 @@ async function autoplay() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -5317,7 +5323,7 @@ async function sound() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   }
@@ -5336,7 +5342,7 @@ async function sound() {
   // Tap: whatever connects to the speakers is also fed to an analyser we can read. B is reloaded first so the
   // limiter's audio graph is built after the tap is in place (a graph from an earlier run would bypass it).
   await B.page.reload(); await new Promise((r) => setTimeout(r, 5000));
-  if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(B);
+  await unlockIfAsked(B);
   await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
   await B.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
   await B.page.evaluate(() => {
@@ -5425,7 +5431,7 @@ async function everyday() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click().catch(() => {});
@@ -5439,7 +5445,7 @@ async function everyday() {
   });
   // The app then connects again; the connection it had before must not stay next to the new one, or B counts everything twice.
   await check("setup: B's page loads anew", async () => {
-    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.reload(); await unlockIfAsked(B);
     await B.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click(); await seesText(B, `${t} react to me`, 30000);
   });
   await check("A reacts with a thumbs up (hover, +, pick it); B sees the reaction with count 1", async () => {
@@ -5576,7 +5582,7 @@ async function marks() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
@@ -5632,7 +5638,7 @@ async function spoiler() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
   }
@@ -5719,7 +5725,7 @@ async function forum() {
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const chan = (c, name) => c.page.locator(".channel-list .channel-item", { hasText: name }).first();
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await chan(c, "general").click();
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, name = `help-${t}`;
@@ -5822,7 +5828,7 @@ async function helpers() {
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const icon = (c) => c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`), general = (c) => c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await icon(c).click().catch(() => {}); await general(c);
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
@@ -6038,7 +6044,7 @@ async function keyboard() {
     await p.keyboard.press("ArrowUp"); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("the focus is on " + await focused()); await shot(p, "A-keyboard-message");
     await p.keyboard.press("Enter"); await p.locator('.context-menu[role="menu"] .context-menu-item', { hasText: "Reply" }).first().waitFor({ timeout: 5000 }); if (!/^context-menu-item/.test(await focused())) throw new Error("the menu has not got the focus: " + await focused());
     await p.keyboard.press("Escape"); await nap(300); if (!(await focused()).includes(`keys one ${t}`)) throw new Error("afterwards the focus is on " + await focused());
-    const B = await attach(PORT_B, "B"); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(B);
+    const B = await attach(PORT_B, "B"); await unlockIfAsked(B);
     await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click(); await sendText(B, `heard ${t} ||but not this||`);
     const heard = p.locator('.only-heard[aria-live="polite"]').first(); await heard.getByText(`Bob: heard ${t} (spoiler)`).waitFor({ state: "attached", timeout: 10000 }); if ((await heard.textContent()).includes("keys one")) throw new Error("it reads out one's own"); await B.browser.close().catch(() => {});
   });
@@ -6054,7 +6060,7 @@ async function polls() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, trigger = "poll" + t;
@@ -6088,7 +6094,7 @@ async function polls() {
     await make(day, ["Friday", "Sunday"], "One", false); await option(A, day, "Friday").click(); await option(B, day, "Friday").getByText("1 · 100%").waitFor({ timeout: 10000 });
     await option(A, day, "Sunday").click(); await option(B, day, "Sunday").getByText("1 · 100%").waitFor({ timeout: 10000 }); await option(B, day, "Friday").getByText("0 · 0%").waitFor();
     if (await card(B, day).locator(".poll-names, .poll-rules").count()) throw new Error("a plain poll shows names or rules");
-    await A.page.reload(); if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(A);
+    await A.page.reload(); await unlockIfAsked(A);
     await A.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await A.page.locator(".channel-item", { hasText: "general" }).first().click();
     await option(A, food, "Soup").and(A.page.locator(".poll-option--mine")).waitFor({ timeout: 15000 }); await says(A, food, "you and Bob"); await option(A, day, "Sunday").and(A.page.locator(".poll-option--mine")).waitFor();
   });
@@ -6103,7 +6109,7 @@ async function levels() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
   }
   const inGeneral = async () => { for (const c of [A, B]) { await c.page.locator(".channel-item", { hasText: "general" }).first().click(); } };
@@ -6123,7 +6129,7 @@ async function levels() {
     await sendText(B, "three " + t); await seesText(A, "three " + t); const e = await list(A); if (await e.locator(".levels-list li").count() !== 2) throw new Error("not two in the list"); await shot(A.page, "A-levels"); await shut(A);
   });
   await check("B finds the list too, asks not to be counted and is gone from it; his card and A's list show nothing of him", async () => {
-    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.reload(); await unlockIfAsked(B);
     await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: "general" }).first().click();
     const d = await list(B); if (await d.locator(".levels-list li").count() !== 2) throw new Error("not two in B's list"); await d.getByText("Do not count me").click();
     await d.getByText("nothing is counted for you").waitFor({ timeout: 5000 }); if (await d.locator(".levels-list li").count() !== 1) throw new Error("B is still in it"); await shot(B.page, "B-levels-hidden"); await shut(B);
@@ -6135,7 +6141,9 @@ async function levels() {
     await A.page.getByTitle("Server Settings").first().click(); await A.page.locator(".modal-dialog .settings-nav-item", { hasText: "Statistics" }).click();
     const tile = (name) => A.page.locator(".stat-tiles > div", { hasText: name }).locator("strong"); await tile("Messages").waitFor({ timeout: 8000 });
     const n = Number((await tile("Messages").innerText()).replace(/\D/g, "")), people = await tile("People who wrote").innerText(); if (n < 3 || people !== "2") throw new Error(n + " messages of " + people);
-    await A.page.locator(".stat-slot").nth(29).hover(); await A.page.getByText(new RegExp(": " + n + " messages")).first().waitFor({ timeout: 3000 }); await shot(A.page, "A-statistics");
+    let days = 0; // today and yesterday: a run may go past midnight
+    for (const i of [28, 29]) { await A.page.locator(".stat-slot").nth(i).hover(); await nap(300); days += Number((await A.page.getByText(/: [\d,]+ messages?$/).first().innerText()).match(/: ([\d,]+) message/)[1].replace(/,/g, "")); }
+    if (days !== n) throw new Error(`the chart says ${days}, the tile ${n}`); await shot(A.page, "A-statistics");
     await A.page.getByText("As a table").click(); await A.page.locator(".stat-table").first().scrollIntoViewIfNeeded(); await shot(A.page, "A-statistics-table");
     await A.page.getByRole("button", { name: "7 days" }).click(); await A.page.waitForFunction(() => document.querySelectorAll(".stat-chart .stat-slot").length === 7 + 7 + 24, null, { timeout: 8000 }); await shut(A);
     const at = (await call(B.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id; const no = await call(B.page, "get_statistics", { serverId: at, days: 7, ahead: 0 }).then(() => null, (e) => e.message); if (!/MANAGE_SERVER/.test(no ?? "")) throw new Error("B got them: " + no);
@@ -6154,7 +6162,7 @@ async function games() {
   const { stamp } = JSON.parse(fs.readFileSync(process.env.STATE || "selftest-state.json", "utf8"));
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
   }
@@ -6220,7 +6228,7 @@ async function counting() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id;
@@ -6254,7 +6262,7 @@ async function giveaways() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
   const serverId = (await call(A.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, trigger = "give" + t, regulars = "Regulars" + t;
@@ -6292,7 +6300,7 @@ async function giveaways() {
     const again = async (channel) => {
       await B.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click(); await B.page.locator(".channel-item", { hasText: channel }).first().click();
     };
-    await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B);
+    await B.page.reload(); await unlockIfAsked(B);
     await again("general"); await card(B, prize).getByRole("button", { name: "Leave" }).waitFor({ timeout: 15000 });
     await call(A.page, "create_channel", { serverId, name: other, channelType: "Text", categoryId: null });
     const general = (await call(A.page, "get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c).find((c) => c.name === "general").id;
@@ -6316,7 +6324,7 @@ async function wishes() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const general = async (c) => { await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await c.page.locator(".channel-item", { hasText: "general" }).first().click(); };
-  for (const c of [A, B]) { if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c); await general(c); }
+  for (const c of [A, B]) { await unlockIfAsked(c); await general(c); }
   const id = async (c) => (await call(c.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, serverId = await id(A), atB = await id(B);
   const card = async (c, name) => { await c.page.locator(".member-item", { hasText: name }).first().click(); const x = c.page.locator(".profile-card"); await x.waitFor(); return x; };
   const shut = async (c) => { await c.page.mouse.click(400, 66); await c.page.locator(".profile-card").waitFor({ state: "detached" }); };
@@ -6345,7 +6353,7 @@ async function wishes() {
     x = await card(B, "Alice"); await nap(800); if (await x.getByText("MANAGE ROLES").count()) throw new Error("B may not give roles"); await shot(B.page, "B-profile-of-A"); await shut(B); return said ? "a date is there" : "no private message yet, no date";
   });
   await check("the newest text wins: A's app does not bring back an old one when it connects again", async () => {
-    await call(B.page, "set_bio", { bio: `Coffee now ${t}` }); await nap(1500); await B.page.reload(); if (await B.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 5000 }).then(() => true, () => false)) await unlock(B); await general(B); await nap(2000);
+    await call(B.page, "set_bio", { bio: `Coffee now ${t}` }); await nap(1500); await B.page.reload(); await unlockIfAsked(B); await general(B); await nap(2000);
     if (await call(B.page, "get_bio") !== `Coffee now ${t}`) throw new Error("B lost it"); const x = await card(A, "Bob"); await x.getByText(`Coffee now ${t}`).waitFor({ timeout: 8000 }); await shut(A);
   });
   await check("when too many people join at once: set, shut by hand, a newcomer is told to wait, and comes in with the same invite once it is open", async () => {
@@ -6373,7 +6381,13 @@ async function wishes() {
     await at(B).waitFor({ timeout: 10000 }); await at(B).click(); await seesText(B, "kept " + t); await at(A).click(); await sendText(A, "and new " + t); await seesText(B, "and new " + t); await general(A); await general(B);
     const channelId = (await call(A.page, "get_server_info_v2", { serverId })).channels.map((c) => c.base ?? c).find((c) => c.name === "trash" + t).id;
     await del(); if (await call(A.page, "fetch_history", { serverId, channelId, beforeId: null, limit: 5 }).then(() => true, () => false)) throw new Error("the owner can still read it by number");
-    row = await open(); await row.getByRole("button", { name: "Erase now" }).click(); await A.page.getByRole("button", { name: "Erase", exact: true }).click(); await row.waitFor({ state: "detached" }); await A.page.locator(".modal-close").first().click();
+    row = await open(); await row.getByRole("button", { name: "Erase now" }).click(); await A.page.getByRole("button", { name: "Erase", exact: true }).click();
+    // At most 5 deletions in 10 minutes (brake.rs): after other scenarios this can be the sixth. The window then says so and when to try again; do that.
+    const said = A.page.getByRole("dialog").getByRole("alert");
+    if (await Promise.race([row.waitFor({ state: "detached" }).then(() => false), said.waitFor().then(() => true)])) {
+      const why = await said.innerText(), m = why.match(/slow down.*about (\d+) minute/s); if (!m) throw new Error("not erased: " + why);
+      await shot(A.page, "A-slow-down"); await nap((Number(m[1]) * 60 + 5) * 1000); await A.page.getByRole("button", { name: "Erase", exact: true }).click(); await row.waitFor({ state: "detached" });
+    } await A.page.locator(".modal-close").first().click();
     if (await call(A.page, "settle_deleted_channel", { serverId, channelId, erase: false }).then(() => true, () => false)) throw new Error("it came back after it was erased");
   });
   await check("a deleted encrypted channel comes back too: both read what was in it and write on", async () => {
@@ -6443,7 +6457,7 @@ async function rules() {
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   const general = (c) => c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click(), box = (c) => c.page.getByPlaceholder(/Type a message/);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {}); await general(c);
   }
   const idAt = async (c) => (await call(c.page, "get_saved_servers")).find((x) => x.name === "SelfTest " + stamp).id, serverId = await idAt(A), atB = await idAt(B);
@@ -6529,7 +6543,7 @@ async function find() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms)), t = Date.now().toString(36);
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-list .channel-item", { hasText: "general" }).first().click();
   }
@@ -6569,7 +6583,7 @@ async function program() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B"), nap = (ms) => new Promise((r) => setTimeout(r, ms));
   const call = (page, cmd, args) => page.evaluate(([c, a]) => window.__TAURI_INTERNALS__.invoke(c, a), [cmd, args]);
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await c.page.locator(`.server-icon[title="SelfTest ${stamp}"]`).click().catch(() => {});
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
   }
@@ -6668,7 +6682,7 @@ async function safety() {
   const A = await attach(PORT_A, "A"), B = await attach(PORT_B, "B");
   const close = async (c) => { for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     await close(c);
     await c.page.locator(`.server-icon[title="${process.env.UBU_NAME || "SelfTest " + stamp}"]`).click().catch(() => {});
   }
@@ -6819,7 +6833,7 @@ async function moderation() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -6919,7 +6933,7 @@ async function session() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
   }
   A.page.on("dialog", (d) => { void d.accept(); });
@@ -7094,7 +7108,7 @@ async function session() {
 async function offline() {
   const name = process.env.UBU_NAME || "Ubuntu Server";
   const A = await attach(PORT_A, "A");
-  if (await A.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(A);
+  await unlockIfAsked(A);
   await A.page.locator(`.server-icon[title="${name}"]`).click();
   const closeDialogs = async () => { for (let i = 0; i < 3 && (await A.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await A.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {}); };
   await check("with the server off, Create Invite Link says the server cannot be reached", async () => {
@@ -7131,7 +7145,7 @@ async function reply() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-dialog:visible .modal-close").count()) > 0; i++) await c.page.locator(".modal-dialog:visible .modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
     await c.page.locator(".channel-item", { hasText: "general" }).first().click();
@@ -7186,7 +7200,7 @@ async function e2ee() {
   const A = await attach(PORT_A, "A");
   const B = await attach(PORT_B, "B");
   for (const c of [A, B]) {
-    if (await c.page.locator('input[aria-label="PIN entry"]').first().waitFor({ timeout: 3000 }).then(() => true, () => false)) await unlock(c);
+    await unlockIfAsked(c);
     for (let i = 0; i < 3 && (await c.page.locator(".modal-close").count()) > 0; i++) await c.page.locator(".modal-close").first().click().catch(() => {});
     await c.page.locator(`.server-icon[title="${name}"]`).click();
   }

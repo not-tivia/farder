@@ -5,6 +5,14 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Server Settings, Channels: the "Move..." menu is cut off at the bottom (2027-01-01)
+
+Cause: the general rule for menus in settings (`finish.css`, `:is(.settings-content, .modal-body) :is(select, ...)`) weighs more than `.settings-content .organizer-move`, so its larger padding and letters stood in a box of 24 pixels. An `:is()` weighs as much as the heaviest thing in it. Fix: `select.organizer-move`.
+
+## Self-test: everything after "Erase now" times out, or a click after a reload does (2027-01-01)
+
+Cause: two things in the test, not in Farder. Erasing can be the sixth deletion in 10 minutes, which the server refuses (`brake.rs`); the window stays open with the reason and covers the rest. And after a reload the test waited 4 seconds for the PIN, which takes longer on a busy PC. Fix: it waits as long as the message says and tries again; `unlockIfAsked` waits for the PIN or the servers, whichever comes first. The reason in `ConfirmDialog` is now an alert, so screen readers say it too.
+
 ## A shared screen looks blurry (2026-12-31)
 
 Cause: four things. "720p" was a box of 1280x720, so a very wide screen became 1280x360; it began at 720p every time; the processor's way of shrinking dropped thin strokes; and the picture was shown 680 pixels wide with no way to make it bigger. Fix: the quality is the shorter side (`lib/shareQuality.ts`, `fit_dims`), 1080p at first and then what was chosen last, four points for each pixel (`display::downscale`), the bitrate follows the real size (`VideoEncoder::bits_for`), and the picture fills the window (or the whole screen, popped out) with a double click. Tests: `shareQuality`, `thin_lines_do_not_disappear_when_a_picture_shrinks`, selftest `voice`.
