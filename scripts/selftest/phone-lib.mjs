@@ -38,7 +38,8 @@ export const shot = (name) => fs.writeFileSync(`${OUT}/${name}.png`, adb("exec-o
 export const sees = (t, ms) => find(`//*[text()[contains(., "${t}")]]`, ms);
 export const button = (t) => `//button[contains(normalize-space(.), "${t}")]`;
 /** Puts the keyboard away, if there is one: without it Back would do something else. */
-export const keysAway = async () => { if (/mInputShown=true/.test(String(adb("shell", "dumpsys", "input_method")))) await press("KEYCODE_BACK"); };
+// Not at once: it may be on its way out by itself, and then Back would leave the app.
+export const keysAway = async () => { await wait(1200); if (/mInputShown=true/.test(String(adb("shell", "dumpsys", "input_method")))) await press("KEYCODE_BACK"); };
 /** Something of the phone itself, not of the page: its questions and its notifications. By the words on it, or a part of its description. */
 export async function phoneFind(words, ms = 15000) {
   for (const end = Date.now() + ms; ;) {

@@ -22,6 +22,8 @@ full size: one list, one chat, one step back. It does not host servers. iOS is n
 | **Messages while Farder is closed** (swiped away, or the phone was restarted) | do not arrive until it is opened and the PIN is typed. Anything else needs Google's push service, which is a decision for its owner to make |
 | **`https://farder.xyz/join/...`** | opens the browser, whose button "Open in Farder" opens the app (`website/js/invite.js`; the page that is online says so only once it is updated). Straight into Farder needs a file with the app's signature on that site |
 
+**Other apps' notifications on the computer:** `phone-notes.md`.
+
 **On a computer and a phone at once:** both get everything, if the server is new enough (`MIN_VERSION_FOR_DEVICES`,
 `server-connection.md`). On an older server only the device that connected last does, and its app is not told.
 

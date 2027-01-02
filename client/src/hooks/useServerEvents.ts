@@ -26,10 +26,11 @@ import { getAutoplay, shouldAutoplay, firstDirectMediaUrl, prefersReducedMotion 
 import { getDataSaver } from "../lib/dataSaver";
 import { buildNotificationText, normalizePopupContent } from "../lib/notificationText";
 import {
-  MIN_REPLY_GAP_MS, REPLY_EVENT, REPLY_RESULT_EVENT, executeReply, planReply,
+  MIN_REPLY_GAP_MS, REPLY_EVENT, REPLY_RESULT_EVENT, cleanReplyText, executeReply, planReply,
   type ReplyRequest, type ReplyResult, type ReplyServerView,
 } from "../lib/quickReply";
 import { connectorHub, isExternal } from "../lib/connectors";
+import { answerOnPhone, isOnPhone } from "../lib/phoneApps";
 import { getGarble } from "../lib/garbleSettings";
 import { SESSIONS_CHANGED, knownSession } from "./useSessions";
 import {
@@ -803,6 +804,12 @@ export function useServerEvents(): void {
       const now = Date.now();
       if (now - lastReplyAt < MIN_REPLY_GAP_MS) { void respond({ ok: false, error: "Slow down." }); return; }
       lastReplyAt = now;
+      // To an app on one's own phone: as it was typed, and never to a Farder server.
+      if (isOnPhone(req?.serverId)) {
+        try { await answerOnPhone(req.serverId, cleanReplyText(String(req.text))); void respond({ ok: true }); }
+        catch (err) { void respond({ ok: false, error: String(err) }); }
+        return;
+      }
       // A chat from an outside service goes to its connector, never to a Farder server.
       if (isExternal(req?.serverId)) {
         try {

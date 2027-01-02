@@ -5,6 +5,7 @@ import * as api from "../lib/tauri-bridge";
 import { directMediaKind } from "../lib/autoplay";
 import { useProxiedMedia } from "../hooks/useProxiedMedia";
 import { useReplySender } from "../hooks/useReplySender";
+import { isOnPhone } from "../lib/phoneApps";
 import { PopupStack, type Card } from "../lib/popupStack";
 import { MAX_REPLY_CHARS, type ReplyTarget } from "../lib/quickReply";
 
@@ -157,7 +158,7 @@ export default function NotifyPopup() {
           onMouseMove={(e) => reading(c.id, `${e.screenX},${e.screenY}`)}
           onMouseLeave={() => { hovered.current = null; if (replyingId !== c.id) arm(c.id); }}
           onClick={() => {
-            (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate(c.reply, c.title)).catch((e) => console.warn("[notify] could not open it:", e));
+            (c.web ? api.openWebChat(c.web.service, c.web.person) : api.notifyActivate(isOnPhone(c.reply?.server_id) ? null : c.reply, c.title)).catch((e) => console.warn("[notify] could not open it:", e));
             remove(c.id);
           }}
         >

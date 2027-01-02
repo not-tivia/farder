@@ -1167,6 +1167,10 @@ async fn request_loop(
                                     send_server_frame(send, &response).await?;
                                 }
                             }
+                            ServerRequest::OwnLetter { sealed } => {
+                                let body = pass_to_own_devices(&state, &line, &member_key, sealed).await;
+                                send_server_frame(send, &ServerFrame::Response { request_id: id, body }).await?;
+                            }
                             ServerRequest::FetchUrl { url, channel_id } => {
                                 if let Some(reason) = handlers::content_block_reason(&state, &member_key) {
                                     let response = ServerFrame::Response {
@@ -1857,6 +1861,17 @@ async fn request_loop(
 // Broadcasting (public)
 // ---------------------------------------------------------------------------
 
+/// A sealed letter from one device of an account to its others. It is passed on and forgotten: not stored, not logged, and nobody else hears of it.
+async fn pass_to_own_devices(state: &ServerState, from: &LineId, member: &PublicKey, sealed: Vec<u8>) -> ServerResponse {
+    if sealed.len() > farder_protocol::server::MAX_OWN_LETTER { return ServerResponse::Error { reason: "too long".into() }; }
+    if !state.letter_limiter.allow(member.as_bytes()) { return ServerResponse::Error { reason: "slow down".into() }; }
+    let event = ServerEvent::OwnLetter { sealed };
+    let clients = state.clients.read().await;
+    let devices = clients.iter().filter(|(line, c)| *line != from && &c.member == member.as_bytes() && may_receive(state, line, &event))
+        .filter(|(_, c)| c.sender.try_send(event.clone()).is_ok()).count();
+    ServerResponse::OwnLetterPassed { devices: devices as u32 }
+}
+
 /// May this connection be handed this event?
 ///
 /// **The M2 invariant.** `rmp_serde` decodes an enum by variant NAME, and an
@@ -2193,6 +2208,27 @@ mod voice_relay_tests {
         state.lines.write().unwrap().open(*pk.as_bytes(), id);
         state.client_protocol.write().unwrap().insert(id, version);
         rx
+    }
+
+    /// What the server hands on is what it was given, and only to the other devices of that person which know it.
+    #[tokio::test]
+    async fn a_letter_to_own_devices_goes_to_those_and_nobody_else() {
+        let state = ServerState::new_for_test().unwrap();
+        let (me, other) = (farder_crypto::identity::Keypair::generate().public_key(), farder_crypto::identity::Keypair::generate().public_key());
+        let new = farder_protocol::server::MIN_VERSION_FOR_OWN_LETTERS;
+        let mut phone = device(&state, &me, [1; 32], new).await;
+        let mut pc = device(&state, &me, [2; 32], new).await;
+        let mut old_pc = device(&state, &me, [3; 32], new - 1).await;
+        let mut stranger = device(&state, &other, [4; 32], new).await;
+        let went = |r: ServerResponse| match r { ServerResponse::OwnLetterPassed { devices } => Some(devices), _ => None };
+        assert_eq!(went(pass_to_own_devices(&state, &[1; 32], &me, vec![7; 50]).await), Some(1));
+        assert!(matches!(pc.try_recv(), Ok(ServerEvent::OwnLetter { sealed }) if sealed == vec![7; 50]));
+        for (who, rx) in [("itself", &mut phone), ("an old app", &mut old_pc), ("somebody else", &mut stranger)] { assert!(rx.try_recv().is_err(), "{who}"); }
+        assert_eq!(went(pass_to_own_devices(&state, &[4; 32], &other, vec![7]).await), Some(0), "nobody there");
+        assert_eq!(went(pass_to_own_devices(&state, &[1; 32], &me, vec![7; farder_protocol::server::MAX_OWN_LETTER + 1]).await), None, "too long");
+        let mut refused = false;
+        for _ in 0..40 { refused |= went(pass_to_own_devices(&state, &[1; 32], &me, vec![7]).await).is_none(); }
+        assert!(refused, "not without end");
     }
 
     /// Found by the Windows self-test (2026-12-26): a line that dropped was noticed only after the person was back on a

@@ -2794,6 +2794,8 @@ fn handle_request_inner(
         // Subscribe (connection-level, handler just acks)
         // ----------------------------------------------------------------
         ServerRequest::Subscribe { .. } => ok(ServerResponse::Ok),
+        // Answered in connection.rs, which knows over which line it came.
+        ServerRequest::OwnLetter { .. } => err("not here"),
 
         // ----------------------------------------------------------------
         // Threads and reactions
@@ -13324,6 +13326,7 @@ mod tests {
                 | ServerRequest::ListHiddenMessages
                 | ServerRequest::SayProgram
                 | ServerRequest::CallLetter { .. }
+                | ServerRequest::OwnLetter { .. }
                 | ServerRequest::CreateSession { .. }
                 | ServerRequest::EndSession { .. }
                 | ServerRequest::ListSessions

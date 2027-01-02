@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { emit } from "@tauri-apps/api/event";
 import { listen } from "../lib/events";
+import { isOnPhone } from "../lib/phoneApps";
 import {
   REPLY_EVENT, REPLY_RESULT_EVENT,
   type ReplyRequest, type ReplyResult, type ReplyTarget,
@@ -49,7 +50,7 @@ export function useReplySender(onSent: () => void, sentMs = 900) {
     const timer = window.setTimeout(() => {
       finish();
       setState("error");
-      setError("Farder did not answer. Open the app and try again.");
+      setError(isOnPhone(target.server_id) ? "No word from your phone. Look there before you try again." : "Farder did not answer. Open the app and try again.");
     }, 10_000);
     pending.current = { timer, unlisten };
     const req: ReplyRequest = { id, serverId: target.server_id, channelId: target.channel_id, text: body };

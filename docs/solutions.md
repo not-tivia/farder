@@ -5,6 +5,14 @@ entry in the same commit: symptom as a user would say it, cause (or "cause not p
 back, update its entry and say why the first fix did not hold. This file is public: technical facts only, no personal details, and
 no security weakness that is not fixed yet. Started 2026-12-26 from the changelog and fix commits; `git show <hash>` has the full story.
 
+## Server Settings, Channels: the "Move..." menu is cut off at the bottom (2027-01-01)
+
+Cause: the general rule for menus in settings (`finish.css`, `:is(.settings-content, .modal-body) :is(select, ...)`) weighs more than `.settings-content .organizer-move`, so its larger padding and letters stood in a box of 24 pixels. An `:is()` weighs as much as the heaviest thing in it. Fix: `select.organizer-move`.
+
+## Self-test: everything after "Erase now" times out, or a click after a reload does (2027-01-01)
+
+Cause: two things in the test, not in Farder. Erasing can be the sixth deletion in 10 minutes, which the server refuses (`brake.rs`); the window stays open with the reason and covers the rest. And after a reload the test waited 4 seconds for the PIN, which takes longer on a busy PC. Fix: it waits as long as the message says and tries again; `unlockIfAsked` waits for the PIN or the servers, whichever comes first. The reason in `ConfirmDialog` is now an alert, so screen readers say it too.
+
 ## TikTok: no people in the buddy list although it is signed in (2026-12-31)
 
 Found by reading, before anybody saw it. Cause: the ids were read from attributes the page had in November 2026; the page of December has them only in React's state, and the practice page was made after the old one. Fix: `tiktok/read.js` and `small.js` look there too; the practice page is the new one, `?november` the old. Test: `pages.test.mjs`.
