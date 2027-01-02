@@ -13,7 +13,17 @@
   list: (r) => { for (let e = r.parentElement; e; e = e.parentElement) if (e.scrollHeight > e.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(e).overflowY)) return e; return null; },
 }))((() => {
   let me = "";
-  const two = (r) => { const m = /0:1:(\d{5,20}):(\d{5,20})$/.exec(r.getAttribute("data-conv-id") || r.id || (r.querySelector('[id^="more-action-icon-"]') || {}).id || ""); return m ? [m[1], m[2]] : null; };
+  // Since December 2026 a row no longer carries its id, and only the page's own memory (React's state) says which chat a part belongs to. It is looked at, never changed.
+  const chat = (el, levels) => {
+    try {
+      const k = el && Object.keys(el).find((x) => x.startsWith("__reactFiber$"));
+      for (let f = k && el[k], i = 0; f && i < levels; f = f.return, i++)
+        for (let h = f.memoizedState, n = 0; h && typeof h === "object" && "next" in h && n < 100; h = h.next, n++)
+          for (const v of [h.memoizedState, h.memoizedState && h.memoizedState.current]) if (v && typeof v === "object" && "isGroupChat" in v && "id" in v) return String(v.id);
+    } catch {}
+    return "";
+  };
+  const two = (r) => { const m = /0:1:(\d{5,20}):(\d{5,20})$/.exec(r.getAttribute("data-conv-id") || r.id || (r.querySelector('[id^="more-action-icon-"]') || {}).id || chat(r, 8)); return m ? [m[1], m[2]] : null; };
   return {
     look: (rows) => {
       me = "";

@@ -59,9 +59,12 @@ for (const s of ["messenger", "telegram", "twitter", "snapchat", "google_message
     }
     if (s === "tiktok") {
       const [a, b] = IDS[s];
-      await page.goto(base + PATHS[s](a)); assert.equal(await small({ id: a, name: NAMES[0] }), "ok", "the right person");
+      for (const kind of ["", "&november"]) {
+      await page.goto(base + PATHS[s](a) + kind); assert.equal(await small({ id: a, name: NAMES[0] }), "ok", "the right person" + kind);
+      assert.deepEqual((await read()).map((l) => l[0]), IDS[s], "the people" + kind);
       await page.evaluate(() => window.late(1)); assert.equal(await small({ id: b, name: NAMES[1] }), "away", "the next person's row is marked, the chat is still the one before");
       assert.equal(await small({ id: a, name: NAMES[0] }), "away", "and no longer the one before either");
+      }
       await page.goto(base + "/messages?nobody"); assert.deepEqual((await read()).map((l) => l[0]), IDS[s], "who oneself is: the one in every chat");
     }
   } finally { stop(); await page.close(); }

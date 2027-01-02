@@ -8,8 +8,8 @@ This page describes Discord, the first one. The others work the same, except:
 - The small chat of Messenger, Twitter and Snapchat loads the page for each person (Telegram's changes in place), and gives up after about 20 s instead of 10.
 - Their scripts are the shared `read.js` and `small.js` with a few lines per service, **never tried on the real signed-in sites** (2026-12-26).
 
-**TikTok** (`www.tiktok.com/messages`): its address stays the same whatever chat is open, so it is never asked who that is. A row's id holds both accounts; the other
-one is the person, and `messages?u=<account>` opens their chat (the address of the button "Message" on a profile, **not tried on the December 2026 inbox**). Groups have no
+**TikTok** (`www.tiktok.com/messages`): its address stays the same whatever chat is open, so it is never asked who that is. A chat's id holds both accounts. Since December 2026 it is only
+in the page's own memory (React's state), which is looked at and never changed; before, rows carried it. The other one is the person, and `messages?u=<account>` opens their chat (the address of the button "Message" on a profile, **not tried on the December 2026 inbox**). Groups have no
 such address and get no row. The small chat opens only if the chosen row **and** the name above the chat are that person's, because the row changes first.
 
 **Google Messages** (`messages.google.com/web`) differs in three things:

@@ -13,6 +13,10 @@ Cause: the general rule for menus in settings (`finish.css`, `:is(.settings-cont
 
 Cause: two things in the test, not in Farder. Erasing can be the sixth deletion in 10 minutes, which the server refuses (`brake.rs`); the window stays open with the reason and covers the rest. And after a reload the test waited 4 seconds for the PIN, which takes longer on a busy PC. Fix: it waits as long as the message says and tries again; `unlockIfAsked` waits for the PIN or the servers, whichever comes first. The reason in `ConfirmDialog` is now an alert, so screen readers say it too.
 
+## TikTok: no people in the buddy list although it is signed in (2026-12-31)
+
+Found by reading, before anybody saw it. Cause: the ids were read from attributes the page had in November 2026; the page of December has them only in React's state, and the practice page was made after the old one. Fix: `tiktok/read.js` and `small.js` look there too; the practice page is the new one, `?november` the old. Test: `pages.test.mjs`.
+
 ## A shared screen looks blurry (2026-12-31)
 
 Cause: four things. "720p" was a box of 1280x720, so a very wide screen became 1280x360; it began at 720p every time; the processor's way of shrinking dropped thin strokes; and the picture was shown 680 pixels wide with no way to make it bigger. Fix: the quality is the shorter side (`lib/shareQuality.ts`, `fit_dims`), 1080p at first and then what was chosen last, four points for each pixel (`display::downscale`), the bitrate follows the real size (`VideoEncoder::bits_for`), and the picture fills the window (or the whole screen, popped out) with a double click. Tests: `shareQuality`, `thin_lines_do_not_disappear_when_a_picture_shrinks`, selftest `voice`.
