@@ -1658,7 +1658,7 @@ async function webChat() {
           menu(NAMES[1], "close"); await until(() => { const u = new URL(sites()[0].url()); return u.pathname + u.hash === PATHS[key](); }, "back at the start page");
         });
         await check(`A: ${name}: a page nobody knows shows the whole site; switched off, it goes and Discord stays`, async () => {
-          state.changed = true; await sites()[0].reload();
+          state.changed = true; await sites()[0].waitForLoadState(); await sites()[0].reload(); // it is on its way back to the start page
           await who(0).click(); await until(async () => (await sites()[0].evaluate(() => innerWidth)) > 800, "the whole site", 60000);
           await shot(list, `A-${key}-rows`);
           await part.getByLabel(`Show ${name} in the buddy list`).click(); await row(name).first().waitFor({ state: "detached", timeout: 20000 });
