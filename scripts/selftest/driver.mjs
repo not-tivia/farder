@@ -1655,10 +1655,10 @@ async function webChat() {
           await who(1).locator(".buddy-unread").waitFor({ state: "detached", timeout: 10000 });
           if (sites().length !== 1) throw new Error(sites().length + " copies of the site");
           await shot(sites()[0], `A-${key}-small`);
-          menu(NAMES[1], "close"); await until(() => { const u = new URL(sites()[0].url()); return u.pathname + u.hash === PATHS[key](); }, "back at the start page");
+          menu(NAMES[1], "close"); await until(() => { const u = new URL(sites()[0].url()); return u.pathname + u.search + u.hash === PATHS[key](); }, "back at the start page"); // TikTok's chats differ from it only after the "?"
         });
         await check(`A: ${name}: a page nobody knows shows the whole site; switched off, it goes and Discord stays`, async () => {
-          state.changed = true; await sites()[0].waitForLoadState(); await sites()[0].reload(); // it is on its way back to the start page
+          state.changed = true; await sites()[0].waitForLoadState(); await sites()[0].reload();
           await who(0).click(); await until(async () => (await sites()[0].evaluate(() => innerWidth)) > 800, "the whole site", 60000);
           await shot(list, `A-${key}-rows`);
           await part.getByLabel(`Show ${name} in the buddy list`).click(); await row(name).first().waitFor({ state: "detached", timeout: 20000 });
